@@ -40,8 +40,8 @@ test('config editável: pesos e faixas salvos valem; inválidos voltam ao padrã
   a.equal(c.criterios.ads.peso, 0); a.equal(c.criterios.ads.zero, 30);
   a.equal(c.criterios.preco.zero, 30); // zero === cem não vale
   a.deepEqual(c.faixas.limites, S.FAIXAS_PADRAO.limites);
-  const r = S.calcular({ mkt: 'ml', ads: { ads: 0, fat: 100 }, reputacao: { nota: 1 } }, c);
-  a.equal(r.score, 0); // peso 0 tira o ADS; só a reputação vermelha conta
+  const r = S.calcular({ mkt: 'ml', ads: { ads: 0, fat: 100 }, reputacao: { nota: 1 }, sinais: { comCusto: 10, negativos: 10 }, promocoes: { analisados: 10, emPromo: 0 } }, c);
+  a.equal(r.score, 0); // peso 0 tira o ADS; reputação vermelha, margem e promoção zeradas
   a.equal(S.cor(40), '#ef4444'); a.equal(S.cor(60), '#facc15'); a.equal(S.cor(90), '#22c55e');
 });
 
@@ -65,11 +65,42 @@ test('histórico: registro do dia guarda o valor bruto e a nota é refeita com o
   a.equal(m.reputacao, 100); a.equal(m.ads, 10); // só 28/10–26/11 entram: 1000 + 3×100 de fat., 100 + 3×10 de ADS
   a.equal(S.deMetricas(m).score, S.calcular({ mkt: 'ml', reputacao: { nota: 5 }, ads: { ads: 130, fat: 1300 } }).score);
   const semAds = S.config({ criterios: { ads: { peso: 0, zero: 20, cem: 8 } } });
-  a.equal(S.deMetricas(m, semAds).score, 100);
+  a.equal(S.deMetricas(m, semAds).score, null); // sem o ADS sobra só a reputação: poucos dados, sem score
+  a.equal(S.deMetricas(m, semAds).poucos, true);
   a.equal(S.metricasDoRegistro(reg, 'ml:999'), null);
 });
 
 test('cron do score agendado no vercel.json', () => {
   const v = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../vercel.json'), 'utf8'));
   a.ok(v.crons.some(c => c.path === '/api/score-cron' && c.schedule === '50 2 * * *'));
+});
+
+test('qualidade: "pode melhorar" vale metade e anúncio sem dado não conta como em dia', () => {
+  // 20 lidos, 4 sem dado → base 16: 2 a consertar, 8 pode melhorar, 6 em dia → (6 + 4) / 16
+  const m = S.metricas({ mkt: 'ml', qualidade: { analisados: 20, semDado: 4, ruins: 2, melhorar: 8, expRuim: 3, comExp: 10 } });
+  a.equal(m.qualidade, 62.5);
+  a.equal(m.malAvaliados, 30); // 3 de 10 com nota de experiência (não de 20 lidos)
+  // tudo "pode melhorar" não é mais nota 0 automática
+  a.equal(S.metricas({ mkt: 'shopee', qualidade: { analisados: 10, ruins: 0, melhorar: 10 } }).qualidade, 50);
+  // só lidos sem dado: sem dado, não zero
+  a.equal(S.metricas({ mkt: 'ml', qualidade: { analisados: 5, semDado: 5 } }).qualidade, null);
+});
+
+test('poucos dados: menos de 3 critérios não dá score, e pontos fracos lista todos abaixo de 75', () => {
+  const r = S.calcular({ mkt: 'shopee', reputacao: { notaLoja: 4 } });
+  a.equal(r.usados, 1); a.equal(r.poucos, true); a.equal(r.score, null);
+  const r2 = S.calcular({
+    mkt: 'ml', reputacao: { nota: 5 }, ads: { ads: 200, fat: 1000 },            // 100 e 0
+    sinais: { comCusto: 10, negativos: 3, apertados: 0 },                         // 70% → 50
+    promocoes: { analisados: 10, emPromo: 5 },                                    // 50% → 80
+  });
+  a.equal(r2.poucos, false); a.ok(r2.score != null);
+  a.deepEqual(S.fracos(r2).map(f => [f.id, f.nota]), [['ads', 0], ['margem', 50]]);
+});
+
+test('histórico v1: qualidade antiga não entra na nota refeita', () => {
+  const reg = { v: 1, ids: S.CRITERIOS.map(c => c.id), lojas: { 'ml:1': [0, 10, null, 90, 100, null, null, null] } };
+  const m = S.metricasDoRegistro(reg, 'ml:1');
+  a.equal(m.qualidade, null); a.equal(m.reputacao, 100);
+  a.equal(S.metricasDoRegistro({ ...reg, v: 2 }, 'ml:1').qualidade, 0);
 });

@@ -45,6 +45,7 @@ async function qualidadeML(ctx, conta, sinais, ant) {
       mcpCall(apiKey, 'ml_item_performance', { meliUserId: conta, item_id: x.id }).catch(() => null),
       mcpCall(apiKey, 'ml_visits_item', { meliUserId: conta, item_id: x.id, days: 30 }).catch(() => null),
     ]);
+    if (!pe && !pf && !vi) return; // nenhuma leitura voltou: fica o que já havia (sem dado não vira "ok")
     const e = pe?.data?.nota != null ? pe.data : pe;
     const p = pf?.data?.score != null ? pf.data : pf;
     const v = vi?.data?.total_visits != null ? vi.data : vi;
@@ -53,7 +54,8 @@ async function qualidadeML(ctx, conta, sinais, ant) {
     const vis = v?.total_visits != null ? parseInt(v.total_visits) || 0 : null;
     itens[x.id] = {
       n: x.n, u30: x.u30, em: Date.now(),
-      nota: e?.nota != null && e.nota >= 0 ? e.nota : null, // -1 = o ML ainda não deu nota (poucas vendas) nivelExp: e?.nivel || null, pausado: !!e?.pausado_pelo_mercado_livre, congelado: !!e?.congelado,
+      nota: e?.nota != null && e.nota >= 0 ? e.nota : null, // -1 = o ML ainda não deu nota (poucas vendas)
+      nivelExp: e?.nivel || null, pausado: !!e?.pausado_pelo_mercado_livre, congelado: !!e?.congelado,
       causa: e?.causa ? corta(e.causa, 160) : null, remedio: e?.remedio ? corta(e.remedio, 220) : null, reclamacoes: e?.reclamacoes ?? null,
       score: p?.score ?? null, nivelAnuncio: p?.level_wording || p?.level || null, pend: pend.slice(0, 6),
       vis, conv: vis && vis > 0 ? r1(x.u30 / vis * 100) : null,
@@ -68,7 +70,9 @@ async function qualidadeML(ctx, conta, sinais, ant) {
     if (i.nota != null && i.nota < 50) motivos.push(`experiência de compra ${i.nota}/100${i.causa ? ` (${i.causa})` : ''}`);
     if (med != null && (i.vis || 0) >= VISITAS_MIN && i.conv != null && i.conv < med * 0.4) motivos.push(`conversão de ${String(i.conv).replace('.', ',')}% com ${i.vis} visitas (a conta converte ${String(r1(med)).replace('.', ',')}%)`);
     i.qa = motivos.length ? motivos.join('; ') : null;
-    i.nivel = i.qa ? 'ruim' : (i.nota != null && i.nota < 70) || (i.score != null && i.score < 70) || (i.pend || []).length >= 3 ? 'melhorar' : 'ok';
+    // sem nenhum dado do ML (nem nota, nem qualidade, nem pendência): não dá para dizer que está ok
+    const semDado = !i.qa && i.nota == null && i.score == null && !(i.pend || []).length;
+    i.nivel = semDado ? 'sem_dado' : i.qa ? 'ruim' : (i.nota != null && i.nota < 70) || (i.score != null && i.score < 70) || (i.pend || []).length >= 3 ? 'melhorar' : 'ok';
   }
   return { itens, mediana_conversao: med == null ? null : r1(med), revistos: fila.length };
 }
@@ -101,6 +105,8 @@ async function calcularQualidade(ctx, mkt, conta, sinais, ant) {
     analisados: lista.length, revistosHoje: r.revistos, ruins: lista.filter(x => x.nivel === 'ruim').length, melhorar: lista.filter(x => x.nivel === 'melhorar').length,
     pausados: lista.filter(x => x.pausado || x.congelado).length, convBaixa: lista.filter(x => /conversão/.test(x.qa || '')).length,
     expRuim: lista.filter(x => x.nota != null && x.nota < 50).length,
+    // semDado: lidos sem nenhum dado (fora da conta de qualidade); comExp: com nota de experiência (ML)
+    semDado: lista.filter(x => x.nivel === 'sem_dado').length, comExp: lista.filter(x => x.nota != null).length,
   };
   // pendência mais comum = problema de operação, não de um anúncio
   const cont = {};
