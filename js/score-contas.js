@@ -4,8 +4,10 @@
 // Uma nota de 0 a 100 por loja, a partir de 8 critérios. Tudo vem do que os
 // agentes do sincronizador já gravam em glr_sync_estado (nenhuma chamada nova
 // ao marketplace) e do resumo diário da BaseDados:
-//   qualidade     agente de Qualidade (recurso 'qualidade'): % dos anúncios
-//                 analisados sem pendência (nem "ruim" nem "melhorar").
+//   qualidade     agente de Qualidade (recurso 'qualidade'): anúncios "em dia"
+//                 valem 1, "pode melhorar" valem ½ e "a consertar" valem 0
+//                 (desde 28/11/2026; antes "pode melhorar" valia 0 e quase toda
+//                 loja ficava com nota 0). Anúncio lido sem nenhum dado fica fora.
 //   ads           TACOS dos últimos 30 dias = ADS ÷ faturamento (BaseDados).
 //   preco         agente de Conversão (recurso 'conversao', só ML): % dos
 //                 anúncios de catálogo lidos que estão ganhando o Buy Box.
@@ -18,34 +20,41 @@
 //                 da loja inteira na Shopee = 0%).
 //   semPromocao   agente de Promoções (recurso 'promocoes'): % dos produtos
 //                 analisados que NÃO estão em promoção.
-//   malAvaliados  ML: % dos anúncios com experiência de compra < 50 (agente de
-//                 Qualidade); Shopee: % dos produtos com nota < 4,5 e pelo
+//   malAvaliados  ML: % dos anúncios COM nota de experiência de compra que têm
+//                 nota < 50 (agente de Qualidade; sem nota do ML não entra); Shopee: % dos produtos com nota < 4,5 e pelo
 //                 menos 5 avaliações (recurso 'funil').
 // Cada critério vira nota 0–100 por uma faixa linear: "nota 0 em" e "nota 100
 // em" (vale nos dois sentidos — para TACOS, 0 em 20% e 100 em 8%). O score é a
 // média ponderada dos critérios que têm dado; critério sem dado fica de fora
-// (não conta como zero) e a tela mostra quantos entraram.
+// (não conta como zero) e a tela mostra quantos entraram. Com menos de
+// MIN_CRITERIOS critérios com dado não há score (uma loja só com a reputação
+// não pode sair "100"): a tela mostra "poucos dados" e os critérios que existem.
+// Pontos fracos = todos os critérios com nota abaixo do limite de cima das
+// faixas do score (75 no padrão), do pior para o melhor.
 // Pesos, faixas e as cores do score ficam em glr_dc_score (GLR_KEYS), editáveis
 // pelo botão "Pesos do score" da página Score da operação — iguais para a equipe toda.
 // Histórico: um registro por dia em glr_storage, chave glr_score_dia_AAAA-MM-DD =
-// { v: 1, em, ids: [critérios], lojas: { 'mkt:conta': [valor bruto de cada critério] } }.
+// { v: 2, em, ids: [critérios], lojas: { 'mkt:conta': [valor bruto de cada critério] } }.
 // Guarda o valor bruto (não a nota) para a evolução refazer a nota com os pesos
-// atuais. Grava o cron api/score-cron.js (23:50, horário de Brasília) e, se o
+// atuais (v 1 = antes de 28/11/2026: a qualidade era medida de outro jeito e não
+// entra na nota refeita). Grava o cron api/score-cron.js (23:50, horário de Brasília) e, se o
 // dia ainda não tem registro, a própria página ao abrir.
 // ============================================================
 const GLRScoreContas = (() => {
   const CRITERIOS = [
-    { id: 'qualidade', nome: 'Qualidade de anúncio', peso: 15, zero: 30, cem: 80, ajuda: '% dos anúncios analisados sem pendência' },
+    { id: 'qualidade', nome: 'Qualidade de anúncio', peso: 15, zero: 30, cem: 80, ajuda: 'Anúncios em dia contam inteiro, os que podem melhorar contam metade e os a consertar não contam' },
     { id: 'ads', nome: 'ADS (TACOS 30 dias)', peso: 15, zero: 20, cem: 8, ajuda: 'ADS ÷ faturamento dos últimos 30 dias' },
     { id: 'preco', nome: 'Preço (Buy Box)', peso: 10, zero: 30, cem: 80, ajuda: '% dos anúncios de catálogo ganhando o Buy Box (só Mercado Livre)' },
     { id: 'margem', nome: 'Margem', peso: 15, zero: 50, cem: 90, ajuda: '% dos produtos com custo cuja margem antes do ADS está acima da mínima' },
     { id: 'reputacao', nome: 'Reputação da loja', peso: 15, zero: 25, cem: 100, ajuda: 'ML: termômetro (vermelho 0 … verde 100); Shopee: nota da loja 1–4 em 0–100' },
     { id: 'semCampanha', nome: 'Produtos sem campanha', peso: 10, zero: 60, cem: 10, ajuda: '% dos produtos vendidos em 30 dias que estão fora do ADS' },
     { id: 'semPromocao', nome: 'Produtos sem promoção', peso: 10, zero: 90, cem: 40, ajuda: '% dos produtos analisados que não estão em promoção' },
-    { id: 'malAvaliados', nome: 'Anúncios mal avaliados', peso: 10, zero: 20, cem: 2, ajuda: 'ML: % com experiência de compra abaixo de 50; Shopee: % com nota abaixo de 4,5 (5+ avaliações)' },
+    { id: 'malAvaliados', nome: 'Anúncios mal avaliados', peso: 10, zero: 20, cem: 2, ajuda: 'ML: % dos anúncios com nota de experiência de compra abaixo de 50; Shopee: % com nota abaixo de 4,5 (5+ avaliações)' },
   ];
   const FAIXAS_PADRAO = { limites: [50, 75], cores: ['#ef4444', '#facc15', '#22c55e'] };
   const NOTA_RUIM_SHOPEE = 4.5, MIN_AVALIACOES = 5;
+  const MIN_CRITERIOS = 3; // abaixo disso a loja fica "poucos dados", sem score
+  const VERSAO = 2;        // versão do registro diário (2 = qualidade com "pode melhorar" valendo ½)
   const VALIDADE_MS = 7 * 864e5; // dado de agente mais velho que isto não entra
   const r1 = v => Math.round(v * 10) / 10;
   const n = v => { const x = parseFloat(v); return isFinite(x) ? x : null; };
@@ -76,7 +85,8 @@ const GLRScoreContas = (() => {
   //         oport: { vendidos_30d, vendidos_em_ads, gmv_loja }, funil (itens Shopee), ads: { ads, fat } }
   function metricas(d) {
     const m = {}, q = d.qualidade || null;
-    m.qualidade = q && q.analisados > 0 ? pctDe(q.analisados - (q.ruins || 0) - (q.melhorar || 0), q.analisados) : null;
+    const qBase = q ? (q.analisados || 0) - (q.semDado || 0) : 0; // lido sem dado nenhum não conta como "em dia"
+    m.qualidade = qBase > 0 ? pctDe(qBase - (q.ruins || 0) - (q.melhorar || 0) / 2, qBase) : null;
     m.ads = d.ads && d.ads.fat > 0 && d.ads.ads != null ? r1(d.ads.ads / d.ads.fat * 100) : null;
     const cv = d.conversao, lidos = cv ? (cv.ganhando || 0) + (cv.perdendo || 0) + (cv.dividindo || 0) : 0;
     m.preco = lidos > 0 ? pctDe(cv.ganhando || 0, lidos) : null;
@@ -90,7 +100,11 @@ const GLRScoreContas = (() => {
     m.semCampanha = o && o.gmv_loja === true ? 0 : o && o.vendidos_30d > 0 ? pctDe(o.vendidos_30d - (o.vendidos_em_ads || 0), o.vendidos_30d) : null;
     const p = d.promocoes;
     m.semPromocao = p && p.analisados > 0 ? pctDe(p.analisados - (p.emPromo || 0), p.analisados) : null;
-    if (d.mkt === 'ml') m.malAvaliados = q && q.analisados > 0 && q.expRuim != null ? pctDe(q.expRuim, q.analisados) : null;
+    if (d.mkt === 'ml') {
+      // só quem tem nota de experiência; resumo antigo (sem comExp) usa os lidos com dado
+      const base = q ? (q.comExp != null ? q.comExp : qBase) : 0;
+      m.malAvaliados = base > 0 && q.expRuim != null ? pctDe(q.expRuim, base) : null;
+    }
     else if (d.mkt === 'shopee' && d.funil) {
       const av = Object.values(d.funil).filter(x => n(x?.r) != null && (parseInt(x?.nr) || 0) >= MIN_AVALIACOES);
       m.malAvaliados = av.length ? pctDe(av.filter(x => +x.r < NOTA_RUIM_SHOPEE).length, av.length) : null;
@@ -105,7 +119,7 @@ const GLRScoreContas = (() => {
     return Math.round(Math.max(0, Math.min(1, t)) * 100);
   }
 
-  // { score, usados, total, itens: [{ id, nome, ajuda, valor, nota, peso }] }
+  // { score, usados, total, poucos, itens: [{ id, nome, ajuda, valor, nota, peso }] }
   function calcular(d, cfg) { return deMetricas(metricas(d), cfg); }
   // mesmo cálculo a partir dos valores brutos já medidos (histórico)
   function deMetricas(m, cfg) {
@@ -116,7 +130,14 @@ const GLRScoreContas = (() => {
       if (nt != null && f.peso > 0) { soma += nt * f.peso; pesos += f.peso; usados++; }
       return { id: k.id, nome: k.nome, ajuda: k.ajuda, valor: m[k.id], nota: nt, peso: f.peso };
     });
-    return { score: pesos > 0 ? Math.round(soma / pesos) : null, usados, total: CRITERIOS.length, itens };
+    const poucos = usados > 0 && usados < MIN_CRITERIOS;
+    return { score: pesos > 0 && !poucos ? Math.round(soma / pesos) : null, usados, total: CRITERIOS.length, poucos, itens };
+  }
+  // pontos fracos: todos os critérios com dado abaixo do limite de cima das faixas, do pior ao melhor
+  function fracos(r, cfg) {
+    if (!r) return [];
+    const lim = (cfg || config(null)).faixas.limites[1];
+    return r.itens.filter(i => i.nota != null && i.peso > 0 && i.nota < lim).sort((a, b) => a.nota - b.nota || b.peso - a.peso);
   }
 
   const cor = (score, cfg) => {
@@ -168,13 +189,14 @@ const GLRScoreContas = (() => {
       const vals = CRITERIOS.map(c => m[c.id] ?? null);
       if (vals.some(v => v != null)) lojas[k] = vals;
     }
-    return { v: 1, em: new Date(agora).toISOString(), ids: CRITERIOS.map(c => c.id), lojas };
+    return { v: VERSAO, em: new Date(agora).toISOString(), ids: CRITERIOS.map(c => c.id), lojas };
   }
   // valores brutos de uma loja num registro → { criterio: valor }
   function metricasDoRegistro(reg, chave) {
     const vals = reg?.lojas?.[chave]; if (!Array.isArray(vals)) return null;
     const ids = reg.ids || CRITERIOS.map(c => c.id), m = {};
     ids.forEach((id, i) => { m[id] = vals[i] == null ? null : +vals[i]; });
+    if (!(reg.v >= VERSAO)) m.qualidade = null; // registro antigo: a qualidade era medida de outro jeito
     return m;
   }
   const CHAVE_DIA = 'glr_score_dia_';
@@ -207,18 +229,18 @@ const GLRScoreContas = (() => {
     for (const x of r.data || []) if (x.dados && x.dados.lojas) out[x.chave.slice(CHAVE_DIA.length)] = x.dados;
     return out;
   }
-  // grava o registro de hoje se ainda não existe (o cron da noite atualiza depois)
+  // grava o registro de hoje se ainda não existe ou é de versão antiga (o cron da noite atualiza depois)
   async function gravarHojeSeFaltar(base) {
     const hoje = hojeBRT(), chave = CHAVE_DIA + hoje;
-    const ja = await _sb.from('glr_storage').select('chave').eq('chave', chave).maybeSingle();
-    if (ja.error || ja.data) return null;
+    const ja = await _sb.from('glr_storage').select('chave,v:dados->v').eq('chave', chave).maybeSingle();
+    if (ja.error || (ja.data && +ja.data.v >= VERSAO)) return null; // registro de hoje em versão antiga é refeito
     const reg = registroDoDia(await carregar(), base, hoje);
     if (!Object.keys(reg.lojas).length) return null;
-    const w = await _sb.from('glr_storage').upsert({ chave, dados: reg, atualizado_em: new Date().toISOString() }, { onConflict: 'chave', ignoreDuplicates: true });
+    const w = await _sb.from('glr_storage').upsert({ chave, dados: reg, atualizado_em: new Date().toISOString() }, { onConflict: 'chave', ignoreDuplicates: !ja.data });
     return w.error ? null : reg;
   }
 
-  return { CRITERIOS, FAIXAS_PADRAO, LEITURAS, CHAVE_DIA, config, metricas, nota, calcular, deMetricas, cor, ads30, hojeBRT, diaMenos, mapaAgentes, registroDoDia, metricasDoRegistro, carregar, historico, gravarHojeSeFaltar };
+  return { CRITERIOS, FAIXAS_PADRAO, MIN_CRITERIOS, fracos, LEITURAS, CHAVE_DIA, config, metricas, nota, calcular, deMetricas, cor, ads30, hojeBRT, diaMenos, mapaAgentes, registroDoDia, metricasDoRegistro, carregar, historico, gravarHojeSeFaltar };
 })();
 if (typeof window !== 'undefined') window.GLRScoreContas = GLRScoreContas;
 if (typeof module !== 'undefined') module.exports = GLRScoreContas;

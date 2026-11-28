@@ -43,7 +43,7 @@ Router.register('qualidade-anuncios', (params, el) => {
     st.carregando = false; render();
   }
 
-  const NIVEL = { ruim: ['A consertar', 'var(--red)'], melhorar: ['Pode melhorar', 'var(--yellow)'], ok: ['Em dia', 'var(--green)'] };
+  const NIVEL = { ruim: ['A consertar', 'var(--red)'], melhorar: ['Pode melhorar', 'var(--yellow)'], ok: ['Em dia', 'var(--green)'], sem_dado: ['Sem dado', 'var(--text-muted)'] };
   const chip = (c, t) => `<span class="qa-chip" style="--c:${c}">${t}</span>`;
 
   function render() {
@@ -53,7 +53,7 @@ Router.register('qualidade-anuncios', (params, el) => {
     if (!st.contas.length) { root.innerHTML = `<div class="card" style="padding:22px"><b>O agente de Qualidade ainda não rodou.</b><div class="qa-sub" style="margin-top:6px">Ele analisa cada loja uma vez por dia, depois das 06:00, começando pelos anúncios que mais vendem.</div>${st.erro ? `<div class="qa-sub" style="color:var(--red)">${h(st.erro)}</div>` : ''}</div>`; return; }
     const d = st.dados, ml = d?.mkt === 'ml', r = d?.resumo || {};
     const itens = d ? Object.entries(d.itens || {}).map(([id, x]) => ({ id, ...x })) : [];
-    const lista = itens.filter(x => st.filtro === 'todos' || x.nivel === st.filtro).sort((a, b) => ({ ruim: 0, melhorar: 1, ok: 2 }[a.nivel] - { ruim: 0, melhorar: 1, ok: 2 }[b.nivel]) || (b.u30 || 0) - (a.u30 || 0));
+    const lista = itens.filter(x => st.filtro === 'todos' || x.nivel === st.filtro).sort((a, b) => ((({ ruim: 0, melhorar: 1, ok: 2 })[a.nivel] ?? 3) - (({ ruim: 0, melhorar: 1, ok: 2 })[b.nivel] ?? 3)) || (b.u30 || 0) - (a.u30 || 0));
     const link = id => ml ? `https://produto.mercadolivre.com.br/${String(id).replace(/^MLB/, 'MLB-')}` : `https://shopee.com.br/product/${h(d?.conta)}/${h(id)}`;
     const quando = d?.em ? new Date(d.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
     root.innerHTML = `
@@ -82,7 +82,7 @@ Router.register('qualidade-anuncios', (params, el) => {
             <td>${x.nota == null || x.nota < 0 ? '<span class="qa-sub">sem nota ainda</span>' : `<b style="color:${x.nota < 50 ? 'var(--red)' : x.nota < 70 ? 'var(--yellow)' : 'var(--green)'}">${x.nota}/100</b>`}${x.causa ? `<div class="qa-sub">${h(x.causa)}</div>` : ''}</td>
             <td>${x.score == null ? '—' : `${x.score}/100`}${x.nivelAnuncio ? `<div class="qa-sub">${h(x.nivelAnuncio)}</div>` : ''}</td>` : `<td>${h(x.nivelTxt || '—')}</td>`}
             <td class="qa-prod">${x.qa ? `<div style="color:var(--red);font-size:12.5px">${h(x.qa)}</div>` : ''}${x.remedio ? `<div class="qa-sub">${h(x.remedio)}</div>` : ''}${(x.pend || []).length ? `<ul class="qa-pend">${x.pend.map(p => `<li>${h(p)}</li>`).join('')}</ul>` : (!x.qa && !x.remedio ? '<span class="qa-sub">nada pendente</span>' : '')}</td>
-            <td>${chip(NIVEL[x.nivel][1], NIVEL[x.nivel][0])}</td>
+            <td>${chip((NIVEL[x.nivel] || NIVEL.sem_dado)[1], (NIVEL[x.nivel] || NIVEL.sem_dado)[0])}</td>
           </tr>`).join('') || `<tr><td colspan="8" class="qa-sub" style="padding:18px;text-align:center">Nenhum anúncio neste filtro.</td></tr>`}
         </tbody></table></div>
       </div>`}`;

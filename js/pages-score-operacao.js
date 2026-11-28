@@ -45,7 +45,7 @@ Router.register('score-operacao', (params, el) => {
     st.base = base; st.agentes = agentes; st.hist = hist || {};
     st.carregando = false; render();
     // primeiro acesso do dia: já deixa o registro de hoje gravado (o cron da noite atualiza)
-    if (base && agentes && !st.hist[hoje]) SC.gravarHojeSeFaltar(base).then(reg => { if (reg) st.hist[hoje] = reg; }).catch(() => {});
+    if (base && agentes && !(st.hist[hoje]?.v >= 2)) SC.gravarHojeSeFaltar(base).then(reg => { if (reg) st.hist[hoje] = reg; }).catch(() => {});
   }
 
   const media = xs => { const v = xs.filter(x => x != null); return v.length ? Math.round(v.reduce((s, x) => s + x, 0) / v.length) : null; };
@@ -75,9 +75,9 @@ Router.register('score-operacao', (params, el) => {
           return m ? SC.deMetricas(m, cfg).score : null;
         });
         const nome = String(GLR.nomeConta(mkt, id) || id).replace(new RegExp(`^${String(c.nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · `), '');
-        // ponto mais fraco: o critério com dado de menor nota (entre os que têm peso)
-        const fraco = agora ? agora.itens.filter(i => i.nota != null && i.peso > 0).sort((a, b) => a.nota - b.nota)[0] || null : null;
-        lojas.push({ chave, mkt, nome, agora, score: agora ? agora.score : null, serie, fraco });
+        // pontos fracos: todos os critérios com dado abaixo do limite de cima das faixas, do pior ao melhor
+        const fracos = SC.fracos(agora, cfg);
+        lojas.push({ chave, mkt, nome, agora, score: agora ? agora.score : null, serie, fracos });
       }
       if (!lojas.length) continue;
       const serie = dias.map((_, i) => media(lojas.map(l => l.serie[i])));
@@ -145,7 +145,7 @@ Router.register('score-operacao', (params, el) => {
     return `<tr class="so-det"><td colspan="8"><div class="so-crit">${s.itens.map(it => `
       <div class="so-crit-i${it.nota == null ? ' sem' : ''}" title="${h(it.ajuda)}"><span>${h(it.nome)}</span>
         <b>${it.nota == null ? 'sem dado' : it.nota}</b><small>${fmtCrit(it)} · peso ${it.peso.toLocaleString('pt-BR')}</small></div>`).join('')}</div>
-      <div class="so-mut">Nota 0–100 por critério; o score é a média ponderada dos que têm dado (${s.usados} de ${s.total}). Passe o mouse para ver como cada um é medido.</div></td></tr>`;
+      <div class="so-mut">Nota 0–100 por critério; o score é a média ponderada dos que têm dado (${s.usados} de ${s.total}). Critério sem dado fica de fora e não vira zero; com menos de ${SC.MIN_CRITERIOS} critérios com dado a loja fica sem score. Passe o mouse para ver como cada um é medido.</div></td></tr>`;
   }
 
   function linha(l, cfg) {
@@ -153,11 +153,11 @@ Router.register('score-operacao', (params, el) => {
     return `<tr>
       <td>${h(MKT[l.mkt])}</td>
       <td class="so-loja" title="${h(l.nome)}">${h(l.nome)}</td>
-      <td class="num">${l.score == null ? badge(null, cfg) : `<button class="so-nota so-btn" style="background:${SC.cor(l.score, cfg)};color:${textoSobre(SC.cor(l.score, cfg))}" aria-expanded="${aberto}" title="${l.agora.usados} de ${l.agora.total} critérios com dado. Clique para ver." onclick="window._soAbrir('${h(l.chave)}')">${l.score}</button>`}</td>
+      <td class="num">${l.agora?.poucos ? `<button class="so-btn so-poucos" aria-expanded="${aberto}" title="Só ${l.agora.usados} de ${l.agora.total} critérios com dado: pouco para dar uma nota. Clique para ver." onclick="window._soAbrir('${h(l.chave)}')">poucos dados</button>` : l.score == null ? badge(null, cfg) : `<button class="so-nota so-btn" style="background:${SC.cor(l.score, cfg)};color:${textoSobre(SC.cor(l.score, cfg))}" aria-expanded="${aberto}" title="${l.agora.usados} de ${l.agora.total} critérios com dado. Clique para ver." onclick="window._soAbrir('${h(l.chave)}')">${l.score}</button>`}</td>
       <td class="num">${fmtDelta(delta(l.serie, 1))}</td>
       <td class="num">${fmtDelta(deltaIni(l.serie))}</td>
       <td>${spark(l.serie, cfg)}</td>
-      <td>${l.fraco ? `<span title="${h(l.fraco.ajuda)}">${h(l.fraco.nome)} <b>${l.fraco.nota}</b></span>` : '<span class="so-mut">—</span>'}</td>
+      <td class="so-fracos">${l.fracos.length ? l.fracos.map(f => `<span class="so-fraco" style="border-color:${SC.cor(f.nota, cfg)}" title="${h(f.ajuda)}">${h(f.nome)} <b>${f.nota}</b></span>`).join('') : l.agora && l.agora.usados ? `<span class="so-mut">Nenhum abaixo de ${cfg.faixas.limites[1]}</span>` : '<span class="so-mut">—</span>'}</td>
       <td class="num">${l.agora ? `${l.agora.usados}/${l.agora.total}` : '—'}</td>
     </tr>${detalhe(l)}`;
   }
@@ -193,17 +193,17 @@ Router.register('score-operacao', (params, el) => {
         <div><span><i class="so-dot" style="background:${cores[0]}"></i>Abaixo de ${a}</span><b>${n0}</b></div>
         <div><span><i class="so-dot" style="background:${cores[1]}"></i>${a} a ${b - 1}</span><b>${n1}</b></div>
         <div><span><i class="so-dot" style="background:${cores[2]}"></i>${b} ou mais</span><b>${n2}</b></div>
-        <div><span>Sem dado</span><b>${lojas.length - comNota.length}</b></div>
+        <div title="Lojas sem dado ou com menos de ${SC.MIN_CRITERIOS} critérios com dado"><span>Sem score</span><b>${lojas.length - comNota.length}</b></div>
       </div>
       <div class="card so-graf-box"><div class="so-graf-tit"><b>Evolução do score médio</b><span class="so-mut">${st.dias} dias · ${regs} dia(s) com registro antes de hoje · notas refeitas com os pesos atuais</span></div>${grafico(serieOp, dias, cfg)}</div>
       ${quedas.length ? `<div class="card so-alerta"><b>Caíram 5 pontos ou mais desde ontem:</b> ${quedas.slice(0, 12).map(x => `<span>${h(x.l.nome)} ${fmtDelta(x.d)}</span>`).join(' · ')}${quedas.length > 12 ? ` e mais ${quedas.length - 12}` : ''}</div>` : ''}
-      <div class="so-sub">${clientes.length} cliente(s), ${lojas.length} loja(s) do Mercado Livre e Shopee. Hoje é o cálculo ao vivo com o que os agentes já leram; os dias anteriores vêm do registro diário.</div>
+      <div class="so-sub">${clientes.length} cliente(s), ${lojas.length} loja(s) do Mercado Livre e Shopee. Hoje é o cálculo ao vivo com o que os agentes já leram; os dias anteriores vêm do registro diário (desde 27/11). A coluna Evolução do score mostra o score da loja dia a dia no período escolhido. Pontos fracos lista todos os critérios com nota abaixo de ${cfg.faixas.limites[1]}; clique no score para ver os 8.</div>
       ${clientes.length ? clientes.map(c => `<section class="card so-cli">
         <div class="so-cli-cab"><div><b>${h(c.nome)}</b><span>${h(c.gestor)}</span></div>
           <div class="so-cli-tot"><span title="Média do score das lojas do cliente">Score ${badge(c.score, cfg, 'so-nota so-nota-p')}</span><span>vs. ontem ${fmtDelta(deltaGrupo(c.lojas, 1))}</span><span>vs. ${st.dias} dias ${fmtDelta(deltaGrupo(c.lojas, 'ini'))}</span>${spark(c.serie, cfg)}</div></div>
         <div class="so-scroll"><table class="so-tab">
-          <colgroup><col style="width:11%"><col style="width:22%"><col style="width:8%"><col style="width:9%"><col style="width:9%"><col style="width:15%"><col style="width:19%"><col style="width:7%"></colgroup>
-          <thead><tr><th>Marketplace</th><th>Loja</th><th class="num">Score</th><th class="num">vs. ontem</th><th class="num">vs. ${st.dias} dias</th><th>Evolução</th><th title="O critério com a menor nota hoje">Ponto mais fraco</th><th class="num" title="Critérios com dado">Dados</th></tr></thead>
+          <colgroup><col style="width:10%"><col style="width:16%"><col style="width:8%"><col style="width:7%"><col style="width:7%"><col style="width:12%"><col style="width:34%"><col style="width:6%"></colgroup>
+          <thead><tr><th>Marketplace</th><th>Loja</th><th class="num">Score</th><th class="num">vs. ontem</th><th class="num">vs. ${st.dias} dias</th><th title="Score desta loja em cada dia dos últimos ${st.dias} dias (linhas pontilhadas: limites das faixas)">Evolução do score</th><th title="Todos os critérios com nota abaixo de ${cfg.faixas.limites[1]}, do pior para o melhor">Pontos fracos (nota abaixo de ${cfg.faixas.limites[1]})</th><th class="num" title="Critérios com dado">Dados</th></tr></thead>
           <tbody>${c.lojas.map(l => linha(l, cfg)).join('')}</tbody>
         </table></div></section>`).join('') : '<div class="card so-vazio">Nenhum cliente com lojas do Mercado Livre ou Shopee para este filtro.</div>'}`;
   }
@@ -296,6 +296,9 @@ Router.register('score-operacao', (params, el) => {
     .so-tab{width:100%;min-width:900px;table-layout:fixed;border-collapse:collapse;font-size:13px}
     .so-tab th{font-size:11.5px;font-weight:600;color:var(--text-secondary);text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);white-space:nowrap}
     .so-tab td{padding:6px 12px;border-bottom:1px solid var(--border);white-space:nowrap;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+    .so-tab td.so-fracos{white-space:normal;line-height:1.9}
+    .so-fraco{display:inline-block;margin:0 6px 2px 0;padding:0 7px;border:1px solid;border-left-width:4px;border-radius:6px;font-size:12px;white-space:nowrap}
+    .so-poucos{background:none;color:var(--text-muted);font-size:11.5px;font-weight:600;text-decoration:underline dotted}
     .so-tab tr:last-child td{border-bottom:none} .so-tab .num{text-align:right} .so-loja{font-weight:600}
     .so-tab tr.so-det td{white-space:normal;background:color-mix(in srgb,var(--accent) 4%,var(--bg-card));padding:10px 12px}
     .so-crit{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;margin-bottom:6px}
