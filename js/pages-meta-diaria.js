@@ -103,6 +103,7 @@ Router.register('meta-diaria', (params, el) => {
         const p = c.metaDia > 0 ? c.fat / c.metaDia * 100 : null, pm = c.metaAteOntem > 0 ? c.mesAteOntem / c.metaAteOntem * 100 : null;
         return `<section class="card md-cli">
           <div class="md-cli-cab"><div><b>${h(c.nome)}</b><span>${h(c.gestor)}</span></div>
+            <div class="md-cli-fat" title="Soma do faturamento de ${dm(st.dia)} de todas as lojas do cliente (só pedidos válidos)"><span>Faturamento ${dm(st.dia)}</span><b style="color:${cor(p)}">${R$(c.fat)}</b>${c.lojas.some(l => !l.cobre) ? `<small>${c.lojas.filter(l => !l.cobre).length} loja(s) sem dados</small>` : ''}</div>
             <div class="md-cli-tot">
               <label class="md-metames" title="Meta de faturamento do mês (a mesma da Projeção e do Plano de ação)">Meta do mês <span>R$</span><input type="text" inputmode="decimal" data-cli="${h(c.id)}" value="${c.metaMes ? moeda(c.metaMes) : ''}" placeholder="0,00" onfocus="this.select()" onkeydown="if(event.key==='Enter')this.blur()" onchange="window._mdMetaMes('${h(c.id)}', this.value)"></label>
               <span>Meta do dia <b>${c.metaDia ? R$(c.metaDia) : '—'}</b></span>
@@ -148,6 +149,7 @@ Router.register('meta-diaria', (params, el) => {
     .md-cli{padding:0;margin-bottom:14px;overflow:hidden}
     .md-cli-cab{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;padding:12px 16px;background:color-mix(in srgb,var(--accent) 9%,var(--bg-card));border-bottom:1px solid var(--border)}
     .md-cli-cab b{font-size:15px} .md-cli-cab>div:first-child span{display:block;font-size:12px;color:var(--text-muted)}
+    .md-cli-fat{display:flex;flex-direction:column;line-height:1.15;font-variant-numeric:tabular-nums} .md-cli-fat span{font-size:11.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em} .md-cli-cab .md-cli-fat b{font-size:24px;font-weight:800} .md-cli-fat small{font-size:11px;color:var(--text-muted)}
     .md-cli-tot{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--text-secondary);font-variant-numeric:tabular-nums} .md-cli-tot b{font-size:13px;color:var(--text-primary)}
     .md-metames{display:inline-flex;align-items:center;gap:4px} .md-metames span{font-size:12px;color:var(--text-muted)}
     .md-metames input{width:120px;text-align:right;font:inherit;font-variant-numeric:tabular-nums;border:1px solid var(--border);border-radius:8px;padding:3px 8px;background:var(--bg-card);color:var(--text-primary)}
