@@ -53,3 +53,13 @@ test('no celular o menu lateral usa as mesmas seções do topo, uma aberta por v
   const css = ler('css/styles.css');
   assert.match(css, /\.nav-aba:not\(\.aberta\) \.nav-aba-corpo|\.nav-aba-corpo \{ display: none/);
 });
+
+test('a barra do topo mostra só a logo oficial da GLR Consultoria, sem monograma duplicado', () => {
+  const nav = ler('js/nav.js');
+  const m = nav.match(/class="topnav-logo"[^]*?<\/button>/);
+  assert.ok(m, 'botão da logo do topo existe');
+  assert.match(m[0], /glr-consultoria-white\.svg/);
+  assert.doesNotMatch(m[0], /glr-monogram/);
+  assert.equal((m[0].match(/<img/g) || []).length, 1);
+  assert.doesNotMatch(m[0], /<span>/);
+});

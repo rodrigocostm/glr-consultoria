@@ -345,7 +345,7 @@
     if (!sb?.dataset.navMontado || !main) return;
     const bar = document.createElement('nav');
     bar.id = 'topnav'; bar.className = 'topnav'; bar.setAttribute('aria-label', 'Menu principal');
-    bar.innerHTML = '<button type="button" class="topnav-logo" aria-label="Ir para o Dashboard"><img src="/img/brand/glr-monogram.svg" alt="" width="28" height="28"><span>GLR</span></button><div class="topnav-abas"></div><div class="topnav-conta"></div>';
+    bar.innerHTML = '<button type="button" class="topnav-logo" aria-label="Ir para o Dashboard"><img src="/img/brand/glr-consultoria-white.svg" alt="GLR Consultoria" width="62" height="38"></button><div class="topnav-abas"></div><div class="topnav-conta"></div>';
     main.prepend(bar);
     document.body.classList.add('nav-topo');
     bar.querySelector('.topnav-logo').addEventListener('click', () => { fecharTopo(); Router.navigate('dashboard'); });
