@@ -34,3 +34,12 @@ test('ML consultivo: sugestão ignorada 2 vezes descansa; pausar e estoque nunca
   assert.match(linha, /descanso\.has\(chave\) && !\['pausar', 'estoque_minimo'\]\.includes\(dados\?\.acao\)/);
   assert.doesNotMatch(linha, /tentarAplicar/);
 });
+
+test('ML: o agente só sugere e nunca tenta aplicar sozinho', () => {
+  const ml = fs.readFileSync(path.join(__dirname, '../api/_agente-ml.js'), 'utf8');
+  assert.match(ml, /const ML_SO_SUGERIR = true;/);
+  const ini = ml.indexOf('async function tentarAplicar(d) {');
+  const corpo = ml.slice(ini, ml.indexOf('aplicarAcaoML(d', ini));
+  assert.match(corpo, /if \(ML_SO_SUGERIR\) return \{ ok: false \};/);
+  assert.strictEqual(ml.split('await aplicarAcaoML(').length - 1, 1, 'só tentarAplicar chama a escrita');
+});
