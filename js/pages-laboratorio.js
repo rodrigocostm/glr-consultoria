@@ -8,6 +8,7 @@
 // controle de sazonalidade; a conclusão é do gestor. Nada aqui muda o anúncio:
 // a mudança é feita pela equipe no marketplace, como sempre.
 // Tabela glr_growth_experimentos (supabase-growth-experimentos.sql).
+// Aba Biblioteca: estratégias validadas na carteira, anônimas (js/inteligencia-coletiva.js).
 // ============================================================
 Router.register('laboratorio', (params, el) => {
   const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -24,7 +25,7 @@ Router.register('laboratorio', (params, el) => {
   const FASES = { planejado: 'Planejado', rodando: 'Rodando', pronto: 'Pronto para concluir', concluido: 'Concluído', cancelado: 'Cancelado' };
   const sel = lerJSON(K_SEL, {});
   const st = { lista: [], carregando: true, erro: null, semTabela: false, filtro: sel.filtro || 'ativos', cli: sel.cli || '', abertos: new Set(),
-    novo: lerJSON(K_NOVO, null), produtos: {}, salvando: false };
+    novo: lerJSON(K_NOVO, null), produtos: {}, salvando: false, aba: sel.aba === 'biblioteca' ? 'biblioteca' : 'experimentos', bib: null, classes: null };
   window._lbSt = st;
   const nomeCli = cid => (GLR.clientes || []).find(c => String(c.id) === String(cid))?.nome || 'Cliente';
   const nomeLoja = e => (typeof GLR.nomeConta === 'function' ? GLR.nomeConta(e.marketplace, e.conta_id) : '') || e.conta_id;
@@ -46,6 +47,42 @@ Router.register('laboratorio', (params, el) => {
     const { data, error } = await _sb.from('glr_sync_estado').select('produtos:cursor->produtos').eq('marketplace', 'sistema').eq('recurso', 'growth').eq('conta_id', `cliente:${cid}`).maybeSingle();
     st.produtos[cid] = error ? { erro: error.message, lista: [] } : { lista: (data?.produtos || []).filter(p => p.mkt && p.conta && p.id) };
     render();
+  }
+
+  // Biblioteca de estratégias (js/inteligencia-coletiva.js, recalculada todo dia pelo Gerente)
+  async function carregarBib() {
+    if (st.bib) return;
+    st.bib = { carregando: true }; render();
+    const [b, g] = await Promise.all([
+      _sb.from('glr_sync_estado').select('cursor').eq('marketplace', 'sistema').eq('recurso', 'biblioteca').eq('conta_id', 'carteira').maybeSingle(),
+      _sb.from('glr_sync_estado').select('conta_id,classes:cursor->resumo->classes').eq('marketplace', 'sistema').eq('recurso', 'growth'),
+    ]);
+    st.bib = b.error ? { erro: b.error.message } : { dados: b.data?.cursor || null };
+    st.classes = Object.fromEntries((g.data || []).map(r => [String(r.conta_id).replace(/^cliente:/, ''), r.classes || {}]));
+    render();
+  }
+  const STATUS_BIB = { validada: 'Validada', mista: 'Resultado misto', nao_recomendada: 'Não recomendada', em_formacao: 'Em formação' };
+  const FONTE = { laboratorio: 'Laboratório', ads: 'Agentes de ADS', central: 'Central de oportunidades' };
+  function renderBib() {
+    if (!st.bib || st.bib.carregando) return '<div class="card lb-vazio">Carregando a biblioteca…</div>';
+    if (st.bib.erro) return `<div class="card">${GLR.estado('erro', { erro: st.bib.erro, oque: 'a biblioteca' })}</div>`;
+    const d = st.bib.dados;
+    if (!d || !(d.estrategias || []).length) return '<div class="card lb-vazio">A biblioteca ainda está vazia. Ela se monta sozinha com os experimentos concluídos, os ajustes de ADS medidos e as ações da Central com resultado comprovado.</div>';
+    const ondeTestar = s => s.status !== 'validada' ? '' : (() => {
+      const l = Object.entries(st.classes || {}).map(([cid, cl]) => ({ cid, n: (s.alvo || []).reduce((t, c) => t + (cl?.[c] || 0), 0) })).filter(x => x.n > 0 && (!foco() || x.cid === String(foco()))).sort((a, b) => b.n - a.n).slice(0, 6);
+      return l.length ? `<p class="lb-onde"><b>Onde testar:</b> ${l.map(x => `${h(nomeCli(x.cid))} (${x.n} produto${x.n > 1 ? 's' : ''})`).join(' · ')}</p>` : '';
+    })();
+    return `<p class="lb-sub lb-bib-int">Agregado anônimo da carteira: só contagens, taxas e efeito em %, sem cliente, produto, custo ou fornecedor. Os números aparecem com resultado em pelo menos ${d.min_operacoes} operações. Atualizada em ${h(new Date(d.em).toLocaleDateString('pt-BR'))}.</p>
+      <div class="lb-bib">${d.estrategias.map(s => `<div class="card lb-est lb-e-${h(s.status)}">
+        <div class="lb-est-t"><b>${h(s.titulo)}</b><span class="lb-chip">${h(STATUS_BIB[s.status] || s.status)}</span></div>
+        <small class="lb-sub">${h(FONTE[s.fonte] || s.fonte)} · ${s.n} teste(s)${s.operacoes != null ? ` em ${s.operacoes} operações` : ''}</small>
+        ${s.taxa != null ? `<div class="lb-est-n"><div><span>Funcionou</span><b>${s.taxa}%</b><small>${s.funcionou} de ${s.funcionou + s.sem_efeito + s.piorou}</small></div><div><span>Efeito típico</span><b>${s.efeito_mediano != null ? pct(s.efeito_mediano) : '—'}</b><small>mediana</small></div><div><span>Piorou</span><b>${s.piorou}</b><small>${s.sem_efeito} sem efeito</small></div></div>` : ''}
+        ${s.contexto ? `<p><b>Contexto.</b> ${h(s.contexto)}</p>` : ''}
+        <p><b>Execução.</b> ${h(s.execucao)}</p>
+        ${(s.aprendizados || []).length ? `<div><b>Aprendizados</b><ul>${s.aprendizados.map(a => `<li>${h(a)}</li>`).join('')}</ul></div>` : ''}
+        ${ondeTestar(s)}
+        <details><summary>Limitações</summary><ul>${(s.limitacoes || []).map(a => `<li>${h(a)}</li>`).join('')}</ul></details>
+      </div>`).join('')}</div>`;
   }
 
   const foco = () => GLR.ctx?.cliente?.() || '';
@@ -131,7 +168,9 @@ Router.register('laboratorio', (params, el) => {
     const conta = f => fases.filter(x => x === f).length, concl = todos.filter(e => e.status === 'concluido');
     const lista = visiveis();
     const clientes = [...new Map(todos.map(e => [String(e.cliente_id), nomeCli(e.cliente_id)])).entries()].sort((a, b) => a[1].localeCompare(b[1]));
-    root.innerHTML = `
+    const abas = `<div class="lb-abas lb-abas-top" role="tablist">${[['experimentos', 'Experimentos'], ['biblioteca', 'Biblioteca de estratégias']].map(([k, r]) => `<button role="tab" aria-selected="${st.aba === k}" class="${st.aba === k ? 'sel' : ''}" onclick="window._lbAba('${k}')">${r}</button>`).join('')}</div>`;
+    if (st.aba === 'biblioteca') { root.innerHTML = abas + renderBib(); return; }
+    root.innerHTML = `${abas}
       ${st.novo ? formHTML() : ''}
       <div class="card lb-resumo">
         <div><span>Rodando</span><b>${conta('rodando')}</b><small>${conta('planejado')} planejado(s)</small></div>
@@ -197,7 +236,8 @@ Router.register('laboratorio', (params, el) => {
     await atualizar(e, { status: 'cancelado' }, 'cancelado', nota);
   };
   window._lbAbrir = id => { st.abertos.has(id) ? st.abertos.delete(id) : st.abertos.add(id); render(); };
-  window._lbFiltro = (k, v) => { st[k] = v; gravar(K_SEL, { filtro: st.filtro, cli: st.cli }); render(); };
+  window._lbFiltro = (k, v) => { st[k] = v; gravar(K_SEL, { filtro: st.filtro, cli: st.cli, aba: st.aba }); render(); };
+  window._lbAba = k => { st.aba = k; gravar(K_SEL, { filtro: st.filtro, cli: st.cli, aba: st.aba }); render(); if (k === 'biblioteca') carregarBib(); };
 
   el.innerHTML = `<div class="page lb">
     <header class="lb-head"><div><h1>Laboratório de conversão</h1><p>Teste uma mudança por vez no anúncio e veja o antes × depois, descontando o movimento da loja.</p></div>
@@ -236,10 +276,19 @@ Router.register('laboratorio', (params, el) => {
     .lb-int{background:color-mix(in srgb,var(--red) 10%,transparent)}
     .lb-sug{padding:8px 10px;border-radius:10px;background:color-mix(in srgb,var(--accent) 6%,transparent)}
     .lb-acoes{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px} .lb-hist ul{margin:4px 0;padding-left:18px;color:var(--text-secondary)}
+    .lb-abas-top{margin-bottom:12px} .lb-bib-int{margin:0 0 10px}
+    .lb-bib{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+    .lb-est{padding:14px 16px;font-size:13px;line-height:1.5} .lb-est p{margin:6px 0} .lb-est ul{margin:4px 0;padding-left:18px;color:var(--text-secondary)}
+    .lb-est-t{display:flex;justify-content:space-between;gap:8px;align-items:flex-start} .lb-est-t b{font-size:14px}
+    .lb-e-validada .lb-chip{background:color-mix(in srgb,#1f9d74 14%,transparent)} .lb-e-nao_recomendada .lb-chip{background:color-mix(in srgb,var(--red) 12%,transparent)}
+    .lb-est-n{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:10px 0} .lb-est-n div{display:flex;flex-direction:column;padding:6px 8px;border:1px solid var(--border);border-radius:10px}
+    .lb-est-n span,.lb-est-n small{font-size:11.5px;color:var(--text-muted)} .lb-est-n b{font-size:15px;font-variant-numeric:tabular-nums}
+    .lb-onde{padding:6px 10px;border-radius:10px;background:color-mix(in srgb,var(--accent) 6%,transparent)}
     .lb-vazio{padding:22px;text-align:center;color:var(--text-secondary);font-size:13px}
     @media (max-width:760px){.lb-cab{grid-template-columns:minmax(0,1fr) auto}.lb-cab .lb-chip,.lb-cab .lb-num{display:none}.lb-largo{grid-column:auto}}
   </style>`;
-  window._lbRecarregar = () => { st.produtos = {}; carregar(); };
+  window._lbRecarregar = () => { st.produtos = {}; st.bib = null; carregar(); if (st.aba === 'biblioteca') carregarBib(); };
   GLR.quandoClientes(() => render());
   carregar();
+  if (st.aba === 'biblioteca') carregarBib();
 });

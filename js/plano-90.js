@@ -32,9 +32,9 @@
     custo_curva_a: 'Curva A sem custo cadastrado (trava margem e escala)', otimizacao_conversao: 'Anúncios com visita e pouca conversão',
   };
 
-  // entrada: { cliente, metricas, metaTacos, growth, contas:[{mkt,conta,nome,fat30}], expansao, acoes:[glr_growth_acoes], anterior, agora }
+  // entrada: { cliente, metricas, metaTacos, growth, contas:[{mkt,conta,nome,fat30}], expansao, acoes:[glr_growth_acoes], anterior, carteira:[paraCliente], agora }
   function build(e) {
-    const { cliente = {}, metricas = {}, metaTacos = null, growth = null, contas = [], expansao = null, acoes = [], anterior = null, agora = Date.now() } = e || {};
+    const { cliente = {}, metricas = {}, metaTacos = null, growth = null, contas = [], expansao = null, acoes = [], anterior = null, carteira = [], agora = Date.now() } = e || {};
     const fatBase30 = contas.reduce((s, c) => s + (num(c.fat30) || 0), 0);
     const ativo = anterior && num(anterior.inicio) && agora - anterior.inicio < CICLO * DIA;
     const inicio = ativo ? anterior.inicio : agora;
@@ -92,6 +92,8 @@
       ].filter(Boolean),
       conversao: cls.otimizacao_conversao ? [`Revisar foto, título, preço e frete dos ${cls.otimizacao_conversao} anúncio(s) com muita visita e pouca conversão, uma mudança por vez (Laboratório de conversão).`] : [],
       catalogo: [],
+      // o que funcionou em outras operações da carteira (biblioteca anônima, js/inteligencia-coletiva.js)
+      carteira: (carteira || []).map(x => x.texto),
     };
     const exp = (expansao?.oportunidades || []).filter(x => x && x.alvo).sort((a, b) => (b.temConta ? 1 : 0) - (a.temConta ? 1 : 0) || (b.unid30 || 0) - (a.unid30 || 0)).slice(0, 5);
     if (rentabilidade.sem_custo) estrategias.catalogo.push(`Cadastrar o custo de ${rentabilidade.sem_custo} produto(s) monitorado(s) para liberar margem e escala.`);
