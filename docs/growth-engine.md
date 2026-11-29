@@ -143,3 +143,11 @@ Caixa de decisões (entrada e resolução), Plano de ação (tela do cliente), `
   - O Gerente mede todo dia o faturamento, as unidades e o lucro dos anúncios lançados, desde o lançamento e nos últimos 30 dias. O lucro só aparece com margem conhecida.
   - A meta de lançamentos para 90 dias sai do ritmo real dos últimos 180 dias, com 20% a mais. Sem histórico, vira uma referência marcada como tal: 1 por canal com conta, até 3.
   - Nada é publicado pelo sistema: o cadastro do anúncio segue com a equipe.
+
+## 14. Fase 4 entregue (29/11/2026)
+
+- **Growth Score**: `js/growth-score.js` roda no Gerente (08:00) e grava `glr_sync_estado` sistema/`growthscore` por cliente, com um ponto por dia no histórico (até 180 dias). Fica na página Score da operação, visão "Clientes (Growth Score)".
+  - 10 dimensões: meta do mês, crescimento, margem, eficiência do ADS, saúde das lojas (a média do Score da operação, com os pesos salvos da equipe), estoque da curva A, conversão, qualidade dos dados (custo cadastrado), execução do plano (ações da Central no prazo) e diversificação (fora dos 5 produtos que mais vendem).
+  - Cada dimensão traz a nota, o peso e a justificativa com os números. Sem dado, fica "dados insuficientes" com o motivo e sai da nota. Com menos de 5 dimensões com dado, o cliente fica sem score.
+  - "O que mais sobe o score" lista as 3 dimensões fracas que valem mais pontos.
+  - Zero chamada nova a marketplace ou IA: usa o que o plano do dia já tem em memória.
