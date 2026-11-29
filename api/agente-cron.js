@@ -769,7 +769,7 @@ module.exports = async function handler(req, res) {
   // Gerente de Conta: ?rodada=gerente (agenda das 08:00, uma vez por dia) ou
   // ?rodada=gerente&cliente_id=X ("Gerar plano agora" na tela Plano de ação)
   if (req.query?.rodada === 'gerente') {
-    const ajud = { sbSelect, sbUpsert, lerStorage, anthropicKey, Anthropic };
+    const ajud = { sbSelect, sbUpsert, sbUpdate, lerStorage, anthropicKey, Anthropic };
     try {
       // a tela manda a meta que acabou de salvar (o glr_storage pode ainda não ter recebido)
       const metaNova = req.query?.meta != null || req.query?.meta_pedidos != null || req.query?.meta_tacos != null ? { cliente: req.query.cliente_id, meta: req.query.meta, metaPedidos: req.query.meta_pedidos, metaTacos: req.query.meta_tacos } : null;

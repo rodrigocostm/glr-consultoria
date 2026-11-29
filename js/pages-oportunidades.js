@@ -133,6 +133,7 @@ Router.register('oportunidades', (params, el) => {
         ${(reg?.historico || []).length ? `<details class="op-hist"><summary>Histórico (${reg.historico.length})</summary><ul>${reg.historico.slice().reverse().map(x => `<li>${h(new Date(x.em).toLocaleString('pt-BR'))} · ${h(x.por || 'equipe')}: ${h(A.STATUS[x.de] || x.de)} → ${h(A.STATUS[x.para] || x.para)}${x.nota ? ` — ${h(x.nota)}` : ''}</li>`).join('')}</ul></details>` : ''}
         <div class="op-acoes">${botoes.map(([para, rot, cls]) => `<button class="btn ${cls} btn-sm" onclick="window._opStatus('${h(l.id)}','${para}')">${rot}</button>`).join('')}
           ${A.ABERTOS.includes(s) ? `<button class="btn btn-secondary btn-sm" onclick="window._opEditar('${h(l.id)}')">Responsável e prazo</button>` : ''}
+          ${LAB_TIPOS.includes(l.tipo) && l.produto_id ? `<button class="btn btn-secondary btn-sm" onclick="window._opLab('${h(l.id)}')">Testar no laboratório</button>` : ''}
           <button class="btn btn-secondary btn-sm" onclick="window._opIr('${h(l.id)}')">Abrir o cliente</button></div>
       </div>` : ''}
     </div>`;
@@ -202,6 +203,17 @@ Router.register('oportunidades', (params, el) => {
   window._opFiltro = (k, v) => { st[k] = v; st.limite = 40; if (k === 'cli') st.prodFiltro = 'todos'; guardar(); render(); };
   window._opProdFiltro = k => { st.prodFiltro = k; render(); };
   window._opMais = () => { st.limite += 40; render(); };
+  // Laboratório de conversão: abre o cadastro já preenchido com o anúncio da oportunidade
+  const LAB_TIPOS = ['otimizacao_conversao', 'potencial_inexplorado', 'recuperacao'];
+  const LAB_HIP = { otimizacao_conversao: 'Melhorar a foto principal (ou título/preço) aumenta a conversão deste anúncio, que tem visita e converte pouco.',
+    potencial_inexplorado: 'Dar mais exposição a este anúncio, que já converte bem, aumenta o faturamento sem piorar a margem.',
+    recuperacao: 'Corrigir o que mudou neste anúncio recupera a venda que ele tinha antes.' };
+  window._opLab = id => {
+    const l = st.linhas.find(x => x.id === id); if (!l) return;
+    gravar('glr_lab_novo', { cliente_id: String(l.cliente_id), marketplace: l.mkt, conta_id: String(l.conta), produto_id: String(l.produto_id), produto_nome: l.produto || l.titulo || null,
+      op_id: l.id, mudanca: l.tipo === 'otimizacao_conversao' ? 'foto' : l.tipo === 'potencial_inexplorado' ? 'ads' : 'outro', hipotese: LAB_HIP[l.tipo] || '', inicio: hojeISO(), dias: 14 });
+    Router.navigate('laboratorio');
+  };
   window._opIr = id => { const l = st.linhas.find(x => x.id === id); if (!l) return; GLR.ctx?.definir?.(String(l.cliente_id), true); Router.navigate('plano-acao'); };
   window._opStatus = async (id, para) => {
     const l = st.linhas.find(x => x.id === id); if (!l) return;
