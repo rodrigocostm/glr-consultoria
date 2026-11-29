@@ -210,10 +210,47 @@
     return { ...o, evidencias: evid };
   }
 
+  // ── Aprendizado contínuo (Fase 4): o que já foi tentado e não deu resultado ──
+  // Ação da Central marcada "sem efeito" e experimento do Laboratório que piorou ou
+  // não teve efeito ficam JANELA_APRENDIZADO dias sem voltar para o mesmo produto e
+  // o mesmo tipo, a não ser que o produto tenha mudado (justificativa nova).
+  const JANELA_APRENDIZADO = 90;
+  function falhasDe(acoes, experimentos, agora = Date.now()) {
+    const mapa = new Map(), limite = agora - JANELA_APRENDIZADO * 864e5;
+    const put = (k, reg) => { const a = mapa.get(k); if (!a || reg.em > a.em) mapa.set(k, reg); };
+    for (const a of acoes || []) {
+      if (a.status !== 'sem_efeito' || !a.produto_id) continue;
+      const h = (a.historico || []).filter(x => x.para === 'sem_efeito').pop();
+      const em = Date.parse(h?.em || a.atualizado_em || '') || null;
+      if (!em || em < limite) continue;
+      put(`${a.marketplace}:${a.conta_id}:${a.produto_id}:${a.tipo}`, { em, origem: 'Central de oportunidades', resultado: 'sem efeito', base: a.linha_base || null });
+    }
+    for (const e of experimentos || []) {
+      if (e.status !== 'concluido' || !['piorou', 'sem_efeito'].includes(e.conclusao) || !e.produto_id) continue;
+      const em = Date.parse(e.atualizado_em || e.fim || '') || null;
+      if (!em || em < limite) continue;
+      const tipo = e.op_id ? String(e.op_id).split(':')[0] : 'otimizacao_conversao';
+      put(`${e.marketplace}:${e.conta_id}:${e.produto_id}:${tipo}`, { em, origem: 'Laboratório de conversão', resultado: e.conclusao === 'piorou' ? 'piorou' : 'sem efeito', base: null });
+    }
+    return mapa;
+  }
+  // o produto mudou desde a tentativa? (preço, margem, ritmo de venda ou estoque)
+  function justificativaNova(base, i) {
+    if (!base) return null;
+    const v = (a, b) => num(a) > 0 && num(b) != null ? (num(b) - num(a)) / num(a) * 100 : null;
+    const dp = v(base.p, i.p), du = v(base.u30, i.u30);
+    if (dp != null && Math.abs(dp) >= 10) return `preço mudou ${fv(dp)}% desde a tentativa`;
+    if (num(base.m) != null && num(i.m) != null && Math.abs(num(i.m) - num(base.m)) >= 3) return `margem mudou ${fv(num(i.m) - num(base.m))} p.p. desde a tentativa`;
+    if (du != null && Math.abs(du) >= 30) return `vendas de 30 dias mudaram ${fv(du)}% desde a tentativa`;
+    if (num(base.e) != null && num(base.e) <= 0 && num(i.e) > 0) return 'o estoque voltou desde a tentativa';
+    return null;
+  }
+
   // ── Para cada cliente: produtos classificados + oportunidades priorizadas ──
   // entrada: { cliente:{id,nome,gestor}, lojas:[{mkt,conta,nome,sinais,qualidade,funil,oportunidades,crescimento}], raioX, tetoTacos, agora }
   function build(entrada) {
-    const { cliente = {}, lojas = [], raioX = null, tetoTacos = null, agora = Date.now() } = entrada || {};
+    const { cliente = {}, lojas = [], raioX = null, tetoTacos = null, agora = Date.now(), falhas = null } = entrada || {};
+    const suprimidas = [];
     const caiuPor = new Map((raioX?.caiu || []).map(x => [`${x.mkt}:${x.conta}:${x.id}`, x]));
     const produtos = [], ops = [], contagem = Object.fromEntries(Object.keys(CLASSES).map(k => [k, 0]));
     const lojasSemDados = [];
@@ -238,9 +275,19 @@
           p: r2(num(i.p)), u30, vd: r2(num(i.vd)), e: num(i.e), d: num(i.d), m: num(i.m), aa: num(i.aa), vis: fn?.vis ?? null, conv: fn?.conv ?? null, acos: cl.acos, motivos: cl.motivos, bloqueios: cl.bloqueios, rec30: r0((num(i.p) || 0) * u30) });
         const o = oportunidadeDe(p, L, cfg);
         if (!o) continue;
+        // aprendizado contínuo: já tentado sem resultado → só volta com justificativa nova
+        const dataBR = t => new Date(t - 3 * 3600e3).toISOString().slice(0, 10).split('-').reverse().join('/');
+        const falha = falhas && !['operacao_prejuizo', 'risco_estoque'].includes(p.classe) ? falhas.get(`${L.mkt}:${L.conta}:${id}:${p.classe}`) : null;
+        let reincidente = null;
+        if (falha) {
+          const nova = justificativaNova(falha.base, i);
+          if (!nova) { suprimidas.push({ id: `${p.classe}:${L.mkt}:${L.conta}:${id}`, tipo: p.classe, tipoTxt: CLASSES[p.classe].t, mkt: L.mkt, conta: String(L.conta), produto_id: id, produto: p.n, em: falha.em, origem: falha.origem, resultado: falha.resultado,
+            motivo: `${falha.origem}: ${falha.resultado} em ${dataBR(falha.em)}. Não volta antes de ${dataBR(falha.em + JANELA_APRENDIZADO * 864e5)} sem mudança no produto (preço, margem, vendas ou estoque).` }); continue; }
+          reincidente = { em: falha.em, origem: falha.origem, resultado: falha.resultado, motivo: nova };
+        }
         ops.push({ id: `${p.classe}:${L.mkt}:${L.conta}:${id}`, tipo: p.classe, tipoTxt: CLASSES[p.classe].t, cliente_id: String(cliente.id ?? ''), cliente: cliente.nome || '', gestor: cliente.gestor || '',
           mkt: L.mkt, mktTxt: NOME_MKT[L.mkt] || L.mkt, conta: String(L.conta), loja: L.nome || '', produto_id: id, produto: p.n,
-          diagnostico: cl.motivos.join('; '), evidencias: o.evidencias, bloqueios: cl.bloqueios, acao: o.acao,
+          diagnostico: (reincidente ? `Já tentado (${reincidente.origem}, ${reincidente.resultado} em ${dataBR(reincidente.em)}); volta porque ${reincidente.motivo}. ` : '') + cl.motivos.join('; '), evidencias: o.evidencias, reincidente, bloqueios: cl.bloqueios, acao: o.acao,
           potencial_faturamento: o.fat == null ? null : r0(o.fat), potencial_lucro: o.lucro == null ? null : r0(o.lucro), investimento: o.inv == null ? null : r0(o.inv),
           confianca: o.confianca, dificuldade: o.dificuldade, responsavel: o.responsavel, prazo_dias: o.prazo, natureza: o.natureza,
           naCaixa: !!o.naCaixa, urgente: !!o.urgente, _ordem: o.lucro != null ? o.lucro : o.extraOrdem != null ? o.extraOrdem : (o.fat || 0) * PESO_SEM_MARGEM,
@@ -268,10 +315,11 @@
       potencial_faturamento: r0(soma('potencial_faturamento')), potencial_lucro: r0(soma('potencial_lucro')),
       sem_estimativa_lucro: ops.filter(o => o.potencial_lucro == null).length,
       produtos_sem_custo: produtos.filter(p => p.m == null).length, lojas_sem_dados: lojasSemDados,
+      suprimidas: suprimidas.length,
     };
     const ordemProd = p => (p.classe === 'validacao' ? 0 : 1e9) + (p.rec30 || 0);
     return { versao: 1, em: agora, cliente: { id: cliente.id ?? null, nome: cliente.nome || '', gestor: cliente.gestor || '' }, resumo,
-      oportunidades: ops.slice(0, MAX_OPORTUNIDADES), produtos: produtos.sort((a, b) => ordemProd(b) - ordemProd(a)).slice(0, MAX_PRODUTOS) };
+      oportunidades: ops.slice(0, MAX_OPORTUNIDADES), suprimidas: suprimidas.slice(0, 50), produtos: produtos.sort((a, b) => ordemProd(b) - ordemProd(a)).slice(0, MAX_PRODUTOS) };
   }
 
   // Medição observacional de uma oportunidade executada: linha de base × produto hoje
@@ -282,7 +330,7 @@
       dias: base.em ? Math.floor((Date.now() - base.em) / 864e5) : null, observacional: true };
   }
 
-  const api = { CLASSES, build, classificar, curvaABC, tendencia, medir };
+  const api = { CLASSES, JANELA_APRENDIZADO, build, classificar, curvaABC, tendencia, medir, falhasDe, justificativaNova };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.GLRGrowth = api;
 })(typeof window !== 'undefined' ? window : null);
