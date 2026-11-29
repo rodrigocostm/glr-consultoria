@@ -19,6 +19,7 @@ const MAX_ACOES = 7;
 const oportunidades = require('../js/plano-oportunidades');
 const growth = require('../js/growth-engine');
 const plano90 = require('../js/plano-90');
+const lab = require('../js/lab-conversao');
 const cerebro = require('./_cerebro-agentes');
 const { visitasItem, visitasConta } = require('./_funil');
 const r1 = v => Math.round(v * 10) / 10;
@@ -437,6 +438,32 @@ function acoesDoRaioX(rx) {
 }
 
 // Texto com IA (diagnóstico + pauta) a partir dos fatos; null se não der
+// Laboratório de conversão (Growth Engine, Fase 2): mede antes × depois dos experimentos ativos do
+// cliente e grava a coluna medicao (js/lab-conversao.js). Para de medir quando a janela fecha.
+async function medirExperimentos(sbSelect, sbUpdate, c, lojas, experimentos, acoes, ajustes) {
+  if (!sbUpdate) return;
+  const hoje = isoBRT(0);
+  const meus = experimentos.filter(e => String(e.cliente_id) === String(c.id) && e.status === 'ativo' && e.inicio < hoje && !e.medicao?.completo);
+  const cache = new Map();
+  for (const e of meus) {
+    const L = lojas.find(x => x.mkt === e.marketplace && String(x.conta) === String(e.conta_id));
+    if (!L) continue;
+    const J = lab.janelas(e), congelado = e.medicao?.antes?.congelado;
+    const desde = new Date(`${congelado ? J.depois.ini : J.antes.ini}T03:00:00Z`).toISOString();
+    const k = `${L.mkt}:${L.conta}`;
+    if (!cache.has(k) || cache.get(k).desde > desde) cache.set(k, { desde, pedidos: await pedidosDaLoja(sbSelect, L, desde) });
+    const pedidos = cache.get(k).pedidos; if (!pedidos) continue;
+    const ontem = isoBRT(1), fimD = ontem < J.depois.fim ? ontem : J.depois.fim;
+    const visitas = { antes: visitasItem(L.funil, e.produto_id, J.antes.ini, J.antes.fim), depois: fimD >= J.depois.ini ? visitasItem(L.funil, e.produto_id, J.depois.ini, fimD) : null,
+      lojaAntes: visitasConta(L.funil, J.antes.ini, J.antes.fim), lojaDepois: fimD >= J.depois.ini ? visitasConta(L.funil, J.depois.ini, fimD) : null };
+    const margem = L.sinais?.itens?.[String(e.produto_id)]?.m ?? null;
+    const ajustesAds = (ajustes || []).filter(a => String(a.conta_id) === String(e.conta_id) && a.criado_em && a.criado_em.slice(0, 10) >= J.depois.ini && a.criado_em.slice(0, 10) <= J.depois.fim).length;
+    const medicao = lab.medir({ exp: e, hoje, pedidos, visitas, margem, outros: experimentos, acoes, ajustesAds });
+    await sbUpdate('glr_growth_experimentos', `id=eq.${encodeURIComponent(e.id)}`, { medicao, atualizado_em: new Date().toISOString() });
+    e.medicao = medicao;
+  }
+}
+
 async function escrever(Anthropic, anthropicKey, fatos) {
   if (!anthropicKey || !Anthropic) return null;
   // até 3 tentativas: com vários clientes ao mesmo tempo a API pode recusar por limite (429/529)
@@ -479,10 +506,12 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
     sbSelect('glr_sync_estado', 'recurso=eq.resumo&marketplace=in.(amazon,tiktok,magalu,shein)&select=marketplace,conta_id,cursor').catch(() => []),
   ]);
   // Plano de 90 dias (Growth Engine, Fase 2): ciclo anterior, Agente de Expansão e decisões da Central
-  const [p90Ant, expansoes, growthAcoes] = await Promise.all([
+  const [p90Ant, expansoes, growthAcoes, experimentos] = await Promise.all([
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.plano90&select=conta_id,cursor').catch(() => []),
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.expansao&select=conta_id,ops:cursor->oportunidades').catch(() => []),
-    sbSelect('glr_growth_acoes', 'select=cliente_id,status&limit=10000').catch(() => []),
+    sbSelect('glr_growth_acoes', 'select=id,cliente_id,status,conta_id,produto_id,tipo,titulo,historico&limit=10000').catch(() => []),
+    // Laboratório de conversão: experimentos (os cancelados não contam nem como interferência)
+    sbSelect('glr_growth_experimentos', 'status=neq.cancelado&select=id,cliente_id,marketplace,conta_id,produto_id,op_id,mudanca,inicio,fim,status,medicao&limit=5000').catch(() => []),
   ]);
   const p90De = Object.fromEntries(p90Ant.map(r => [r.conta_id, r.cursor])), expDe = Object.fromEntries(expansoes.map(r => [r.conta_id, { oportunidades: r.ops || [] }]));
   // Ações já MEDIDAS (7 dias antes × depois) dos últimos 46 dias, paginadas: o banco devolve no
@@ -617,6 +646,8 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
         plano.plano90 = { ciclo: p90.ciclo, dia: p90.dia, etapa: p90.etapa_atual };
         await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'plano90', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: p90.dia, cursor: p90 }, 'marketplace,conta_id,recurso');
       } catch (e) { console.warn('[gerente] plano90', c.nome, e.message); }
+      try { await medirExperimentos(sbSelect, h.sbUpdate, c, lojas, experimentos, growthAcoes, medidos); }
+      catch (e) { console.warn('[gerente] laboratório', c.nome, e.message); }
     } catch (e) { console.warn('[gerente] growth', c.nome, e.message); }
     // Segundo Cérebro: a nota "Agentes · <Cliente>" com o que os agentes sabem e aprenderam
     try { await cerebro.anotarCliente(c, plano, lojas, medicoes); lojas.forEach(L => contasCerebro.add(String(L.conta))); paraCerebro.push({ nome: c.nome, semaforo, pctMeta: metricas.pctMeta, tacos: metricas.tacos }); }
