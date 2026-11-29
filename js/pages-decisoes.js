@@ -45,6 +45,7 @@ Router.register('decisoes', (params, el) => {
     'conversao': { t: 'Catálogo ML', c: '#d9a400' },
     'faturamento': { t: 'Faturamento', c: 'var(--accent)' },
     'promocoes': { t: 'Promoções', c: 'var(--purple)' },
+    'growth': { t: 'Oportunidade', c: '#1f9d74' },
   };
   const ACAO_REC = { send_attachments: 'Enviar provas', send_message_to_mediator: 'Responder ao mediador', refund: 'Resolver reembolso' };
   const lerLS = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
@@ -86,6 +87,20 @@ Router.register('decisoes', (params, el) => {
       const estoqueAds = new Set(); // produto que o agente de ADS já avisou (estoque_minimo): não repete
       const itens = [], locais = resolvidasLocais(), planoSt = lerJSON('glr_plano_status', {});
       try { const {data}=await _sb.auth.getSession();const resp=await fetch('/api/playbook',{headers:{Authorization:'Bearer '+data?.session?.access_token}});if(!resp.ok)throw Error('Playbook indisponível');const pb=await resp.json();for(const p of pb.pendencias||[])itens.push({id:'pb-validacao:'+p.origem+':'+p.dia,tipo:'playbook',clienteFixo:p.cliente_id,titulo:'Avaliar intervenção — '+p.dia+' dias: '+p.titulo,porque:p.daysLate+' dia(s) de atraso. Registrar indicadores comparáveis e evidências no Playbook; marcar como feita exige uma avaliação.',tela:'playbook-glr',urgente:true,exec:false,exigeEvidencia:true,prazo:new Date(p.due).toISOString()}); }catch(e){console.warn('[decisoes/playbook]',e.message);}
+
+      // Growth Engine (Central de oportunidades): até 3 oportunidades novas por cliente que a Caixa ainda não mostra
+      // (prejuízo, ruptura, margem baixa e quedas do Raio-X já entram pelas fontes abaixo — naCaixa)
+      try {
+        const [g] = await Promise.all([_sb.from('glr_sync_estado').select('conta_id,em:cursor->em,ops:cursor->oportunidades').eq('marketplace', 'sistema').eq('recurso', 'growth'), GLRGrowthAcoes.carregar()]);
+        if (g.error) throw g.error;
+        for (const r of g.data || []) {
+          const novas = (r.ops || []).filter(o => !o.naCaixa && o.tipo !== 'validacao' && GLRGrowthAcoes.statusDe(o.id) === 'nova' && !locais['growth:' + o.id]).slice(0, 3);
+          for (const o of novas) itens.push({ id: 'growth:' + o.id, growth: o, tipo: 'growth', mkt: o.mkt, conta: String(o.conta), titulo: o.titulo,
+            acao: `${o.tipoTxt} · faturamento ${o.potencial_faturamento != null ? R$(o.potencial_faturamento) : 'sem dados'} · lucro ${o.potencial_lucro != null ? R$(o.potencial_lucro) : 'sem dados'} em 30 dias`,
+            porque: `${o.diagnostico}. ${o.acao}`, impacto: o.potencial_lucro != null ? o.potencial_lucro / 30 * 7 : null, impactoTipo: 'ganho', urgente: !!o.urgente, prazo: o.urgente ? new Date(Date.now() + (o.prazo_dias || 3) * 864e5).toISOString() : undefined,
+            exec: false, tela: 'oportunidades', quando: r.em ? new Date(r.em).toISOString() : null });
+        }
+      } catch (e) { console.warn('[decisoes/growth]', e.message || e); }
 
       for (const l of logs.data || []) {
         const d = l.dados || {};
@@ -443,6 +458,7 @@ Router.register('decisoes', (params, el) => {
     st.proc[id] = resultado === 'executado' ? 'Marcando…' : 'Descartando…'; render();
     try {
       if (it.log) await GLRAcoes.marcar(it.log, resultado);
+      else if (it.growth) await GLRGrowthAcoes.salvar(it.growth, resultado === 'executado' ? 'executada' : 'descartada');
       else if (it.planoId) { const s = lerJSON('glr_plano_status', {}); s[it.planoId] = { st: resultado === 'executado' ? 'feito' : 'descartada', em: Date.now() }; localStorage.setItem('glr_plano_status', JSON.stringify(s)); }
       else {
         if (it.tipo==='playbook') {
