@@ -1636,6 +1636,8 @@ module.exports = async function handler(req, res) {
   if (minuto >= 30 && !conta) waitUntil(dispararAgente(req, 'limpeza'));
   // conversão no ML (catálogo/Buy Box): 5h e 6h, cada passada pega as contas ainda não analisadas hoje
   if ((hora === 5 || hora === 6) && !conta) waitUntil(dispararAgente(req, 'conversao'));
+  // radar de concorrência no ML (curva A × categoria, Tiops): 4h e 5h, cada conta 1x por semana
+  if ((hora === 4 || hora === 5) && minuto >= 15 && minuto < 30 && !conta) waitUntil(dispararAgente(req, 'concorrencia'));
   // perguntas do ML esperando mais de 1 h: aviso de hora em hora, das 8h às 22h
   if (hora >= 8 && hora <= 22 && minuto < 15 && !conta) waitUntil(dispararAgente(req, 'perguntas'));
   // retenção: risco de cancelar de cada cliente, às 07:00 (antes do resumo das 8h)

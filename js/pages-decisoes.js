@@ -43,6 +43,7 @@ Router.register('decisoes', (params, el) => {
     'margem': { t: 'Margem', c: '#b45309' },
     'prejuizo': { t: 'Vendas com prejuízo', c: 'var(--red)' },
     'conversao': { t: 'Catálogo ML', c: '#d9a400' },
+    'concorrencia': { t: 'Concorrência', c: '#6d5bd0' },
     'faturamento': { t: 'Faturamento', c: 'var(--accent)' },
     'promocoes': { t: 'Promoções', c: 'var(--purple)' },
     'growth': { t: 'Oportunidade', c: '#1f9d74' },
@@ -126,6 +127,12 @@ Router.register('decisoes', (params, el) => {
         if (d.acao === 'retencao') { // Agente de Retenção: o aviso é do cliente, não de uma loja
           itens.push({ id: 'log:' + l.id, log: l, tipo: 'retencao', mkt: 'cliente', conta: String(l.conta_id), clienteFixo: String(d.cliente_id || ''), titulo: `Cliente em risco de cancelar${d.gestor ? ` — ${d.gestor}` : ''}`,
             acao: `risco ${d.score}/100`, porque: (d.motivos || []).join(' · '), urgente: true, exec: false, tela: 'retencao', quando: l.criado_em, nomeCliente: l.cliente_nome });
+          continue;
+        }
+        if (d.acao === 'concorrencia') { // Radar de concorrência (Tiops): informativo, nada é aplicado; a fonte e a data vão no texto
+          itens.push({ id: 'log:' + l.id, log: l, tipo: 'concorrencia', mkt: 'ml', conta: String(l.conta_id), titulo: String(l.titulo || ''),
+            acao: d.tipo === 'preco_acima' ? `${String(d.diferenca_pct ?? '').replace('.', ',')}% acima da mediana dos líderes (${R2(d.mediana_lideres)})` : d.termo ? `termo: ${d.termo}` : '',
+            porque: String(l.explicacao || ''), exec: false, tela: 'concorrencia', quando: l.criado_em });
           continue;
         }
         if (d.acao === 'buybox_preco' || d.acao === 'catalogo_optin') { // Agente de Conversão no ML: aprovar aplica no ML
