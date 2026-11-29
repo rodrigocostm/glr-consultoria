@@ -17,6 +17,7 @@
 
 const MAX_ACOES = 7;
 const oportunidades = require('../js/plano-oportunidades');
+const growth = require('../js/growth-engine');
 const cerebro = require('./_cerebro-agentes');
 const { visitasItem, visitasConta } = require('./_funil');
 const r1 = v => Math.round(v * 10) / 10;
@@ -469,7 +470,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
   const [clientes, vinc, metas, metasPed, metasTac, gestores, nicks, estados, configs, pendentes, medidos, resumosOutros] = await Promise.all([
     lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {}), lerStorage('glr_metas').then(x => x || {}), lerStorage('glr_metas_pedidos').then(x => x || {}), lerStorage('glr_metas_tacos').then(x => x || {}), lerStorage('glr_gestores').then(x => x || []), lerStorage('glr_mc_nicknames').then(x => x || {}),
     // em 2 partes: juntas passam de 1000 linhas e o Supabase corta o excesso (lojas sumiam do plano)
-    Promise.all(['resumo,sinais,promocoes', 'reputacao,qualidade,funil,oportunidades'].map(rs => sbSelect('glr_sync_estado', `recurso=in.(${rs})&marketplace=in.(ml,shopee)&select=marketplace,conta_id,recurso,cursor`).catch(() => []))).then(p => p.flat()),
+    Promise.all(['resumo,sinais,promocoes', 'reputacao,qualidade,funil,oportunidades,crescimento'].map(rs => sbSelect('glr_sync_estado', `recurso=in.(${rs})&marketplace=in.(ml,shopee)&select=marketplace,conta_id,recurso,cursor`).catch(() => []))).then(p => p.flat()),
     sbSelect('glr_agente_config', 'select=conta_id,marketplace,meta_acos,cliente_nome').catch(() => []),
     sbSelect('glr_agente_log', `tipo=eq.alerta&resultado=eq.so_alerta&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 10 * 864e5).toISOString())}&select=conta_id,titulo,dados,criado_em&limit=3000`).catch(() => []),
     sbSelect('glr_agente_log', `tipo=in.(decisao,alerta)&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 46 * 864e5).toISOString())}&select=conta_id,titulo,dados,criado_em&order=criado_em.desc&limit=6000`).catch(() => []),
@@ -507,7 +508,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       const mkt = mktDe(ct.marketplace); if (!mkt) continue;
       const conta = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.external_id);
       const e = est[`${mkt}:${conta}`] || est[`${mkt}:${ct.external_id}`]; if (!e) continue;
-      lojas.push({ mkt, conta, nome: nicks[ct.external_id] || ct.tags?.[0]?.name || ct.nickname || '', resumo: e.resumo, sinais: e.sinais, promocoes: e.promocoes, reputacao: e.reputacao, qualidade: e.qualidade, funil: e.funil, oportunidades: e.oportunidades });
+      lojas.push({ mkt, conta, nome: nicks[ct.external_id] || ct.tags?.[0]?.name || ct.nickname || '', resumo: e.resumo, sinais: e.sinais, promocoes: e.promocoes, reputacao: e.reputacao, qualidade: e.qualidade, funil: e.funil, oportunidades: e.oportunidades, crescimento: e.crescimento });
     }
     if (!lojas.length) return;
     // só para as métricas do mês: lojas das outras plataformas (os agentes e o Raio-X seguem só ML/Shopee)
@@ -596,6 +597,13 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       semaforo, metricas, acoes, resultados, raioX, caminho: caminho ? { ...caminho, promosMeta } : null, diagnostico: txt?.diagnostico || diagRegra, pauta: txt?.pauta || pautaRegra, fonteTexto: txt ? 'ia' : 'regra',
     };
     plano.oportunidades = oportunidades.build(plano, todas);
+    // Growth Engine (Fase 1): motor de escala + central de oportunidades, só com os dados já em memória (sem IA, sem MCP).
+    // Linha própria em glr_sync_estado para não pesar a leitura do plano na Caixa de decisões.
+    try {
+      const g = growth.build({ cliente: { id: c.id, nome: c.nome, gestor: gestorNome(c.gestorId) }, lojas, raioX, tetoTacos: metaTacos });
+      plano.growth = g.resumo;
+      await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'growth', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: g.oportunidades.length, cursor: g }, 'marketplace,conta_id,recurso');
+    } catch (e) { console.warn('[gerente] growth', c.nome, e.message); }
     // Segundo Cérebro: a nota "Agentes · <Cliente>" com o que os agentes sabem e aprenderam
     try { await cerebro.anotarCliente(c, plano, lojas, medicoes); lojas.forEach(L => contasCerebro.add(String(L.conta))); paraCerebro.push({ nome: c.nome, semaforo, pctMeta: metricas.pctMeta, tacos: metricas.tacos }); }
     catch (e) { console.warn('[gerente] segundo cérebro', c.nome, e.message); }
