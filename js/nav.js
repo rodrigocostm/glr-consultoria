@@ -96,8 +96,37 @@
     }
     secoes[0].parentNode.insertBefore(frag, secoes[0]);
     secoes.forEach(s => s.remove());
+    montarVidro(sidebar);
     contarAbas(sidebar);
     sidebar.dataset.navMontado = '1';
+  }
+
+  // Celular: o menu vira um painel de vidro flutuante (estilo "Barra lateral V5
+  // Vidraçada"): topo com a logo, busca, rótulos pequenos (Principal / Gestão),
+  // uma seção aberta por vez e o botão de recolher. O visual fica só no CSS de
+  // #sidebar.nav-vidro dentro do @media (max-width: 900px); no computador nada muda.
+  const ROTULOS = { hoje: 'Principal', clientes: 'Gestão' };
+  function montarVidro(sb) {
+    sb.classList.add('nav-vidro');
+    const topo = document.createElement('div');
+    topo.className = 'nav-vidro-topo';
+    topo.innerHTML = '<img src="/img/brand/glr-consultoria-white.svg" alt="GLR Consultoria" width="78" height="35">'
+      + '<span class="nav-vidro-ws">Centro de operações</span>'
+      + '<button type="button" class="nav-vidro-fechar" aria-label="Recolher menu"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>';
+    const busca = document.createElement('button');
+    busca.type = 'button';
+    busca.className = 'nav-vidro-busca';
+    busca.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><span>Buscar telas e clientes</span>';
+    const primeira = sb.querySelector('.nav-aba');
+    if (!primeira) return;
+    primeira.before(topo, busca);
+    for (const [id, txt] of Object.entries(ROTULOS)) {
+      const r = document.createElement('div');
+      r.className = 'nav-rotulo'; r.textContent = txt;
+      sb.querySelector(`.nav-aba[data-topo="${id}"]`)?.before(r);
+    }
+    topo.querySelector('.nav-vidro-fechar').addEventListener('click', () => fecharMenuCelular(true));
+    busca.addEventListener('click', () => { fecharMenuCelular(); abrirPaleta(); });
   }
 
   // Abre a seção (aba do topo, ou a que tem o grupo pedido) e fecha as outras.
@@ -250,7 +279,7 @@
       if (!box) {
         box = document.createElement('div');
         box.id = 'nav-cliente'; box.className = 'sidebar-section nav-cliente';
-        sb.querySelector('.nav-aba')?.before(box);
+        (sb.querySelector('.nav-rotulo') || sb.querySelector('.nav-aba'))?.before(box); // logo depois da busca, antes de "Principal"
       }
       const p = Router.currentPage === 'cliente-perfil' ? (Router.currentParams || {}) : {};
       const naCasa = p.id != null && String(p.id) === foco;
@@ -370,7 +399,7 @@
     window.GLRLetreiro?.montar?.(); // letreiro de faturamento logo depois da aba "Mais" (js/letreiro.js)
   }
   // Portal do cliente: some o menu do topo e volta o menu lateral de hoje
-  function desligarTopo() { document.getElementById('topnav')?.remove(); document.body.classList.remove('nav-topo'); }
+  function desligarTopo() { document.getElementById('topnav')?.remove(); document.body.classList.remove('nav-topo'); document.getElementById('sidebar')?.classList.remove('nav-vidro'); }
 
   window.GLRNav = { abrirPaleta, fecharPaleta, alternar, filtrar, fecharMenuCelular: () => fecharMenuCelular(), casaDe, atualizarModo, desenharTopo, desligarTopo, TOPO, GRUPOS };
 
