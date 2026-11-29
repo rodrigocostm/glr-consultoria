@@ -63,3 +63,18 @@ test('a barra do topo mostra só a logo oficial da GLR Consultoria, sem monogram
   assert.equal((m[0].match(/<img/g) || []).length, 1);
   assert.doesNotMatch(m[0], /<span>/);
 });
+
+test('no celular o menu interno é o painel de vidro flutuante (portal e computador sem mudança)', () => {
+  const nav = ler('js/nav.js');
+  const vidro = nav.slice(nav.indexOf('function montarVidro('), nav.indexOf('function alternar('));
+  assert.match(vidro, /classList\.add\('nav-vidro'\)/);
+  assert.match(vidro, /glr-consultoria-white\.svg/, 'topo com a logo oficial');
+  assert.match(vidro, /nav-vidro-busca/, 'campo de busca');
+  assert.match(vidro, /fecharMenuCelular\(true\)/, 'botão de recolher fecha o menu');
+  assert.match(nav, /montarVidro\(sidebar\);\n\s+contarAbas\(sidebar\);/, 'só a versão interna monta (o portal não passa por montar)');
+  const css = ler('css/styles.css');
+  const bloco = css.slice(css.indexOf('/* ── Menu do celular em vidro'));
+  assert.match(bloco, /^\.nav-vidro-topo, \.nav-vidro-busca, \.nav-rotulo \{ display: none; \}/m, 'no computador fica escondido');
+  assert.match(bloco, /@media \(max-width: 900px\) \{\n\s+body\.glr-app:not\(\.modo-portal\) #sidebar\.nav-vidro \{/);
+  assert.match(bloco, /backdrop-filter: blur/);
+});
