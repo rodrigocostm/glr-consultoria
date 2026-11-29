@@ -125,3 +125,14 @@ Caixa de decisões (entrada e resolução), Plano de ação (tela do cliente), `
 **Fase 3**: nível de autonomia por conta, limites de orçamento, registro de cada alteração, trava contra alteração repetida, botão de parar e reversão onde a API permite; testes sem tocar campanhas reais; achados de concorrência citam a fonte e a data; pipeline de produto com status por etapa e faturamento dos lançados.
 
 **Fase 4**: score com nota por dimensão, justificativa e "dados insuficientes" fora da nota; histórico diário; indicadores por gestor separando impacto comprovado, estimado e externo; recomendações que pioraram não voltam sem justificativa nova.
+
+## 13. Fase 3 entregue (29/11/2026)
+
+- **ADS** (PRs #103 e #104): a Shopee segue autônoma, agora com memória de freio (14 dias sem reapertar campanha que o agente desfez). O Mercado Livre não tem autonomia (`ML_SO_SUGERIR`) e só sugere. Sugestão ignorada duas vezes em 45 dias entra em descanso.
+- **Radar de concorrência**: `api/_concorrencia.js` e `js/radar-concorrencia.js`, tela `#concorrencia`. Roda de madrugada (4h e 5h) e analisa cada conta do ML uma vez por semana.
+  - Pega os produtos curva A, até 5 por conta, pelos sinais de Estoque e Margem.
+  - Usa só leituras do Tiops: o próprio anúncio, os 20 mais vendidos da categoria com o preço da Buy Box dos líderes de catálogo, e os termos em alta da categoria.
+  - Achados: posição no top 20; preço ≥15% acima da mediana dos líderes (exige 5 ou mais líderes com preço); termo em alta parecido com o título, mas com palavra nova.
+  - Cada achado cita a fonte e a data da consulta. Até 2 por conta vão para a Caixa de decisões como informativo (tipo "Concorrência"). Não repetem por 21 dias e vencem em 7.
+  - Nada muda em anúncio, preço ou campanha. O estado fica em `glr_sync_estado` ml/<conta>/`concorrencia`.
+  - Avantpro não entrou: está conectado só à conta do Claude, não ao sistema.

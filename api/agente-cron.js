@@ -511,7 +511,7 @@ async function monitorarConexoes(mcApiKey, simular = false) {
 // sugere de novo na próxima passada se ainda valer (pendente é o que bloqueia
 // repetir). Saldo de ADS não vence por idade: fica o aviso mais novo de cada loja
 // até o saldo voltar. Roda de hora em hora e antes do resumo das 8h.
-const VALIDADE_DIAS = { ads_shopee: 3, ads_ml: 4, promo: 5, estoque: 5, abc: 7, ritmo: 0.75, outro: 7 };
+const VALIDADE_DIAS = { ads_shopee: 3, ads_ml: 4, promo: 5, estoque: 5, abc: 7, ritmo: 0.75, concorrencia: 7, outro: 7 };
 async function limparDecisoes(simular = false) {
   const pend = [];
   for (let off = 0; off < 20000; off += 1000) {
@@ -521,7 +521,7 @@ async function limparDecisoes(simular = false) {
   const agora = Date.now(), visto = new Set(), fechar = [], motivos = {};
   for (const l of pend) { // do mais novo para o mais antigo: o primeiro de cada chave fica
     const d = l.dados || {}, idade = (agora - Date.parse(l.criado_em)) / 864e5;
-    const grupo = d.acao === 'saldo_ads' ? 'saldo' : d.promo_aprovar ? 'promo' : d.acao === 'estoque_minimo' ? 'estoque' : d.acao === 'abc_queda' || d.origem_analise === 'curva_abc_semanal' ? 'abc'
+    const grupo = d.acao === 'saldo_ads' ? 'saldo' : d.promo_aprovar ? 'promo' : d.acao === 'estoque_minimo' ? 'estoque' : d.acao === 'abc_queda' || d.origem_analise === 'curva_abc_semanal' ? 'abc' : d.acao === 'concorrencia' ? 'concorrencia'
       : d.pedidos_hoje != null ? 'ritmo' : d.marketplace === 'ml' ? 'ads_ml' : d.campaign_id != null ? 'ads_shopee' : 'outro';
     // "vendas de hoje abaixo do ritmo" vale só para o dia: fica o mais novo de cada loja
     const chave = grupo === 'saldo' || grupo === 'ritmo' ? `${grupo}:${l.conta_id}` : d.chave ? `${l.conta_id}:${d.chave}`
@@ -672,6 +672,19 @@ module.exports = async function handler(req, res) {
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
       waitUntil(require('./_conversao').rodada(ajud).then(r => console.log('[conversao]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[conversao] falhou', e)));
       return res.status(202).json({ ok: true, rodada: 'conversao', slot });
+    } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
+  // ?rodada=concorrencia — Radar de concorrência no ML (api/_concorrencia.js): curva A × mais vendidos e
+  // termos em alta da categoria, conta analisada há mais de 7 dias; &conta=X analisa só ela na hora
+  if (req.query?.rodada === 'concorrencia') {
+    const t = async (a, q) => mcpCall(mcApiKey, a, q);
+    const ajud = { sbSelect, sbUpsert, sbInsert, lerStorage, t };
+    try {
+      if (req.query?.conta) return res.status(200).json({ ok: true, rodada: 'concorrencia', ...(await require('./_concorrencia').rodada(ajud, { conta: req.query.conta, limiteMs: 250000 }).finally(gravarConsumo)) });
+      const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h-concorrencia`;
+      if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
+      waitUntil(require('./_concorrencia').rodada(ajud).then(r => console.log('[concorrencia]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[concorrencia] falhou', e)));
+      return res.status(202).json({ ok: true, rodada: 'concorrencia', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
   // ?rodada=perguntas — perguntas do ML sem resposta há mais de 1 h → aviso no celular (de hora em hora, 8h–22h); &simular=1 só conta
