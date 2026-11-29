@@ -251,6 +251,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     // aplicadas (medir o resultado) e as recentes (não repetir)
     const logs = await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(contaId)}&tipo=eq.alerta&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 45 * 86400000).toISOString())}&select=id,titulo,resultado,criado_em,dados&order=criado_em.desc&limit=800`).catch(() => []);
     const ocupadas = new Set();
+    const descanso = new Set(); let descansando = 0; // sugestões ignoradas 2 vezes (preenchido mais abaixo)
     const livre = chave => !ocupadas.has(chave) && sugestoes.length < MAX_SUGESTOES;
     // Prioridade: primeiro estancar gasto (economia/semana), depois ganhar venda
     // (vendas/semana em jogo valem ~10% — margem aproximada do que voltaria)
@@ -261,6 +262,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     const campanhasNestaRodada = new Set();
     let coletando = false;
     async function sugerir(chave, titulo, explicacao, dados) {
+      if (descanso.has(chave) && !['pausar', 'estoque_minimo'].includes(dados?.acao)) { descanso.delete(chave); descansando++; return false; }
       if (dados && !dados.crescimento) {
         const proposta = motorEscala.experimento(dados, contextoCrescimento(dados), crescimento, resumoCrescimento);
         if (proposta.bloqueado) return false;
@@ -486,6 +488,15 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     const desde3d = new Date(Date.now() - 3 * 86400000).toISOString();
     logs.filter(l => l.resultado === 'so_alerta' || (l.resultado === 'executado' && (l.dados?.aplicado_em || l.criado_em) >= desde3d))
       .forEach(l => { const k = l.dados?.chave || (l.dados?.campaign_id != null ? `c:${l.dados.campaign_id}` : null); if (k) ocupadas.add(k); });
+    // Ignoradas: sugestão que venceu 2 vezes sem ser aplicada nos últimos 45 dias descansa até a
+    // primeira sair da janela (a fila do ML teve 1.428 vencidas × 64 aplicadas nos 30 dias até
+    // 29/11/2026: repetir o que ninguém aplica só esconde o que importa). Pausar e estoque não descansam.
+    const vencidas = new Map();
+    for (const l of logs) {
+      const k = l.dados?.chave;
+      if (k && l.resultado === 'expirado' && !l.dados.motivo_expirado) vencidas.set(k, (vencidas.get(k) || 0) + 1);
+    }
+    if (!opc.simular) for (const [k, n] of vencidas) if (n >= 2 && !ocupadas.has(k) && !/^est:/.test(k)) descanso.add(k);
     // Avisos da curva ABC: um por produto a cada 7 dias (mesmo se descartado)
     const desde7d = new Date(Date.now() - 6.5 * 86400000).toISOString();
     logs.filter(l => String(l.dados?.chave || '').startsWith('abc:') && l.criado_em >= desde7d).forEach(l => ocupadas.add(l.dados.chave));
@@ -974,8 +985,8 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     }
     const nProdutos = C.reduce((s, x) => s + x.familias.length, 0);
     await logar('sistema', `Análise ML concluída — ${aplicadas.length ? `${aplicadas.length} aplicada(s) pelo agente, ` : ''}${sugestoes.length} sugestão(ões)`,
-      `${escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}Modo copiloto: aplique no painel do ML.`,
-      { campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML === null ? 'nao_testada' : escritaML ? 'liberada' : 'bloqueada', tacos_mes: tacosMes, limite_pausa: limitePausa, taxa_cancelamento: taxaCancel, detectadas, medidas, expiradas }, 'executado');
+      `${escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}${descansando ? `${descansando} sugestão(ões) que venceram 2 vezes sem ser aplicadas ficaram em descanso. ` : ''}Modo copiloto: aplique no painel do ML.`,
+      { campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML === null ? 'nao_testada' : escritaML ? 'liberada' : 'bloqueada', tacos_mes: tacosMes, limite_pausa: limitePausa, taxa_cancelamento: taxaCancel, detectadas, medidas, expiradas, descansando }, 'executado');
     return { conta_id: contaId, marketplace: 'ml', campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML, tacos_mes: tacosMes, detectadas, medidas, expiradas };
   } catch (e) {
     await logar('sistema', 'Erro na análise ML', e.message || String(e), {}, 'erro');

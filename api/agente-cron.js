@@ -32,6 +32,7 @@
 // Meta de ROAS máxima aceita pela Shopee pra campanha individual em lance
 // automático — nunca propor um valor acima disso.
 const SHOPEE_ROAS_TARGET_MAX = 50;
+const FREIO_MEMORIA_DIAS = 14; // memória do freio de volume (ver os apertos da Shopee)
 
 const { waitUntil } = require('@vercel/functions');
 const sdk = require('@anthropic-ai/sdk');
@@ -1332,8 +1333,14 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
       }
     } catch (e) { vendasProd.clear(); }
     const apertos = new Map(); // campanha → { roasAntes, budgetAntes, desde }
+    // Memória do freio: campanha cujo aperto o próprio agente desfez (a venda caiu) nos últimos
+    // FREIO_MEMORIA_DIAS não é apertada de novo pelo mesmo ACOS — só se passar do limite forte ou
+    // da margem. Nos 30 dias até 29/11/2026, 59% dos apertos vieram logo depois de um "desfeito"
+    // na mesma campanha e melhoraram menos (33% × 45%); cada um puxava outro "desfeito" (10%).
+    const desfeitas = new Map(); // campanha → data do último aperto desfeito
     for (const l of (await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(shopId)}&tipo=eq.decisao&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 21 * 864e5).toISOString())}&select=criado_em,dados&order=criado_em.asc&limit=1000`).catch(() => []))) {
       const d = l.dados || {}; if (d.campaign_id == null) continue;
+      if ((d.desfeito_auto || d.freio_volume) && Date.now() - Date.parse(l.criado_em) < FREIO_MEMORIA_DIAS * 864e5) desfeitas.set(String(d.campaign_id), l.criado_em);
       const apertou = (d.roas_para != null && d.roas_de != null && +d.roas_para > +d.roas_de) || (d.budget_para != null && d.budget_de != null && +d.budget_para < +d.budget_de);
       if (!apertou) continue;
       const k = String(d.campaign_id), x = apertos.get(k) || { desde: l.criado_em };
@@ -1734,6 +1741,12 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
         // da margem do produto (vende no prejuízo) ou do ACOS de contenção forte.
         const forteAcos = !!cfg.regra_pausa_acos && acosJanela * 100 > cfg.regra_pausa_acos;
         const prejuizo = metaMargem != null && acosJanela * 100 > metaMargem;
+        const desfeitaEm = desfeitas.get(String(c.campaign_id));
+        if (desfeitaEm && !forteAcos && !prejuizo) {
+          const dia = new Date(Date.parse(desfeitaEm) - 3 * 3600e3).toISOString().slice(5, 10).split('-').reverse().join('/');
+          colaboracoes.push({ de: 'faturamento', campanha: nome, texto: `não apertei "${nome}" de novo (ACOS ${acosTxt}): o último aperto derrubou a venda e foi desfeito em ${dia}. Espero ${FREIO_MEMORIA_DIAS} dias, a não ser que o ACOS passe do limite forte ou da margem` });
+          continue;
+        }
         // ...mas campanha a mais que o dobro da meta da conta precisa de otimização mesmo com o TACOS ok
         if (tacosConta !== Infinity && tacosDentroDaMeta && !forteAcos && !prejuizo && acosJanela * 100 <= cfg.meta_acos * 2) {
           colaboracoes.push({ de: 'faturamento', campanha: nome, texto: `não contive "${nome}" (ACOS ${acosTxt}): o ${rotuloTacos} da loja (${tacosConta.toFixed(1)}%) está dentro ${limiteTacosTxt}` });
