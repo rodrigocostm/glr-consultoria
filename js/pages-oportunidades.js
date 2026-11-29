@@ -38,7 +38,7 @@ Router.register('oportunidades', (params, el) => {
     st.carregando = true; st.erro = null; render();
     try {
       const [res] = await Promise.all([
-        _sb.from('glr_sync_estado').select('conta_id,em:cursor->em,resumo:cursor->resumo,cli:cursor->cliente,ops:cursor->oportunidades').eq('marketplace', 'sistema').eq('recurso', 'growth'),
+        _sb.from('glr_sync_estado').select('conta_id,em:cursor->em,resumo:cursor->resumo,cli:cursor->cliente,ops:cursor->oportunidades,orq:cursor->orquestracao,sup:cursor->suprimidas').eq('marketplace', 'sistema').eq('recurso', 'growth'),
         A.carregar(forcar),
       ]);
       if (res.error) throw res.error;
@@ -49,6 +49,7 @@ Router.register('oportunidades', (params, el) => {
       }
       // decisões de oportunidades que não aparecem mais no cálculo de hoje (o produto mudou de classe)
       for (const [id, reg] of A.estado.mapa) if (!vistos.has(id)) linhas.push({ id, cliente_id: reg.cliente_id, mkt: reg.marketplace, conta: reg.conta_id, produto_id: reg.produto_id, tipo: reg.tipo, tipoTxt: TIPOS[reg.tipo] || reg.tipo, titulo: reg.titulo, produto: reg.titulo, potencial_faturamento: reg.potencial_faturamento, potencial_lucro: reg.potencial_lucro, linha_base: reg.linha_base, prioridade: 0, ativa: false });
+      st.orq = Object.fromEntries((res.data || []).map(r => [String(r.conta_id).replace(/^cliente:/, ''), { orq: r.orq || null, sup: r.sup || [], em: r.em }]));
       st.resumos = Object.fromEntries((res.data || []).map(r => [String(r.conta_id).replace(/^cliente:/, ''), { ...r.resumo, em: r.em }]));
       st.linhas = linhas;
     } catch (e) { st.erro = e.message || String(e); }
@@ -110,10 +111,12 @@ Router.register('oportunidades', (params, el) => {
         <span class="op-num" title="Potencial de faturamento em 30 dias">${R$(l.potencial_faturamento)}</span>
         <span class="op-num" title="Potencial de lucro em 30 dias">${R$(l.potencial_lucro)}</span>
         <span class="op-meta">${CONF[l.confianca] || '—'}</span>
-        <span class="op-st op-st-${s}${atrasada ? ' atrasada' : ''}">${h(A.STATUS[s])}${atrasada ? ' · atrasada' : ''}</span>
+        <span class="op-st op-st-${s}${atrasada ? ' atrasada' : ''}${l.segurada && s === 'nova' ? ' op-st-segurada' : ''}">${l.segurada && s === 'nova' ? 'Segurada' : h(A.STATUS[s])}${atrasada ? ' · atrasada' : ''}</span>
       </button>
       ${aberto ? `<div class="op-det">
         ${!l.ativa ? '<p class="op-aviso">Esta oportunidade não aparece no cálculo de hoje (o produto mudou de situação). A decisão registrada continua aqui.</p>' : ''}
+        ${l.segurada ? `<p class="op-aviso"><b>Segurada pela orquestração:</b> ${h(l.segurada.motivo)} Vence: ${h(l.segurada.vence)}. ${h(l.segurada.regra)}.</p>` : ''}
+        ${l.aviso_teste ? `<p class="op-aviso">${h(l.aviso_teste)}</p>` : ''}
         ${l.diagnostico ? `<p><b>Diagnóstico.</b> ${h(l.diagnostico)}</p>` : ''}
         ${l.acao ? `<p><b>Ação recomendada.</b> ${h(l.acao)}</p>` : ''}
         ${(l.evidencias || []).length ? `<div class="op-ev"><b>Evidências</b><ul>${l.evidencias.map(e => `<li>${h(e)}</li>`).join('')}</ul></div>` : ''}
@@ -158,6 +161,24 @@ Router.register('oportunidades', (params, el) => {
       <p class="op-sub">Classificação de ${P.em ? new Date(P.em).toLocaleString('pt-BR') : '—'}. Escala só aparece com custo cadastrado, estoque lido e margem acima do mínimo. Vendas e estoque do agente de Estoque e Margem (os 200 que mais vendem por loja).</p>`;
   }
 
+  // Orquestração (Fase 4): conflitos entre agentes, o que o aprendizado segurou e agentes com dado velho
+  function renderOrquestracao() {
+    const f = foco() || st.cli;
+    const cids = Object.keys(st.orq || {}).filter(cid => (!f || cid === String(f)) && (st.gestor === 'todos' || gestorDe(cid).id === st.gestor)).sort((a, b) => nomeCli(a).localeCompare(nomeCli(b)));
+    const dataBRt = t => t ? new Date(t).toLocaleDateString('pt-BR') : '—';
+    const blocos = cids.map(cid => {
+      const o = st.orq[cid] || {}, c = o.orq?.conflitos || [], sup = (o.sup || []).filter(x => st.mkt === 'todos' || x.mkt === st.mkt), ag = (o.orq?.agentes || []).filter(x => st.mkt === 'todos' || x.mkt === st.mkt);
+      if (!c.length && !sup.length && !ag.length) return '';
+      return `<section class="card op-orq"><b>${h(nomeCli(cid))}</b>
+        ${c.length ? `<h4>Conflitos entre agentes (${c.length})</h4><ul>${c.map(x => `<li><b>${h(x.produto || x.produto_id)}</b>: vence ${h(x.vence)}; perde ${h(x.perde)}. <span class="op-sd">${h(x.regra)}. ${h(x.acao)}.</span></li>`).join('')}</ul>` : ''}
+        ${sup.length ? `<h4>Não voltaram por aprendizado (${sup.length})</h4><ul>${sup.map(x => `<li><b>${h(x.produto)}</b> · ${h(x.tipoTxt)}: <span class="op-sd">${h(x.motivo)}</span></li>`).join('')}</ul>` : ''}
+        ${ag.length ? `<h4>Agentes com dado velho ou sem leitura (${ag.length})</h4><ul>${ag.map(x => `<li>${h(x.agente)} · ${h(nomeLoja({ mkt: x.mkt, conta: x.conta, loja: x.loja }))}: ${x.situacao === 'sem leitura' ? 'sem leitura' : `última leitura há ${x.dias} dia(s)`}</li>`).join('')}</ul>` : ''}
+      </section>`;
+    }).filter(Boolean);
+    return `${blocos.length ? blocos.join('') : '<div class="card op-vazio">Nenhum conflito entre agentes, nenhuma recomendação segurada pelo aprendizado e todos os agentes em dia.</div>'}
+      <p class="op-sub">Calculado no plano diário do Gerente de Conta. Ordem de quem vence: corrigir prejuízo, estoque ou margem → teste em andamento no Laboratório → conter ADS → acelerar. A oportunidade que perde fica segurada e sai da Caixa; a sugestão de outro agente que perde não é alterada, só aparece aqui. Ação sem efeito na Central ou teste que piorou não volta por ${G.JANELA_APRENDIZADO || 90} dias, a não ser que o produto mude (preço, margem, vendas ou estoque). Último cálculo: ${dataBRt(Math.max(0, ...cids.map(cid => st.orq[cid]?.em || 0)))}.</p>`;
+  }
+
   function render() {
     if (window._opSt !== st) return;
     const root = el.querySelector('#op-root'); if (!root) return;
@@ -181,7 +202,7 @@ Router.register('oportunidades', (params, el) => {
         <div><span>Resultados comprovados</span><b>${acomp.filter(l => A.statusDe(l.id) === 'validada').length}</b><small>de ${acomp.length} executada(s)</small></div>
       </div>
       <div class="op-filtros">
-        <div class="op-abas" role="tablist">${[['abertas', `Oportunidades <b>${abertas.length}</b>`], ['acompanhamento', `Acompanhamento <b>${acomp.length}</b>`], ['produtos', 'Produtos']].map(([k, r]) => `<button role="tab" aria-selected="${st.aba === k}" class="${st.aba === k ? 'sel' : ''}" onclick="window._opAba('${k}')">${r}</button>`).join('')}</div>
+        <div class="op-abas" role="tablist">${[['abertas', `Oportunidades <b>${abertas.length}</b>`], ['acompanhamento', `Acompanhamento <b>${acomp.length}</b>`], ['produtos', 'Produtos'], ['orquestracao', 'Orquestração']].map(([k, r]) => `<button role="tab" aria-selected="${st.aba === k}" class="${st.aba === k ? 'sel' : ''}" onclick="window._opAba('${k}')">${r}</button>`).join('')}</div>
         <div class="op-sel">
           ${foco() ? '' : `<label>Cliente<select class="form-input" onchange="window._opFiltro('cli', this.value)">${opt('', 'Todos', st.cli)}${clientes.map(([id, n]) => opt(id, n, st.cli)).join('')}</select></label>`}
           <label>Gestor<select class="form-input" onchange="window._opFiltro('gestor', this.value)">${opt('todos', 'Todos', st.gestor)}${gestores.map(g => opt(g.id, g.nome, st.gestor)).join('')}${opt('sem', 'Sem gestor', st.gestor)}</select></label>
@@ -191,6 +212,7 @@ Router.register('oportunidades', (params, el) => {
       </div>
       ${semDados ? '<div class="card op-vazio">Ainda não há oportunidades calculadas. Elas saem no próximo plano diário do Gerente de Conta (todo dia de manhã) ou ao atualizar o plano de um cliente no Plano de ação.</div>'
         : st.aba === 'produtos' ? renderProdutos()
+        : st.aba === 'orquestracao' ? renderOrquestracao()
         : `${st.aba === 'abertas' && !st.cli && !foco() && ranking.length > 1 ? `<div class="card op-rank"><b>Clientes com maior potencial</b>${ranking.sort((a, b) => (b.potencial_lucro || 0) - (a.potencial_lucro || 0) || (b.potencial_faturamento || 0) - (a.potencial_faturamento || 0)).slice(0, 6).map(r => `<button onclick="window._opFiltro('cli','${h(r.cid)}')"><span>${h(nomeCli(r.cid))}</span><small>${R$(r.potencial_faturamento)} · lucro ${R$(r.potencial_lucro)} · ${r.oportunidades} oport.</small></button>`).join('')}</div>` : ''}
           <div class="op-cols"><span>#</span><span>Oportunidade</span><span>Tipo</span><span>Faturamento</span><span>Lucro</span><span>Confiança</span><span>Status</span></div>
           <div class="card op-lista">${lista.length ? lista.slice(0, st.limite).map(linhaHTML).join('') : `<div class="op-vazio">${st.aba === 'abertas' ? 'Nenhuma oportunidade aberta com estes filtros.' : 'Nenhuma ação executada ainda. Ao marcar uma oportunidade como executada, ela vem para cá com a medição antes × depois.'}</div>`}</div>
@@ -268,7 +290,8 @@ Router.register('oportunidades', (params, el) => {
     .op-chip{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
     .op-t-operacao_prejuizo,.op-t-risco_estoque{background:color-mix(in srgb,var(--red) 12%,transparent)} .op-t-escala_agressiva,.op-t-escala_moderada{background:color-mix(in srgb,#1f9d74 14%,transparent)}
     .op-t-recuperacao,.op-t-defesa_rentabilidade{background:color-mix(in srgb,#b45309 13%,transparent)}
-    .op-st{font-size:12px;color:var(--text-secondary)} .op-st-aprovada,.op-st-em_execucao{color:var(--accent);font-weight:600} .op-st-validada{color:#1f9d74;font-weight:600} .op-st.atrasada{color:var(--red)}
+    .op-st{font-size:12px;color:var(--text-secondary)} .op-st-aprovada,.op-st-em_execucao{color:var(--accent);font-weight:600} .op-st-validada{color:#1f9d74;font-weight:600} .op-st.atrasada{color:var(--red)} .op-st-segurada{color:#b45309;font-weight:600}
+    .op-orq{padding:12px 16px;margin-bottom:10px;font-size:13px} .op-orq h4{margin:10px 0 4px;font-size:12.5px;font-weight:600;color:var(--text-secondary)} .op-orq ul{margin:0;padding-left:18px;line-height:1.6}
     .op-det{padding:2px 14px 14px 52px;font-size:13px;line-height:1.5} .op-det p{margin:6px 0}
     .op-ev ul,.op-hist ul{margin:4px 0 6px;padding-left:18px;color:var(--text-secondary)}
     .op-grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin:10px 0}

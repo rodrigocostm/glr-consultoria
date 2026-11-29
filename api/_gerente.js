@@ -23,6 +23,7 @@ const plano90 = require('../js/plano-90');
 const lab = require('../js/lab-conversao');
 const coletiva = require('../js/inteligencia-coletiva');
 const growthScore = require('../js/growth-score');
+const orquestrador = require('../js/orquestrador');
 const scoreContas = require('../js/score-contas');
 const cerebro = require('./_cerebro-agentes');
 const { visitasItem, visitasConta } = require('./_funil');
@@ -522,7 +523,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
   const [clientes, vinc, metas, metasPed, metasTac, gestores, nicks, estados, configs, pendentes, medidos, resumosOutros] = await Promise.all([
     lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {}), lerStorage('glr_metas').then(x => x || {}), lerStorage('glr_metas_pedidos').then(x => x || {}), lerStorage('glr_metas_tacos').then(x => x || {}), lerStorage('glr_gestores').then(x => x || []), lerStorage('glr_mc_nicknames').then(x => x || {}),
     // em 2 partes: juntas passam de 1000 linhas e o Supabase corta o excesso (lojas sumiam do plano)
-    Promise.all(['resumo,sinais,promocoes', 'reputacao,qualidade,funil,oportunidades,crescimento'].map(rs => sbSelect('glr_sync_estado', `recurso=in.(${rs})&marketplace=in.(ml,shopee)&select=marketplace,conta_id,recurso,cursor`).catch(() => []))).then(p => p.flat()),
+    Promise.all(['resumo,sinais,promocoes', 'reputacao,qualidade,funil,oportunidades,crescimento'].map(rs => sbSelect('glr_sync_estado', `recurso=in.(${rs})&marketplace=in.(ml,shopee)&select=marketplace,conta_id,recurso,ultimo_sucesso,cursor`).catch(() => []))).then(p => p.flat()),
     sbSelect('glr_agente_config', 'select=conta_id,marketplace,meta_acos,cliente_nome').catch(() => []),
     sbSelect('glr_agente_log', `tipo=eq.alerta&resultado=eq.so_alerta&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 10 * 864e5).toISOString())}&select=conta_id,titulo,dados,criado_em&limit=3000`).catch(() => []),
     sbSelect('glr_agente_log', `tipo=in.(decisao,alerta)&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 46 * 864e5).toISOString())}&select=conta_id,titulo,dados,criado_em&order=criado_em.desc&limit=6000`).catch(() => []),
@@ -533,9 +534,9 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
   const [p90Ant, expansoes, growthAcoes, experimentos, lancados, gsAnt, cfgSaude] = await Promise.all([
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.plano90&select=conta_id,cursor').catch(() => []),
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.expansao&select=conta_id,ops:cursor->oportunidades').catch(() => []),
-    sbSelect('glr_growth_acoes', 'select=id,cliente_id,status,conta_id,produto_id,tipo,titulo,historico,prazo&limit=10000').catch(() => []),
+    sbSelect('glr_growth_acoes', 'select=id,cliente_id,status,marketplace,conta_id,produto_id,tipo,titulo,historico,prazo,linha_base,atualizado_em&limit=10000').catch(() => []),
     // Laboratório de conversão: experimentos (os cancelados não contam nem como interferência)
-    sbSelect('glr_growth_experimentos', 'status=neq.cancelado&select=id,cliente_id,marketplace,conta_id,produto_id,op_id,mudanca,inicio,fim,status,medicao,conclusao,aprendizado&limit=5000').catch(() => []),
+    sbSelect('glr_growth_experimentos', 'status=neq.cancelado&select=id,cliente_id,marketplace,conta_id,produto_id,op_id,mudanca,inicio,fim,status,medicao,conclusao,aprendizado,atualizado_em&limit=5000').catch(() => []),
     // Fábrica de novos produtos (Fase 3): lançados, para medir o faturamento
     sbSelect('glr_growth_produtos', 'lancado_em=not.is.null&status=neq.descartado&select=id,cliente_id,marketplace,conta_id,item_ids,lancado_em&limit=5000').catch(() => []),
     // Growth Score (Fase 4): histórico gravado ontem e os pesos do Score da operação (dimensão saúde)
@@ -562,7 +563,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
   const resumoOutro = Object.fromEntries(resumosOutros.map(e => [`${e.marketplace}:${e.conta_id}`, e.cursor]));
   const mktOutro = m => { m = String(m || '').toLowerCase(); return m === 'amazon' ? 'amazon' : ['tiktok', 'tiktok_shop', 'tiktokshop'].includes(m) ? 'tiktok' : m === 'magalu' ? 'magalu' : m === 'shein' ? 'shein' : null; };
   const est = {};
-  for (const e of estados) { const k = `${e.marketplace}:${e.conta_id}`; (est[k] = est[k] || {})[e.recurso] = e.cursor; }
+  for (const e of estados) { const k = `${e.marketplace}:${e.conta_id}`; const x = (est[k] = est[k] || { _idade: {} }); x[e.recurso] = e.cursor; x._idade[e.recurso] = e.ultimo_sucesso || null; }
   const cfgDe = Object.fromEntries(configs.map(c => [String(c.conta_id), c]));
   const desde7 = Date.now() - 7 * 864e5;
   const ontem = isoBRT(1), mesIni = ontem.slice(0, 8) + '01';
@@ -581,7 +582,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       const mkt = mktDe(ct.marketplace); if (!mkt) continue;
       const conta = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.external_id);
       const e = est[`${mkt}:${conta}`] || est[`${mkt}:${ct.external_id}`]; if (!e) continue;
-      lojas.push({ mkt, conta, nome: nicks[ct.external_id] || ct.tags?.[0]?.name || ct.nickname || '', resumo: e.resumo, sinais: e.sinais, promocoes: e.promocoes, reputacao: e.reputacao, qualidade: e.qualidade, funil: e.funil, oportunidades: e.oportunidades, crescimento: e.crescimento });
+      lojas.push({ mkt, conta, nome: nicks[ct.external_id] || ct.tags?.[0]?.name || ct.nickname || '', resumo: e.resumo, sinais: e.sinais, promocoes: e.promocoes, reputacao: e.reputacao, qualidade: e.qualidade, funil: e.funil, oportunidades: e.oportunidades, crescimento: e.crescimento, idade: e._idade });
     }
     if (!lojas.length) return;
     // só para as métricas do mês: lojas das outras plataformas (os agentes e o Raio-X seguem só ML/Shopee)
@@ -673,7 +674,13 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
     // Growth Engine (Fase 1): motor de escala + central de oportunidades, só com os dados já em memória (sem IA, sem MCP).
     // Linha própria em glr_sync_estado para não pesar a leitura do plano na Caixa de decisões.
     try {
-      const g = growth.build({ cliente: { id: c.id, nome: c.nome, gestor: gestorNome(c.gestorId) }, lojas, raioX, tetoTacos: metaTacos });
+      // Fase 4 — aprendizado contínuo: o que já foi tentado sem resultado não volta sem justificativa nova
+      const expCli = experimentos.filter(x => String(x.cliente_id) === String(c.id));
+      const falhas = growth.falhasDe(growthAcoes.filter(a => String(a.cliente_id) === String(c.id)), expCli);
+      const g = growth.build({ cliente: { id: c.id, nome: c.nome, gestor: gestorNome(c.gestorId) }, lojas, raioX, tetoTacos: metaTacos, falhas });
+      // Fase 4 — orquestração: conflitos com as sugestões dos outros agentes e testes em andamento, dados velhos
+      try { g.orquestracao = orquestrador.orquestrar({ lojas, growth: g, pendentes, experimentos: expCli }); g.resumo.orquestracao = g.orquestracao.resumo; }
+      catch (e) { console.warn('[gerente] orquestração', c.nome, e.message); }
       plano.growth = g.resumo;
       await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'growth', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: g.oportunidades.length, cursor: g }, 'marketplace,conta_id,recurso');
       try { // Fase 2: plano de 90 dias (refeito todo dia; base, meta e início ficam fixos no ciclo; revisão 1x por semana)

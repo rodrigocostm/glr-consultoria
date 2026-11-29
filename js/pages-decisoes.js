@@ -95,7 +95,7 @@ Router.register('decisoes', (params, el) => {
         const [g] = await Promise.all([_sb.from('glr_sync_estado').select('conta_id,em:cursor->em,ops:cursor->oportunidades').eq('marketplace', 'sistema').eq('recurso', 'growth'), GLRGrowthAcoes.carregar()]);
         if (g.error) throw g.error;
         for (const r of g.data || []) {
-          const novas = (r.ops || []).filter(o => !o.naCaixa && o.tipo !== 'validacao' && GLRGrowthAcoes.statusDe(o.id) === 'nova' && !locais['growth:' + o.id]).slice(0, 3);
+          const novas = (r.ops || []).filter(o => !o.naCaixa && !o.segurada && o.tipo !== 'validacao' && GLRGrowthAcoes.statusDe(o.id) === 'nova' && !locais['growth:' + o.id]).slice(0, 3);
           for (const o of novas) itens.push({ id: 'growth:' + o.id, growth: o, tipo: 'growth', mkt: o.mkt, conta: String(o.conta), titulo: o.titulo,
             acao: `${o.tipoTxt} · faturamento ${o.potencial_faturamento != null ? R$(o.potencial_faturamento) : 'sem dados'} · lucro ${o.potencial_lucro != null ? R$(o.potencial_lucro) : 'sem dados'} em 30 dias`,
             porque: `${o.diagnostico}. ${o.acao}`, impacto: o.potencial_lucro != null ? o.potencial_lucro / 30 * 7 : null, impactoTipo: 'ganho', urgente: !!o.urgente, prazo: o.urgente ? new Date(Date.now() + (o.prazo_dias || 3) * 864e5).toISOString() : undefined,
