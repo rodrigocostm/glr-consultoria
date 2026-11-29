@@ -1,0 +1,72 @@
+// Faturamento de hoje no Dashboard = mesma conta do Vendômetro (GLRVendometro.hoje):
+// só pedidos válidos das contas vinculadas, do cliente em foco ou da carteira toda.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+
+function montar(pedidos) {
+  const store = new Map([['glr_mc_vinculos', JSON.stringify({
+    1: [{ marketplace: 'shopee', external_id: 'S1', param_to_use: { shopId: 'S1' } }],
+    2: [{ marketplace: 'ml', external_id: 'M2', param_to_use: { meliUserId: 'M2' } }],
+  })]]);
+  const consultas = [];
+  const q = () => {
+    const f = {};
+    const o = {
+      select() { return o; }, order() { return o; },
+      gte(_, v) { f.de = Date.parse(v); return o; }, lt(_, v) { f.ate = Date.parse(v); return o; },
+      range() { consultas.push(f); return Promise.resolve({ data: pedidos.filter(p => { const t = Date.parse(p.criado_em); return t >= f.de && t < f.ate; }), error: null }); },
+    };
+    return o;
+  };
+  const ctx = {
+    console, Date, JSON, Math, Object, Array, String, Number, Promise, Set, Map,
+    localStorage: { getItem: k => store.get(k) ?? null, setItem() {}, removeItem() {} },
+    Router: { register() {} },
+    BaseDados: { mktDe: m => m },
+    GLR: { clientes: [{ id: 1, nome: 'Um' }, { id: 2, nome: 'Dois' }] },
+    _sb: { from: () => q() },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(require.resolve('../js/status-pedido.js'), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(require.resolve('../js/pages-vendometro.js'), 'utf8'), ctx);
+  return { ctx, consultas };
+}
+
+const agora = Date.now(), DIA = 864e5;
+const ped = (id, conta, mkt, t, valor, status = 'paid', situacao = 'valido') =>
+  ({ marketplace: mkt, conta_id: conta, pedido_id: id, criado_em: new Date(t).toISOString(), situacao, status_original: status, valor_bruto: valor });
+const pedidos = [
+  ped('a', 'S1', 'shopee', agora - 1000, 100, 'completed'),
+  ped('b', 'M2', 'ml', agora - 2000, 50),
+  ped('c', 'M2', 'ml', agora - 3000, 999, 'cancelled', 'cancelado'), // cancelado: fora
+  ped('d', 'X9', 'ml', agora - 4000, 777),                            // conta sem cliente: fora
+  ped('e', 'S1', 'shopee', agora - DIA - 5000, 80, 'completed'),       // ontem antes desta hora
+  ped('f', 'S1', 'shopee', agora - DIA + 60000, 500, 'completed'),     // ontem depois desta hora: fora
+];
+
+test('carteira toda: soma válidos de todas as contas vinculadas', async () => {
+  const { ctx } = montar(pedidos);
+  const r = await ctx.GLRVendometro.hoje('');
+  // pedidos de hoje só entram se caírem no dia de Brasília; o teste roda perto da meia-noite raramente
+  const hojeBRT = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
+  if (new Date(agora - 4000 - 3 * 3600e3).toISOString().slice(0, 10) !== hojeBRT) return;
+  assert.equal(r.fat, 150); assert.equal(r.ped, 2); assert.equal(r.fatOntemAgora, 80);
+});
+
+test('cliente em foco: só as contas dele', async () => {
+  const { ctx } = montar(pedidos);
+  const r = await ctx.GLRVendometro.hoje('2');
+  const hojeBRT = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
+  if (new Date(agora - 4000 - 3 * 3600e3).toISOString().slice(0, 10) !== hojeBRT) return;
+  assert.equal(r.fat, 50); assert.equal(r.ped, 1); assert.equal(r.fatOntemAgora, 0);
+});
+
+test('Vendômetro e Dashboard usam o mesmo mapa de contas', () => {
+  const src = fs.readFileSync(require.resolve('../js/pages-vendometro.js'), 'utf8');
+  assert.match(src, /return window\.GLRVendometro\.contasVinculadas\(st\.gestor\)/);
+  const dash = fs.readFileSync(require.resolve('../js/pages-dashboard.js'), 'utf8');
+  assert.match(dash, /window\.GLRVendometro\.hoje\(foco\)/);
+});

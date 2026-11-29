@@ -12,11 +12,58 @@
 // cancelados, reembolsados/devolvidos e em aberto (js/status-pedido.js). Visitas: API do Mercado Livre (a Shopee não
 // fornece visitas pela API).
 // ============================================================
+// Contas vinculadas a clientes ("ml:123" → cliente) e o faturamento de hoje com a
+// mesma regra do Vendômetro: o Dashboard Executivo usa isto para mostrar o mesmo
+// número do destaque (todas as plataformas, sem filtro de gestor).
+window.GLRVendometro = (() => {
+  const HORA = 3600e3, DIA = 24 * HORA;
+  const isoDia = t => new Date(t - 3 * HORA).toISOString().slice(0, 10);
+  function contasVinculadas(gestor = '') {
+    let vinc = {}; try { vinc = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}') || {}; } catch (e) {}
+    const clientes = new Map((GLR.clientes || []).map(c => [String(c.id), c]));
+    const mapa = new Map();
+    for (const [cid, contas] of Object.entries(vinc)) {
+      const cli = clientes.get(String(cid)); if (!cli) continue;
+      if (gestor && String(cli.gestorId || '') !== gestor) continue; // filtro por gestor: só a carteira dele
+      for (const ct of contas || []) {
+        const mkt = BaseDados.mktDe(ct.marketplace); if (!mkt) continue;
+        const id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
+        mapa.set(`${mkt}:${id}`, { cli, mkt, id, nome: ct.tags?.[0]?.name || ct.nickname || id });
+      }
+    }
+    return mapa;
+  }
+  async function pedidos(de, ate) {
+    const out = [];
+    for (let off = 0; off < 30000; off += 1000) {
+      const { data, error } = await _sb.from('glr_pedidos').select('marketplace,conta_id,pedido_id,criado_em,situacao,status_original,valor_bruto')
+        .gte('criado_em', new Date(de).toISOString()).lt('criado_em', new Date(ate).toISOString()).order('criado_em').range(off, off + 999);
+      if (error) throw new Error(error.message);
+      out.push(...(data || []));
+      if (!data || data.length < 1000) break;
+    }
+    return out;
+  }
+  // Hoje (até agora) × ontem até a mesma hora, só pedidos válidos das contas vinculadas.
+  async function hoje(clienteId = '') {
+    const agora = Date.now(), dia = isoDia(agora), ini = new Date(`${dia}T00:00:00-03:00`).getTime();
+    const [rh, ro] = await Promise.all([pedidos(ini, ini + DIA), pedidos(ini - DIA, agora - DIA + 1)]);
+    const contas = contasVinculadas();
+    const soma = rows => rows.reduce((t, p) => {
+      const ct = contas.get(`${p.marketplace}:${p.conta_id}`);
+      if (!ct || (clienteId && String(ct.cli.id) !== String(clienteId)) || !window.GLRStatusPedido.valido(p)) return t;
+      t.fat += Number(p.valor_bruto) || 0; t.ped++; return t;
+    }, { fat: 0, ped: 0 });
+    const h = soma(rh), o = soma(ro);
+    return { dia, fat: h.fat, ped: h.ped, fatOntemAgora: o.fat, em: agora };
+  }
+  return { contasVinculadas, hoje };
+})();
+
 Router.register('vendometro', (params, el) => {
   const R$ = (v, c = 2) => 'R$ ' + (v || 0).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c });
   const N = v => Math.round(v || 0).toLocaleString('pt-BR');
   const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const lerJSON = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k) || 'null'); return v ?? d; } catch (e) { return d; } };
   const MKT = { ml: { sigla: 'ML', nome: 'Mercado Livre', cor: '#d9a400' }, shopee: { sigla: 'SH', nome: 'Shopee', cor: '#eb6834' }, amazon: { sigla: 'AMZ', nome: 'Amazon', cor: '#8b95a7' }, tiktok: { sigla: 'TT', nome: 'TikTok Shop', cor: '#1fb8b4' }, magalu: { sigla: 'MGL', nome: 'Magalu', cor: '#0a84ff' }, shein: { sigla: 'SHN', nome: 'Shein', cor: '#9aa0aa' } };
   const HORA = 3600e3, DIA = 24 * HORA;
   const horaBRT = t => new Date(t - 3 * HORA).getUTCHours();
@@ -56,19 +103,7 @@ Router.register('vendometro', (params, el) => {
       const cli = { id: String(cfgPortal.clienteId), nome: cfgPortal.clienteNome || 'Minha loja' };
       return new Map((st.contasPortal || []).map(c => [`${c.mkt}:${c.id}`, { cli, ...c }]));
     }
-    const vinc = lerJSON('glr_mc_vinculos', {});
-    const clientes = new Map((GLR.clientes || []).map(c => [String(c.id), c]));
-    const mapa = new Map();
-    for (const [cid, contas] of Object.entries(vinc)) {
-      const cli = clientes.get(String(cid)); if (!cli) continue;
-      if (st.gestor && String(cli.gestorId || '') !== st.gestor) continue; // filtro por gestor: só a carteira dele
-      for (const ct of contas || []) {
-        const mkt = BaseDados.mktDe(ct.marketplace); if (!mkt) continue;
-        const id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
-        mapa.set(`${mkt}:${id}`, { cli, mkt, id, nome: ct.tags?.[0]?.name || ct.nickname || id });
-      }
-    }
-    return mapa;
+    return window.GLRVendometro.contasVinculadas(st.gestor);
   }
 
   // Cache local de datas encerradas, isolado por usuário/portal.
