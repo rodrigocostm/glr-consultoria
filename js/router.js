@@ -71,7 +71,7 @@ const Router = {
       'segundo-cerebro': 'Segundo Cérebro da operação',
       adviser: 'Adviser · Estratégia GLR',
       dashboard: 'Dashboard Executivo',
-      decisoes: 'Caixa de decisões', oportunidades: 'Central de oportunidades', laboratorio: 'Laboratório de conversão', concorrencia: 'Radar de concorrência',notificacoes:'Notificações',
+      decisoes: 'Caixa de decisões', oportunidades: 'Central de oportunidades', laboratorio: 'Laboratório de conversão', concorrencia: 'Radar de concorrência', fabrica: 'Fábrica de novos produtos',notificacoes:'Notificações',
       chat: 'Chat com os agentes',
       clientes: 'Gestão de Clientes',
       'cliente-perfil': 'Perfil do Cliente',

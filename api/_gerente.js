@@ -18,6 +18,7 @@
 const MAX_ACOES = 7;
 const oportunidades = require('../js/plano-oportunidades');
 const growth = require('../js/growth-engine');
+const fabrica = require('../js/fabrica-produtos');
 const plano90 = require('../js/plano-90');
 const lab = require('../js/lab-conversao');
 const coletiva = require('../js/inteligencia-coletiva');
@@ -465,6 +466,26 @@ async function medirExperimentos(sbSelect, sbUpdate, c, lojas, experimentos, aco
   }
 }
 
+// Fábrica de novos produtos: faturamento, unidades e lucro (com margem conhecida) dos anúncios lançados
+async function medirLancados(sbSelect, sbUpdate, c, lojas, lancados) {
+  if (!sbUpdate) return;
+  const hoje = isoBRT(0), cache = new Map();
+  for (const p of (lancados || []).filter(x => String(x.cliente_id) === String(c.id) && (x.item_ids || []).length)) {
+    const alvo = lojas.filter(L => (!p.marketplace || L.mkt === p.marketplace) && (!p.conta_id || String(L.conta) === String(p.conta_id)));
+    const pedidos = [];
+    let ok = false;
+    for (const L of alvo) {
+      const k = `${L.mkt}:${L.conta}`, desde = new Date(`${p.lancado_em}T03:00:00Z`).toISOString();
+      if (!cache.has(k) || cache.get(k).desde > desde) cache.set(k, { desde, pedidos: await pedidosDaLoja(sbSelect, L, desde) });
+      if (cache.get(k).pedidos) { ok = true; pedidos.push(...cache.get(k).pedidos); }
+    }
+    if (!ok) continue;
+    const L0 = alvo.find(L => L.sinais?.itens?.[String(p.item_ids[0])]);
+    const r = fabrica.resultado(p, pedidos, { margem: L0?.sinais?.itens?.[String(p.item_ids[0])]?.m ?? null, hoje });
+    if (r) await sbUpdate('glr_growth_produtos', `id=eq.${encodeURIComponent(p.id)}`, { resultado: { ...r, em: new Date().toISOString() } });
+  }
+}
+
 async function escrever(Anthropic, anthropicKey, fatos) {
   if (!anthropicKey || !Anthropic) return null;
   // até 3 tentativas: com vários clientes ao mesmo tempo a API pode recusar por limite (429/529)
@@ -507,12 +528,14 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
     sbSelect('glr_sync_estado', 'recurso=eq.resumo&marketplace=in.(amazon,tiktok,magalu,shein)&select=marketplace,conta_id,cursor').catch(() => []),
   ]);
   // Plano de 90 dias (Growth Engine, Fase 2): ciclo anterior, Agente de Expansão e decisões da Central
-  const [p90Ant, expansoes, growthAcoes, experimentos] = await Promise.all([
+  const [p90Ant, expansoes, growthAcoes, experimentos, lancados] = await Promise.all([
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.plano90&select=conta_id,cursor').catch(() => []),
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.expansao&select=conta_id,ops:cursor->oportunidades').catch(() => []),
     sbSelect('glr_growth_acoes', 'select=id,cliente_id,status,conta_id,produto_id,tipo,titulo,historico&limit=10000').catch(() => []),
     // Laboratório de conversão: experimentos (os cancelados não contam nem como interferência)
     sbSelect('glr_growth_experimentos', 'status=neq.cancelado&select=id,cliente_id,marketplace,conta_id,produto_id,op_id,mudanca,inicio,fim,status,medicao,conclusao,aprendizado&limit=5000').catch(() => []),
+    // Fábrica de novos produtos (Fase 3): lançados, para medir o faturamento
+    sbSelect('glr_growth_produtos', 'lancado_em=not.is.null&status=neq.descartado&select=id,cliente_id,marketplace,conta_id,item_ids,lancado_em&limit=5000').catch(() => []),
   ]);
   const p90De = Object.fromEntries(p90Ant.map(r => [r.conta_id, r.cursor])), expDe = Object.fromEntries(expansoes.map(r => [r.conta_id, { oportunidades: r.ops || [] }]));
   // Ações já MEDIDAS (7 dias antes × depois) dos últimos 46 dias, paginadas: o banco devolve no
@@ -655,6 +678,8 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       } catch (e) { console.warn('[gerente] plano90', c.nome, e.message); }
       try { await medirExperimentos(sbSelect, h.sbUpdate, c, lojas, experimentos, growthAcoes, medidos); }
       catch (e) { console.warn('[gerente] laboratório', c.nome, e.message); }
+      try { await medirLancados(sbSelect, h.sbUpdate, c, lojas, lancados); }
+      catch (e) { console.warn('[gerente] fábrica', c.nome, e.message); }
     } catch (e) { console.warn('[gerente] growth', c.nome, e.message); }
     // Segundo Cérebro: a nota "Agentes · <Cliente>" com o que os agentes sabem e aprenderam
     try { await cerebro.anotarCliente(c, plano, lojas, medicoes); lojas.forEach(L => contasCerebro.add(String(L.conta))); paraCerebro.push({ nome: c.nome, semaforo, pctMeta: metricas.pctMeta, tacos: metricas.tacos }); }
