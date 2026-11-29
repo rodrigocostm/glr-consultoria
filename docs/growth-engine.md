@@ -136,3 +136,10 @@ Caixa de decisões (entrada e resolução), Plano de ação (tela do cliente), `
   - Cada achado cita a fonte e a data da consulta. Até 2 por conta vão para a Caixa de decisões como informativo (tipo "Concorrência"). Não repetem por 21 dias e vencem em 7.
   - Nada muda em anúncio, preço ou campanha. O estado fica em `glr_sync_estado` ml/<conta>/`concorrencia`.
   - Avantpro não entrou: está conectado só à conta do Claude, não ao sistema.
+- **Fábrica de novos produtos**: tela `#fabrica` (grupo Anúncios e produtos), tabela `glr_growth_produtos` (`supabase-growth-produtos.sql`, aditiva, já aplicada) e regras em `js/fabrica-produtos.js`.
+  - O pipeline tem 11 etapas, da oportunidade à escala. Avança uma etapa por vez e volta com nota.
+  - Travas: custos pede custo e preço alvo; aprovação pede a nota de como o cliente aprovou; cadastro pede o código do anúncio publicado. O lançamento grava a data.
+  - Sugestões vêm do Agente de Expansão (produto que vende e falta num canal) e do Radar de concorrência (termo em alta), sempre com a fonte. Não repetem o que já está no pipeline.
+  - O Gerente mede todo dia o faturamento, as unidades e o lucro dos anúncios lançados, desde o lançamento e nos últimos 30 dias. O lucro só aparece com margem conhecida.
+  - A meta de lançamentos para 90 dias sai do ritmo real dos últimos 180 dias, com 20% a mais. Sem histórico, vira uma referência marcada como tal: 1 por canal com conta, até 3.
+  - Nada é publicado pelo sistema: o cadastro do anúncio segue com a equipe.
