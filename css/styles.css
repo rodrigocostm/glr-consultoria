@@ -1387,6 +1387,37 @@ body.sidebar-mini .nav-casa::before { content: attr(data-ini); font-size: 13px; 
 @media (min-width: 1280px) { body.com-painel-ia:not(.painel-ia-largo) #main { margin-right: 480px; min-width: 0; } }
 @media (max-width: 640px) { .painel-ia, .painel-ia.largo { width: 100vw; } .painel-ia-ctx { order: 3; flex-basis: 100%; } }
 
+/* ── Menu lateral interno (celular): as 8 seções do menu do topo, uma aberta por vez ──
+   Só existe fora do portal (nav.js não monta no portal). */
+.nav-aba { padding: 0 10px; }
+.nav-aba + .nav-aba { border-top: 1px solid rgba(255,255,255,.06); }
+.nav-aba-tit {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 50px; padding: 0 8px;
+  background: none; border: 0; border-radius: 10px; cursor: pointer; text-align: left;
+  font: 550 15px/1.2 var(--font-ui, inherit); color: var(--text-primary);
+}
+.nav-aba-tit:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-aba-ico { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; flex: none; color: var(--text-muted); background: color-mix(in srgb, var(--text-primary) 6%, transparent); transition: background .15s, color .15s; }
+.nav-aba-nome { flex: 1; min-width: 0; }
+.nav-aba-n { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
+.nav-aba .nav-grupo-seta { opacity: .55; transition: transform .18s ease; }
+.nav-aba.aberta .nav-grupo-seta { transform: rotate(90deg); }
+.nav-aba.aberta .nav-aba-ico { background: linear-gradient(135deg,#0E6BFF,#087FAF); color: #fff; }
+.nav-aba.aberta .nav-aba-n { opacity: 0; }
+.nav-aba-corpo { display: none; padding: 0 0 10px 44px; }
+.nav-aba.aberta .nav-aba-corpo { display: block; }
+.nav-aba.vazia { display: none; }
+.nav-aba .nav-grupo { padding: 0; }
+.nav-aba .nav-grupo + .nav-grupo { margin-top: 6px; }
+.nav-aba .nav-grupo-tit { cursor: default; padding: 8px 10px 4px; font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; opacity: .75; }
+.nav-aba .nav-grupo-tit:hover { background: none; color: inherit; }
+.nav-aba.um-grupo .nav-grupo-tit { display: none; }
+.nav-aba .nav-grupo-itens { display: block; }
+.nav-aba .nav-item .nav-icon { display: none; }
+.glr-app .nav-aba-tit { color: #fff; }
+.glr-app .nav-aba-ico { color: #9BB4D0; background: rgba(255,255,255,.06); }
+.glr-app .nav-aba.aberta .nav-aba-ico { color: #fff; }
+
 /* ── Menu do topo (versão interna, estilo UpSeller) ──
    Só no computador e só para a equipe: o portal (body.modo-portal) e o celular
    seguem com o menu lateral de sempre. */
