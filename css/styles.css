@@ -1486,3 +1486,32 @@ body.sidebar-mini .nav-casa::before { content: attr(data-ini); font-size: 13px; 
 .topnav-sair { margin-top: 8px; color: var(--text-secondary); border-top: 1px solid var(--border); border-radius: 0 0 8px 8px; padding-top: 10px; }
 @media (max-width: 1180px) { .topnav-aba-bt { padding: 0 11px; font-size: 13.5px; } .topnav-painel { gap: 28px; } }
 @media (prefers-reduced-motion: reduce) { .topnav-painel, .topnav-aba.aberta > .topnav-painel { transition: none; } }
+/* Letreiro de faturamento (js/letreiro.js): logo depois da aba "Mais"; total GLR fixo
+   e um cliente por vez trocando de baixo para cima, como painel de aeroporto. */
+.topnav-abas { flex: 0 1 auto; }
+.topnav-conta { margin-left: auto; }
+.topnav-letreiro {
+  flex: 1 1 auto; min-width: 0; max-width: 430px; align-self: center; margin: 0 12px 0 10px;
+  display: flex; align-items: center; gap: 0; height: 32px; padding: 0; overflow: hidden;
+  background: rgba(255,255,255,.045); border: 1px solid rgba(25,194,255,.18); border-radius: 8px;
+  color: #fff; font: 500 12.5px/1 var(--font-ui); cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.topnav-letreiro[hidden] { display: none; }
+.topnav-letreiro:hover { background: rgba(255,255,255,.075); border-color: rgba(25,194,255,.32); }
+.topnav-letreiro:focus-visible { outline: 2px solid #19C2FF; outline-offset: 2px; }
+.ltr-total { display: flex; align-items: center; gap: 7px; padding: 0 11px; height: 100%; flex: none; white-space: nowrap; }
+.ltr-ponto { width: 6px; height: 6px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); flex: none; }
+.ltr-rot { color: #9BB4D0; font-size: 11.5px; letter-spacing: .02em; }
+.ltr-total-val { font-weight: 650; color: #fff; }
+.ltr-vaga { position: relative; flex: 1; min-width: 0; height: 100%; border-left: 1px solid rgba(25,194,255,.16); overflow: hidden; }
+.ltr-vaga[hidden] { display: none; }
+.ltr-linha { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; padding: 0 11px; white-space: nowrap; }
+.ltr-nome { color: #C9D8EA; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ltr-val { margin-left: auto; color: #19C2FF; font-weight: 600; flex: none; }
+.ltr-entra { animation: ltr-entra .42s cubic-bezier(.2,.7,.2,1) both; }
+.ltr-sai { animation: ltr-sai .42s cubic-bezier(.4,0,.6,1) both; }
+@keyframes ltr-entra { from { transform: translateY(100%); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes ltr-sai { from { transform: none; opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
+@media (max-width: 1320px) { .ltr-rot { display: none; } .topnav-letreiro { max-width: 300px; } }
+@media (max-width: 1100px) { .ltr-vaga { display: none; } }
+@media (prefers-reduced-motion: reduce) { .ltr-entra, .ltr-sai { animation: none; } }

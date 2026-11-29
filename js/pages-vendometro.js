@@ -44,10 +44,21 @@ window.GLRVendometro = (() => {
     }
     return out;
   }
+  // Pedidos de hoje e de ontem até esta hora: uma leitura serve o Dashboard e o
+  // letreiro do topo; relê no máximo a cada minuto (pedidos em curso são compartilhados).
+  let base = null;
+  function lerBase() {
+    const agora = Date.now(), dia = isoDia(agora);
+    if (base && base.dia === dia && agora - base.em < 60e3) return base.p;
+    const ini = new Date(`${dia}T00:00:00-03:00`).getTime();
+    const p = Promise.all([pedidos(ini, ini + DIA), pedidos(ini - DIA, agora - DIA + 1)]).then(([rh, ro]) => ({ dia, em: agora, rh, ro }));
+    base = { dia, em: agora, p };
+    p.catch(() => { if (base && base.p === p) base = null; });
+    return p;
+  }
   // Hoje (até agora) × ontem até a mesma hora, só pedidos válidos das contas vinculadas.
   async function hoje(clienteId = '') {
-    const agora = Date.now(), dia = isoDia(agora), ini = new Date(`${dia}T00:00:00-03:00`).getTime();
-    const [rh, ro] = await Promise.all([pedidos(ini, ini + DIA), pedidos(ini - DIA, agora - DIA + 1)]);
+    const { dia, em, rh, ro } = await lerBase();
     const contas = contasVinculadas();
     const soma = rows => rows.reduce((t, p) => {
       const ct = contas.get(`${p.marketplace}:${p.conta_id}`);
@@ -55,9 +66,23 @@ window.GLRVendometro = (() => {
       t.fat += Number(p.valor_bruto) || 0; t.ped++; return t;
     }, { fat: 0, ped: 0 });
     const h = soma(rh), o = soma(ro);
-    return { dia, fat: h.fat, ped: h.ped, fatOntemAgora: o.fat, em: agora };
+    return { dia, fat: h.fat, ped: h.ped, fatOntemAgora: o.fat, em };
   }
-  return { contasVinculadas, hoje };
+  // Mesma soma de hoje(), aberta por cliente (letreiro do topo): total + clientes com venda, maior primeiro.
+  async function hojePorCliente() {
+    const { dia, em, rh } = await lerBase();
+    const contas = contasVinculadas(), por = new Map();
+    let fat = 0, ped = 0;
+    for (const p of rh) {
+      const ct = contas.get(`${p.marketplace}:${p.conta_id}`);
+      if (!ct || !window.GLRStatusPedido.valido(p)) continue;
+      const v = Number(p.valor_bruto) || 0, id = String(ct.cli.id);
+      const c = por.get(id) || { id, nome: ct.cli.nome || ct.cli.empresa || id, fat: 0, ped: 0 };
+      c.fat += v; c.ped++; por.set(id, c); fat += v; ped++;
+    }
+    return { dia, em, fat, ped, contas: contas.size, clientes: [...por.values()].filter(c => c.fat > 0).sort((a, b) => b.fat - a.fat) };
+  }
+  return { contasVinculadas, hoje, hojePorCliente };
 })();
 
 Router.register('vendometro', (params, el) => {

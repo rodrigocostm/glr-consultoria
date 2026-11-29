@@ -70,3 +70,25 @@ test('Vendômetro e Dashboard usam o mesmo mapa de contas', () => {
   const dash = fs.readFileSync(require.resolve('../js/pages-dashboard.js'), 'utf8');
   assert.match(dash, /window\.GLRVendometro\.hoje\(foco\)/);
 });
+
+test('letreiro do topo: mesma soma do Vendômetro, aberta por cliente, uma leitura só', async () => {
+  const { ctx, consultas } = montar(pedidos);
+  const total = await ctx.GLRVendometro.hoje('');
+  const r = await ctx.GLRVendometro.hojePorCliente();
+  assert.equal(consultas.length, 2, 'hoje() e hojePorCliente() dividem a mesma leitura');
+  assert.equal(r.fat, total.fat);
+  assert.equal(r.clientes.reduce((t, c) => t + c.fat, 0), r.fat);
+  const hojeBRT = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
+  if (new Date(agora - 4000 - 3 * 3600e3).toISOString().slice(0, 10) !== hojeBRT) return;
+  assert.equal(JSON.stringify(r.clientes.map(c => [c.nome, c.fat])), JSON.stringify([['Um', 100], ['Dois', 50]]));
+});
+
+test('letreiro fica logo depois das abas (após "Mais") e só existe no menu do topo interno', () => {
+  const src = fs.readFileSync(require.resolve('../js/letreiro.js'), 'utf8');
+  assert.match(src, /window\.GLRVendometro\.hojePorCliente\(\)/);
+  assert.match(src, /getElementById\('topnav'\)/);
+  assert.match(src, /abas \? abas\.after\(el\)/);
+  assert.match(src, /mouseenter', \(\) => \{ pausado = true/);
+  const nav = fs.readFileSync(require.resolve('../js/nav.js'), 'utf8');
+  assert.match(nav, /window\.GLRLetreiro\?\.montar\?\.\(\)/);
+});
