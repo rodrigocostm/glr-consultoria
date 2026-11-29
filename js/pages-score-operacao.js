@@ -28,10 +28,10 @@ Router.register('score-operacao', (params, el) => {
   const PERIODOS = [7, 15, 30, 60];
   const sel = lerJSON(K_SEL, {});
   const st = {
-    gestor: sel.gestor || 'todos', mkt: sel.mkt || 'todos', dias: PERIODOS.includes(sel.dias) ? sel.dias : 15, ordem: sel.ordem || 'pior',
+    visao: sel.visao === 'growth' ? 'growth' : 'lojas', gestor: sel.gestor || 'todos', mkt: sel.mkt || 'todos', dias: PERIODOS.includes(sel.dias) ? sel.dias : 15, ordem: sel.ordem || 'pior',
     base: null, agentes: null, hist: {}, erro: null, carregando: true, abertos: new Set(),
   };
-  const guardarSel = () => gravar(K_SEL, { gestor: st.gestor, mkt: st.mkt, dias: st.dias, ordem: st.ordem });
+  const guardarSel = () => gravar(K_SEL, { visao: st.visao, gestor: st.gestor, mkt: st.mkt, dias: st.dias, ordem: st.ordem });
   const diasDoPeriodo = () => Array.from({ length: st.dias }, (_, i) => SC.diaMenos(hoje, st.dias - 1 - i));
 
   async function carregar(forcar) {
@@ -174,6 +174,10 @@ Router.register('score-operacao', (params, el) => {
 
   function render() {
     const root = el.querySelector('#so-root'); if (!root) return;
+    el.querySelectorAll('.so-visao button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === st.visao)));
+    el.querySelectorAll('.so-so-lojas').forEach(x => { x.hidden = st.visao !== 'lojas'; });
+    // visão Clientes: Growth Score (Fase 4), gravado pelo Gerente de Conta (js/pages-growth-score.js)
+    if (st.visao === 'growth') { GLRGrowthScoreTela.render(root, { gestor: st.gestor, dias: st.dias }, SC, cfgScore(), render); return; }
     if (st.carregando && !st.agentes) { root.innerHTML = '<div class="card so-vazio">Carregando o score das lojas…</div>'; return; }
     const cfg = cfgScore(), dias = diasDoPeriodo(), clientes = ordenar(montar());
     const lojas = clientes.flatMap(c => c.lojas);
@@ -210,7 +214,9 @@ Router.register('score-operacao', (params, el) => {
 
   window._soAbrir = chave => { if (st.abertos.has(chave)) st.abertos.delete(chave); else st.abertos.add(chave); render(); };
   window._soFiltro = (k, v) => { st[k] = k === 'dias' ? Number(v) : v; guardarSel(); render(); };
-  window._soRecarregar = () => { if (BaseDados.invalidar) BaseDados.invalidar(); carregar(true); };
+  window._soRecarregar = () => { if (st.visao === 'growth') { GLRGrowthScoreTela.carregar(true, render); return; } if (BaseDados.invalidar) BaseDados.invalidar(); carregar(true); };
+  window._soVisao = v => { st.visao = v; guardarSel(); render(); };
+  window._gsAbrir = cid => { const a = GLRGrowthScoreTela.estado.abertos; if (a.has(cid)) a.delete(cid); else a.add(cid); render(); };
   // editor dos pesos: peso e faixa (nota 0 em / nota 100 em) de cada critério + limites e cores do score
   window._soPesos = () => {
     const box = el.querySelector('#so-pesos'); if (!box) return;
@@ -257,13 +263,14 @@ Router.register('score-operacao', (params, el) => {
   const opt = (v, rot, atual) => `<option value="${h(v)}" ${String(v) === String(atual) ? 'selected' : ''}>${h(rot)}</option>`;
   el.innerHTML = `<div class="page so">
     <header class="so-head">
-      <div><h1>Score da operação</h1><p>Saúde de cada loja de 0 a 100 e como ela evolui dia a dia, por cliente.</p></div>
+      <div><h1>Score da operação</h1><p>Saúde de cada loja e Growth Score de cada cliente, de 0 a 100, com a evolução dia a dia.</p>
+        <div class="so-visao" role="group" aria-label="Visão"><button data-v="lojas" onclick="window._soVisao('lojas')">Lojas (saúde)</button><button data-v="growth" onclick="window._soVisao('growth')">Clientes (Growth Score)</button></div></div>
       <div class="so-filtros">
         <label>Gestor<select class="form-input" onchange="window._soFiltro('gestor', this.value)">${opt('todos', 'Todos', st.gestor)}${gestores.map(g => opt(g.id, g.nome, st.gestor)).join('')}${opt('sem', 'Sem gestor', st.gestor)}</select></label>
-        <label>Marketplace<select class="form-input" onchange="window._soFiltro('mkt', this.value)">${opt('todos', 'Todos', st.mkt)}${opt('ml', 'Mercado Livre', st.mkt)}${opt('shopee', 'Shopee', st.mkt)}</select></label>
+        <label class="so-so-lojas">Marketplace<select class="form-input" onchange="window._soFiltro('mkt', this.value)">${opt('todos', 'Todos', st.mkt)}${opt('ml', 'Mercado Livre', st.mkt)}${opt('shopee', 'Shopee', st.mkt)}</select></label>
         <label>Período<select class="form-input" onchange="window._soFiltro('dias', this.value)">${PERIODOS.map(p => opt(p, `${p} dias`, st.dias)).join('')}</select></label>
-        <label>Ordem<select class="form-input" onchange="window._soFiltro('ordem', this.value)">${opt('pior', 'Pior score primeiro', st.ordem)}${opt('queda', 'Maior queda desde ontem', st.ordem)}${opt('nome', 'Nome do cliente', st.ordem)}</select></label>
-        <button class="btn btn-secondary btn-sm" onclick="window._soPesos()" title="Pesos e faixas dos critérios do score">Pesos do score</button>
+        <label class="so-so-lojas">Ordem<select class="form-input" onchange="window._soFiltro('ordem', this.value)">${opt('pior', 'Pior score primeiro', st.ordem)}${opt('queda', 'Maior queda desde ontem', st.ordem)}${opt('nome', 'Nome do cliente', st.ordem)}</select></label>
+        <button class="btn btn-secondary btn-sm so-so-lojas" onclick="window._soPesos()" title="Pesos e faixas dos critérios do score">Pesos do score</button>
         <button class="btn btn-secondary btn-sm" onclick="window._soRecarregar()">Atualizar</button>
       </div>
     </header>
@@ -311,6 +318,13 @@ Router.register('score-operacao', (params, el) => {
     .so-lin-ed{display:flex;align-items:center;gap:8px} .so-f{display:flex;align-items:center;gap:8px;min-width:190px}
     .so-f input[type=color]{width:34px;height:26px;padding:0;border:1px solid var(--border);border-radius:6px;background:none;cursor:pointer}
     .so-lim{width:90px} .so-acoes{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:4px}
+    .so-filtros [hidden]{display:none!important}
+    .so-visao{display:inline-flex;gap:2px;margin-top:10px;padding:2px;border:1px solid var(--border);border-radius:9px}
+    .so-visao button{border:0;background:none;padding:5px 12px;border-radius:7px;font-size:12.5px;color:var(--text-secondary);cursor:pointer}
+    .so-visao button[aria-pressed="true"]{background:var(--bg-card);color:var(--text-primary);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+    .gs-tab{min-width:880px} .gs-cli{border:0;background:none;padding:0;cursor:pointer;color:inherit;text-align:left;font:inherit}
+    .gs-dims{border-collapse:collapse;font-size:12.5px;width:100%;margin-top:6px} .gs-dims th{font-size:11.5px;font-weight:600;color:var(--text-secondary);text-align:left;padding:4px 8px}
+    .gs-dims td{padding:4px 8px;border-top:1px solid var(--border);white-space:normal} .gs-dims .num{text-align:right}
     .so-mut{font-size:12px;color:var(--text-muted)} .so-vazio{padding:28px;text-align:center;color:var(--text-secondary)} .so-aviso{padding:10px 14px;color:var(--red);margin-bottom:10px}
   </style>`;
   carregar();
