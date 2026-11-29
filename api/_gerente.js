@@ -24,6 +24,7 @@ const lab = require('../js/lab-conversao');
 const coletiva = require('../js/inteligencia-coletiva');
 const growthScore = require('../js/growth-score');
 const orquestrador = require('../js/orquestrador');
+const impacto = require('../js/impacto');
 const scoreContas = require('../js/score-contas');
 const cerebro = require('./_cerebro-agentes');
 const { visitasItem, visitasConta } = require('./_funil');
@@ -534,7 +535,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
   const [p90Ant, expansoes, growthAcoes, experimentos, lancados, gsAnt, cfgSaude] = await Promise.all([
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.plano90&select=conta_id,cursor').catch(() => []),
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.expansao&select=conta_id,ops:cursor->oportunidades').catch(() => []),
-    sbSelect('glr_growth_acoes', 'select=id,cliente_id,status,marketplace,conta_id,produto_id,tipo,titulo,historico,prazo,linha_base,atualizado_em&limit=10000').catch(() => []),
+    sbSelect('glr_growth_acoes', 'select=id,cliente_id,status,marketplace,conta_id,produto_id,tipo,titulo,historico,prazo,linha_base,atualizado_em,potencial_faturamento,potencial_lucro&limit=10000').catch(() => []),
     // Laboratório de conversão: experimentos (os cancelados não contam nem como interferência)
     sbSelect('glr_growth_experimentos', 'status=neq.cancelado&select=id,cliente_id,marketplace,conta_id,produto_id,op_id,mudanca,inicio,fim,status,medicao,conclusao,aprendizado,atualizado_em&limit=5000').catch(() => []),
     // Fábrica de novos produtos (Fase 3): lançados, para medir o faturamento
@@ -681,6 +682,9 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       // Fase 4 — orquestração: conflitos com as sugestões dos outros agentes e testes em andamento, dados velhos
       try { g.orquestracao = orquestrador.orquestrar({ lojas, growth: g, pendentes, experimentos: expCli }); g.resumo.orquestracao = g.orquestracao.resumo; }
       catch (e) { console.warn('[gerente] orquestração', c.nome, e.message); }
+      // Fase 4 — gestão por impacto: comprovado × estimado × externo deste cliente (a tela soma por gestor)
+      try { g.impacto = impacto.build({ acoes: growthAcoes.filter(a => String(a.cliente_id) === String(c.id)), experimentos: expCli, produtos: g.produtos, varFat: cobreAnt && fatAnt > 0 ? fat - fatAnt : null, diasMes: dd, hoje: isoBRT(0) }); }
+      catch (e) { console.warn('[gerente] impacto', c.nome, e.message); }
       plano.growth = g.resumo;
       await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'growth', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: g.oportunidades.length, cursor: g }, 'marketplace,conta_id,recurso');
       try { // Fase 2: plano de 90 dias (refeito todo dia; base, meta e início ficam fixos no ciclo; revisão 1x por semana)

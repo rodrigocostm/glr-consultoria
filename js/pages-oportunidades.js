@@ -38,7 +38,7 @@ Router.register('oportunidades', (params, el) => {
     st.carregando = true; st.erro = null; render();
     try {
       const [res] = await Promise.all([
-        _sb.from('glr_sync_estado').select('conta_id,em:cursor->em,resumo:cursor->resumo,cli:cursor->cliente,ops:cursor->oportunidades,orq:cursor->orquestracao,sup:cursor->suprimidas').eq('marketplace', 'sistema').eq('recurso', 'growth'),
+        _sb.from('glr_sync_estado').select('conta_id,em:cursor->em,resumo:cursor->resumo,cli:cursor->cliente,ops:cursor->oportunidades,orq:cursor->orquestracao,sup:cursor->suprimidas,imp:cursor->impacto').eq('marketplace', 'sistema').eq('recurso', 'growth'),
         A.carregar(forcar),
       ]);
       if (res.error) throw res.error;
@@ -49,6 +49,7 @@ Router.register('oportunidades', (params, el) => {
       }
       // decisões de oportunidades que não aparecem mais no cálculo de hoje (o produto mudou de classe)
       for (const [id, reg] of A.estado.mapa) if (!vistos.has(id)) linhas.push({ id, cliente_id: reg.cliente_id, mkt: reg.marketplace, conta: reg.conta_id, produto_id: reg.produto_id, tipo: reg.tipo, tipoTxt: TIPOS[reg.tipo] || reg.tipo, titulo: reg.titulo, produto: reg.titulo, potencial_faturamento: reg.potencial_faturamento, potencial_lucro: reg.potencial_lucro, linha_base: reg.linha_base, prioridade: 0, ativa: false });
+      st.imp = Object.fromEntries((res.data || []).filter(r => r.imp).map(r => [String(r.conta_id).replace(/^cliente:/, ''), r.imp]));
       st.orq = Object.fromEntries((res.data || []).map(r => [String(r.conta_id).replace(/^cliente:/, ''), { orq: r.orq || null, sup: r.sup || [], em: r.em }]));
       st.resumos = Object.fromEntries((res.data || []).map(r => [String(r.conta_id).replace(/^cliente:/, ''), { ...r.resumo, em: r.em }]));
       st.linhas = linhas;
@@ -56,6 +57,15 @@ Router.register('oportunidades', (params, el) => {
     st.carregando = false; render();
     if (st.aba === 'acompanhamento') carregarProdutosAcompanhados();
     if (st.aba === 'produtos' && st.cli) carregarProdutos(st.cli);
+    if (st.aba === 'impacto') carregarScores();
+  }
+  // Growth Score de cada cliente (só a nota), para a aba Impacto
+  async function carregarScores() {
+    if (st.scores) return;
+    st.scores = {};
+    const { data } = await _sb.from('glr_sync_estado').select('conta_id,score:cursor->score,var30:cursor->var30').eq('marketplace', 'sistema').eq('recurso', 'growthscore');
+    for (const r of data || []) st.scores[String(r.conta_id).replace(/^cliente:/, '')] = { score: r.score, var30: r.var30 };
+    render();
   }
 
   async function carregarProdutos(cid) {
@@ -179,6 +189,30 @@ Router.register('oportunidades', (params, el) => {
       <p class="op-sub">Calculado no plano diário do Gerente de Conta. Ordem de quem vence: corrigir prejuízo, estoque ou margem → teste em andamento no Laboratório → conter ADS → acelerar. A oportunidade que perde fica segurada e sai da Caixa; a sugestão de outro agente que perde não é alterada, só aparece aqui. Ação sem efeito na Central ou teste que piorou não volta por ${G.JANELA_APRENDIZADO || 90} dias, a não ser que o produto mude (preço, margem, vendas ou estoque). Último cálculo: ${dataBRt(Math.max(0, ...cids.map(cid => st.orq[cid]?.em || 0)))}.</p>`;
   }
 
+  // Gestão por impacto (Fase 4): comprovado × estimado × externo, somados por gestor (cálculo por cliente em js/impacto.js)
+  function renderImpacto() {
+    const I = window.GLRImpacto; if (!I) return '<div class="card op-vazio">Carregando…</div>';
+    const f = foco() || st.cli;
+    const cids = Object.keys(st.imp || {}).filter(cid => !f || cid === String(f));
+    const grupos = new Map();
+    for (const cid of cids) { const g = gestorDe(cid); if (st.gestor !== 'todos' && g.id !== st.gestor) continue; const x = grupos.get(g.id) || { nome: g.nome || 'Sem gestor', cids: [] }; x.cids.push(cid); grupos.set(g.id, x); }
+    if (!grupos.size) return '<div class="card op-vazio">Ainda não há impacto calculado. Sai no próximo plano diário do Gerente de Conta.</div>';
+    const sinal = v => v == null ? '<span class="op-sd">sem dados</span>' : `${v > 0 ? '+' : v < 0 ? '−' : ''}R$ ${Math.abs(Math.round(v)).toLocaleString('pt-BR')}`;
+    const gs = cid => st.scores?.[cid]?.score;
+    const media = xs => { const v = xs.filter(x => x != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+    const linhas = [...grupos.entries()].map(([gid, x]) => ({ gid, ...x, s: I.somar(x.cids.map(c => st.imp[c])), gs: media(x.cids.map(gs)) })).sort((a, b) => (b.s.comprovado.fat - a.s.comprovado.fat) || a.nome.localeCompare(b.nome));
+    const linhaCli = cid => { const i = st.imp[cid]; return `<tr class="op-imp-cli"><td>${h(nomeCli(cid))}</td><td class="num">${sinal(i.comprovado?.fat)}${i.comprovado?.n ? ` <small>(${i.comprovado.n})</small>` : ''}</td><td class="num">${sinal(i.estimado?.fat)}${i.estimado?.n ? ` <small>(${i.estimado.n})</small>` : ''}</td><td class="num">${sinal(i.externo?.fat)}</td>
+      <td class="num">${i.acoes?.validada || 0} / ${(i.acoes?.executada || 0) + (i.acoes?.validada || 0) + (i.acoes?.sem_efeito || 0)}</td><td class="num">${i.acoes?.no_prazo_pct == null ? '—' : i.acoes.no_prazo_pct + '%'}</td><td class="num">${gs(cid) ?? '—'}</td></tr>
+      ${(i.comprovado?.itens || []).length || (i.a_revisar || []).length ? `<tr class="op-imp-det"><td colspan="7">${(i.comprovado.itens || []).map(t => `<span>✓ ${h(t.origem)}: ${h(t.titulo)} ${sinal(t.fat)}/mês</span>`).join('')}${(i.a_revisar || []).map(t => `<span class="op-sd">Revisar: ${h(t.titulo)} — ${h(t.motivo)}</span>`).join('')}</td></tr>` : ''}`; };
+    return `<div class="card op-scroll"><table class="op-tab op-imp"><thead><tr><th>Gestor / cliente</th><th class="num" title="Resultado medido de ações validadas e testes que funcionaram, em ritmo mensal de faturamento">Comprovado</th><th class="num" title="Potencial das ações aprovadas, em execução ou executadas que ainda não foram validadas">Estimado</th><th class="num" title="Variação do faturamento do mês contra o mesmo período do mês passado que as ações comprovadas não explicam">Externo / não atribuído</th><th class="num" title="Validadas / executadas">Validadas</th><th class="num" title="Ações aprovadas que estão concluídas ou dentro do prazo">No prazo</th><th class="num">Growth Score</th></tr></thead><tbody>
+      ${linhas.map(l => `<tr class="op-imp-g"><td><button onclick="window._opImpAbrir('${h(l.gid)}')" aria-expanded="${st.abertos.has('imp:' + l.gid)}"><b>${h(l.nome)}</b> <small>${l.s.clientes} cliente(s)</small></button></td>
+        <td class="num"><b>${sinal(l.s.comprovado.fat)}</b>${l.s.comprovado.lucro != null ? `<small>lucro ${sinal(l.s.comprovado.lucro)}</small>` : ''}</td><td class="num">${sinal(l.s.estimado.fat)}<small>lucro ${sinal(l.s.estimado.lucro)}</small></td><td class="num">${sinal(l.s.externo.fat)}</td>
+        <td class="num">${l.s.acoes.validada} / ${l.s.acoes.executada + l.s.acoes.validada + l.s.acoes.sem_efeito}</td><td class="num">${l.s.acoes.no_prazo_pct == null ? '—' : l.s.acoes.no_prazo_pct + '%'}</td><td class="num">${l.gs ?? '—'}</td></tr>
+        ${st.abertos.has('imp:' + l.gid) ? l.cids.sort((a, b) => nomeCli(a).localeCompare(nomeCli(b))).map(linhaCli).join('') : ''}`).join('')}
+      </tbody></table></div>
+      <p class="op-sub">Comprovado: só o que foi medido em ações marcadas "resultado comprovado" na Central (produto hoje × linha de base, observacional) e em testes do Laboratório que funcionaram sem interferência (ajustado pela loja), em ritmo mensal. Estimado: potencial do motor para o que está em andamento; não é resultado. Externo: variação do mês contra o mesmo período do mês passado menos o comprovado no mesmo número de dias (mercado, sazonalidade, ADS automático, ações não medidas). Os três não se somam. O filtro por gestor é só de tela: o banco não separa clientes por gestor.</p>`;
+  }
+
   function render() {
     if (window._opSt !== st) return;
     const root = el.querySelector('#op-root'); if (!root) return;
@@ -202,7 +236,7 @@ Router.register('oportunidades', (params, el) => {
         <div><span>Resultados comprovados</span><b>${acomp.filter(l => A.statusDe(l.id) === 'validada').length}</b><small>de ${acomp.length} executada(s)</small></div>
       </div>
       <div class="op-filtros">
-        <div class="op-abas" role="tablist">${[['abertas', `Oportunidades <b>${abertas.length}</b>`], ['acompanhamento', `Acompanhamento <b>${acomp.length}</b>`], ['produtos', 'Produtos'], ['orquestracao', 'Orquestração']].map(([k, r]) => `<button role="tab" aria-selected="${st.aba === k}" class="${st.aba === k ? 'sel' : ''}" onclick="window._opAba('${k}')">${r}</button>`).join('')}</div>
+        <div class="op-abas" role="tablist">${[['abertas', `Oportunidades <b>${abertas.length}</b>`], ['acompanhamento', `Acompanhamento <b>${acomp.length}</b>`], ['produtos', 'Produtos'], ['orquestracao', 'Orquestração'], ['impacto', 'Impacto por gestor']].map(([k, r]) => `<button role="tab" aria-selected="${st.aba === k}" class="${st.aba === k ? 'sel' : ''}" onclick="window._opAba('${k}')">${r}</button>`).join('')}</div>
         <div class="op-sel">
           ${foco() ? '' : `<label>Cliente<select class="form-input" onchange="window._opFiltro('cli', this.value)">${opt('', 'Todos', st.cli)}${clientes.map(([id, n]) => opt(id, n, st.cli)).join('')}</select></label>`}
           <label>Gestor<select class="form-input" onchange="window._opFiltro('gestor', this.value)">${opt('todos', 'Todos', st.gestor)}${gestores.map(g => opt(g.id, g.nome, st.gestor)).join('')}${opt('sem', 'Sem gestor', st.gestor)}</select></label>
@@ -210,9 +244,10 @@ Router.register('oportunidades', (params, el) => {
           <label>Marketplace<select class="form-input" onchange="window._opFiltro('mkt', this.value)">${opt('todos', 'Todos', st.mkt)}${opt('ml', 'Mercado Livre', st.mkt)}${opt('shopee', 'Shopee', st.mkt)}</select></label>
         </div>
       </div>
-      ${semDados ? '<div class="card op-vazio">Ainda não há oportunidades calculadas. Elas saem no próximo plano diário do Gerente de Conta (todo dia de manhã) ou ao atualizar o plano de um cliente no Plano de ação.</div>'
+      ${semDados && !['orquestracao', 'impacto'].includes(st.aba) ? '<div class="card op-vazio">Ainda não há oportunidades calculadas. Elas saem no próximo plano diário do Gerente de Conta (todo dia de manhã) ou ao atualizar o plano de um cliente no Plano de ação.</div>'
         : st.aba === 'produtos' ? renderProdutos()
         : st.aba === 'orquestracao' ? renderOrquestracao()
+        : st.aba === 'impacto' ? renderImpacto()
         : `${st.aba === 'abertas' && !st.cli && !foco() && ranking.length > 1 ? `<div class="card op-rank"><b>Clientes com maior potencial</b>${ranking.sort((a, b) => (b.potencial_lucro || 0) - (a.potencial_lucro || 0) || (b.potencial_faturamento || 0) - (a.potencial_faturamento || 0)).slice(0, 6).map(r => `<button onclick="window._opFiltro('cli','${h(r.cid)}')"><span>${h(nomeCli(r.cid))}</span><small>${R$(r.potencial_faturamento)} · lucro ${R$(r.potencial_lucro)} · ${r.oportunidades} oport.</small></button>`).join('')}</div>` : ''}
           <div class="op-cols"><span>#</span><span>Oportunidade</span><span>Tipo</span><span>Faturamento</span><span>Lucro</span><span>Confiança</span><span>Status</span></div>
           <div class="card op-lista">${lista.length ? lista.slice(0, st.limite).map(linhaHTML).join('') : `<div class="op-vazio">${st.aba === 'abertas' ? 'Nenhuma oportunidade aberta com estes filtros.' : 'Nenhuma ação executada ainda. Ao marcar uma oportunidade como executada, ela vem para cá com a medição antes × depois.'}</div>`}</div>
@@ -221,8 +256,9 @@ Router.register('oportunidades', (params, el) => {
   }
 
   window._opAbrir = id => { st.abertos.has(id) ? st.abertos.delete(id) : st.abertos.add(id); render(); };
-  window._opAba = k => { st.aba = k; st.limite = 40; guardar(); render(); if (k === 'acompanhamento') carregarProdutosAcompanhados(); };
+  window._opAba = k => { st.aba = k; st.limite = 40; guardar(); render(); if (k === 'acompanhamento') carregarProdutosAcompanhados(); if (k === 'impacto') carregarScores(); };
   window._opFiltro = (k, v) => { st[k] = v; st.limite = 40; if (k === 'cli') st.prodFiltro = 'todos'; guardar(); render(); };
+  window._opImpAbrir = gid => { const k = 'imp:' + gid; st.abertos.has(k) ? st.abertos.delete(k) : st.abertos.add(k); render(); };
   window._opProdFiltro = k => { st.prodFiltro = k; render(); };
   window._opMais = () => { st.limite += 40; render(); };
   // Laboratório de conversão: abre o cadastro já preenchido com o anúncio da oportunidade
@@ -291,6 +327,8 @@ Router.register('oportunidades', (params, el) => {
     .op-t-operacao_prejuizo,.op-t-risco_estoque{background:color-mix(in srgb,var(--red) 12%,transparent)} .op-t-escala_agressiva,.op-t-escala_moderada{background:color-mix(in srgb,#1f9d74 14%,transparent)}
     .op-t-recuperacao,.op-t-defesa_rentabilidade{background:color-mix(in srgb,#b45309 13%,transparent)}
     .op-st{font-size:12px;color:var(--text-secondary)} .op-st-aprovada,.op-st-em_execucao{color:var(--accent);font-weight:600} .op-st-validada{color:#1f9d74;font-weight:600} .op-st.atrasada{color:var(--red)} .op-st-segurada{color:#b45309;font-weight:600}
+    .op-imp .num{text-align:right} .op-imp td small{display:block;color:var(--text-muted);font-size:11.5px} .op-imp-g button{border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left} .op-imp-g button small{display:inline;margin-left:4px}
+    .op-imp-cli td{background:color-mix(in srgb,var(--accent) 3%,transparent)} .op-imp-cli td:first-child{padding-left:24px} .op-imp-det td{padding:2px 10px 8px 24px;font-size:12px;color:var(--text-secondary)} .op-imp-det span{display:block}
     .op-orq{padding:12px 16px;margin-bottom:10px;font-size:13px} .op-orq h4{margin:10px 0 4px;font-size:12.5px;font-weight:600;color:var(--text-secondary)} .op-orq ul{margin:0;padding-left:18px;line-height:1.6}
     .op-det{padding:2px 14px 14px 52px;font-size:13px;line-height:1.5} .op-det p{margin:6px 0}
     .op-ev ul,.op-hist ul{margin:4px 0 6px;padding-left:18px;color:var(--text-secondary)}
