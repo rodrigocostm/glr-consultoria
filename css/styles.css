@@ -1438,7 +1438,7 @@ body.sidebar-mini .nav-casa::before { content: attr(data-ini); font-size: 13px; 
   font-family: var(--font-ui);
 }
 .topnav-logo { display: flex; align-items: center; gap: 8px; padding: 0 14px 0 4px; margin-right: 6px; background: none; border: 0; color: #fff; cursor: pointer; font: 700 15px/1 var(--font-ui); letter-spacing: .06em; }
-.topnav-logo img { border-radius: 7px; }
+.topnav-logo img { display: block; width: auto; height: 38px; }
 .topnav-abas { display: flex; align-items: stretch; flex: 1; min-width: 0; }
 .topnav-conta { display: flex; align-items: stretch; }
 .topnav-aba { position: relative; display: flex; }
