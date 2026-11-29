@@ -18,6 +18,7 @@
 const MAX_ACOES = 7;
 const oportunidades = require('../js/plano-oportunidades');
 const growth = require('../js/growth-engine');
+const plano90 = require('../js/plano-90');
 const cerebro = require('./_cerebro-agentes');
 const { visitasItem, visitasConta } = require('./_funil');
 const r1 = v => Math.round(v * 10) / 10;
@@ -477,6 +478,13 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
     // faturamento das outras plataformas (Amazon, TikTok, Magalu, Shein): entra na meta e na projeção, como no Dashboard
     sbSelect('glr_sync_estado', 'recurso=eq.resumo&marketplace=in.(amazon,tiktok,magalu,shein)&select=marketplace,conta_id,cursor').catch(() => []),
   ]);
+  // Plano de 90 dias (Growth Engine, Fase 2): ciclo anterior, Agente de Expansão e decisões da Central
+  const [p90Ant, expansoes, growthAcoes] = await Promise.all([
+    sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.plano90&select=conta_id,cursor').catch(() => []),
+    sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.expansao&select=conta_id,ops:cursor->oportunidades').catch(() => []),
+    sbSelect('glr_growth_acoes', 'select=cliente_id,status&limit=10000').catch(() => []),
+  ]);
+  const p90De = Object.fromEntries(p90Ant.map(r => [r.conta_id, r.cursor])), expDe = Object.fromEntries(expansoes.map(r => [r.conta_id, { oportunidades: r.ops || [] }]));
   // Ações já MEDIDAS (7 dias antes × depois) dos últimos 46 dias, paginadas: o banco devolve no
   // máximo 1.000 linhas por consulta e a lista "medidos" acima traz as mais recentes, quase todas
   // ainda sem medição. Alimenta o resultado da semana do plano e o Segundo Cérebro.
@@ -603,6 +611,12 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       const g = growth.build({ cliente: { id: c.id, nome: c.nome, gestor: gestorNome(c.gestorId) }, lojas, raioX, tetoTacos: metaTacos });
       plano.growth = g.resumo;
       await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'growth', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: g.oportunidades.length, cursor: g }, 'marketplace,conta_id,recurso');
+      try { // Fase 2: plano de 90 dias (refeito todo dia; base, meta e início ficam fixos no ciclo; revisão 1x por semana)
+        const contas90 = lojas.map(L => ({ mkt: L.mkt, conta: L.conta, nome: nomeLoja(L), fat30: somarDias(L.resumo?.dias, isoBRT(30), ontem).faturamento }));
+        const p90 = plano90.build({ cliente: { id: c.id, nome: c.nome }, metricas, metaTacos, growth: g, contas: contas90, expansao: expDe[`cliente:${c.id}`], acoes: growthAcoes, anterior: p90De[`cliente:${c.id}`] });
+        plano.plano90 = { ciclo: p90.ciclo, dia: p90.dia, etapa: p90.etapa_atual };
+        await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'plano90', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: p90.dia, cursor: p90 }, 'marketplace,conta_id,recurso');
+      } catch (e) { console.warn('[gerente] plano90', c.nome, e.message); }
     } catch (e) { console.warn('[gerente] growth', c.nome, e.message); }
     // Segundo Cérebro: a nota "Agentes · <Cliente>" com o que os agentes sabem e aprenderam
     try { await cerebro.anotarCliente(c, plano, lojas, medicoes); lojas.forEach(L => contasCerebro.add(String(L.conta))); paraCerebro.push({ nome: c.nome, semaforo, pctMeta: metricas.pctMeta, tacos: metricas.tacos }); }
