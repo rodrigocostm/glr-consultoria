@@ -24,7 +24,7 @@ Router.register('plano-acao', (params, el) => {
     gestor: (() => { try { return localStorage.getItem('glr_plano_gestor') || 'todos'; } catch (e) { return 'todos'; } })(),
     meuGestor: null, carregando: true, erro: null, gerando: false, copiado: false,
     aba: (() => { try { return localStorage.getItem('glr_plano_aba2') || 'acoes'; } catch (e) { return 'oportunidades'; } })(),
-    contaOportunidade: '', acaoAberta: null, secFechadas: new Set(['verde']), opAberta: null, opLimite: 10, metaEd: null, diagAberto: false, rxTodos: false, pautaEd: {},
+    contaOportunidade: '', acaoAberta: null, secFechadas: new Set(['verde']), opAberta: null, opLimite: 10, p90: {}, metaEd: null, diagAberto: false, rxTodos: false, pautaEd: {},
   };
   const status = () => lerJSON('glr_plano_status', {});
   const salvarStatus = (id, v) => { const s = status(); if (v) s[id] = v; else delete s[id]; localStorage.setItem('glr_plano_status', JSON.stringify(s)); };
@@ -338,12 +338,73 @@ Router.register('plano-acao', (params, el) => {
       <button class="btn btn-primary btn-sm" style="margin-top:8px" onclick="window._plCopiar()">${st.copiado ? 'Copiado' : 'Copiar pauta'}</button>`;
   }
 
+  // ── Plano de 90 dias (Growth Engine, Fase 2: js/plano-90.js, gravado pelo Gerente em recurso 'plano90') ──
+  async function carregar90(cid) {
+    if (st.p90[cid]) return;
+    st.p90[cid] = { carregando: true };
+    const { data, error } = await _sb.from('glr_sync_estado').select('cursor').eq('marketplace', 'sistema').eq('recurso', 'plano90').eq('conta_id', `cliente:${cid}`).maybeSingle();
+    st.p90[cid] = error ? { erro: error.message } : { p: data?.cursor || null };
+    render();
+  }
+  function render90(p) {
+    const cid = String(p.cliente.id), x = st.p90[cid];
+    if (!x) { carregar90(cid); return '<div class="pl-sub">Carregando o plano de 90 dias…</div>'; }
+    if (x.carregando) return '<div class="pl-sub">Carregando o plano de 90 dias…</div>';
+    if (x.erro) return `<div class="pl-sub" style="color:var(--red)">${h(x.erro)}</div>`;
+    const q = x.p;
+    if (!q) return '<div class="pl-sub">O plano de 90 dias sai no próximo plano diário do Gerente de Conta (ou ao clicar em Atualizar o plano).</div>';
+    const R = v => v == null ? '<span class="pl-sub">sem dados</span>' : R$(v);
+    const dt = t => new Date(t).toLocaleDateString('pt-BR');
+    const QUEM = { glr: 'GLR', cliente: 'Cliente' };
+    const SIT = { no_ritmo: 'No ritmo', perto: 'Perto', abaixo: 'Abaixo', sem_dados: 'Sem dados' };
+    const lista = (arr, vazio) => arr.length ? `<ul class="p90-ul">${arr.map(t => `<li>${h(t)}</li>`).join('')}</ul>` : `<p class="pl-sub">${vazio}</p>`;
+    const prods = (arr) => arr.length ? `<ul class="p90-ul">${arr.map(z => `<li>${h(z.nome)} <span class="pl-sub">· ${R$(z.rec30)} em 30 dias${z.loja ? ' · ' + h(z.loja) : ''}</span></li>`).join('')}</ul>` : '<p class="pl-sub">Nenhum.</p>';
+    return `<div class="p90">
+      <div class="p90-topo"><div><b>Ciclo ${q.ciclo} · dia ${q.dia} de 90</b><div class="pl-sub">${dt(q.inicio)} a ${dt(q.fim)} · etapa ${q.etapa_atual} em andamento · refeito todo dia, revisão toda semana</div></div>
+        <div class="p90-barra" aria-label="Dia ${q.dia} de 90"><span style="width:${Math.round(q.dia / 90 * 100)}%"></span></div></div>
+      <p>${h(q.diagnostico)}</p>
+      <div class="p90-grade">
+        <div><span>Faturamento 30 dias (início)</span><b>${R(q.base?.faturamento_30d)}</b></div>
+        <div><span>Faturamento 30 dias (hoje)</span><b>${R(q.faturamento_atual_30d)}</b></div>
+        <div><span>Projeção do mês</span><b>${R(q.projecao_mes)}</b></div>
+        <div><span>Meta mensal</span><b>${q.meta?.oficial != null ? R$(q.meta.oficial) : '<span class="pl-sub">não cadastrada</span>'}</b>${q.meta?.oficial == null && q.meta?.referencia != null ? `<small title="${h(q.meta.referencia_txt)}">referência ${R$(q.meta.referencia)}</small>` : ''}</div>
+        <div><span>Teto de TACOS</span><b>${q.rentabilidade?.teto_tacos != null ? String(q.rentabilidade.teto_tacos).replace('.', ',') + '%' : '<span class="pl-sub">não definido</span>'}</b><small>hoje ${q.rentabilidade?.tacos_atual != null ? String(q.rentabilidade.tacos_atual).replace('.', ',') + '%' : '—'}</small></div>
+        <div><span>Lucro potencial/mês</span><b>${R(q.rentabilidade?.lucro_potencial_mes)}</b>${q.rentabilidade?.sem_custo ? `<small>${q.rentabilidade.sem_custo} produto(s) sem custo</small>` : ''}</div>
+      </div>
+      ${q.intermediarias?.length ? `<h4>Metas intermediárias (faturamento de 30 dias)</h4><div class="p90-marcos">${q.intermediarias.map(m => `<div><span>Dia ${m.dia}</span><b>${R$(m.faturamento_30d)}</b></div>`).join('')}</div>` : ''}
+      ${q.metas_por_marketplace?.length ? `<h4>Metas por marketplace e conta</h4><p class="pl-sub">Meta dividida pela participação atual de cada loja.</p><table class="p90-tab"><tr><th>Loja</th><th>Hoje (30 dias)</th><th>Meta (30 dias)</th><th>Participação</th></tr>${q.metas_por_conta.map(c => `<tr><td>${h(c.nome)}</td><td>${R$(c.atual_30d)}</td><td>${R$(c.meta_30d)}</td><td>${String(c.participacao).replace('.', ',')}%</td></tr>`).join('')}</table>` : ''}
+      <h4>Principais gargalos (pelo R$ em jogo)</h4>${q.gargalos?.length ? `<ol class="p90-ul">${q.gargalos.map(g => `<li><b>${h(g.titulo)}</b>${g.lucro ? ` · lucro ${R$(g.lucro)}` : g.faturamento ? ` · faturamento ${R$(g.faturamento)}` : ''}${g.n > 1 ? ` · ${g.n} produto(s)` : ''}${g.exemplos?.length ? `<div class="pl-sub">${g.exemplos.map(h).join(' · ')}</div>` : ''}</li>`).join('')}</ol>` : '<p class="pl-sub">Nenhum apontado pelos dados.</p>'}
+      <div class="p90-cols"><div><h4>Acelerar</h4>${prods(q.prioritarios?.acelerar || [])}</div><div><h4>Recuperar</h4>${prods(q.prioritarios?.recuperar || [])}</div><div><h4>Corrigir</h4>${prods(q.prioritarios?.corrigir || [])}</div></div>
+      <div class="p90-cols"><div><h4>Estratégia de ADS</h4>${lista(q.estrategias?.ads || [], 'Sem sinal nos dados.')}</div><div><h4>Conversão</h4>${lista(q.estrategias?.conversao || [], 'Sem sinal nos dados.')}</div><div><h4>Catálogo e expansão</h4>${lista(q.estrategias?.catalogo || [], 'Sem sinal nos dados.')}</div></div>
+      ${(q.etapas || []).map(e => `<div class="p90-etapa${e.n === q.etapa_atual ? ' atual' : ''}"><div class="p90-et-cab"><b>Dias ${e.dias} · ${h(e.titulo)}</b>${e.investimento?.conhecido ? `<span class="pl-sub">investimento estimado ${R$(e.investimento.conhecido)}${e.investimento.sem_dados ? ` + ${e.investimento.sem_dados} sem dados` : ''}</span>` : ''}</div>
+        ${e.acoes?.length ? `<ul class="p90-ul">${e.acoes.map(a => `<li>${h(a.titulo)} <span class="pl-sub">· ${QUEM[a.quem] || 'GLR'}${a.lucro ? ` · lucro ${R$(a.lucro)}` : a.faturamento ? ` · faturamento ${R$(a.faturamento)}` : ''}</span></li>`).join('')}</ul>` : '<p class="pl-sub">Nenhuma ação dos dados para esta etapa.</p>'}</div>`).join('')}
+      <div class="p90-cols"><div><h4>Responsabilidades da GLR</h4>${lista(q.responsabilidades?.glr || [], '—')}</div><div><h4>Responsabilidades do cliente</h4>${lista(q.responsabilidades?.cliente || [], '—')}</div></div>
+      <h4>Execução e revisões semanais</h4>
+      <p class="pl-sub">Na Central de oportunidades: ${q.execucao?.aprovadas || 0} aprovada(s) ou em execução · ${q.execucao?.executadas || 0} executada(s) · ${q.execucao?.comprovadas || 0} com resultado comprovado.</p>
+      ${q.revisoes?.length ? `<table class="p90-tab"><tr><th>Semana</th><th>Data</th><th>Faturamento 30 dias</th><th>Esperado</th><th>Situação</th><th>Executadas</th></tr>${q.revisoes.slice().reverse().map(r => `<tr><td>${r.semana}</td><td>${h(r.em.split('-').reverse().join('/'))}</td><td>${R(r.faturamento_30d)}</td><td>${R(r.esperado_30d)}</td><td>${SIT[r.situacao] || r.situacao}</td><td>${r.executadas || 0}</td></tr>`).join('')}</table>` : '<p class="pl-sub">A primeira revisão semanal sai no 8º dia do ciclo.</p>'}
+      <p class="pl-sub">Plano montado por regra com os dados dos agentes, sem IA. Valores são estimativas, não promessa de ganho. <button class="pl-link" onclick="Router.navigate('oportunidades')">Abrir a Central de oportunidades →</button></p>
+    </div>
+    <style>
+      .p90 h4{margin:18px 0 6px;font-size:14px} .p90 p{margin:6px 0;font-size:13px;line-height:1.5}
+      .p90-topo{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;align-items:center}
+      .p90-barra{width:220px;max-width:100%;height:6px;border-radius:99px;background:var(--border);overflow:hidden} .p90-barra span{display:block;height:100%;background:var(--accent)}
+      .p90-grade,.p90-marcos{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0}
+      .p90-grade div,.p90-marcos div{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px solid var(--border);border-radius:10px}
+      .p90-grade span,.p90-marcos span{font-size:11.5px;color:var(--text-muted)} .p90-grade b,.p90-marcos b{font-size:15px;font-variant-numeric:tabular-nums} .p90-grade small{font-size:11.5px;color:var(--text-muted)}
+      .p90-ul{margin:4px 0;padding-left:18px;font-size:13px;line-height:1.6}
+      .p90-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+      .p90-etapa{border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin:10px 0} .p90-etapa.atual{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 5%,transparent)}
+      .p90-et-cab{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13.5px}
+      .p90-tab{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums} .p90-tab th{text-align:left;font-weight:600;color:var(--text-secondary);padding:6px 8px;border-bottom:1px solid var(--border)} .p90-tab td{padding:6px 8px;border-bottom:1px solid var(--border)}
+    </style>`;
+  }
+
   function renderPlano(p) {
     const abertas = pendentesDe(p).length, c = p.caminho;
-    const ABAS = [['acoes', `O que fazer${abertas ? ` <b>${abertas}</b>` : ''}`], ['oportunidades', 'Oportunidades'], ['caminho', `Caminho da meta${c && !c.atinge && c.cobertura != null ? ` <small>${c.cobertura}%</small>` : ''}`],
+    const ABAS = [['acoes', `O que fazer${abertas ? ` <b>${abertas}</b>` : ''}`], ['oportunidades', 'Oportunidades'], ['caminho', `Caminho da meta${c && !c.atinge && c.cobertura != null ? ` <small>${c.cobertura}%</small>` : ''}`], ['plano90', `90 dias${p.plano90 ? ` <small>dia ${p.plano90.dia}</small>` : ''}`],
       ['raiox', 'Por que mudou'], ['pauta', 'Pauta do cliente'], ['ajustes', 'Autonomia']];
     const aba = ABAS.some(x => x[0] === st.aba) ? st.aba : 'acoes';
-    const corpo = { oportunidades: () => renderOportunidades(p), acoes: () => renderAcoes(p), caminho: () => renderCaminho(p), raiox: () => renderRaioX(p.raioX, p.metricas || {}), pauta: () => renderPauta(p), ajustes: () => renderContrato(p) }[aba]();
+    const corpo = { oportunidades: () => renderOportunidades(p), acoes: () => renderAcoes(p), caminho: () => renderCaminho(p), plano90: () => render90(p), raiox: () => renderRaioX(p.raioX, p.metricas || {}), pauta: () => renderPauta(p), ajustes: () => renderContrato(p) }[aba]();
     return `
       ${embed ? '' : `<div class="pl-head">
         <button class="btn btn-secondary btn-sm" onclick="window._plAbrir('')">← Todos</button>
