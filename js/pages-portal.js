@@ -844,6 +844,7 @@ window._initPortalCliente = async function(cfg) {
   // pode ter sido montado antes de saber que é portal, e o navegador pode guardar o
   // cache de quem da equipe usou este computador (lista de clientes, vínculos, metas…).
   document.querySelectorAll('.ctx-box').forEach(b => b.remove());
+  window.GLRNav?.desligarTopo?.(); // o menu do topo (estilo UpSeller) é só da equipe: o portal segue com o menu lateral
   try {
     const manter = new Set(['glr_vendas_custos', 'glr_vendas_custo_catalogo', 'glr_aliquotas', 'glr_vendas_linhas']); // custos: o portal relê abaixo
     (typeof GLR_KEYS !== 'undefined' ? GLR_KEYS : []).forEach(k => { if (!manter.has(k)) localStorage.removeItem(k); });
