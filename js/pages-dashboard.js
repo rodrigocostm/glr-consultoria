@@ -381,6 +381,34 @@ if (!window._dashOuvindoBase) {
   window.addEventListener('glr-base-atualizada', () => _dashAutoAtualizar('base'));
 }
 
+// Faturamento de hoje — o mesmo número do destaque do Vendômetro (window.GLRVendometro.hoje,
+// js/pages-vendometro.js): pedidos válidos das contas vinculadas, do cliente em foco ou da
+// carteira toda. Guarda por escopo e relê no máximo a cada minuto.
+function _dashHojeHtml(r, foco) {
+  const R$ = v => 'R$ ' + (v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const quem = foco ? 'deste cliente' : 'da carteira GLR';
+  if (!r) return `<div class="dx-hoje-txt"><span class="dx-hoje-rot">Faturamento de hoje · ${quem}</span><b class="dx-hoje-val">—</b><span class="dx-hoje-sub">carregando…</span></div>`;
+  if (r.erro) return `<div class="dx-hoje-txt"><span class="dx-hoje-rot">Faturamento de hoje · ${quem}</span><b class="dx-hoje-val">—</b><span class="dx-hoje-sub">não foi possível ler as vendas de hoje agora</span></div>`;
+  const v = r.fatOntemAgora > 0 ? (r.fat / r.fatOntemAgora - 1) * 100 : null;
+  const varTxt = v == null ? '' : `<b class="${v >= 0 ? 'dx-pos' : 'dx-neg'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</b> `;
+  return `<div class="dx-hoje-txt"><span class="dx-hoje-rot">Faturamento de hoje · ${quem}</span><b class="dx-hoje-val">${R$(r.fat)}</b>
+    <span class="dx-hoje-sub">${r.ped.toLocaleString('pt-BR')} pedido${r.ped !== 1 ? 's' : ''} · ${varTxt}vs ontem até esta hora: ${R$(r.fatOntemAgora)} · atualizado às ${new Date(r.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`;
+}
+async function _dashCarregarHoje(foco) {
+  const cache = window._dashHojeCache = window._dashHojeCache || {};
+  const pinta = () => { const el = document.getElementById('dash-hoje'); if (el && el.dataset.foco === foco) el.innerHTML = _dashHojeHtml(cache[foco], foco) + _dashHojeLink; };
+  pinta();
+  const r = cache[foco];
+  if (!window.GLRVendometro || typeof _sb === 'undefined' || (r && !r.erro && r.dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) && Date.now() - r.em < 60e3)) return;
+  if (window._dashHojeBuscando?.[foco]) return;
+  (window._dashHojeBuscando = window._dashHojeBuscando || {})[foco] = true;
+  try { cache[foco] = await window.GLRVendometro.hoje(foco); }
+  catch (e) { if (!cache[foco] || cache[foco].erro) cache[foco] = { erro: e.message }; console.warn('[Dashboard] faturamento de hoje:', e.message); }
+  finally { window._dashHojeBuscando[foco] = false; }
+  pinta();
+}
+const _dashHojeLink = `<span class="dx-hoje-link">Abrir Vendômetro →</span>`;
+
 // Dashboard unificado: Visão Geral e Análises da Carteira (antigo Analytics —
 // Painel Executivo, Produtos em Queda, Plano de Ação, Checklist Diário) ficam
 // empilhados na mesma página, uma rolagem só.
@@ -521,6 +549,10 @@ Router.register('dashboard', (params, el) => {
       <div onclick="Router.navigate('plano-acao')" style="cursor:pointer" title="Abrir o Plano de ação">${kpiCard('Clientes em atenção', String(risco + queda), `${risco} em risco · ${queda} em queda · de ${clientes.length}`, !(risco + queda), '', '🚦', '', false, risco + queda ? '' : 'neutro')}</div>
     </div>
 
+    <!-- Faturamento de hoje: mesmo número do Vendômetro, do cliente em foco ou da carteira -->
+    <div class="card dx-hoje" id="dash-hoje" data-foco="${escFoco(foco)}" role="link" tabindex="0" title="Abrir o Vendômetro"
+      onclick="Router.navigate('vendometro')" onkeydown="if(event.key==='Enter')Router.navigate('vendometro')">${_dashHojeHtml((window._dashHojeCache || {})[foco], foco)}${_dashHojeLink}</div>
+
     <!-- Clientes em cards: projeção, ADS e tendência (js/dash-clientes.js) -->
     <div id="dash-clientes"></div>
 
@@ -615,6 +647,7 @@ Router.register('dashboard', (params, el) => {
 
 `;
   window.GLRDashClientes?.montar(document.getElementById('dash-clientes'));
+  _dashCarregarHoje(foco);
 
 
   window._dashFiltrarCarteira = q => {
