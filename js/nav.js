@@ -367,6 +367,7 @@
     const card = sb.querySelector('.user-card');
     if (card && typeof MutationObserver !== 'undefined') new MutationObserver(atualizarContaTopo).observe(card, { childList: true, subtree: true, characterData: true });
     desenharTopo();
+    window.GLRLetreiro?.montar?.(); // letreiro de faturamento logo depois da aba "Mais" (js/letreiro.js)
   }
   // Portal do cliente: some o menu do topo e volta o menu lateral de hoje
   function desligarTopo() { document.getElementById('topnav')?.remove(); document.body.classList.remove('nav-topo'); }
