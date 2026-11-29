@@ -1,5 +1,6 @@
 // ============================================================
 // GLR Consultoria — Agente do Mercado Livre (modo COPILOTO)
+// Desde 29/11/2026 só sugere (ML_SO_SUGERIR): não tenta aplicar sozinho, por decisão do dono.
 // ------------------------------------------------------------
 // Separado do agente da Shopee (pedido do analista). Escrita em Product Ads:
 // o agente TENTA aplicar sozinho, igual à Shopee (ROAS objetivo, orçamento,
@@ -29,6 +30,7 @@
 // Arquivo com "_" na frente: não vira rota na Vercel; usado por agente-cron.js.
 // ============================================================
 
+const ML_SO_SUGERIR = true; // ML sem autonomia: nunca executa sozinho (decisão do dono, 29/11/2026)
 const MAX_SUGESTOES = 40; // o planejador limita a 3 ações por campanha
 const motorEscala = require('./_ml-crescimento');
 const curvaABC = require('./_curva-abc');
@@ -196,6 +198,9 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   let escritaML = null;
   const aplicadas = [];
   async function tentarAplicar(d) {
+    // Decisão do dono (29/11/2026): no Mercado Livre o agente só sugere. Não tenta aplicar sozinho,
+    // mesmo que o ML libere a escrita por integração; quem aplica é a equipe, no painel.
+    if (ML_SO_SUGERIR) return { ok: false };
     if (d.experimento?.requer_aprovacao) return { ok: false, motivo: 'Piloto de escala: revisão e aplicação pelo gestor.' };
     if (opc.simular || escritaML === false) return { ok: false };
     const r = await aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey });
@@ -985,7 +990,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     }
     const nProdutos = C.reduce((s, x) => s + x.familias.length, 0);
     await logar('sistema', `Análise ML concluída — ${aplicadas.length ? `${aplicadas.length} aplicada(s) pelo agente, ` : ''}${sugestoes.length} sugestão(ões)`,
-      `${escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}${descansando ? `${descansando} sugestão(ões) que venceram 2 vezes sem ser aplicadas ficaram em descanso. ` : ''}Modo copiloto: aplique no painel do ML.`,
+      `${ML_SO_SUGERIR ? 'No Mercado Livre o agente só sugere: as ações ficam para a equipe aplicar no painel. ' : escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}${descansando ? `${descansando} sugestão(ões) que venceram 2 vezes sem ser aplicadas ficaram em descanso. ` : ''}Modo copiloto: aplique no painel do ML.`,
       { campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML === null ? 'nao_testada' : escritaML ? 'liberada' : 'bloqueada', tacos_mes: tacosMes, limite_pausa: limitePausa, taxa_cancelamento: taxaCancel, detectadas, medidas, expiradas, descansando }, 'executado');
     return { conta_id: contaId, marketplace: 'ml', campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML, tacos_mes: tacosMes, detectadas, medidas, expiradas };
   } catch (e) {
