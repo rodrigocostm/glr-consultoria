@@ -42,3 +42,14 @@ test('itens do topo não usam .nav-item (o roteador procura o título por essa c
   const topo = nav.slice(nav.indexOf('function abaTopo'), nav.indexOf('function desligarTopo'));
   assert.doesNotMatch(topo, /class="nav-item/);
 });
+
+test('no celular o menu lateral usa as mesmas seções do topo, uma aberta por vez', () => {
+  const nav = ler('js/nav.js');
+  const montar = nav.slice(nav.indexOf('function montar()'), nav.indexOf('function alternar('));
+  assert.match(montar, /for \(const t of TOPO\)/, 'seções vêm do TOPO');
+  assert.match(montar, /class(Name)? ?=? ?'nav-aba'/);
+  const alt = nav.slice(nav.indexOf('function alternar('), nav.indexOf('function contarAbas('));
+  assert.match(alt, /a === aba \? abrir : \(abrir \? false/, 'abrir uma fecha as outras');
+  const css = ler('css/styles.css');
+  assert.match(css, /\.nav-aba:not\(\.aberta\) \.nav-aba-corpo|\.nav-aba-corpo \{ display: none/);
+});

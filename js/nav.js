@@ -1,9 +1,9 @@
 // ============================================================
 // GLR Consultoria — Navegação
 // ------------------------------------------------------------
-// O menu tinha 36 telas em 7 seções sempre abertas. Aqui ele é remontado em
-// grupos por tipo de trabalho, que abrem e fecham (fica aberto o grupo da tela
-// atual + os que o usuário deixou abertos), e ganha a busca rápida ⌘K / Ctrl+K
+// O menu tinha 36 telas em 7 seções sempre abertas. Aqui ele é remontado nas
+// mesmas 8 seções do menu do topo (Hoje, Vendas, ADS e preços…), que abrem uma
+// de cada vez (fica aberta a da tela atual), e ganha a busca rápida ⌘K / Ctrl+K
 // para pular para qualquer tela ou cliente. Os botões originais do index.html
 // são reaproveitados (ícone, badge, onclick) — só mudam de lugar.
 // O portal do cliente monta o próprio menu (pages-portal.js) e não passa por aqui.
@@ -12,8 +12,8 @@
 // continua no HTML (celular, busca ⌘K, breadcrumb) e volta sozinho no portal.
 // ============================================================
 (function () {
-  // Agrupado por tipo de trabalho, grupos curtos (2–7 telas). O grupo da tela
-  // atual abre sozinho; os outros ficam abertos/fechados como o usuário deixou.
+  // Agrupado por tipo de trabalho, grupos curtos (2–8 telas). No menu lateral
+  // (celular) cada grupo vira um subtítulo dentro da sua seção do TOPO.
   const GRUPOS = [
     { id: 'hoje', titulo: 'Hoje', paginas: ['dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas'] },
     { id: 'vendas', titulo: 'Vendas e metas', paginas: ['vendas', 'meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
@@ -40,11 +40,20 @@
     { id: 'ia', titulo: 'Agentes de IA', grupos: ['ia'] },
     { id: 'mais', titulo: 'Mais', grupos: ['sistema'] },
   ];
-  const K_ABERTOS = 'glr_nav_abertos_v2'; // v2: grupos novos (o estado antigo tinha outros ids)
-  const lerAbertos = () => { try { const v = JSON.parse(localStorage.getItem(K_ABERTOS) || 'null'); return Array.isArray(v) ? v : ['hoje']; } catch (e) { return ['hoje']; } };
-  const salvarAbertos = v => { try { localStorage.setItem(K_ABERTOS, JSON.stringify(v)); } catch (e) {} };
   const paginaAtual = () => (location.hash.replace('#', '') || 'dashboard').split('?')[0];
   const grupoDe = p => (GRUPOS.find(g => g.paginas.includes(p)) || {}).id;
+  const abaDe = p => { const g = grupoDe(p); return g && (TOPO.find(t => t.grupos.includes(g)) || {}).id; };
+  const ic = d => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+  const ICONES = {
+    hoje: ic('<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>'),
+    vendas: ic('<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>'),
+    ads: ic('<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>'),
+    anuncios: ic('<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>'),
+    clientes: ic('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>'),
+    financeiro: ic('<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19"/><path d="M6.5 15h4"/>'),
+    ia: ic('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>'),
+    mais: ic('<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>'),
+  };
   const chevron = '<svg class="nav-grupo-seta" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M9 6l6 6-6 6"/></svg>';
 
   function montar() {
@@ -55,38 +64,63 @@
     const botoes = new Map();
     secoes.forEach(s => s.querySelectorAll('.nav-item[data-page]').forEach(b => botoes.set(b.dataset.page, b)));
     if (!botoes.size) return;
-    const abertos = new Set(lerAbertos());
-    const atualG = grupoDe(paginaAtual());
-    if (atualG) abertos.add(atualG);
-    const frag = document.createDocumentFragment();
+    const secs = new Map();
     for (const g of GRUPOS) {
       const itens = g.paginas.map(p => botoes.get(p)).filter(Boolean);
       if (g.id === 'sistema') for (const [p, b] of botoes) if (!GRUPOS.some(x => x.paginas.includes(p))) itens.push(b); // tela nova sem grupo
       if (!itens.length) continue;
       const sec = document.createElement('div');
-      sec.className = 'sidebar-section nav-grupo' + (abertos.has(g.id) ? ' aberto' : '');
+      sec.className = 'sidebar-section nav-grupo aberto';
       sec.dataset.grupo = g.id;
-      sec.innerHTML = `<button type="button" class="sidebar-section-title nav-grupo-tit" aria-expanded="${abertos.has(g.id)}">${chevron}<span>${g.titulo}</span><small class="nav-grupo-n">${itens.length}</small></button><div class="nav-grupo-itens"></div>`;
+      sec.innerHTML = `<div class="sidebar-section-title nav-grupo-tit"><span>${g.titulo}</span></div><div class="nav-grupo-itens"></div>`;
       const caixa = sec.querySelector('.nav-grupo-itens');
       itens.forEach(b => caixa.appendChild(b));
-      sec.querySelector('.nav-grupo-tit').addEventListener('click', () => alternar(g.id));
-      frag.appendChild(sec);
+      secs.set(g.id, sec);
+    }
+    // As mesmas 8 abas do menu do topo viram seções que abrem uma de cada vez
+    // (fica aberta a da tela atual). Dentro, os grupos aparecem como subtítulos.
+    const frag = document.createDocumentFragment();
+    const abaAtual = abaDe(paginaAtual()) || 'hoje';
+    for (const t of TOPO) {
+      const grupos = t.grupos.map(id => secs.get(id)).filter(Boolean);
+      if (!grupos.length) continue;
+      const aberta = t.id === abaAtual;
+      const aba = document.createElement('div');
+      aba.className = 'nav-aba' + (aberta ? ' aberta' : '');
+      aba.dataset.topo = t.id;
+      aba.innerHTML = `<button type="button" class="nav-aba-tit" aria-expanded="${aberta}"><span class="nav-aba-ico" aria-hidden="true">${ICONES[t.id] || ''}</span><span class="nav-aba-nome">${t.titulo}</span><small class="nav-aba-n"></small>${chevron}</button><div class="nav-aba-corpo"></div>`;
+      const corpo = aba.querySelector('.nav-aba-corpo');
+      grupos.forEach(g => corpo.appendChild(g));
+      aba.querySelector('.nav-aba-tit').addEventListener('click', () => alternar(t.id));
+      frag.appendChild(aba);
     }
     secoes[0].parentNode.insertBefore(frag, secoes[0]);
     secoes.forEach(s => s.remove());
+    contarAbas(sidebar);
     sidebar.dataset.navMontado = '1';
   }
 
+  // Abre a seção (aba do topo, ou a que tem o grupo pedido) e fecha as outras.
   function alternar(id, forcar) {
-    const sec = document.querySelector(`.nav-grupo[data-grupo="${id}"]`);
-    if (!sec) return;
-    const abrir = forcar ?? !sec.classList.contains('aberto');
-    // cada grupo fica como o usuário deixou (abrir um não fecha os outros)
-    sec.classList.toggle('aberto', abrir);
-    sec.querySelector('.nav-grupo-tit')?.setAttribute('aria-expanded', String(abrir));
-    const a = new Set(lerAbertos());
-    abrir ? a.add(id) : a.delete(id);
-    salvarAbertos([...a]);
+    const tid = TOPO.some(t => t.id === id) ? id : (TOPO.find(t => t.grupos.includes(id)) || {}).id;
+    const aba = tid && document.querySelector(`#sidebar .nav-aba[data-topo="${tid}"]`);
+    if (!aba) return;
+    const abrir = forcar ?? !aba.classList.contains('aberta');
+    document.querySelectorAll('#sidebar .nav-aba').forEach(a => {
+      const on = a === aba ? abrir : (abrir ? false : a.classList.contains('aberta'));
+      a.classList.toggle('aberta', on);
+      a.querySelector('.nav-aba-tit')?.setAttribute('aria-expanded', String(on));
+    });
+  }
+  // número de telas visíveis por seção; some a seção vazia e o subtítulo quando só sobra um grupo
+  function contarAbas(sb) {
+    sb.querySelectorAll('.nav-aba').forEach(a => {
+      const grupos = [...a.querySelectorAll('.nav-grupo')].filter(g => !g.classList.contains('so-casa'));
+      const n = a.querySelectorAll('.nav-item[data-page]:not(.na-casa)').length;
+      a.classList.toggle('vazia', !n);
+      a.classList.toggle('um-grupo', grupos.length <= 1);
+      const el = a.querySelector('.nav-aba-n'); if (el) el.textContent = n;
+    });
   }
 
   // ── Busca rápida ⌘K / Ctrl+K ──
@@ -216,7 +250,7 @@
       if (!box) {
         box = document.createElement('div');
         box.id = 'nav-cliente'; box.className = 'sidebar-section nav-cliente';
-        sb.querySelector('.nav-grupo')?.before(box);
+        sb.querySelector('.nav-aba')?.before(box);
       }
       const p = Router.currentPage === 'cliente-perfil' ? (Router.currentParams || {}) : {};
       const naCasa = p.id != null && String(p.id) === foco;
@@ -231,8 +265,8 @@
       let vis = 0;
       itens.forEach(b => { const dentro = !!foco && !!casaDe(b.dataset.page); b.classList.toggle('na-casa', dentro); if (!dentro) vis++; });
       g.classList.toggle('so-casa', !vis);
-      const n = g.querySelector('.nav-grupo-n'); if (n) n.textContent = vis;
     });
+    contarAbas(sb);
     desenharTopo();
   }
 
@@ -342,7 +376,7 @@
   document.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'k') { e.preventDefault(); paleta?.classList.contains('on') ? fecharPaleta() : abrirPaleta(); }
   });
-  window.addEventListener('hashchange', () => { const g = grupoDe(paginaAtual()); if (g) alternar(g, true); fecharMenuCelular(); });
+  window.addEventListener('hashchange', () => { const t = abaDe(paginaAtual()); if (t) alternar(t, true); fecharMenuCelular(); });
 
   // ── Menu do celular: fecha ao navegar e com Esc; o botão diz se está aberto ──
   const celular = () => window.innerWidth <= 900;
