@@ -20,6 +20,7 @@ const oportunidades = require('../js/plano-oportunidades');
 const growth = require('../js/growth-engine');
 const plano90 = require('../js/plano-90');
 const lab = require('../js/lab-conversao');
+const coletiva = require('../js/inteligencia-coletiva');
 const cerebro = require('./_cerebro-agentes');
 const { visitasItem, visitasConta } = require('./_funil');
 const r1 = v => Math.round(v * 10) / 10;
@@ -511,7 +512,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.expansao&select=conta_id,ops:cursor->oportunidades').catch(() => []),
     sbSelect('glr_growth_acoes', 'select=id,cliente_id,status,conta_id,produto_id,tipo,titulo,historico&limit=10000').catch(() => []),
     // Laboratório de conversão: experimentos (os cancelados não contam nem como interferência)
-    sbSelect('glr_growth_experimentos', 'status=neq.cancelado&select=id,cliente_id,marketplace,conta_id,produto_id,op_id,mudanca,inicio,fim,status,medicao&limit=5000').catch(() => []),
+    sbSelect('glr_growth_experimentos', 'status=neq.cancelado&select=id,cliente_id,marketplace,conta_id,produto_id,op_id,mudanca,inicio,fim,status,medicao,conclusao,aprendizado&limit=5000').catch(() => []),
   ]);
   const p90De = Object.fromEntries(p90Ant.map(r => [r.conta_id, r.cursor])), expDe = Object.fromEntries(expansoes.map(r => [r.conta_id, { oportunidades: r.ops || [] }]));
   // Ações já MEDIDAS (7 dias antes × depois) dos últimos 46 dias, paginadas: o banco devolve no
@@ -523,6 +524,12 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
     medicoes.push(...pg.map(r => ({ conta_id: r.conta_id, titulo: r.titulo, criado_em: r.criado_em, dados: { medicao: r.medicao, roas_de: r.roas_de, roas_para: r.roas_para, budget_de: r.budget_de, budget_para: r.budget_para, marketplace: r.marketplace } })));
     if (pg.length < 1000) break;
   }
+  // Inteligência coletiva (Growth Engine, Fase 2): biblioteca anônima de estratégias com o que foi medido na carteira
+  let biblioteca = null;
+  try {
+    biblioteca = coletiva.build({ experimentos, medicoesAds: medicoes, acoes: growthAcoes, nomes: [...clientes.map(c => c.nome), ...Object.values(nicks || {})] });
+    if (!filtroCliente) await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: 'carteira', recurso: 'biblioteca', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: biblioteca.estrategias.length, cursor: biblioteca }, 'marketplace,conta_id,recurso');
+  } catch (e) { console.warn('[gerente] biblioteca', e.message); }
   const resumoOutro = Object.fromEntries(resumosOutros.map(e => [`${e.marketplace}:${e.conta_id}`, e.cursor]));
   const mktOutro = m => { m = String(m || '').toLowerCase(); return m === 'amazon' ? 'amazon' : ['tiktok', 'tiktok_shop', 'tiktokshop'].includes(m) ? 'tiktok' : m === 'magalu' ? 'magalu' : m === 'shein' ? 'shein' : null; };
   const est = {};
@@ -642,7 +649,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'growth', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: g.oportunidades.length, cursor: g }, 'marketplace,conta_id,recurso');
       try { // Fase 2: plano de 90 dias (refeito todo dia; base, meta e início ficam fixos no ciclo; revisão 1x por semana)
         const contas90 = lojas.map(L => ({ mkt: L.mkt, conta: L.conta, nome: nomeLoja(L), fat30: somarDias(L.resumo?.dias, isoBRT(30), ontem).faturamento }));
-        const p90 = plano90.build({ cliente: { id: c.id, nome: c.nome }, metricas, metaTacos, growth: g, contas: contas90, expansao: expDe[`cliente:${c.id}`], acoes: growthAcoes, anterior: p90De[`cliente:${c.id}`] });
+        const p90 = plano90.build({ cliente: { id: c.id, nome: c.nome }, metricas, metaTacos, growth: g, contas: contas90, expansao: expDe[`cliente:${c.id}`], acoes: growthAcoes, anterior: p90De[`cliente:${c.id}`], carteira: coletiva.paraCliente(biblioteca, g.resumo?.classes) });
         plano.plano90 = { ciclo: p90.ciclo, dia: p90.dia, etapa: p90.etapa_atual };
         await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'plano90', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: p90.dia, cursor: p90 }, 'marketplace,conta_id,recurso');
       } catch (e) { console.warn('[gerente] plano90', c.nome, e.message); }

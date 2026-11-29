@@ -107,6 +107,21 @@ Caixa de decisões (entrada e resolução), Plano de ação (tela do cliente), `
 
 **Fase 2**: todo cliente ativo com plano de 90 dias com metas por conta/marketplace, gargalos e responsabilidades GLR × cliente; revisão semanal registrada; experimento só fecha com antes × depois e nota de interferências; nenhuma estratégia na biblioteca identifica cliente, custo ou fornecedor.
 
+## 12. Fase 2 entregue (29/11/2026)
+
+- **Plano de 90 dias** (PR #100): `js/plano-90.js` roda no Gerente e grava `glr_sync_estado` sistema/`plano90` por cliente. O ciclo, a base e a meta ficam fixos por 90 dias. Sem meta cadastrada, a meta oficial fica vazia e aparece só uma referência marcada como tal. Inclui metas por conta/marketplace, gargalos pelo R$ em jogo, 3 etapas ligadas às oportunidades da Central, responsabilidades GLR × cliente, revisão semanal e "Funcionou na carteira". Fica na aba "90 dias" do Plano do cliente.
+- **Laboratório de conversão** (PR #101): tela `#laboratorio` e tabela `glr_growth_experimentos`, já aplicada. `js/lab-conversao.js` mede todo dia, no Gerente:
+  - compara o antes (congelado) com o depois na mesma duração;
+  - usa a loja inteira como controle de sazonalidade e avisa sobre datas especiais;
+  - deixa o resultado inconclusivo quando há interferência (outro teste no anúncio, ação da Central no produto, preço mexido);
+  - só calcula lucro com margem cadastrada.
+  A conclusão é do gestor. Na Central, o botão "Testar no laboratório" abre o cadastro.
+- **Inteligência coletiva** (PR #102): `js/inteligencia-coletiva.js` monta a biblioteca `glr_sync_estado` sistema/`biblioteca` (conta `carteira`). As fontes são os experimentos concluídos, os ajustes de ADS medidos e as ações da Central validadas ou sem efeito.
+  - Guarda só contagens, taxas e efeito mediano em %. Os números aparecem com resultado em 3 ou mais operações e 5 ou mais testes decisivos.
+  - Os aprendizados passam por um filtro que tira nomes de cliente e loja, ids e R$.
+  - As estratégias validadas viram sugestões no plano de 90 dias, nos clientes que têm produtos da classe certa, e aparecem em "Onde testar" na aba Biblioteca do Laboratório.
+- **Integração com metas e projeções:** o plano usa a meta (`glr_metas`), a projeção do mês e o teto de TACOS do Gerente. O Playbook (`#playbook-glr`) ainda não foi alterado: as estratégias chegam ao cliente pelo Plano.
+
 **Fase 3**: nível de autonomia por conta, limites de orçamento, registro de cada alteração, trava contra alteração repetida, botão de parar e reversão onde a API permite; testes sem tocar campanhas reais; achados de concorrência citam a fonte e a data; pipeline de produto com status por etapa e faturamento dos lançados.
 
 **Fase 4**: score com nota por dimensão, justificativa e "dados insuficientes" fora da nota; histórico diário; indicadores por gestor separando impacto comprovado, estimado e externo; recomendações que pioraram não voltam sem justificativa nova.
