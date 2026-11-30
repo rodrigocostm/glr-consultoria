@@ -62,8 +62,9 @@ Router.register('produtos', (params, el) => {
   const custoTotal = p => (num(p.custo) + num(p.custoExtra));
   // Grava o custo do produto em cada anúncio associado; tira dos que saíram
   // (só se o valor ainda for o do produto — não apaga custo lançado à mão)
-  function sincronizarCatalogo(prod, anterior) {
-    const cat = lerJSON('glr_vendas_custo_catalogo', {});
+  // catExterno: grava no objeto recebido e não salva (importação em lote salva uma vez só)
+  function sincronizarCatalogo(prod, anterior, catExterno) {
+    const cat = catExterno || lerJSON('glr_vendas_custo_catalogo', {});
     let mudou = false;
     const novo = prod ? new Set(prod.anuncios.flatMap(chavesCatalogo)) : new Set();
     if (anterior) {
@@ -78,7 +79,8 @@ Router.register('produtos', (params, el) => {
     const varsNovo = prod ? custosVarCatalogo(prod) : {};
     if (anterior) for (const [k, v] of Object.entries(custosVarCatalogo(anterior))) if (!(k in varsNovo) && Math.abs(num(cat[k]) - v) < 0.005) { delete cat[k]; mudou = true; }
     for (const [k, v] of Object.entries(varsNovo)) if (cat[k] !== v) { cat[k] = v; mudou = true; }
-    if (mudou) localStorage.setItem('glr_vendas_custo_catalogo', JSON.stringify(cat));
+    if (mudou && !catExterno) localStorage.setItem('glr_vendas_custo_catalogo', JSON.stringify(cat));
+    return mudou;
   }
 
   // Só variações de anúncios ainda associados ao produto
@@ -277,23 +279,43 @@ Router.register('produtos', (params, el) => {
     st.modal = { tipo: 'importar', arquivo: arquivo.name, res, aba: res.resumo.muda ? 'muda' : 'erro' };
     render();
   }
+  // Grava tudo em memória e salva a lista de produtos e o catálogo UMA vez cada.
+  // (Antes salvava produto a produto: cada gravação relia e reenviava a lista
+  // inteira de produtos e o catálogo ao banco, e a tela travava.)
   function aplicarImportacao() {
-    const m = st.modal; if (!m || m.tipo !== 'importar') return;
+    const m = st.modal; if (!m || m.tipo !== 'importar' || m.aplicando) return;
     const sel = m.res.linhas.filter(r => r.status === 'muda' && r.marcado);
     if (!sel.length) { GLR.avisar('Nenhuma linha marcada para atualizar.', 'info'); return; }
-    let n = 0;
-    for (const r of sel) {
-      const { p, ant } = produtoDaLinha(r.alvo);
-      if (!ant || !(custoTotal(ant) > 0)) p.custoExtra = num(r.alvo.custoExtra); // produto novo: mantém o extra que o anúncio já tinha (normalmente 0)
-      p.custo = r.custo;
-      if (r.extra != null && !isNaN(r.extra)) p.custoExtra = r.extra;
-      salvarProduto(p, ant);
-      if (r.alvo.virtual) st.materializados[r.alvo.id] = p.id;
-      n++;
-    }
-    const pend = m.res.resumo.erro;
-    st.modal = null; render();
-    GLR.avisar(`Custo atualizado em ${n} produto(s).${pend ? ` ${pend} linha(s) ficaram sem custo para lançar à mão.` : ''}`, 'sucesso');
+    m.aplicando = true;
+    const btn = document.getElementById('pr-imp-aplicar'); if (btn) { btn.disabled = true; btn.textContent = 'Aplicando…'; }
+    setTimeout(() => { // deixa o botão mostrar "Aplicando…" antes do trabalho
+      try {
+        const lista = todos(), porId = new Map(lista.map(p => [String(p.id), p]));
+        const cat = lerJSON('glr_vendas_custo_catalogo', {});
+        const agora = new Date().toISOString();
+        let n = 0, catMudou = false;
+        for (const r of sel) {
+          const idReal = r.alvo.virtual ? st.materializados[r.alvo.id] : r.alvo.id;
+          let p = idReal ? porId.get(String(idReal)) : null;
+          const ant = p ? clone(p) : null;
+          if (!p) { p = materializar(r.alvo); p.id += n; lista.push(p); porId.set(String(p.id), p); if (r.alvo.virtual) st.materializados[r.alvo.id] = p.id; }
+          else if (!(custoTotal(ant) > 0)) p.custoExtra = num(r.alvo.custoExtra);
+          p.custo = r.custo;
+          if (r.extra != null && !isNaN(r.extra)) p.custoExtra = r.extra;
+          p.atualizadoEm = agora;
+          if (sincronizarCatalogo(p, ant, cat)) catMudou = true;
+          n++;
+        }
+        salvarTodos(lista);
+        if (catMudou) localStorage.setItem('glr_vendas_custo_catalogo', JSON.stringify(cat));
+        const pend = m.res.resumo.erro;
+        st.modal = null; render();
+        GLR.avisar(`Custo atualizado em ${n} produto(s).${pend ? ` ${pend} linha(s) ficaram sem custo para lançar à mão.` : ''}`, 'sucesso');
+      } catch (e) {
+        m.aplicando = false; render();
+        GLR.avisar('Não consegui aplicar os custos: ' + e.message, 'erro');
+      }
+    }, 30);
   }
   function exportarPendencias() {
     const m = st.modal; if (!m) return;
@@ -373,7 +395,7 @@ Router.register('produtos', (params, el) => {
       <div style="max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:10px">${lista.length ? tab : '<div class="pr-mut" style="padding:20px;text-align:center">Nenhuma linha aqui.</div>'}</div>
       <div class="pr-modal-b">${rs.erro ? '<button class="btn btn-secondary" onclick="window._prImpPendencias()">Baixar linhas com erro</button>' : ''}<span style="flex:1"></span>
         <button class="btn btn-secondary" onclick="window._prFechar()">Cancelar</button>
-        <button class="btn btn-primary" onclick="window._prImpAplicar()">Aplicar em <span id="pr-imp-n">${nMarc}</span> produto(s)</button></div>
+        <button class="btn btn-primary" id="pr-imp-aplicar" onclick="window._prImpAplicar()">Aplicar em <span id="pr-imp-n">${nMarc}</span> produto(s)</button></div>
     </div></div>`;
   }
 
