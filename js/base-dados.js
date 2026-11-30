@@ -108,7 +108,9 @@ const BaseDados = (() => {
     const unit = keys => { for (const k of keys) { const v = parseFloat(cat[k]) || 0; if (v > 0) return v; } return 0; };
     let total = 0;
     for (const it of itens) {
-      const keys = (mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id]).filter(Boolean).map(String);
+      // custo da variação (tela Produtos grava "idDoAnúncio#idDaVariação") vem antes do custo do anúncio
+      const varKey = it.item_id && it.variacao_id ? `${it.item_id}#${it.variacao_id}` : '';
+      const keys = [varKey, ...(mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id])].filter(Boolean).map(String);
       total += unit(keys) * qtdDe(it);
     }
     if (total > 0) return total;

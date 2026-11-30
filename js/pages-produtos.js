@@ -12,6 +12,10 @@
 // O custo do produto (custo + custo extra) é gravado no catálogo de custos na
 // chave de cada anúncio associado: ML = id do anúncio; Shopee = id e nome.
 // No portal do cliente a tela é só de consulta (contas do próprio cliente).
+// Variações (cor/tamanho): anúncio com variação abre a lista delas (ML vem no
+// próprio anúncio; Shopee lê os modelos ao abrir). Cada uma tem custo próprio,
+// guardado no produto (custosVariacao["idAnúncio#idVariação"]) e no catálogo
+// nessa mesma chave. Variação sem custo usa o custo do produto.
 // ============================================================
 Router.register('produtos', (params, el) => {
   const R$ = v => 'R$ ' + (parseFloat(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -31,6 +35,7 @@ Router.register('produtos', (params, el) => {
     cliente: portal ? String(cfgPortal.clienteId) : (GLR.ctx?.cliente?.() || (() => { try { return localStorage.getItem('glr_prod_cliente') || ''; } catch (e) { return ''; } })()), // cliente em foco (barra de cima) primeiro
     busca: '', pagina: 0, filtro: 'todos', conta: '', carregando: false, progresso: '', anuncios: [], contas: [], erro: null, modal: null,
     rows: [], materializados: {}, // linha virtual -> id do produto criado ao lançar o custo
+    abertos: new Set(), // linhas com a lista de variações aberta
   };
 
   // ── Dados ──
@@ -69,8 +74,24 @@ Router.register('produtos', (params, el) => {
       const v = Math.round(custoTotal(prod) * 100) / 100;
       for (const k of novo) if (cat[k] !== v) { cat[k] = v; mudou = true; }
     }
+    // custo de cada variação (+ custo extra do produto) na chave "idAnúncio#idVariação"
+    const varsNovo = prod ? custosVarCatalogo(prod) : {};
+    if (anterior) for (const [k, v] of Object.entries(custosVarCatalogo(anterior))) if (!(k in varsNovo) && Math.abs(num(cat[k]) - v) < 0.005) { delete cat[k]; mudou = true; }
+    for (const [k, v] of Object.entries(varsNovo)) if (cat[k] !== v) { cat[k] = v; mudou = true; }
     if (mudou) localStorage.setItem('glr_vendas_custo_catalogo', JSON.stringify(cat));
   }
+
+  // Só variações de anúncios ainda associados ao produto
+  function custosVarCatalogo(p) {
+    const ids = new Set((p.anuncios || []).map(a => String(a.id))), out = {};
+    for (const [k, v] of Object.entries(p.custosVariacao || {})) if (num(v) > 0 && ids.has(k.split('#')[0])) out[k] = Math.round((num(v) + num(p.custoExtra)) * 100) / 100;
+    return out;
+  }
+  // Variações do anúncio do ML (vêm no próprio list_items). Sem o dado, fica sem lista.
+  const variacoesML = b => (Array.isArray(b.variations) ? b.variations : []).filter(v => v && v.id).map(v => ({
+    id: String(v.id), nome: (v.attribute_combinations || []).map(x => x.value_name).filter(Boolean).join(' / ') || '',
+    sku: (v.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name || v.seller_custom_field || '',
+  }));
 
   // ── Contas e anúncios do cliente (cache de 6 h) ──
   async function obterContas() {
@@ -99,7 +120,8 @@ Router.register('produtos', (params, el) => {
         for (const e of lote) {
           const b = e && typeof e === 'object' ? (e.body || e) : null; if (!b?.id) continue;
           const skuAttr = (b.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name;
-          out.push({ mkt: 'ml', conta: c.id, contaNome: c.nome, id: String(b.id), nome: b.title, sku: skuAttr || b.seller_custom_field || '', imagem: (b.thumbnail || '').replace(/^http:/, 'https:'), preco: b.price });
+          const vars = variacoesML(b);
+          out.push({ mkt: 'ml', conta: c.id, contaNome: c.nome, id: String(b.id), nome: b.title, sku: skuAttr || b.seller_custom_field || '', imagem: (b.thumbnail || '').replace(/^http:/, 'https:'), preco: b.price, ...(vars.length ? { variacoes: vars } : {}) });
         }
         if (lote.length < 100) break;
       }
@@ -116,7 +138,7 @@ Router.register('produtos', (params, el) => {
         st.progresso = `${c.nome}: detalhes ${i}/${ids.length}…`; render();
         const r = await tentar(() => MarketplaceAPI.call('shopee_get_items_batch', { shopId: c.id, item_id_list: ids.slice(i, i + 50) }));
         for (const d of (r?.data?.response?.item_list || r?.response?.item_list || r?.data?.item_list || [])) {
-          out.push({ mkt: 'shopee', conta: c.id, contaNome: c.nome, id: String(d.item_id), nome: d.item_name, sku: d.item_sku || '', imagem: d.image?.image_url_list?.[0] || '', preco: d.price_info?.[0]?.current_price ?? null });
+          out.push({ mkt: 'shopee', conta: c.id, contaNome: c.nome, id: String(d.item_id), nome: d.item_name, sku: d.item_sku || '', imagem: d.image?.image_url_list?.[0] || '', preco: d.price_info?.[0]?.current_price ?? null, ...(d.has_model ? { temVariacao: true } : {}) });
         }
       }
     }
@@ -135,7 +157,7 @@ Router.register('produtos', (params, el) => {
       }
       st.contas = await obterContas();
       if (minha !== geracao) return;
-      if (!forcar && cache && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; return; }
+      if (!forcar && cache && cache.v === 2 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; return; } // v2: com variações
       const lista = [];
       for (const c of st.contas) {
         try { lista.push(...await buscarAnunciosConta(c)); }
@@ -143,7 +165,7 @@ Router.register('produtos', (params, el) => {
         if (minha !== geracao) return;
       }
       st.anuncios = lista;
-      try { localStorage.setItem(chave, JSON.stringify({ em: Date.now(), lista })); } catch (e) {}
+      try { localStorage.setItem(chave, JSON.stringify({ v: 2, em: Date.now(), lista })); } catch (e) {}
     } catch (e) { if (minha === geracao) st.erro = e.message; }
     finally {
       if (minha === geracao) { st.carregando = false; st.progresso = ''; associarPeloSku(); render(); }
@@ -196,7 +218,7 @@ Router.register('produtos', (params, el) => {
       const cats = (p.anuncios || []).map(custoDoAnuncio).filter(v => v > 0);
       // custo alterado direto no anúncio (Vendas ou portal do cliente) depois do produto
       const diverge = proprio ? cats.some(v => Math.abs(v - custoTotal(p)) > 0.005) : new Set(cats).size > 1;
-      return { id: String(p.id), sku: p.sku, nome: p.nome, imagem: p.imagem, anuncios: p.anuncios || [],
+      return { id: String(p.id), sku: p.sku, nome: p.nome, imagem: p.imagem, anuncios: p.anuncios || [], custosVariacao: { ...(p.custosVariacao || {}) },
         // portal não tem a coluna Custo extra: mostra o custo total (produto + extra), o que entra na margem
         custo: proprio ? num(p.custo) + (portal ? num(p.custoExtra) : 0) : (cats[0] || 0), custoExtra: proprio && !portal ? num(p.custoExtra) : 0,
         origem: proprio ? 'produto' : (cats.length ? 'anuncio' : ''), diverge, custosAnuncios: [...new Set(cats)] };
@@ -211,12 +233,12 @@ Router.register('produtos', (params, el) => {
     for (const [k, ans] of grupos) {
       const base = ans.find(a => a.imagem) || ans[0];
       const cats = ans.map(custoDoAnuncio).filter(v => v > 0);
-      rows.push({ id: 'v:' + k, virtual: true, sku: normSku(ans[0].sku) ? String(ans[0].sku).trim() : '', nome: base.nome, imagem: base.imagem, anuncios: ans,
+      rows.push({ id: 'v:' + k, virtual: true, sku: normSku(ans[0].sku) ? String(ans[0].sku).trim() : '', nome: base.nome, imagem: base.imagem, anuncios: ans, custosVariacao: {},
         custo: cats[0] || 0, custoExtra: 0, origem: cats.length ? 'anuncio' : '', diverge: new Set(cats).size > 1 });
     }
     return rows.sort((a, b) => (a.sku ? 0 : 1) - (b.sku ? 0 : 1) || String(a.sku || a.nome).localeCompare(String(b.sku || b.nome), 'pt-BR', { numeric: true }));
   }
-  const temCusto = r => r.custo + r.custoExtra > 0;
+  const temCusto = r => r.custo + r.custoExtra > 0 || Object.values(r.custosVariacao || {}).some(v => num(v) > 0);
   const materializar = r => ({ id: novoId(), clienteId: st.cliente, sku: r.sku, nome: r.nome, imagem: r.imagem, custo: r.custo, custoExtra: r.custoExtra,
     anuncios: r.anuncios.map(enxuto), criadoEm: new Date().toISOString() });
   const linha = i => st.rows[i]; // índice em st.rows (refeito a cada render)
@@ -368,6 +390,73 @@ Router.register('produtos', (params, el) => {
       onchange="window._prCusto(${st.rows.indexOf(r)},'${campo}',this)" onkeydown="if(event.key==='Enter')this.blur()">`;
   }
 
+  // ── Variações: lista por linha, a partir dos anúncios carregados agora ──
+  function variacoesDaLinha(r) {
+    const vivos = st.porChave || new Map(), lista = [], erros = [];
+    let pendentes = 0;
+    for (const a0 of r.anuncios || []) {
+      const a = vivos.get(chaveAnuncio(a0)) || a0;
+      if (a.variacoes?.length) for (const v of a.variacoes) lista.push({ ...v, a, chave: `${a.id}#${v.id}` });
+      else if (a.temVariacao && !a.varErro) pendentes++;
+      if (a.varErro) erros.push(a.varErro);
+    }
+    return { lista, pendentes, erros };
+  }
+  function botaoVariacoes(r, idx) {
+    if (portal) return '';
+    const { lista, pendentes } = variacoesDaLinha(r);
+    if (!lista.length && !pendentes) return '';
+    const aberto = st.abertos.has(r.id);
+    const comCusto = lista.filter(v => num(r.custosVariacao?.[v.chave]) > 0).length;
+    const txt = lista.length ? `${lista.length} variaç${lista.length === 1 ? 'ão' : 'ões'}${comCusto ? ` · ${comCusto} com custo` : ''}${pendentes ? ' +' : ''}` : 'ver variações';
+    return `<button class="pr-var-btn" onclick="window._prVar(${idx})">${aberto ? '▾' : '▸'} ${txt}</button>`;
+  }
+  function linhasVariacoes(r, idx, multiConta) {
+    if (portal || !st.abertos.has(r.id)) return '';
+    const { lista, pendentes, erros } = variacoesDaLinha(r);
+    const cols = 7;
+    const aviso = t => `<tr class="pr-var"><td></td><td colspan="${cols - 1}" class="pr-mut">${t}</td></tr>`;
+    if (st.carregandoVar === r.id) return aviso('⏳ Lendo as variações na Shopee…');
+    const base = r.custo + r.custoExtra;
+    const linhas = lista.map(v => {
+      const c = num(r.custosVariacao?.[v.chave]);
+      return `<tr class="pr-var">
+        <td class="pr-sku">${h(v.sku || '—')}</td><td></td>
+        <td class="pr-tit"><span class="pr-mut">↳</span> ${h(v.nome || 'Variação sem nome')}<div class="pr-nota">${MKT[v.a.mkt].sigla} ${h(v.a.id)} · var. ${h(v.id)}${multiConta ? ' · ' + h(v.a.contaNome || v.a.conta) : ''}</div></td>
+        <td class="pr-n"><input class="pr-in" inputmode="decimal" placeholder="${base > 0 ? '= produto' : 'sem custo'}" value="${dec(c)}"
+          title="Vazio = usa o custo do produto" onchange="window._prVarCusto(${idx},'${h(v.chave)}',this)" onkeydown="if(event.key==='Enter')this.blur()">
+          <div class="pr-nota" id="pr-vn-${h(v.chave.replace('#', '-'))}">${c > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : ''}</div></td>
+        <td></td><td></td><td></td><td></td></tr>`;
+    }).join('');
+    return linhas
+      + (pendentes ? aviso(`<a href="#" onclick="window._prVarCarregar(${idx});return false;">Ler as variações de ${pendentes} anúncio(s) da Shopee</a>`) : '')
+      + (erros.length ? aviso(`<span style="color:var(--yellow)">⚠ ${h(erros[0])}. A lista ficou incompleta; o custo do produto segue valendo.</span>`) : '')
+      + (!lista.length && !pendentes && !erros.length ? aviso('O marketplace não devolveu variações para este anúncio.') : '');
+  }
+  // Shopee: modelos de cada anúncio com variação (shopee_get_models). Sem dado = sem lista, nunca custo zero.
+  async function carregarVariacoesShopee(r) {
+    const vivos = st.porChave || new Map();
+    const alvos = (r.anuncios || []).map(a => vivos.get(chaveAnuncio(a))).filter(a => a && a.mkt === 'shopee' && a.temVariacao && !a.variacoes);
+    if (!alvos.length) return;
+    st.carregandoVar = r.id; render();
+    for (const a of alvos) {
+      try {
+        const resp = await tentar(() => MarketplaceAPI.call('shopee_get_models', { shopId: a.conta, item_id: Number(a.id) }));
+        const d = resp?.data?.response || resp?.response || {};
+        const tiers = d.tier_variation || [];
+        a.variacoes = (d.model || []).filter(m => m && m.model_id && m.model_status !== 'MODEL_DELETED').map(m => ({
+          id: String(m.model_id), sku: m.model_sku || '',
+          nome: m.model_name || (m.tier_index || []).map((t, j) => tiers[j]?.option_list?.[t]?.option).filter(Boolean).join(' / '),
+        }));
+        delete a.varErro;
+        if (!a.variacoes.length) a.varErro = `A Shopee não devolveu as variações do anúncio ${a.id}`;
+      } catch (e) { a.varErro = `Não consegui ler as variações do anúncio ${a.id} (${e.message})`; }
+    }
+    st.carregandoVar = null;
+    try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+    render();
+  }
+
   // ── NCM (nota fiscal): por anúncio, em glr_ncm_catalogo — equipe grava aqui; portal pelo servidor ──
   const ncmCat = () => portal ? (st.ncmPortal || {}) : lerJSON('glr_ncm_catalogo', {});
   const ncmDe = r => { const c = ncmCat(); for (const a of r.anuncios || []) if (c[String(a.id)]) return c[String(a.id)]; return ''; };
@@ -407,6 +496,7 @@ Router.register('produtos', (params, el) => {
     if (!st.cliente) { box.innerHTML = `<div class="card pr-vazio">Escolha o cliente para carregar os produtos dele.${selCliente}</div>`; return; }
 
     st.rows = montarLinhas(); st.materializados = {};
+    st.porChave = new Map(st.anuncios.map(a => [chaveAnuncio(a), a]));
     const q = st.busca.toLowerCase();
     const multiConta = st.contas.length > 1;
     const chaveConta = a => `${a.mkt}:${a.conta}`;
@@ -441,13 +531,13 @@ Router.register('produtos', (params, el) => {
           return `<tr>
             <td class="pr-sku">${h(r.sku || '—')}${r.virtual && !r.sku ? '<div class="pr-nota">anúncio sem SKU</div>' : ''}</td>
             <td>${r.imagem ? `<img class="pr-img" src="${h(r.imagem)}" alt="" loading="lazy">` : '<span class="pr-img"></span>'}</td>
-            <td class="pr-tit">${h(r.nome)}</td>
+            <td class="pr-tit">${h(r.nome)}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
             <td class="pr-n">${celulaCusto(r, 'custo', i)}${nota}</td>
             ${portal ? '' : `<td class="pr-n">${celulaCusto(r, 'custoExtra', i)}</td>`}
             <td>${celulaNcm(r, i)}</td>
             <td class="pr-mkts">${por.size ? [...por.values()].map(({ a, n }) => `<span class="pr-mkt" style="--c:${MKT[a.mkt].cor}" title="${MKT[a.mkt].nome}${multiConta ? ' · ' + h(a.contaNome || a.conta) : ''}">${MKT[a.mkt].sigla}${multiConta ? ` · ${h(a.contaNome || a.conta)}` : ''} ${n}</span>`).join('') : '<span class="pr-mut">nenhum</span>'}</td>
             ${portal ? '' : `<td class="pr-acoes"><button title="Associar anúncios" onclick="window._prAssociar(${st.rows.indexOf(r)})">🔗</button><button title="Editar" onclick="window._prEditar(${st.rows.indexOf(r)})">✎</button>${r.virtual ? '' : `<button title="Excluir" onclick="window._prExcluir(${st.rows.indexOf(r)})">🗑</button>`}</td>`}
-          </tr>`;
+          </tr>${linhasVariacoes(r, st.rows.indexOf(r), multiConta)}`;
         }).join('') || `<tr><td colspan="7" class="pr-mut" style="padding:28px;text-align:center">${carregandoVazio ? '⏳ Carregando os produtos das contas…' : st.rows.length ? 'Nada neste filtro.' : 'Nenhum anúncio ativo encontrado nas contas do cliente.'}</td></tr>`}</tbody></table>
       </div>
       ${pags > 1 ? `<div class="pr-pag"><button ${st.pagina === 0 ? 'disabled' : ''} onclick="window._prPagina(-1)">‹</button><span>${st.pagina + 1} de ${pags}</span><button ${st.pagina >= pags - 1 ? 'disabled' : ''} onclick="window._prPagina(1)">›</button></div>` : ''}
@@ -482,6 +572,30 @@ Router.register('produtos', (params, el) => {
     if (r.virtual) st.materializados[r.id] = p.id;
     r.origem = 'produto'; r.diverge = false;
     inp.closest('tr')?.querySelector('[id^="pr-custo-"]')?.classList.toggle('vazio', !temCusto(r));
+    const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
+  };
+  // Variações: abre/fecha a lista; Shopee lê os modelos na primeira vez
+  window._prVar = idx => {
+    const r = linha(idx); if (!r) return;
+    if (st.abertos.has(r.id)) { st.abertos.delete(r.id); render(); return; }
+    st.abertos.add(r.id); render();
+    if (variacoesDaLinha(r).pendentes) carregarVariacoesShopee(r);
+  };
+  window._prVarCarregar = idx => { const r = linha(idx); if (r) carregarVariacoesShopee(r); };
+  // Custo da variação: vazio apaga (volta a usar o do produto). Salva sem redesenhar.
+  window._prVarCusto = (idx, chave, inp) => {
+    const r = linha(idx); if (!r) return;
+    const { p, ant } = produtoDaLinha(r);
+    if (!ant || !(custoTotal(ant) > 0)) { p.custo = r.custo; p.custoExtra = r.custoExtra; } // parte do custo já lançado no anúncio
+    const v = Math.round(num(inp.value) * 100) / 100;
+    p.custosVariacao = { ...(p.custosVariacao || {}) };
+    if (v > 0) p.custosVariacao[chave] = v; else delete p.custosVariacao[chave];
+    salvarProduto(p, ant);
+    if (r.virtual) { st.materializados[r.id] = p.id; if (st.abertos.has(r.id)) st.abertos.add(String(p.id)); }
+    r.custosVariacao = { ...p.custosVariacao };
+    inp.value = dec(v);
+    const base = r.custo + r.custoExtra, nota = document.getElementById('pr-vn-' + chave.replace('#', '-'));
+    if (nota) nota.textContent = v > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : '';
     const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
   };
   // Portal: grava pelo servidor (/api/mcp confere que os anúncios são das contas do cliente)
@@ -562,6 +676,9 @@ Router.register('produtos', (params, el) => {
     .pr-sku{font-family:ui-monospace,monospace;font-size:12px;color:var(--text-primary)!important;white-space:nowrap}
     .pr-img{width:40px;height:40px;border-radius:8px;object-fit:cover;display:block;background:var(--bg-card-hover)}
     .pr-tit{color:var(--text-primary)!important;font-weight:600;min-width:240px}
+    .pr-var-btn{display:block;margin-top:4px;background:none;border:0;padding:0;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer}
+    .pr-var td{background:var(--bg-card-hover);padding-top:6px!important;padding-bottom:6px!important}
+    .pr-var .pr-tit{font-weight:500}
     .pr-in{width:96px;text-align:right;background:var(--bg-card-hover);border:1px solid var(--border);border-radius:7px;color:var(--text-primary);padding:6px 8px;font-size:13px;font-variant-numeric:tabular-nums}
     .pr-in:focus{outline:none;border-color:var(--accent)}
     .pr-in.vazio{border-color:var(--red)} .pr-ncm{width:96px;text-align:left} .pr-in.pr-ncm.vazio{border-color:var(--border)} .pr-in.pr-ncm.vazio::placeholder{color:var(--text-muted);font-weight:400}.pr-in.vazio::placeholder{color:var(--red);font-weight:700}
