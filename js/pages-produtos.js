@@ -173,6 +173,30 @@ Router.register('produtos', (params, el) => {
       }
       if (minha !== geracao) return;
     }
+    // foto: o anúncio pausado/encerrado ainda responde pelo id na conta do próprio vendedor
+    const porConta = new Map();
+    for (const e of extras.values()) if (e.id && /^\d|^MLB/i.test(e.id)) { const k = `${e.mkt}:${e.conta}`; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(e); }
+    for (const [k, es] of porConta) {
+      const [mkt, conta] = k.split(':');
+      try {
+        if (mkt === 'shopee') {
+          for (let i = 0; i < es.length; i += 50) {
+            const r = await MarketplaceAPI.call('shopee_get_items_batch', { shopId: conta, item_id_list: es.slice(i, i + 50).map(e => Number(e.id)).filter(Boolean) });
+            for (const d of (r?.data?.response?.item_list || r?.response?.item_list || r?.data?.item_list || [])) {
+              const e = es.find(x => String(x.id) === String(d.item_id)); if (e) e.imagem = d.image?.image_url_list?.[0] || '';
+            }
+          }
+        } else {
+          for (let i = 0; i < es.length; i += 20) {
+            const r = await MarketplaceAPI.call('raw_read', { path: `/items?ids=${es.slice(i, i + 20).map(e => e.id).join(',')}&attributes=id,thumbnail,secure_thumbnail`, meliUserId: conta });
+            for (const x of (Array.isArray(r) ? r : (r?.items || r?.data || []))) {
+              const b = x?.body || x; const e = es.find(y => String(y.id) === String(b?.id)); if (e) e.imagem = String(b.secure_thumbnail || b.thumbnail || '').replace(/^http:/, 'https:');
+            }
+          }
+        }
+      } catch (err) { /* sem foto não impede lançar o custo */ }
+      if (minha !== geracao) return;
+    }
     st.anuncios = [...st.anuncios, ...extras.values()];
   }
  // troca de cliente no meio da busca: descarta a busca antiga
