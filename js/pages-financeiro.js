@@ -155,9 +155,12 @@ Router.register('financeiro', async (params, el) => {
   const salvarManual = () => localStorage.setItem(STORAGE_MANUAL, JSON.stringify(manualAll));
 
   const CACHE_VER = 28; // bump quando a estrutura de taxas muda — invalida caches antigos
+  // ADS, afiliados e payout do cache são do cliente/conta da última busca — só valem para o mesmo filtro
+  // (sem isto o Financeiro de um cliente abria com o ADS de outro até a busca nova terminar).
+  const escopoAtual = () => `${empresaSel}|${contaSel}`;
   function salvarCache() {
     try {
-      const cache = { ver: CACHE_VER, mesKey: mesSel, pedidos, adsAPI, adsDetalhados, afiliados, payout, carteira, at: Date.now() };
+      const cache = { ver: CACHE_VER, mesKey: mesSel, escopo: escopoAtual(), pedidos, adsAPI, adsDetalhados, afiliados, payout, carteira, at: Date.now() };
       localStorage.setItem(STORAGE_CACHE, JSON.stringify(cache));
       console.log('[Cache] Salvou', pedidos.length, 'pedidos +', Object.keys(adsAPI).length, 'plataformas de ADS + afiliados + payout');
     } catch(e){}
@@ -167,10 +170,11 @@ Router.register('financeiro', async (params, el) => {
       const c = JSON.parse(localStorage.getItem(STORAGE_CACHE)||'null');
       if (c && c.ver === CACHE_VER && c.mesKey === mesSel) {
         pedidos = c.pedidos||[];
-        adsAPI = c.adsAPI||{};
-        adsDetalhados = c.adsDetalhados||{};
-        afiliados = c.afiliados||{};
-        payout = c.payout||{};
+        const mesmoEscopo = c.escopo === escopoAtual();
+        adsAPI = mesmoEscopo ? (c.adsAPI||{}) : {};
+        adsDetalhados = mesmoEscopo ? (c.adsDetalhados||{}) : {};
+        afiliados = mesmoEscopo ? (c.afiliados||{}) : {};
+        payout = mesmoEscopo ? (c.payout||{}) : {};
         carteira = c.carteira||{};
         console.log('[Cache] Carregou', pedidos.length, 'pedidos + dados complementares');
         return c.at;
@@ -946,6 +950,10 @@ Router.register('financeiro', async (params, el) => {
       const idsDaBase = new Set(viaBase.contas.map(c => c.external_id));
       contasParaBuscar = contasParaBuscar.filter(c => !idsDaBase.has(c.external_id));
       pedidos.push(...viaBase.pedidos);
+      // ADS da base já entra antes do primeiro desenho: antes ficava o ADS antigo (cache/outro cliente)
+      // na tela até o fim da busca (afiliados, payout, carteira Shopee), e o lucro saía sem o ADS certo.
+      adsAPI = { ...viaBase.ads };
+      adsDetalhados = { ...viaBase.det };
       ultimaBuscaSoBase = !forcarAPI && viaBase.contas.length > 0 && contasParaBuscar.length === 0;
       if (viaBase.pedidos.length) renderConteudo();
 
@@ -1289,8 +1297,7 @@ Router.register('financeiro', async (params, el) => {
       console.log('[✓] Pedidos carregados:', pedidos.length, 'pedidos. Buscando ADS e Afiliados...');
 
       // ── ADS: investimento + métricas detalhadas ──
-      adsAPI = { ...viaBase.ads };
-      adsDetalhados = { ...viaBase.det };
+      // adsAPI/adsDetalhados já vieram da base acima; aqui só soma as contas que a base não cobre
       console.log('[ADS] Base:', viaBase.ads, '| API para', contasParaBuscar.length, 'contas');
       if (statusEl) statusEl.textContent = 'Buscando investimento em ADS...';
       for (const conta of contasParaBuscar) {
