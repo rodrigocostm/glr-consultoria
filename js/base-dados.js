@@ -134,7 +134,7 @@ const BaseDados = (() => {
     const soma = {};
     for (const x of lista || []) {
       const v = parseFloat(x.valor) || 0, l = parseFloat(x.liquido);
-      if (v <= 0 || !Number.isFinite(l)) continue;
+      if (v <= 0 || !Number.isFinite(l) || l <= 0) continue; // devolvido depois do repasse (líquido ≤ 0) não é taxa
       const s = soma[x.conta] = soma[x.conta] || { v: 0, l: 0, n: 0 };
       s.v += v; s.l += l; s.n++;
     }
@@ -143,29 +143,55 @@ const BaseDados = (() => {
     return out;
   }
 
-  // Carteira Shopee (shopee_get_wallet_transactions) → cobranças que saem DEPOIS do repasse
-  // do pedido e não aparecem nele (ex.: devolução aprovada depois do repasse, multa, ajuste).
-  // Fora: saque/PIX, renda de pedido e recarga de ADS (SPM_DEDUCT, já contada em ADS).
-  // Mesma regra do agente (api/_saude-taxas.js somarCarteiraShopee).
-  const CARTEIRA_NAO_CUSTO = /^(PIX_TRANSFER|WITHDRAWAL|ESCROW_VERIFIED_ADD|ESCROW_ADD|TRANSFER_TO_BANK|AUTO_WITHDRAWAL|SPM_DEDUCT)/;
+  // Carteira Shopee (shopee_get_wallet_transactions) → o que entra e sai DEPOIS do repasse
+  // do pedido e não aparece nele (ex.: devolução aprovada depois do repasse, multa, ajuste)
+  // e os créditos que a Shopee paga por fora (item perdido/danificado, compensação).
+  // Fora: saque/PIX, renda de pedido (já está no líquido do pedido), recarga de ADS
+  // (SPM_DEDUCT, já contada em ADS) e Shopee Acelera (FAST_ESCROW_*: adiantamento da renda
+  // dos pedidos e o desconto dele — não é custo nem receita nova).
+  const CARTEIRA_NAO_CUSTO = /^(PIX_TRANSFER|WITHDRAWAL|ESCROW_VERIFIED_ADD|ESCROW_VERIFIED_MINUS|ESCROW_ADD|TRANSFER_TO_BANK|AUTO_WITHDRAWAL|SPM_|FAST_ESCROW)/;
+  // Crédito que conta: só lançamento de ajuste (aba "Ajustes" da carteira) ou tipo de compensação
+  const CARTEIRA_CREDITO = /(ADJUSTMENT_CENTER_ADD|COMPENSAT|LOST_PARCEL)/;
   const CARTEIRA_ROTULOS = {
     ADJUSTMENT_FOR_RR_AFTER_ESCROW_VERIFIED: 'Devolução descontada depois do repasse',
-    ESCROW_VERIFIED_MINUS: 'Ajuste negativo na renda de pedido',
     ADJUSTMENT_CENTER_DEDUCT: 'Débito de ajuste da Shopee (ex.: DIFAL de ICMS)',
+    ADJUSTMENT_CENTER_ADD: 'Crédito da Shopee (item perdido, danificado ou disputa)',
+    RETURN_COMPENSATION_SERVICE_ADD: 'Compensação de logística na devolução',
+    SELLER_COMPENSATE_ADD: 'Compensação da Shopee ao vendedor',
+    LOST_PARCEL_SELLER_ADD: 'Compensação por pacote extraviado',
+    PRODUTO_PERDIDO: 'Custo do produto perdido (pedido cancelado com crédito da Shopee)',
   };
-  //   devolvidos: Set de order_sn que a base já trata como devolvidos (não contar de novo)
-  function cobrancasCarteiraShopee(lista, devolvidos) {
+  // Pedido do lançamento: order_sn ou, no crédito do Ajuste, o número no fim do motivo
+  const snDoLancamento = t => String(t.order_sn || (String(t.reason || t.description || '').match(/\b(\d{6}[0-9A-Z]{8})\b/) || [])[1] || '');
+  //   devolvidos: Set de order_sn que a base já trata como devolvidos (débito não conta de novo)
+  //   perdidos:   Map order_sn → custo dos produtos, dos pedidos que a base tem como CANCELADOS
+  //               (crédito por item perdido vem em pedido cancelado: o produto saiu e não voltou)
+  // total = cobranças − créditos (negativo quando a Shopee pagou mais do que cobrou)
+  function cobrancasCarteiraShopee(lista, devolvidos, perdidos) {
     const porTipo = {};
     let total = 0;
+    const somar = (tipo, rotulo, valor) => {
+      const x = porTipo[tipo] = porTipo[tipo] || { valor: 0, n: 0, rotulo };
+      x.valor = Math.round((x.valor + valor) * 100) / 100; x.n++;
+      total += valor;
+    };
+    const perdidoContado = new Set();
     for (const t of lista || []) {
       const v = parseFloat(t.amount) || 0;
-      if (v >= 0 || (t.status && t.status !== 'COMPLETED')) continue;
+      if (!v || (t.status && t.status !== 'COMPLETED')) continue;
       const tipo = String(t.transaction_type || 'SEM_TIPO');
       if (CARTEIRA_NAO_CUSTO.test(tipo)) continue;
-      if (t.order_sn && devolvidos?.has(String(t.order_sn))) continue;
-      const x = porTipo[tipo] = porTipo[tipo] || { valor: 0, n: 0, rotulo: CARTEIRA_ROTULOS[tipo] || t.description || tipo };
-      x.valor = Math.round((x.valor - v) * 100) / 100; x.n++;
-      total -= v;
+      const sn = snDoLancamento(t);
+      const rotulo = CARTEIRA_ROTULOS[tipo] || t.description || tipo;
+      if (v < 0) {
+        if (sn && devolvidos?.has(sn)) continue;
+        somar(tipo, rotulo, -v);
+        continue;
+      }
+      if (t.transaction_tab_type !== 'wallet_adjustment_filter' && !CARTEIRA_CREDITO.test(tipo)) continue;
+      somar(tipo, rotulo, -v);
+      const custoPerdido = sn && perdidos?.get(sn);
+      if (custoPerdido > 0 && !perdidoContado.has(sn)) { perdidoContado.add(sn); somar('PRODUTO_PERDIDO', CARTEIRA_ROTULOS.PRODUTO_PERDIDO, custoPerdido); }
     }
     return { total: Math.round(total * 100) / 100, porTipo };
   }
@@ -184,7 +210,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, recargaAdsDoRepasse, taxaMediaPorConta, cobrancasCarteiraShopee };
+  return { carregar, cobre, cobreAds, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, recargaAdsDoRepasse, taxaMediaPorConta, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();

@@ -478,7 +478,7 @@ function taxasDoEscrow(oi) {
   };
   varrer(oi, '');
   return {
-    liquido: n(oi.escrow_amount), comissao: n(oi.commission_fee), taxaServico: n(oi.service_fee),
+    liquido: Number.isFinite(parseFloat(oi.escrow_amount)) ? parseFloat(oi.escrow_amount) : NaN, comissao: n(oi.commission_fee), taxaServico: n(oi.service_fee),
     imposto: n(oi.seller_transaction_fee) + n(oi.buyer_tax_amount) + n(oi.seller_coin_cash_back),
     frete: Math.max(0, n(oi.actual_shipping_fee) - n(oi.buyer_paid_shipping_fee) - n(oi.shopee_shipping_rebate)) + n(oi.shipping_seller_protection_fee_amount),
     voucher: n(oi.voucher_from_shopee), rebate: n(oi.seller_product_rebate?.amount),
@@ -511,7 +511,10 @@ async function enriquecerTaxasShopee(apiKey, shopId, t, prazo) {
       const oi = it.escrow_detail?.order_income || it.order_income;
       if (sn && oi) porSn[sn] = taxasDoEscrow(oi);
     }
-    const linhas = lote.filter(p => porSn[p.pedido_id]?.liquido > 0).map(p => { const { status_original, ...base } = p; return { ...base, liquido: r2(porSn[p.pedido_id].liquido), taxas: { ...porSn[p.pedido_id], ...(status_original === 'COMPLETED' ? {} : { estimado: true }) } }; });
+    // Pedido concluído grava o líquido final mesmo zero/negativo (devolvido depois do repasse,
+    // item perdido): sem isso ficava sem líquido e as telas estimavam uma renda que não existiu.
+    const temLiquido = p => { const l = porSn[p.pedido_id]?.liquido; return l > 0 || (p.status_original === 'COMPLETED' && l < 0); }; // 0 pode ser escrow ainda não fechado: tenta de novo depois
+    const linhas = lote.filter(temLiquido).map(p => { const { status_original, ...base } = p; return { ...base, liquido: r2(porSn[p.pedido_id].liquido), taxas: { ...porSn[p.pedido_id], ...(status_original === 'COMPLETED' ? {} : { estimado: true }) } }; });
     if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('shopee', shopId, l.criado_em)); n += linhas.length; }
   }
   return n;

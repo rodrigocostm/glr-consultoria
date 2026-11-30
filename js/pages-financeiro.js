@@ -154,7 +154,7 @@ Router.register('financeiro', async (params, el) => {
   }
   const salvarManual = () => localStorage.setItem(STORAGE_MANUAL, JSON.stringify(manualAll));
 
-  const CACHE_VER = 28; // bump quando a estrutura de taxas muda — invalida caches antigos
+  const CACHE_VER = 29; // bump quando a estrutura de taxas muda — invalida caches antigos
   // ADS, afiliados e payout do cache são do cliente/conta da última busca — só valem para o mesmo filtro
   // (sem isto o Financeiro de um cliente abria com o ADS de outro até a busca nova terminar).
   const escopoAtual = () => `${empresaSel}|${contaSel}`;
@@ -222,10 +222,10 @@ Router.register('financeiro', async (params, el) => {
     return extra;
   }
 
+  // Imposto do vendedor = alíquota da conta (ou a do pedido). O "imposto" do escrow da Shopee
+  // (seller_transaction_fee + buyer_tax_amount) é taxa da Shopee JÁ descontada do líquido:
+  // usá-lo aqui tirava o mesmo valor duas vezes e ainda pulava a alíquota do vendedor.
   function impostoPedido(p) {
-    const tx = p.taxas||{};
-    const impAPI = tx.imposto != null ? parseFloat(tx.imposto) : 0;
-    if (impAPI > 0) return impAPI;
     const c = custosVendas[p.id]||{};
     const pctImp = parseFloat(c.imposto) || parseFloat(aliquotas[p.contaId]||0);
     return (parseFloat(p.valor)||0) * pctImp / 100;
@@ -256,6 +256,7 @@ Router.register('financeiro', async (params, el) => {
         custoProd:0, custoProdReemb:0, custoExtra:0, custoExtraReemb:0, imposto:0,
         rebate:0,       // rebate produto Shopee (devolução de taxa/comissão)
         taxaMoedas:0,   // moedas Shopee (desconto coberto pela Shopee)
+        taxaTransacao:0, // taxa de transação da Shopee (seller_transaction_fee) — já dentro do líquido
         taxaCartao:0,   // taxa de cartão de crédito (credit_card_promotion_fee)
         nReemb:0,       // número de cancelamentos (ignorados)
         valorReemb:0,   // valor total cancelado
@@ -301,6 +302,7 @@ Router.register('financeiro', async (params, el) => {
       a.rebate      += parseFloat(tx.rebate)||0;
       a.taxaCartao  += parseFloat(tx.taxaCartao)||0;
       a.taxaMoedas  += parseFloat(tx.moedas)||0;
+      a.taxaTransacao += parseFloat(tx.imposto)||0;
       a.custoProd   += custo;
       a.custoExtra  += extra;
       a.imposto     += impostoPedido(p);
@@ -316,7 +318,7 @@ Router.register('financeiro', async (params, el) => {
     // confirmado com pedido real via API), por isso não entram aqui.
     for (const nome in plats) {
       const a = plats[nome];
-      const conhecidas = a.frete + a.comissao + a.taxaServico + a.taxaCartao;
+      const conhecidas = a.frete + a.comissao + a.taxaServico + a.taxaCartao + a.taxaTransacao;
       a.outras = Math.max(0, (a.fat - a.liquido) - conhecidas);
     }
     // Cobranças da carteira Shopee fora dos pedidos, só das contas em foco (mesmo filtro dos pedidos)
@@ -325,7 +327,7 @@ Router.register('financeiro', async (params, el) => {
     for (const [contaId, c] of Object.entries(carteira || {})) {
       if (idsFoco && !idsFoco.has(String(contaId))) continue;
       if (c?.erro && plats['Shopee']) plats['Shopee'].carteiraErro = c.erro;
-      if (!(c?.total > 0) || !plats['Shopee']) continue;
+      if (!c?.total || !plats['Shopee']) continue;
       const a = plats['Shopee'];
       a.carteira += c.total;
       for (const [tipo, x] of Object.entries(c.porTipo || {})) {
@@ -466,7 +468,8 @@ Router.register('financeiro', async (params, el) => {
           // "Moedas Shopee" (coins) NÃO entra aqui — testado com pedido real e confirmado que
           // não afeta escrow_amount; incluir na conta criava um resíduo artificial (bug corrigido).
           if (a.taxaEstimada > 0.01) rows.push(sublinha(`Taxas estimadas — ${a.nEstimados} pedido${a.nEstimados>1?'s':''} ainda sem taxa real (média da conta)`, a.taxaEstimada));
-          const residualSh = totalTaxasSh - a.comissao - a.taxaServico - a.frete - a.taxaCartao - gDet.somaDed + gDet.somaCred - a.taxaEstimada;
+          if (a.taxaTransacao > 0.01) rows.push(sublinha('Taxa de transação', a.taxaTransacao));
+          const residualSh = totalTaxasSh - a.comissao - a.taxaServico - a.frete - a.taxaCartao - a.taxaTransacao - gDet.somaDed + gDet.somaCred - a.taxaEstimada;
           if (Math.abs(residualSh) > 1) rows.push(sublinha('Ajuste não identificado pela API', Math.abs(residualSh), residualSh >= 0 ? '−' : '+'));
 
           // Voucher, Rebate e Moedas são informativos: a Shopee absorve esses valores e eles
@@ -599,7 +602,7 @@ Router.register('financeiro', async (params, el) => {
         if (a.custoExtra>0)                         rows.push(sublinha('Custos extras / variáveis', a.custoExtra));
         if (a.custoProdDevolv>0)                    rows.push(sublinha('Custo produtos devolvidos', a.custoProdDevolv));
         if (a.imposto>0)                            rows.push(sublinha('Impostos', a.imposto));
-        for (const x of Object.values(a.carteiraTipos || {})) if (x.valor > 0.01) rows.push(sublinha(`${x.rotulo} (carteira, ${x.n})`, x.valor));
+        for (const x of Object.values(a.carteiraTipos || {})) if (Math.abs(x.valor) > 0.01) rows.push(sublinha(`${x.rotulo} (carteira, ${x.n})`, Math.abs(x.valor), x.valor < 0 ? '+' : '−'));
         if (a.carteiraErro) rows.push(`<div class="fin-sub" style="color:var(--orange);"><span>⚠️ Carteira Shopee não lida — cobranças fora dos pedidos podem faltar:</span><em>${a.carteiraErro}</em></div>`);
         rows.push(subfinal(lucroPlat[n]));
         return `<div class="fin-grupo">${rows.join('')}</div>`;
@@ -1435,14 +1438,21 @@ Router.register('financeiro', async (params, el) => {
               if (!resp.more) break;
             }
           }
-          // pedido que a base já trata como devolvido não conta de novo (o custo dele já está em Devoluções)
-          const sns = [...new Set(lista.filter(t => t.order_sn && (parseFloat(t.amount) || 0) < 0).map(t => String(t.order_sn)))];
+          // pedido que a base já trata como devolvido: o débito não conta de novo (o custo dele já está em Devoluções).
+          // Pedido cancelado que recebeu crédito da Shopee (item perdido no envio): o produto saiu e não volta,
+          // então o custo dele entra junto com o crédito.
+          const snDe = window.BaseDados?.snDoLancamento || (t => String(t.order_sn || ''));
+          const sns = [...new Set(lista.filter(t => (parseFloat(t.amount) || 0) !== 0).map(snDe).filter(Boolean))];
           const devolvidos = new Set(pedidos.filter(p => isDevolvido(p)).map(p => String(p.id)));
+          const perdidos = new Map();
           for (let i = 0; i < sns.length && typeof _sb !== 'undefined'; i += 100) {
-            const { data } = await _sb.from('glr_pedidos').select('pedido_id').eq('marketplace', 'shopee').eq('situacao', 'devolvido').in('pedido_id', sns.slice(i, i + 100));
-            for (const x of (data || [])) devolvidos.add(String(x.pedido_id));
+            const { data } = await _sb.from('glr_pedidos').select('pedido_id,situacao,itens').eq('marketplace', 'shopee').in('situacao', ['devolvido', 'cancelado']).in('pedido_id', sns.slice(i, i + 100));
+            for (const x of (data || [])) {
+              if (x.situacao === 'devolvido') devolvidos.add(String(x.pedido_id));
+              else perdidos.set(String(x.pedido_id), custoPedido({ id: x.pedido_id, plataforma: 'Shopee', itensCusto: itensDeCusto(x.itens) }));
+            }
           }
-          if (window.BaseDados?.cobrancasCarteiraShopee) carteira[conta.external_id] = BaseDados.cobrancasCarteiraShopee(lista, devolvidos);
+          if (window.BaseDados?.cobrancasCarteiraShopee) carteira[conta.external_id] = BaseDados.cobrancasCarteiraShopee(lista, devolvidos, perdidos);
         } catch (eCart) {
           console.warn('[Carteira] Erro em', conta.nickname || shopId, eCart.message);
           carteira[conta.external_id] = { total: 0, porTipo: {}, erro: String(eCart.message || eCart).slice(0, 160) };
