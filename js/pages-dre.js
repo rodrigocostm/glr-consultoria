@@ -118,15 +118,10 @@ Router.register('dre', (params, el) => {
     let qtdTotal  = 0, qtdComissao = 0;
     const pedCom = [];
     for (const p of filtrados) {
-      const tx = p.taxas || {};
-      const impAPI = parseFloat(tx.imposto) || 0;
-      if (impAPI > 0) {
-        imposto += impAPI;
-      } else {
-        const c = custos[p.id] || {};
-        const aliq = parseFloat(c.imposto) || parseFloat(aliquotas[p.contaId] || 0);
-        imposto += (parseFloat(p.valor) || 0) * aliq / 100;
-      }
+      // imposto do escrow da Shopee é taxa já descontada do líquido — o imposto é sempre a alíquota
+      const c = custos[p.id] || {};
+      const aliq = parseFloat(c.imposto) || parseFloat(aliquotas[p.contaId] || 0);
+      imposto += (parseFloat(p.valor) || 0) * aliq / 100;
       // Custo unitário × quantidade, item a item — itensCusto vem gravado pelo Financeiro no cache (glr_fin_cache)
       custoProd += BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', p.itensCusto, (custos[p.id] || {}).custo, catalogo, p.id);
       qtdTotal  += parseInt(p.qtd) || 1;
@@ -278,9 +273,8 @@ Router.register('dre', (params, el) => {
         const tarifa = parseFloat(p.taxas?.tarifa_venda) || 0;
         if (p.liquido != null) liq += parseFloat(p.liquido) + BaseDados.recargaAdsDoRepasse(p.taxas);
         else { liq += !(tarifa > 0) && taxaMedia != null ? valor * (1 - taxaMedia) : valor - tarifa; semTaxa++; }
-        const impAPI = d.mkt === 'shopee' && p.liquido != null ? parseFloat(p.taxas?.imposto) || 0 : 0;
         const cst = custos[p.pedido_id] || {};
-        imposto += impAPI > 0 ? impAPI : valor * (parseFloat(cst.imposto) || parseFloat(aliquotas[c.external_id] || 0)) / 100;
+        imposto += valor * (parseFloat(cst.imposto) || parseFloat(aliquotas[c.external_id] || 0)) / 100; // imposto do escrow Shopee já está no líquido
         custoProd += BaseDados.custoProdutosPedido(d.mkt, p.itens, cst.custo, catalogo, p.pedido_id); // custo unitário × quantidade, item a item
         const q = (p.itens || []).reduce((s, i) => s + (parseInt(i.qtd) || 1), 0) || 1;
         qtd += q; if (GLR.contaGeraComissao(c)) { const qc = GLR.contaPorPedido(c) ? 1 : q; qtdCom += qc; pedCom.push({ valor, qtd: qc }); }

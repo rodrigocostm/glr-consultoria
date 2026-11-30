@@ -13,8 +13,8 @@
 // - custo: vem do cadastro da tela Produtos; o catálogo por produto
 //   (glr_vendas_custo_catalogo) cobre o que o cadastro não tem. Custo
 //   digitado no pedido (glr_vendas_custos.custo) não é mais usado.
-// - imposto: da API (escrow_tax) quando > 0 (já deduzido do líquido, só
-//   exibido); senão manual por pedido ou alíquota da conta (deduzido).
+// - imposto: manual por pedido ou alíquota da conta (deduzido). O "imposto" do
+//   escrow da Shopee (seller_transaction_fee) é taxa já dentro do líquido — não conta de novo.
 // - frete do ML: o net_received_amount do /collections JÁ vem com o frete do
 //   vendedor descontado (ex.: 579,90 − 65,65 tarifa − 116,85 frete = 397,40),
 //   igual ao escrow da Shopee. O frete é só exibido, nunca subtraído de novo.
@@ -53,13 +53,10 @@ window.GLR_Margem = {
     const custoCompleto = resolvido ? resolvido.completo || (resolvido.total===0 && custoLegado>0) : custo>0;
     const outros = parseFloat(c.outros) || 0;
 
-    const impAPIRaw = tx.imposto != null ? parseFloat(tx.imposto) : null;
     const impManual = parseFloat(c.imposto) || 0;
     const impAliq = parseFloat(aliquotas[p.contaId] || 0);
     const impPct = impManual || impAliq;
-    const impDeEscrow = (impAPIRaw != null && impAPIRaw > 0);
-    const impAPI = impDeEscrow ? impAPIRaw : null;
-    const impVal = impAPI != null ? impAPI : (receita * impPct / 100);
+    const impVal = receita * impPct / 100;
 
     let extra = 0;
     for (const l of linhasExt) extra += l.tipo === 'pct' ? receita * (parseFloat(l.valor) || 0) / 100 : (parseFloat(l.valor) || 0);
