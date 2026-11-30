@@ -1,6 +1,7 @@
 // ============================================================
 // GLR Consultoria — Central de Promoções
-// Primeira versão: só Mercado Livre (Shopee fica pra depois).
+// Mercado Livre aqui; a Shopee (descontos, relâmpago e cupons) fica em
+// js/promocoes-shopee.js, aberta pelo seletor de marketplace no topo.
 // ============================================================
 (function() {
 
@@ -8,6 +9,7 @@ let contasSel  = [];   // contas ML carregadas
 let contaAtual = null; // conta selecionada
 let promocoes  = [];   // últimas promoções buscadas
 
+let mktPromo = (() => { try { return window._portalConfig ? 'ml' : (localStorage.getItem('glr_promo_mkt') || 'ml'); } catch (e) { return 'ml'; } })();
 let abaPromo = (() => { try { return localStorage.getItem('glr_promo_aba') || (window._portalConfig ? 'auto' : 'agente'); } catch (e) { return 'auto'; } })();
 
 function renderPage(params, container) {
@@ -16,12 +18,30 @@ function renderPage(params, container) {
   renderShell();
   carregarContas();
   if (abaPromo === 'agente') carregarAgentePromo();
+  if (mktPromo === 'shopee') window.PromoShopee?.abrir();
 }
+
+// Mercado Livre | Shopee (o portal do cliente fica só no ML por enquanto)
+window._pmMkt = m => {
+  mktPromo = m; try { localStorage.setItem('glr_promo_mkt', m); } catch (e) {}
+  const ml = document.getElementById('pm-ml'), sh = document.getElementById('pm-shopee');
+  if (ml) ml.style.display = m === 'ml' ? '' : 'none';
+  if (sh) sh.style.display = m === 'shopee' ? '' : 'none';
+  document.querySelectorAll('.pm-mkt button').forEach(b => b.classList.toggle('on', b.dataset.mkt === m));
+  if (m === 'shopee') window.PromoShopee?.abrir();
+};
 
 function renderShell() {
   const root = document.getElementById('promo-root');
   if (!root) return;
   root.innerHTML = `
+    ${window._portalConfig ? '' : `<div class="pm-mkt" role="tablist" aria-label="Marketplace">
+      <button data-mkt="ml" class="${mktPromo === 'ml' ? 'on' : ''}" onclick="window._pmMkt('ml')">🟡 Mercado Livre</button>
+      <button data-mkt="shopee" class="${mktPromo === 'shopee' ? 'on' : ''}" onclick="window._pmMkt('shopee')">🟠 Shopee</button>
+    </div>
+    <style>.pm-mkt{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--border);border-radius:99px;background:var(--bg-card);margin-bottom:16px}.pm-mkt button{border:none;background:none;color:var(--text-secondary);border-radius:99px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}.pm-mkt button.on{background:var(--text-primary);color:var(--bg-card)}</style>`}
+    <div id="pm-shopee" style="${mktPromo === 'shopee' ? '' : 'display:none'}"></div>
+    <div id="pm-ml" style="${mktPromo === 'ml' ? '' : 'display:none'}">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:24px;">
       <div class="ajuda">Mercado Livre — promoções por anúncio com a margem real, campanhas e cupons.</div>
       <select id="promo-sel-conta" class="form-input" style="border-radius:99px;padding:7px 14px;min-width:200px;">
@@ -41,6 +61,7 @@ function renderShell() {
         <div style="font-size:48px;margin-bottom:12px;">🏷️</div>
         <div style="font-size:16px;font-weight:600;">Selecione uma conta Mercado Livre</div>
       </div>
+    </div>
     </div>
   `;
 }
