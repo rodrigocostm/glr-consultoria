@@ -9,6 +9,8 @@
 // ============================================================
 (function (root) {
   const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // GLR é declarado com const em js/data.js: não vira window.GLR, então lemos o global direto
+  const G = () => (typeof GLR !== 'undefined' ? GLR : root.GLR) || {};
   const st = { linhas: null, erro: null, carregando: false, em: 0, abertos: new Set() };
 
   async function carregar(forcar, depois) {
@@ -32,10 +34,11 @@
   // root: elemento onde desenhar; f: { gestor, dias }; SC: GLRScoreContas (faixas e cores); refazer: callback quando os dados chegam
   function render(alvo, f, SC, cfg, refazer) {
     if (!st.linhas && !st.erro) { alvo.innerHTML = '<div class="card so-vazio">Carregando o Growth Score dos clientes…</div>'; carregar(false, refazer); return; }
+    if (st.linhas && Date.now() - st.em > 30 * 60e3) carregar(false, refazer); // aba aberta há muito tempo: relê em segundo plano
     if (st.erro) { alvo.innerHTML = `<div class="card so-aviso">Não consegui ler o Growth Score: ${h(st.erro)}</div>`; return; }
     const badge = (v, cls) => v == null ? '<span class="so-mut">dados insuficientes</span>' : `<span class="${cls}" style="background:${SC.cor(v, cfg)};color:${v >= cfg.faixas.limites[0] && v < cfg.faixas.limites[1] ? '#111827' : '#fff'}">${v}</span>`;
-    const foco = root.GLR?.ctx?.cliente?.();
-    const cliDe = cid => (root.GLR?.clientes || []).find(c => String(c.id) === String(cid));
+    const foco = G().ctx?.cliente?.();
+    const cliDe = cid => (G().clientes || []).find(c => String(c.id) === String(cid));
     const lista = st.linhas.filter(l => {
       const c = cliDe(l.cid); if (!c || /inativ|cancel|encerr/i.test(String(c.status || ''))) return false;
       if (foco && String(c.id) !== String(foco)) return false;
@@ -62,7 +65,7 @@
   }
 
   function linha(l, f, badge, cfg, SC) {
-    const c = (root.GLR?.clientes || []).find(x => String(x.id) === l.cid), aberto = st.abertos.has(l.cid);
+    const c = (G().clientes || []).find(x => String(x.id) === l.cid), aberto = st.abertos.has(l.cid);
     const ds = l.dimensoes || [];
     const chips = ds.filter(d => d.nota != null).sort((a, b) => a.nota - b.nota).map(d => `<span class="so-fraco" style="border-color:${SC.cor(d.nota, cfg)}" title="${h(d.justificativa || d.ajuda)}">${h(d.nome)} <b>${d.nota}</b></span>`).join('');
     const det = aberto ? `<tr class="so-det"><td colspan="7">
