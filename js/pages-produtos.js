@@ -146,7 +146,36 @@ Router.register('produtos', (params, el) => {
     }
     return out;
   }
-  let geracao = 0; // troca de cliente no meio da busca: descarta a busca antiga
+  let geracao = 0;
+  // Produto que VENDEU nos últimos 90 dias mas não tem mais anúncio ativo (pausado, excluído ou com outro
+  // título): sem ele aqui não dava para lançar o custo, e o Financeiro contava a venda com custo zero.
+  async function somarVendidosSemAnuncio(minha) {
+    if (portal || typeof _sb === 'undefined') return;
+    const desde = new Date(Date.now() - 90 * 864e5).toISOString();
+    const temId = new Set(st.anuncios.map(a => `${a.mkt}:${a.id}`));
+    const temNome = new Set(st.anuncios.map(a => `${a.mkt}:${String(a.nome || '').trim().toLowerCase()}`));
+    const extras = new Map();
+    for (const c of st.contas || []) {
+      for (let off = 0; off < 6000; off += 1000) {
+        const { data, error } = await _sb.from('glr_pedidos').select('itens').eq('marketplace', c.mkt).eq('conta_id', String(c.id))
+          .in('situacao', ['valido', 'devolvido']).gte('criado_em', desde).range(off, off + 999);
+        if (error || !data) break;
+        for (const p of data) for (const it of (p.itens || [])) {
+          const id = String(it.item_id || ''), nome = String(it.nome || '').trim();
+          if (!id && !nome) continue;
+          if ((id && temId.has(`${c.mkt}:${id}`)) || temNome.has(`${c.mkt}:${nome.toLowerCase()}`)) continue;
+          const k = `${c.mkt}:${c.mkt === 'shopee' ? nome.toLowerCase() : id || nome.toLowerCase()}`;
+          const e = extras.get(k) || { mkt: c.mkt, conta: c.id, contaNome: c.nome, id: id || nome, nome, sku: it.sku || '', imagem: '', preco: parseFloat(it.preco) || null, semAnuncio: true, vendidos90: 0 };
+          e.vendidos90 += parseInt(it.qtd) || 1;
+          extras.set(k, e);
+        }
+        if (data.length < 1000) break;
+      }
+      if (minha !== geracao) return;
+    }
+    st.anuncios = [...st.anuncios, ...extras.values()];
+  }
+ // troca de cliente no meio da busca: descarta a busca antiga
   async function carregarAnuncios(forcar) {
     if (!st.cliente) return;
     const minha = ++geracao;
@@ -159,7 +188,7 @@ Router.register('produtos', (params, el) => {
       }
       st.contas = await obterContas();
       if (minha !== geracao) return;
-      if (!forcar && cache && cache.v === 2 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; return; } // v2: com variações
+      if (!forcar && cache && cache.v === 2 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; await somarVendidosSemAnuncio(minha); return; } // v2: com variações
       const lista = [];
       for (const c of st.contas) {
         try { lista.push(...await buscarAnunciosConta(c)); }
@@ -168,6 +197,7 @@ Router.register('produtos', (params, el) => {
       }
       st.anuncios = lista;
       try { localStorage.setItem(chave, JSON.stringify({ v: 2, em: Date.now(), lista })); } catch (e) {}
+      await somarVendidosSemAnuncio(minha);
     } catch (e) { if (minha === geracao) st.erro = e.message; }
     finally {
       if (minha === geracao) { st.carregando = false; st.progresso = ''; associarPeloSku(); render(); }
@@ -553,7 +583,7 @@ Router.register('produtos', (params, el) => {
           return `<tr>
             <td class="pr-sku">${h(r.sku || '—')}${r.virtual && !r.sku ? '<div class="pr-nota">anúncio sem SKU</div>' : ''}</td>
             <td>${r.imagem ? `<img class="pr-img" src="${h(r.imagem)}" alt="" loading="lazy">` : '<span class="pr-img"></span>'}</td>
-            <td class="pr-tit">${h(r.nome)}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
+            <td class="pr-tit">${h(r.nome)}${(r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
             <td class="pr-n">${celulaCusto(r, 'custo', i)}${nota}</td>
             ${portal ? '' : `<td class="pr-n">${celulaCusto(r, 'custoExtra', i)}</td>`}
             <td>${celulaNcm(r, i)}</td>
@@ -698,6 +728,7 @@ Router.register('produtos', (params, el) => {
     .pr-sku{font-family:ui-monospace,monospace;font-size:12px;color:var(--text-primary)!important;white-space:nowrap}
     .pr-img{width:40px;height:40px;border-radius:8px;object-fit:cover;display:block;background:var(--bg-card-hover)}
     .pr-tit{color:var(--text-primary)!important;font-weight:600;min-width:240px}
+    .pr-sem-an{display:inline-block;margin-top:4px;font-size:11px;font-weight:600;color:var(--yellow);background:color-mix(in srgb,var(--yellow) 12%,transparent);border-radius:5px;padding:1px 7px}
     .pr-var-btn{display:block;margin-top:4px;background:none;border:0;padding:0;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer}
     .pr-var td{background:var(--bg-card-hover);padding-top:6px!important;padding-bottom:6px!important}
     .pr-var .pr-tit{font-weight:500}
