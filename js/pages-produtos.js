@@ -237,40 +237,49 @@ Router.register('produtos', (params, el) => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = `produtos_${(GLR.clientes.find(c => String(c.id) === String(st.cliente))?.nome || st.cliente).replace(/\s+/g, '_')}.csv`; a.click();
   }
-  function importarCsv(arquivo) {
-    const leitor = new FileReader();
-    leitor.onload = () => {
-      const txt = String(leitor.result || '').replace(/^﻿/, '');
-      const primeira = txt.split('\n')[0];
-      const sep = (primeira.match(/;/g) || []).length >= (primeira.match(/,/g) || []).length ? ';' : ',';
-      const linhas = txt.split(/\r?\n/).filter(l => l.trim());
-      const cab = linhas[0].toLowerCase().split(sep).map(c => c.replace(/"/g, '').trim());
-      const iSku = cab.findIndex(c => c.startsWith('sku')), iNome = cab.findIndex(c => c === 'nome' || c === 'titulo' || c === 'título');
-      const iCusto = cab.findIndex(c => ['custo', 'custo unitario', 'custo unitário', 'preço de custo', 'preco de custo'].includes(c));
-      const iExtra = cab.findIndex(c => c.startsWith('custo_extra') || c.startsWith('custo extra'));
-      if (iSku < 0 || iCusto < 0) { GLR.avisar('A planilha precisa das colunas "sku" e "custo" (opcionais: "nome", "custo_extra"). Separador ; ou ,', 'info'); return; }
-      const virtuais = new Map(montarLinhas().filter(r => r.virtual && r.sku).map(r => [normSku(r.sku), r]));
-      const lista = todos(); let criados = 0, atualizados = 0;
-      for (const l of linhas.slice(1)) {
-        const c = l.split(sep).map(x => x.replace(/^"|"$/g, '').trim());
-        const sku = c[iSku]; if (!sku) continue;
-        let p = lista.find(x => String(x.clienteId) === String(st.cliente) && normSku(x.sku) === normSku(sku));
-        const ant = p ? clone(p) : null;
-        if (!p) {
-          const v = virtuais.get(normSku(sku));
-          p = v ? materializar(v) : { id: novoId() + lista.length, clienteId: st.cliente, sku, nome: sku, imagem: '', custo: 0, custoExtra: 0, anuncios: [], criadoEm: new Date().toISOString() };
-          p.id += lista.length; lista.push(p); criados++;
-        } else atualizados++;
-        p.custo = num(c[iCusto]); p.custoExtra = iExtra >= 0 ? num(c[iExtra]) : (ant ? num(p.custoExtra) : 0);
-        if (iNome >= 0 && c[iNome]) p.nome = c[iNome];
-        p.atualizadoEm = new Date().toISOString();
-        sincronizarCatalogo(p, ant);
-      }
-      salvarTodos(lista);
-      GLR.avisar(`Planilha importada: ${atualizados} produto(s) atualizado(s), ${criados} criado(s).`, 'sucesso');
-      render();
-    };
-    leitor.readAsText(arquivo, 'utf-8');
+  // Importar planilha (.xlsx ou .csv): casa cada linha com um produto e mostra a
+  // pré-visualização; só grava o custo das linhas marcadas, depois do "Aplicar".
+  // Linha sem correspondência, ambígua ou em conflito fica de fora (sem custo).
+  async function importarPlanilha(arquivo) {
+    const CP = window.GLRCustoPlanilha;
+    if (!CP) { GLR.avisar('Recarregue a página para importar a planilha.', 'info'); return; }
+    if (st.carregando) { GLR.avisar('Espere os anúncios do cliente terminarem de carregar e importe de novo.', 'info'); return; }
+    let linhas;
+    try {
+      linhas = /\.xlsx$/i.test(arquivo.name) ? await CP.lerXlsx(await arquivo.arrayBuffer()) : CP.lerCsv(await arquivo.text());
+    } catch (e) { GLR.avisar('Não consegui ler a planilha: ' + e.message + '. Salve como .xlsx ou .csv e tente de novo.', 'erro'); return; }
+    const alvos = montarLinhas();
+    const res = CP.casar(linhas, alvos);
+    if (res.erro) { GLR.avisar(res.erro, 'info'); return; }
+    res.linhas.forEach((r, i) => { r.i = i; r.marcado = r.status === 'muda'; });
+    st.modal = { tipo: 'importar', arquivo: arquivo.name, res, aba: res.resumo.muda ? 'muda' : 'erro' };
+    render();
+  }
+  function aplicarImportacao() {
+    const m = st.modal; if (!m || m.tipo !== 'importar') return;
+    const sel = m.res.linhas.filter(r => r.status === 'muda' && r.marcado);
+    if (!sel.length) { GLR.avisar('Nenhuma linha marcada para atualizar.', 'info'); return; }
+    let n = 0;
+    for (const r of sel) {
+      const { p, ant } = produtoDaLinha(r.alvo);
+      if (!ant || !(custoTotal(ant) > 0)) p.custoExtra = num(r.alvo.custoExtra); // produto novo: mantém o extra que o anúncio já tinha (normalmente 0)
+      p.custo = r.custo;
+      if (r.extra != null && !isNaN(r.extra)) p.custoExtra = r.extra;
+      salvarProduto(p, ant);
+      if (r.alvo.virtual) st.materializados[r.alvo.id] = p.id;
+      n++;
+    }
+    const pend = m.res.resumo.erro;
+    st.modal = null; render();
+    GLR.avisar(`Custo atualizado em ${n} produto(s).${pend ? ` ${pend} linha(s) ficaram sem custo para lançar à mão.` : ''}`, 'sucesso');
+  }
+  function exportarPendencias() {
+    const m = st.modal; if (!m) return;
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const linhas = [['linha', 'sku', 'titulo', 'custo', 'motivo'].join(';')];
+    for (const r of m.res.linhas.filter(r => r.status === 'erro')) linhas.push([r.linha, q(r.sku), q(r.titulo), isNaN(r.custo) ? '' : String(r.custo).replace('.', ','), q(r.motivo)].join(';'));
+    const blob = new Blob(['\ufeff' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'custos_pendentes.csv'; a.click();
   }
 
   // ── Telas ──
@@ -291,6 +300,7 @@ Router.register('produtos', (params, el) => {
         <div class="pr-modal-b"><button class="btn btn-secondary" onclick="window._prFechar()">Cancelar</button><button class="btn btn-primary" onclick="window._prSalvarEdicao()">Salvar</button></div>
       </div></div>`;
     }
+    if (m.tipo === 'importar') return renderImportar(m);
     // associar
     const p = m.prod, assoc = mapaAssociados(), sel = new Set(m.sel);
     const q = (m.q || '').toLowerCase();
@@ -311,6 +321,37 @@ Router.register('produtos', (params, el) => {
           <div class="pr-lista">${dosSel.map(a => card(a, `<button class="btn btn-sm pr-des" onclick="window._prDesmarcar('${chaveAnuncio(a)}')">Desassociar</button>`)).join('') || '<div class="pr-mut" style="padding:16px">Nenhum anúncio associado.</div>'}</div></div>
       </div>
       <div class="pr-modal-b"><button class="btn btn-secondary" onclick="window._prFechar()">Fechar</button><button class="btn btn-primary" onclick="window._prConfirmarAssoc()">Confirmar</button></div>
+    </div></div>`;
+  }
+
+  function renderImportar(m) {
+    const { res } = m, rs = res.resumo;
+    const nMarc = res.linhas.filter(r => r.status === 'muda' && r.marcado).length;
+    const aba = (k, t, n) => `<button class="pr-chip ${m.aba === k ? 'on' : ''}" onclick="window._prImpAba('${k}')">${t} <b>${n}</b></button>`;
+    const lista = res.linhas.filter(r => m.aba === 'iguais' ? (r.status === 'igual' || r.status === 'repetida') : r.status === m.aba);
+    const cabProd = r => r.alvo ? `${h(r.alvo.nome)}<div class="pr-mut">${h(r.alvo.sku ? 'SKU ' + r.alvo.sku : 'anúncio sem SKU')}${r.alvo.virtual ? '' : ' · cadastrado'}</div>` : '';
+    let tab;
+    if (m.aba === 'erro') {
+      tab = `<table class="pr-tab"><thead><tr><th>Linha</th><th>SKU na planilha</th><th>Título na planilha</th><th class="pr-n">Custo</th><th>Por que ficou de fora</th></tr></thead><tbody>${lista.map(r => `<tr>
+        <td>${r.linha}</td><td class="pr-sku pr-imp-sku">${h(r.sku || '—')}</td><td style="min-width:220px">${h(r.titulo)}</td><td class="pr-n">${isNaN(r.custo) ? '—' : R$(r.custo)}</td>
+        <td style="color:var(--red)">${h(r.motivo)}${r.opcoes ? `<div class="pr-mut">${r.opcoes.slice(0, 4).map(h).join(' · ')}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
+    } else {
+      const editavel = m.aba === 'muda';
+      tab = `<table class="pr-tab"><thead><tr>${editavel ? `<th><input type="checkbox" ${nMarc === rs.muda ? 'checked' : ''} onchange="window._prImpTodos(this.checked)"></th>` : ''}<th>Linha</th><th>SKU na planilha</th><th>Produto no sistema</th><th>Casou por</th><th class="pr-n">Custo atual</th><th class="pr-n">Custo novo</th></tr></thead><tbody>${lista.map(r => `<tr>
+        ${editavel ? `<td><input type="checkbox" ${r.marcado ? 'checked' : ''} onchange="window._prImpMarcar(${r.i}, this.checked)"></td>` : ''}
+        <td>${r.linha}</td><td class="pr-sku pr-imp-sku">${h(r.sku || '—')}</td><td class="pr-tit">${cabProd(r)}</td>
+        <td>${r.via === 'titulo' ? '<span style="color:var(--yellow)">título</span>' : 'SKU'}</td>
+        <td class="pr-n">${r.custoAntigo > 0 ? R$(r.custoAntigo) : '<span class="pr-sem">sem custo</span>'}</td>
+        <td class="pr-n"><b>${R$(r.custo)}</b>${r.status === 'repetida' ? `<div class="pr-nota">${h(r.motivo)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
+    }
+    return `<div class="pr-fundo"><div class="pr-modal pr-modal-g">
+      <div class="pr-modal-t">Atualizar custo pela planilha</div>
+      <div class="pr-mut" style="margin-bottom:10px">${h(m.arquivo)} · ${rs.total} linha(s). Nada foi gravado ainda. Confira e clique em <b>Aplicar</b>. As linhas com erro ficam sem custo, para lançar à mão.${rs.peloTitulo ? ` <span style="color:var(--yellow)">${rs.peloTitulo} casaram só pelo título: confira antes.</span>` : ''}</div>
+      <div class="pr-info">${aba('muda', 'Vão mudar', rs.muda)}${aba('erro', 'Com erro', rs.erro)}${aba('iguais', 'Já iguais', rs.igual + rs.repetida)}</div>
+      <div style="max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:10px">${lista.length ? tab : '<div class="pr-mut" style="padding:20px;text-align:center">Nenhuma linha aqui.</div>'}</div>
+      <div class="pr-modal-b">${rs.erro ? '<button class="btn btn-secondary" onclick="window._prImpPendencias()">Baixar linhas com erro</button>' : ''}<span style="flex:1"></span>
+        <button class="btn btn-secondary" onclick="window._prFechar()">Cancelar</button>
+        <button class="btn btn-primary" onclick="window._prImpAplicar()">Aplicar em <span id="pr-imp-n">${nMarc}</span> produto(s)</button></div>
     </div></div>`;
   }
 
@@ -382,7 +423,7 @@ Router.register('produtos', (params, el) => {
         ${portal ? '' : `<button class="btn btn-secondary btn-sm" onclick="document.getElementById('pr-arquivo').click()">Importar planilha</button>
         <button class="btn btn-secondary btn-sm" onclick="window._prExportar()">Exportar</button>
         <button class="btn btn-primary btn-sm" onclick="window._prNovo()">+ Novo produto</button>
-        <input type="file" id="pr-arquivo" accept=".csv,text/csv" style="display:none" onchange="if(this.files[0])window._prImportar(this.files[0]);this.value=''">`}
+        <input type="file" id="pr-arquivo" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="if(this.files[0])window._prImportar(this.files[0]);this.value=''">`}
       </div>
       <div class="pr-info">
         <span id="pr-chips" style="display:contents">${renderChips()}</span>
@@ -422,7 +463,12 @@ Router.register('produtos', (params, el) => {
   window._prPagina = d => { st.pagina += d; render(); };
   window._prRecarregar = () => carregarAnuncios(true);
   window._prExportar = exportarCsv;
-  window._prImportar = importarCsv;
+  window._prImportar = importarPlanilha;
+  window._prImpAba = a => { st.modal.aba = a; render(); };
+  window._prImpMarcar = (i, v) => { const r = st.modal?.res?.linhas[i]; if (r) r.marcado = v; const b = document.getElementById('pr-imp-n'); if (b) b.textContent = st.modal.res.linhas.filter(x => x.status === 'muda' && x.marcado).length; };
+  window._prImpTodos = v => { st.modal.res.linhas.forEach(r => { if (r.status === 'muda') r.marcado = v; }); render(); };
+  window._prImpAplicar = aplicarImportacao;
+  window._prImpPendencias = exportarPendencias;
   window._prFechar = () => { st.modal = null; render(); };
   // Custo direto na tabela: salva sem redesenhar (o cursor segue para o próximo campo)
   window._prCusto = (id, campo, inp) => {
@@ -543,6 +589,7 @@ Router.register('produtos', (params, el) => {
     .pr-an{display:flex;gap:8px;align-items:center;padding:7px;border-bottom:1px solid var(--border)} .pr-an:last-child{border-bottom:none}
     .pr-an img{width:36px;height:36px;border-radius:6px;object-fit:cover;flex:none;background:var(--bg-card-hover)}
     .pr-an>div{flex:1;min-width:0} .pr-an-n{font-size:12.5px;font-weight:600;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .pr-imp-sku{white-space:normal!important;word-break:break-word;max-width:200px}
     .pr-des{border:1px solid var(--red)!important;color:var(--red)!important;background:none!important}
   </style>`;
   render();
