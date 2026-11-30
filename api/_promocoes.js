@@ -24,6 +24,9 @@ const ESTOQUE_PARADO_DIAS = 60;
 const DESCONTO_MAX_SUGERIDO = 15; // Shopee: desconto sugerido para girar estoque parado
 const FOLGA_ADS = 3;              // a promoção precisa deixar pelo menos 3 pontos de ACOS para o ADS (senão o ADS para)
 const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
+// promoção que o comprador paga: com duas em vigor (ex.: campanha do ML e desconto
+// próprio) o ML cobra a de menor preço
+function emVigor(promos) { return promos.filter(p => p.status === 'started' && parseFloat(p.price) > 0).sort((a, b) => parseFloat(a.price) - parseFloat(b.price))[0] || null; }
 const TIPO = { LIGHTNING: 'Relâmpago', SMART_LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha do ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Campanha co-participada', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha do ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada' };
 const PRECO_FIXO = new Set(['SMART', 'SMART_LIGHTNING', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']); // preço definido pelo ML
 
@@ -54,7 +57,7 @@ async function promocoesML(ctx, conta, sinais) {
     const acabando = x.ne === 'critico' || (x.d != null && x.d <= 10);
     const original = x.p;
     // em vigor
-    const ativa = promos.find(p => p.status === 'started' && parseFloat(p.price) > 0);
+    const ativa = emVigor(promos);
     let emPromo = null;
     if (ativa) {
       const preco = parseFloat(ativa.price), meli = (parseFloat(ativa.meli_percentage) || 0) * (parseFloat(ativa.original_price) || original) / 100;

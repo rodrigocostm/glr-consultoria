@@ -11,6 +11,9 @@
 // POST com login (equipe, ou o cliente do portal só nas contas dele):
 //  • carregar { conta, forcar } — anúncios + promoções (guardado até 6 h)
 //  • frete { conta, item_id, preco } — frete exato do vendedor num preço
+//  • item { conta, item_id } — relê no ML as promoções de UM anúncio e corrige
+//    o guardado (depois de Aplicar: sem isso a tela reabria com o estado de
+//    antes por até 6 h e parecia que a promoção não tinha entrado)
 // ============================================================
 const SUPA = 'https://rrodqlejqyaoomutriiw.supabase.co';
 const VALIDADE_MS = 6 * 3600e3;
@@ -111,6 +114,19 @@ module.exports = async (req, res) => {
       const item = String(b.item_id || '').replace(/[^A-Za-z0-9]/g, ''), preco = parseFloat(b.preco);
       if (!item || !(preco > 0)) return res.status(400).json({ error: 'Informe o anúncio e o preço.' });
       return res.status(200).json({ frete: await freteNoPreco(apiKey, conta, item, preco) });
+    }
+    if (b.acao === 'item') {
+      const item = String(b.item_id || '').replace(/[^A-Za-z0-9]/g, '');
+      if (!item) return res.status(400).json({ error: 'Informe o anúncio.' });
+      const r = await tentar(() => mcpCall(apiKey, 'ml_item_promotions', { meliUserId: conta, item_id: item }));
+      const promos = r?.items || r?.data?.items || (Array.isArray(r?.data) ? r.data : []) || [];
+      const row = (await sb(`glr_sync_estado?marketplace=eq.ml&conta_id=eq.${conta}&recurso=eq.promos_ml&select=cursor`).catch(() => null))?.[0];
+      const alvo = row?.cursor?.itens?.find(x => x.id === item);
+      if (alvo) {
+        alvo.promos = promos; delete alvo.erroPromo;
+        await sb(`glr_sync_estado?marketplace=eq.ml&conta_id=eq.${conta}&recurso=eq.promos_ml`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ cursor: row.cursor }) }).catch(() => {});
+      }
+      return res.status(200).json({ promos });
     }
     if (b.acao !== 'carregar') return res.status(400).json({ error: 'Ação inválida.' });
     if (!b.forcar) {
