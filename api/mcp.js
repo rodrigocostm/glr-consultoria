@@ -51,8 +51,10 @@ const ACOES_EQUIPE = new Set([
   'shopee_get_profile','shopee_get_return_list','shopee_get_shop_performance','shopee_get_wallet_transactions',
   'shopee_init_variation','shopee_recommend_category','shopee_returns_list','shopee_sales_summary',
   'shopee_update_price','shopee_update_stock','shopee_upload_image',
-  // Promoções da Shopee (js/promocoes-shopee.js): só leitura
+  // Promoções da Shopee (js/promocoes-shopee.js): leitura
   'shopee_get_discount_list','shopee_get_discount','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
+  // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
+  'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
   'tiktok_create_product','tiktok_get_brands','tiktok_get_categories','tiktok_get_warehouses',
   'tiktok_listing_schemas','tiktok_recommend_category','tiktok_upload_image',
   'update_item',

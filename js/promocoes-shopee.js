@@ -1,9 +1,10 @@
 // ============================================================
 // GLR Consultoria — Promoções da Shopee (aba Promoções, seletor "Shopee")
 // ------------------------------------------------------------
-// Primeira versão: SÓ LEITURA. Nada aqui cria desconto, muda preço ou entra
-// em campanha — mostra o que está rodando (ou vai rodar) e a margem de cada
-// variação nesse preço, com a mesma conta da Central de Promoções do ML:
+// Leitura de descontos, oferta relâmpago e cupons, e CRIAÇÃO de oferta relâmpago
+// (aba Oferta relâmpago, "+ Criar oferta relâmpago": só envia depois do diálogo de
+// confirmação). Descontos e cupons seguem só leitura. Margem de cada variação
+// com a mesma conta da Central de Promoções do ML:
 //   margem = (preço − taxa da Shopee − custo − imposto − despesas − ADS) ÷ preço
 // Taxa da Shopee (comissão + taxa de serviço + frete):
 //   • "medida": o que a loja recebe por real vendido daquele anúncio, medido
@@ -85,7 +86,62 @@ function custoCupom(v, preco) {
   return null;
 }
 
-const calc = { FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom };
+// ── Oferta relâmpago: regras da Shopee e montagem do envio (puras, testadas) ──
+// Regra que vale para um produto: shopee_flash_sale_item_criteria devolve as regras (criteria)
+// e a que categoria cada uma vale (pair_ids). Categoria 0 = "All". -1 nos números = sem limite.
+function criterioDoItem(r, categoria) {
+  const crits = r?.criteria || [], pares = r?.pair_ids || [];
+  const porId = id => crits.find(c => c.criteria_id === id) || null;
+  const doPar = f => { const p = pares.find(x => (x.category_list || []).some(f)); return p ? porId(p.criteria_id) : null; };
+  return (categoria != null && doPar(c => String(c.category_id) === String(categoria))) || doPar(c => c.category_id === 0) || crits[0] || null;
+}
+const lim = v => v != null && isFinite(v) && v >= 0 ? +v : null; // -1 = sem limite
+
+// Confere uma variação antes de enviar. bloqueios impedem o envio; alertas só avisam.
+// x: { orig, atual, preco, estoqueDisp, estoque, margem, margemMin, temCusto }, crit: regra da Shopee (ou null)
+function checarModeloFlash(x, crit) {
+  const bloqueios = [], alertas = [];
+  const preco = x.preco, est = x.estoque;
+  if (!(preco > 0)) bloqueios.push('informe o preço da oferta');
+  else if (x.orig > 0 && preco >= x.orig) bloqueios.push('precisa ser menor que o preço cheio');
+  if (!(est > 0) || !Number.isInteger(est)) bloqueios.push('informe o estoque da oferta (inteiro)');
+  else if (x.estoqueDisp != null && est > x.estoqueDisp) bloqueios.push(`maior que o estoque (${x.estoqueDisp})`);
+  if (crit) {
+    const desc = preco > 0 && x.orig > 0 ? (1 - preco / x.orig) * 100 : null;
+    const dMin = lim(crit.min_discount), dMax = lim(crit.max_discount), pMin = lim(crit.min_discount_price), pMax = lim(crit.max_discount_price);
+    if (desc != null && dMin != null && dMin > 0 && desc < dMin - 0.001) bloqueios.push(`desconto mínimo da Shopee: ${dMin}%`);
+    if (desc != null && dMax != null && dMax > 0 && desc > dMax + 0.001) bloqueios.push(`desconto máximo da Shopee: ${dMax}%`);
+    if (preco > 0 && pMin != null && pMin > 0 && preco < pMin) bloqueios.push(`preço mínimo da Shopee: R$ ${pMin}`);
+    if (preco > 0 && pMax != null && pMax > 0 && preco > pMax) bloqueios.push(`preço máximo da Shopee: R$ ${pMax}`);
+    const eMin = lim(crit.min_promo_stock), eMax = lim(crit.max_promo_stock);
+    if (est > 0 && eMin != null && eMin > 0 && est < eMin) bloqueios.push(`estoque mínimo da Shopee: ${eMin}`);
+    if (est > 0 && eMax != null && eMax > 0 && est > eMax) bloqueios.push(`estoque máximo da Shopee: ${eMax}`);
+  } else alertas.push('regras da Shopee não carregadas: ela confere ao criar');
+  if (preco > 0 && x.atual > 0 && preco >= x.atual) alertas.push('não fica mais barato que o preço de hoje');
+  if (!x.temCusto) alertas.push('sem custo: margem desconhecida');
+  else if (x.margem != null && x.margemMin != null && x.margem < x.margemMin) alertas.push(`abaixo da margem mínima (${x.margemMin}%)`);
+  return { bloqueios, alertas };
+}
+
+// Itens no formato do shopee_flash_sale_add_items. Produto sem variação vai com item_input_promo_price/item_stock.
+// sel: [{ item_id, limite, modelos: [{ model_id, preco, estoque }] }] (só as variações incluídas)
+function montarItensFlash(sel) {
+  return sel.filter(it => it.modelos.length).map(it => {
+    const o = { item_id: Number(it.item_id), purchase_limit: it.limite > 0 ? Math.floor(it.limite) : 0 };
+    const sem = it.modelos.length === 1 && !Number(it.modelos[0].model_id);
+    if (sem) Object.assign(o, { item_input_promo_price: +(+it.modelos[0].preco).toFixed(2), item_stock: Math.floor(it.modelos[0].estoque) });
+    else o.models = it.modelos.map(m => ({ model_id: Number(m.model_id), input_promo_price: +(+m.preco).toFixed(2), stock: Math.floor(m.estoque) }));
+    return o;
+  });
+}
+
+// Recusas da resposta do add_items (o formato varia: failed_items da Shopee ou recusados do Tiops)
+function recusasFlash(r) {
+  const l = r?.failed_items || r?.recusados || r?.rejected || r?.response?.failed_items || [];
+  return (Array.isArray(l) ? l : []).map(x => ({ item_id: String(x.item_id ?? ''), model_id: x.model_id ?? null, motivo: x.err_msg || x.fail_message || x.motivo || x.reason || x.err_code || 'recusado' }));
+}
+
+const calc = { FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash };
 if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
 // ── Tela ──
@@ -100,6 +156,7 @@ const st = {
   contas: [], conta: '', aba: lerJSON('glr_pms_aba', 'anuncio') || 'anuncio', filtro: 'todos', abertos: {},
   carregando: false, progresso: '', erro: null, avisos: [], buscadoEm: null,
   itens: {}, sinais: {}, descontos: [], flash: [], cupons: [],
+  cria: null, // painel "Criar oferta relâmpago" (null = fechado)
 };
 let geracao = 0;
 
@@ -182,10 +239,10 @@ async function carregar() {
             const d = await call('shopee_get_items_batch', { item_id_list: ids.slice(i, i + 50) });
             for (const b of (d.item_list || [])) {
               const pi = b.price_info?.[0] || {};
-              const modelos = (b.models || []).map(m => ({ id: m.model_id, nome: m.model_name || (m.tier_index || []).join('/'), atual: parseFloat(m.price_info?.[0]?.current_price), orig: parseFloat(m.price_info?.[0]?.original_price) })).filter(m => m.atual > 0);
+              const modelos = (b.models || []).map(m => ({ id: m.model_id, nome: m.model_name || (m.tier_index || []).join('/'), atual: parseFloat(m.price_info?.[0]?.current_price), orig: parseFloat(m.price_info?.[0]?.original_price), estoque: m.stock_info_v2?.summary_info?.total_available_stock ?? null })).filter(m => m.atual > 0);
               const atual = modelos.length ? Math.min(...modelos.map(m => m.atual)) : parseFloat(pi.current_price ?? b.price_min);
               const orig = modelos.length ? Math.min(...modelos.map(m => m.orig || m.atual)) : parseFloat(pi.original_price) || atual;
-              st.itens[String(b.item_id)] = { id: String(b.item_id), nome: b.item_name, foto: b.image?.image_url_list?.[0] || '', atual, orig, modelos, promo: !!(b.has_promotion || (b.models || []).some(m => m.has_promotion) || (orig > 0 && atual < orig - 0.01)), estoque: b.stock_info_v2?.summary_info?.total_available_stock ?? null };
+              st.itens[String(b.item_id)] = { id: String(b.item_id), nome: b.item_name, foto: b.image?.image_url_list?.[0] || '', atual, orig, modelos, promo: !!(b.has_promotion || (b.models || []).some(m => m.has_promotion) || (orig > 0 && atual < orig - 0.01)), estoque: b.stock_info_v2?.summary_info?.total_available_stock ?? null, categoria: b.category_id ?? null };
             }
           }
         } catch (e) { aviso('Anúncios', e); }
@@ -372,9 +429,9 @@ function htmlDescontos() {
 }
 
 function htmlFlash() {
-  if (!st.flash.length) return `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando as ofertas relâmpago…' : 'Nenhuma oferta relâmpago da loja em andamento ou programada.'}</div>`;
+  if (!st.flash.length) return htmlCria() + `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando as ofertas relâmpago…' : 'Nenhuma oferta relâmpago da loja em andamento ou programada.'}</div>`;
   const agora = Date.now() / 1000;
-  return st.flash.map(f => {
+  return htmlCria() + st.flash.map(f => {
     const rodando = f.ini <= agora && f.fim > agora;
     return `<div class="card pm-bloco">
       <div class="pm-bloco-top"><div><b>Oferta relâmpago ${dataBR(f.ini)} até ${dataBR(f.fim)}</b> <span class="pm-tag" style="--c:${rodando ? 'var(--green)' : f.status === 1 ? 'var(--accent)' : 'var(--text-muted)'}">${rodando ? 'no ar agora' : f.status === 1 ? 'programada' : f.status === 2 ? 'desativada' : 'recusada pela Shopee'}</span></div>
@@ -406,16 +463,229 @@ function htmlCupons() {
   </tbody></table></div>`;
 }
 
+// ── Criar oferta relâmpago ──
+// Fluxo: escolher a janela da Shopee (shopee_flash_sale_time_slots: não existe hora livre) →
+// escolher anúncios e variações → preço e estoque da oferta com a margem de cada variação e as
+// regras da Shopee (shopee_flash_sale_item_criteria) → confirmar → shopee_flash_sale_create
+// (ou a campanha que a loja já tem nessa janela) + shopee_flash_sale_add_items.
+// Nada vai para a Shopee sem o "Criar na Shopee" do diálogo de confirmação. Escrita não repete
+// sozinha (sem tentar()), para não criar campanha em dobro.
+// "1.234,56", "89,90" ou "89.90"
+const num = v => { let t = String(v ?? '').trim().replace(/[R$\s]/g, ''); if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.'); const n = parseFloat(t); return isFinite(n) ? n : null; };
+const r2 = v => Math.round(v * 100) / 100;
+const dataSlot = s => new Date(s * 1000).toLocaleString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
+const modelosDe = it => it.modelos?.length ? it.modelos : [{ id: 0, nome: '', atual: it.atual, orig: it.orig, estoque: it.estoque }];
+const flashNaJanela = slot => slot && st.flash.find(f => f.ini === slot.start_time && f.fim > Date.now() / 1000);
+
+function abrirCria() {
+  st.cria = { slots: null, slotsErro: null, slot: '', busca: '', desc: '', limite: '', sel: {}, crit: {}, enviando: false, resultado: null };
+  render();
+  carregarSlots();
+}
+async function carregarSlots() {
+  const c = st.cria, conta = st.conta; if (!c) return;
+  const agora = Math.floor(Date.now() / 1000);
+  try {
+    const d = await call('shopee_flash_sale_time_slots', { start_time: agora + 60, end_time: agora + 7 * 86400 });
+    if (st.cria !== c || st.conta !== conta) return;
+    c.slots = (Array.isArray(d) ? d : d.time_slot_list || d.timeslot_list || []).filter(x => x.timeslot_id && x.start_time > agora).sort((a, b) => a.start_time - b.start_time);
+  } catch (e) {
+    if (st.cria !== c) return;
+    c.slotsErro = /not_meet_shop_criteria|shop criteria/i.test(e.message) ? 'A Shopee não libera oferta relâmpago para esta loja agora (a loja não cumpre os critérios dela, como avaliação, envio ou tempo de loja). Isso se vê na Central do Vendedor.' : `A Shopee não devolveu as janelas: ${String(e.message || e).slice(0, 160)}`;
+    c.slots = [];
+  }
+  render();
+}
+async function carregarCriterio(id) {
+  const c = st.cria; if (!c || c.crit[id] !== undefined) return;
+  c.crit[id] = 'carregando';
+  try {
+    const d = await call('shopee_flash_sale_item_criteria', { item_id_list: [Number(id)] });
+    c.crit[id] = criterioDoItem(d, st.itens[id]?.categoria) || null;
+  } catch (e) { c.crit[id] = null; }
+  if (st.cria === c) render();
+}
+
+function estadoModelo(it, m) {
+  const c = st.cria, s = c.sel[it.id].modelos[m.id];
+  const preco = num(s.preco), estoque = num(s.estoque);
+  const a = avaliar(it.id, it.nome, preco > 0 ? preco : null);
+  const crit = c.crit[it.id] && c.crit[it.id] !== 'carregando' ? c.crit[it.id] : null;
+  const orig = m.orig > 0 ? m.orig : m.atual;
+  const chk = checarModeloFlash({ orig, atual: m.atual, preco, estoque, estoqueDisp: m.estoque, margem: a.margem ?? null, margemMin: margemMin(), temCusto: a.custo != null }, crit);
+  return { s, preco, estoque, orig, a, chk, desc: preco > 0 && orig > 0 ? (1 - preco / orig) * 100 : null };
+}
+function selecionados() {
+  const out = [];
+  for (const id of Object.keys(st.cria.sel)) {
+    const it = st.itens[id]; if (!it) continue;
+    for (const m of modelosDe(it)) if (st.cria.sel[id].modelos[m.id]?.on) out.push({ it, m, e: estadoModelo(it, m) });
+  }
+  return out;
+}
+
+function celulasCalc(e) {
+  const m = margemMin();
+  return `<td class="pm-n">${e.desc == null ? '—' : '−' + P(e.desc)}</td>
+    <td class="pm-n">${e.preco > 0 ? `${R(e.a.taxa)}<br>${fonteTxt(e.a.fonte)}` : '—'}</td>
+    <td class="pm-n">${e.a.custo == null ? '<span class="pm-mut" style="color:var(--red)">sem custo</span>' : R(e.a.custo)}</td>
+    <td class="pm-n">${e.a.lucro == null ? '—' : `<span style="color:${e.a.lucro >= 0 ? 'var(--green)' : 'var(--red)'}">${R(e.a.lucro)}</span>`}</td>
+    <td>${e.preco > 0 ? chip(e.a.margem ?? null, m) : '—'}</td>
+    <td style="min-width:170px">${e.chk.bloqueios.map(b => `<div style="color:var(--red);font-size:11.5px">✕ ${h(b)}</div>`).join('')}${e.chk.alertas.map(b => `<div style="color:var(--yellow);font-size:11.5px">! ${h(b)}</div>`).join('')}${!e.chk.bloqueios.length && !e.chk.alertas.length ? '<span style="color:var(--green);font-size:11.5px">ok</span>' : ''}</td>`;
+}
+function htmlResumoCria() {
+  const c = st.cria, l = selecionados();
+  const bloq = l.filter(x => x.e.chk.bloqueios.length).length, abaixo = l.filter(x => x.e.a.margem != null && x.e.a.margem < margemMin()).length;
+  const slot = (c.slots || []).find(s => String(s.timeslot_id) === c.slot);
+  const pode = slot && l.length && !bloq && !c.enviando;
+  return `<span class="pm-mut" style="flex:1">${l.length} variação(ões) em ${new Set(l.map(x => x.it.id)).size} produto(s)${bloq ? ` · <b style="color:var(--red)">${bloq} com erro para corrigir</b>` : ''}${abaixo ? ` · <b style="color:var(--yellow)">${abaixo} abaixo da margem</b>` : ''}${!slot ? ' · escolha a janela' : ''}</span>
+    <button class="btn btn-primary btn-sm" ${pode ? '' : 'disabled'} onclick="window._pmcCriar()">${c.enviando ? 'Enviando…' : 'Revisar e criar na Shopee'}</button>`;
+}
+function htmlListaBusca() {
+  const c = st.cria, q = c.busca.trim().toLowerCase();
+  const todos = Object.values(st.itens).filter(it => !c.sel[it.id]);
+  const l = (q ? todos.filter(it => String(it.nome).toLowerCase().includes(q) || it.id.includes(q)) : todos).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')).slice(0, 30);
+  if (!Object.keys(st.itens).length) return `<div class="pm-mut" style="padding:8px">${st.carregando ? 'Buscando os anúncios…' : 'Nenhum anúncio ativo nesta loja.'}</div>`;
+  if (!l.length) return '<div class="pm-mut" style="padding:8px">Nenhum anúncio com esse nome.</div>';
+  return l.map(it => `<div class="pmc-opc">${anuncioCel(it.id, it.nome, it.foto)}<span class="pm-mut pm-n">${R(it.atual)}${it.estoque != null ? ` · ${it.estoque} em estoque` : ''}</span><button class="btn btn-secondary btn-sm" onclick="window._pmcAdd('${h(it.id)}')">Adicionar</button></div>`).join('');
+}
+
+function htmlCria() {
+  const c = st.cria;
+  if (!c) return `<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><button class="btn btn-primary btn-sm" onclick="window._pmcAbrir()">+ Criar oferta relâmpago</button></div>`;
+  const slot = (c.slots || []).find(s => String(s.timeslot_id) === c.slot), existente = flashNaJanela(slot);
+  const ids = Object.keys(c.sel).filter(id => st.itens[id]);
+  return `<div class="card pm-bloco pmc">
+    <div class="pm-bloco-top"><b>Criar oferta relâmpago</b><button class="pm-link" onclick="window._pmcFechar()">fechar</button></div>
+    ${c.resultado ? `<div class="pmc-res" style="--c:${c.resultado.ok ? 'var(--green)' : 'var(--red)'}">${c.resultado.html}</div>` : ''}
+    <div class="pmc-passo"><span class="pmc-n">1</span><div style="flex:1"><b>Janela</b> <span class="pm-mut">A Shopee só aceita oferta relâmpago dentro das janelas dela, nos próximos dias.</span><div style="margin-top:6px">
+      ${c.slots == null ? '<span class="pm-mut">⏳ Buscando as janelas na Shopee…</span>' : c.slotsErro ? `<span style="color:var(--red);font-size:12.5px">${h(c.slotsErro)}</span>` : !c.slots.length ? '<span class="pm-mut">A Shopee não tem janela disponível nos próximos 7 dias para esta loja.</span>' : `
+      <select class="form-input" style="max-width:420px" onchange="window._pmcSlot(this.value)"><option value="">— escolha a janela —</option>${c.slots.map(s => `<option value="${h(s.timeslot_id)}" ${String(s.timeslot_id) === c.slot ? 'selected' : ''}>${h(dataSlot(s.start_time))} até ${h(dataSlot(s.end_time))}${flashNaJanela(s) ? ' (já tem oferta)' : ''}</option>`).join('')}</select>
+      ${existente ? '<div class="pm-mut" style="margin-top:4px">A loja já tem uma oferta relâmpago nessa janela: os produtos entram nela, sem criar outra.</div>' : ''}`}
+    </div></div></div>
+    <div class="pmc-passo"><span class="pmc-n">2</span><div style="flex:1;min-width:0"><b>Produtos</b>
+      <input class="form-input" style="display:block;margin-top:6px;max-width:420px" placeholder="Buscar anúncio pelo nome ou ID" value="${h(c.busca)}" oninput="window._pmcBusca(this.value)">
+      <div id="pmc-lista" class="pmc-lista">${htmlListaBusca()}</div>
+    </div></div>
+    <div class="pmc-passo"><span class="pmc-n">3</span><div style="flex:1;min-width:0"><b>Preço e estoque da oferta</b>
+      ${!ids.length ? '<div class="pm-mut" style="margin-top:6px">Adicione produtos acima.</div>' : `
+      <div class="pmc-glob"><label>Desconto sobre o preço cheio <input type="text" inputmode="decimal" value="${h(c.desc)}" oninput="window._pmcCampo('desc',this.value)" placeholder="ex.: 20">%</label><button class="btn btn-secondary btn-sm" onclick="window._pmcAplicarDesc()">Aplicar a todos</button>
+      <label>Limite por cliente <input type="text" inputmode="numeric" value="${h(c.limite)}" oninput="window._pmcCampo('limite',this.value)" placeholder="sem limite"></label></div>
+      <div style="overflow-x:auto"><table class="pm-tab"><thead><tr><th></th><th>Produto / variação</th><th class="pm-n">Preço cheio</th><th class="pm-n">Hoje</th><th class="pm-n" title="Menor preço que ainda deixa a margem mínima">Piso na margem</th><th class="pm-n">Preço da oferta</th><th class="pm-n">Estoque</th><th class="pm-n">Estoque na oferta</th><th class="pm-n">Desconto</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem</th><th>Conferência</th></tr></thead><tbody>
+      ${ids.map(id => {
+        const it = st.itens[id], ms = modelosDe(it), cr = c.crit[id];
+        return `<tr><td colspan="14" style="background:var(--bg-card-hover)"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center">${anuncioCel(it.id, it.nome, it.foto)}<span class="pm-mut">${cr === 'carregando' ? 'conferindo as regras da Shopee…' : cr ? `regra da Shopee: desconto ${lim(cr.min_discount) ?? '—'}% a ${lim(cr.max_discount) ?? '—'}%, estoque ${lim(cr.min_promo_stock) ?? '—'} a ${lim(cr.max_promo_stock) ?? '—'}` : 'regras da Shopee não carregadas'}</span><button class="pm-link" onclick="window._pmcTirar('${h(id)}')">tirar</button></div></td></tr>` +
+          ms.map(m => {
+            const e = estadoModelo(it, m), k = `${id}-${m.id}`;
+            const piso = precoMinimo(e.a.custo, rzDe(id), despesas(), margemMin());
+            return `<tr id="pmc-${h(k)}" class="${e.s.on ? '' : 'pmc-off'}">
+              <td><input type="checkbox" ${e.s.on ? 'checked' : ''} onchange="window._pmcOn('${h(id)}','${h(m.id)}',this.checked)" aria-label="Incluir variação"></td>
+              <td>${h(m.nome || (ms.length > 1 ? 'variação' : 'sem variação'))}</td>
+              <td class="pm-n">${R(e.orig)}</td><td class="pm-n">${R(m.atual)}</td>
+              <td class="pm-n">${piso == null ? '—' : R(piso)}</td>
+              <td class="pm-n"><input class="pmc-in" type="text" inputmode="decimal" value="${h(e.s.preco)}" placeholder="R$" oninput="window._pmcVal('${h(id)}','${h(m.id)}','preco',this.value)" ${e.s.on ? '' : 'disabled'}></td>
+              <td class="pm-n">${m.estoque ?? '—'}</td>
+              <td class="pm-n"><input class="pmc-in" type="text" inputmode="numeric" value="${h(e.s.estoque)}" placeholder="un." oninput="window._pmcVal('${h(id)}','${h(m.id)}','estoque',this.value)" ${e.s.on ? '' : 'disabled'}></td>
+              ${e.s.on ? celulasCalc(e) : '<td colspan="6" class="pm-mut">fora da oferta</td>'}
+            </tr>`;
+          }).join('');
+      }).join('')}
+      </tbody></table></div>`}
+    </div></div>
+    <div id="pmc-resumo" class="pmc-rodape">${htmlResumoCria()}</div>
+  </div>`;
+}
+
+// atualiza só as contas de uma linha e o rodapé (sem redesenhar: o campo não perde o foco)
+function atualizarLinha(id, mid) {
+  const it = st.itens[id], m = it && modelosDe(it).find(x => String(x.id) === String(mid));
+  const tr = document.getElementById(`pmc-${id}-${mid}`);
+  if (tr && m) { while (tr.cells.length > 8) tr.deleteCell(8); tr.insertAdjacentHTML('beforeend', celulasCalc(estadoModelo(it, m))); }
+  const r = document.getElementById('pmc-resumo'); if (r) r.innerHTML = htmlResumoCria();
+}
+
+async function criarFlash() {
+  const c = st.cria; if (!c || c.enviando) return;
+  const slot = (c.slots || []).find(s => String(s.timeslot_id) === c.slot);
+  const l = selecionados();
+  if (!slot) return GLR.avisar('Escolha a janela da oferta.', 'info');
+  if (!l.length) return GLR.avisar('Adicione ao menos uma variação.', 'info');
+  if (l.some(x => x.e.chk.bloqueios.length)) return GLR.avisar('Corrija as linhas marcadas com ✕ antes de criar.', 'erro');
+  const existente = flashNaJanela(slot), conta = st.conta;
+  const lim0 = num(c.limite);
+  const porItem = {};
+  for (const x of l) (porItem[x.it.id] = porItem[x.it.id] || { item_id: x.it.id, limite: lim0, modelos: [] }).modelos.push({ model_id: x.m.id, preco: x.e.preco, estoque: x.e.estoque });
+  const itens = montarItensFlash(Object.values(porItem));
+  const abaixo = l.filter(x => x.e.a.margem != null && x.e.a.margem < margemMin()).length, semCusto = l.filter(x => x.e.a.custo == null).length;
+  const loja = st.contas.find(x => x.id === conta)?.nome || conta;
+  const msg = `Loja: ${loja}\nJanela: ${dataSlot(slot.start_time)} até ${dataSlot(slot.end_time)}\n${existente ? 'Entra na oferta relâmpago que a loja já tem nessa janela.' : 'Cria uma oferta relâmpago nova nessa janela.'}\n${itens.length} produto(s), ${l.length} variação(ões)${lim0 > 0 ? `, até ${Math.floor(lim0)} por cliente` : ''}.` +
+    `${abaixo ? `\n\n${abaixo} variação(ões) ficam abaixo da margem mínima de ${P(margemMin())}.` : ''}${semCusto ? `\n${semCusto} variação(ões) sem custo cadastrado (margem desconhecida).` : ''}` +
+    `\n\nDurante a janela o cliente paga o preço da oferta na Shopee.`;
+  if (!(await GLR.confirmar(msg, { titulo: 'Criar oferta relâmpago na Shopee?', perigo: true, ok: 'Criar na Shopee' }))) return;
+  if (st.cria !== c || st.conta !== conta) return;
+  c.enviando = true; c.resultado = null; render();
+  let id = existente?.id || null, criou = false;
+  try {
+    if (!id) {
+      const r = await MarketplaceAPI.call('shopee_flash_sale_create', { shopId: conta, timeslot_id: Number(slot.timeslot_id) });
+      id = resp(r).flash_sale_id; criou = true;
+      if (!id) throw new Error('a Shopee não devolveu o número da oferta');
+    }
+  } catch (e) {
+    c.enviando = false;
+    c.resultado = { ok: false, html: `Não criei a oferta: ${h(String(e.message || e).slice(0, 200))}. Nada mudou na loja.` };
+    render(); return;
+  }
+  try {
+    const r = await MarketplaceAPI.call('shopee_flash_sale_add_items', { shopId: conta, flash_sale_id: Number(id), items: itens });
+    const rec = [r?.response, r?.data?.response, r?.data, r].map(recusasFlash).find(x => x.length) || [];
+    const nomeRec = x => `${h(String(st.itens[x.item_id]?.nome || x.item_id).slice(0, 60))}${x.model_id ? ` (variação ${h(x.model_id)})` : ''}: ${h(x.motivo)}`;
+    c.resultado = { ok: rec.length < l.length, html: `${criou ? `Oferta relâmpago criada (nº ${h(id)})` : `Produtos enviados para a oferta nº ${h(id)}`} para ${h(dataSlot(slot.start_time))}. ${l.length - rec.length} de ${l.length} variação(ões) aceitas pela Shopee.${rec.length ? `<div style="margin-top:6px"><b>Recusadas:</b><br>${rec.map(nomeRec).join('<br>')}</div>` : ''}` };
+    if (rec.length < l.length) c.sel = {};
+  } catch (e) {
+    c.resultado = { ok: false, html: `${criou ? `A oferta nº ${h(id)} foi criada, mas` : 'Os'} produtos não entraram: ${h(String(e.message || e).slice(0, 200))}.${criou ? ' A oferta ficou vazia: dá para tentar de novo nesta mesma janela (os produtos entram nela) ou apagá-la na Central do Vendedor.' : ''}` };
+  }
+  c.enviando = false;
+  GLR.avisar(c.resultado.ok ? 'Oferta relâmpago enviada para a Shopee.' : 'A Shopee não aceitou a oferta. Veja o detalhe na tela.', c.resultado.ok ? 'sucesso' : 'erro');
+  carregar();
+}
+
+window._pmcAbrir = () => abrirCria();
+window._pmcFechar = () => { st.cria = null; render(); };
+window._pmcSlot = v => { st.cria.slot = String(v || ''); render(); };
+window._pmcBusca = v => { st.cria.busca = v; const el = document.getElementById('pmc-lista'); if (el) el.innerHTML = htmlListaBusca(); };
+window._pmcCampo = (k, v) => { st.cria[k] = v; if (k === 'limite') { const r = document.getElementById('pmc-resumo'); if (r) r.innerHTML = htmlResumoCria(); } };
+window._pmcAdd = id => {
+  const it = st.itens[id], c = st.cria; if (!it || !c) return;
+  const d = num(c.desc), modelos = {};
+  for (const m of modelosDe(it)) {
+    const orig = m.orig > 0 ? m.orig : m.atual;
+    modelos[m.id] = { on: m.estoque == null || m.estoque > 0, preco: d > 0 && d < 100 && orig > 0 ? String(r2(orig * (1 - d / 100))) : '', estoque: m.estoque > 0 ? String(m.estoque) : '' };
+  }
+  c.sel[id] = { modelos };
+  render(); carregarCriterio(id);
+};
+window._pmcTirar = id => { delete st.cria.sel[id]; render(); };
+window._pmcOn = (id, mid, on) => { st.cria.sel[id].modelos[mid].on = on; render(); };
+window._pmcVal = (id, mid, k, v) => { st.cria.sel[id].modelos[mid][k] = v; atualizarLinha(id, mid); };
+window._pmcAplicarDesc = () => {
+  const c = st.cria, d = num(c.desc);
+  if (!(d > 0 && d < 100)) return GLR.avisar('Informe um desconto entre 0 e 100%.', 'info');
+  for (const id of Object.keys(c.sel)) { const it = st.itens[id]; if (!it) continue; for (const m of modelosDe(it)) { const s = c.sel[id].modelos[m.id], orig = m.orig > 0 ? m.orig : m.atual; if (s?.on && orig > 0) s.preco = String(r2(orig * (1 - d / 100))); } }
+  render();
+};
+window._pmcCriar = () => criarFlash();
+
 function render() {
   const box = document.getElementById('pm-shopee'); if (!box) return;
   const m = margemMin(), d = despesas();
   const abas = [['anuncio', 'Por anúncio'], ['desc', `Descontos${st.descontos.length ? ` (${st.descontos.length})` : ''}`], ['flash', `Oferta relâmpago${st.flash.length ? ` (${st.flash.length})` : ''}`], ['cupom', `Cupons${st.cupons.length ? ` (${st.cupons.length})` : ''}`]];
   box.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
-      <div class="ajuda">Shopee — descontos da loja, oferta relâmpago e cupons com a margem de cada variação. Só leitura: nada aqui muda preço ou promoção.</div>
+      <div class="ajuda">Shopee — descontos da loja, oferta relâmpago e cupons com a margem de cada variação. Só a oferta relâmpago pode ser criada daqui, e só depois da sua confirmação.</div>
       <select id="pms-conta" class="form-input" style="border-radius:99px;padding:7px 14px;min-width:220px;" onchange="window._pmsConta(this.value)">
         <option value="">${st.contas.length ? '— Selecione a loja Shopee —' : 'Carregando lojas…'}</option>
-        ${st.contas.map(c => `<option value="${h(c.id)}" ${c.id === st.conta ? 'selected' : ''}>🟠 ${h(c.nome)}</option>`).join('')}
+        ${st.contas.map(c => `<option value="${h(c.id)}" ${c.id === st.conta ? 'selected' : ''}>${h(c.nome)}</option>`).join('')}
       </select>
     </div>
     ${!st.conta ? `<div class="card pm-vazio"><div style="font-size:40px;margin-bottom:8px">🏷️</div><b>Selecione uma loja Shopee</b></div>` : `
@@ -458,11 +728,22 @@ function render() {
       #pm-shopee .pm-tag{display:inline-block;font-size:11px;font-weight:600;color:var(--c,var(--text-secondary));background:color-mix(in srgb,var(--c,var(--text-muted)) 12%,transparent);padding:1px 7px;border-radius:99px;white-space:nowrap}
       #pm-shopee .pm-link{background:none;border:none;color:var(--accent);font-size:12px;font-weight:600;cursor:pointer;padding:4px 0 0;text-decoration:underline;font-family:inherit}
       #pm-shopee .pm-bloco{padding:14px 16px;margin-bottom:12px}
+      #pm-shopee .pmc{border:1px solid #ee4d2d55}
+      #pm-shopee .pmc-passo{display:flex;gap:10px;padding:10px 0;border-top:1px solid var(--border);font-size:13px}
+      #pm-shopee .pmc-n{flex:none;width:22px;height:22px;border-radius:50%;background:#ee4d2d;color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+      #pm-shopee .pmc-lista{max-height:260px;overflow:auto;margin-top:6px;border:1px solid var(--border);border-radius:10px}
+      #pm-shopee .pmc-opc{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:6px 10px;border-bottom:1px solid var(--border)}
+      #pm-shopee .pmc-glob{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0;color:var(--text-secondary)}
+      #pm-shopee .pmc-glob input,#pm-shopee .pmc-in{width:80px;margin:0 4px;background:var(--bg-card-hover);border:1px solid var(--border);border-radius:7px;color:var(--text-primary);padding:4px 6px;font-weight:700;text-align:right;font-family:inherit}
+      #pm-shopee .pmc-off td{opacity:.55}
+      #pm-shopee .pmc-rodape{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border)}
+      #pm-shopee .pmc-res{padding:10px 12px;border-radius:10px;margin-bottom:8px;font-size:13px;color:var(--text-primary);background:color-mix(in srgb,var(--c) 12%,transparent);border:1px solid color-mix(in srgb,var(--c) 40%,transparent)}
       #pm-shopee .pm-bloco-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
     </style>`;
 }
 
 window._pmsConta = id => {
+  st.cria = null;
   st.conta = String(id || ''); try { localStorage.setItem('glr_pms_conta', JSON.stringify(st.conta)); } catch (e) {}
   if (st.conta) { GLR.ctx?.definirPorConta?.('shopee', st.conta); carregar(); } else { geracao++; render(); }
 };
