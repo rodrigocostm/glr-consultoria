@@ -42,7 +42,7 @@ window.GLR_Margem = {
     const custoCatalogo = parseFloat(catalogoCusto[produtoKey]) || 0;
     // Custo unitário × quantidade, item a item (BaseDados.custoProdutosPedido)
     const itensCusto = (p.itens && p.itens.length ? p.itens : [{ nome: p.produto, qtd: p.qtd }])
-      .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', nome: i.nome, qtd: i.qtd }));
+      .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', variacao_id: i.variacaoId || i.variacao_id || '', nome: i.nome, qtd: i.qtd }));
     const custoLegado = window.BaseDados?.custoProdutosPedido
       ? BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itensCusto, custoPedido, catalogoCusto, p.id)
       : (custoPedido || custoCatalogo) * (parseInt(p.qtd) || 1);

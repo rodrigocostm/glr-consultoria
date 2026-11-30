@@ -2233,7 +2233,7 @@ Router.register('vendas', async (params, el) => {
       const tarifa = ttEstimado ? 0 : parseFloat(r.taxas?.tarifa_venda ?? r.taxas?.comissao) || 0;
       const taxas = !ttEstimado && liq != null ? { componentes:r.taxas?.componentes, naoDiscriminado:r.taxas?.nao_discriminado, freteVendedor:r.taxas?.frete_vendedor, liquido: liq, comissao: tarifa, taxaServico: parseFloat(r.taxas?.taxa_servico) || 0, imposto: 0, frete: 0, voucher: 0, afiliado: parseFloat(r.taxas?.comissao_afiliado) || 0, estimado: !!r.taxas?.estimado }
         : tarifa > 0 ? { liquido: valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: 0, voucher: 0, estimado: !!r.taxas?.estimado } : null;
-      const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: i.imagem || '', itemId:i.item_id||'', sku: i.sku || '' }));
+      const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: i.imagem || '', itemId:i.item_id||'', variacaoId: i.variacao_id || '', sku: i.sku || '' }));
       return { id: r.pedido_id, plataforma: { amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' }[mkt] || mkt, contaId, data: diaBR(ts), dataTs: ts,
         produto: itens.length > 1 ? `${itens[0].nome} (+${itens.length - 1})` : (itens[0]?.nome || r.pedido_id), imagem: itens[0]?.imagem || '',
         qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status, itens, taxas, taxasPendente:mkt==='tiktok' && (ttEstimado || liq==null) && !tarifa, _base: true };
@@ -2250,7 +2250,7 @@ Router.register('vendas', async (params, el) => {
         qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, valorTotal: valor + frete, freteComprador: frete, status, itens, taxas, taxasPendente, _base: true };
     }
     const tarifa = parseFloat(r.taxas?.tarifa_venda) || 0;
-    const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: thumbs[i.item_id] || '', itemId: i.item_id || '', sku: i.sku || '', saleFee: parseFloat(i.tarifa_venda) || 0 }));
+    const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: thumbs[i.item_id] || '', itemId: i.item_id || '', variacaoId: i.variacao_id || '', sku: i.sku || '', saleFee: parseFloat(i.tarifa_venda) || 0 }));
     return { id: r.pedido_id, plataforma: 'Mercado Livre', contaId, meliUserId: r.conta_id, data: diaBR(ts), dataTs: ts,
       produto: itens[0]?.nome || '—', imagem: itens[0]?.imagem || '', qtd: itens.reduce((t, i) => t + i.qtd, 0), valor, status,
       paymentId: r.taxas?.payment_id || null, itens,
@@ -2462,7 +2462,7 @@ Router.register('vendas', async (params, el) => {
             const itens = (o.order_items||[]).map(i=>({
               nome:  i.item?.title||'—', qtd: i.quantity||1,
               preco: parseFloat(i.unit_price)||0, imagem: '',
-              itemId: i.item?.id||'',
+              itemId: i.item?.id||'', variacaoId: i.item?.variation_id ? String(i.item.variation_id) : '',
               sku: i.item?.seller_sku || i.seller_sku || '',
               saleFee: parseFloat(i.sale_fee)||0,
             }));
@@ -2593,6 +2593,7 @@ Router.register('vendas', async (params, el) => {
                   nome: it.item_name||'—', qtd: it.model_quantity_purchased||1,
                   preco: parseFloat(it.model_discounted_price)||0, imagem: it.image_info?.image_url||'',
                   sku: it.item_sku || it.model_sku || '',
+                  shopeeItemId: it.item_id, variacaoId: it.model_id ? String(it.model_id) : '',
                 }));
                 detMap[ord.order_sn]={ itens, imagem:itens[0]?.imagem||'', produto:itens.length>1?`${itens[0].nome} (+${itens.length-1})`:(itens[0]?.nome||'—') };
                 const dt = ord.create_time?new Date(ord.create_time*1000):null;

@@ -181,6 +181,7 @@ function mapearPedidoShopee(shopId, o) {
   const itens = (o.item_list || []).map(it => ({
     item_id: it.item_id, sku: it.model_sku || it.item_sku || '', nome: it.item_name || '',
     qtd: parseInt(it.model_quantity_purchased) || 1, preco: r2(it.model_discounted_price),
+    ...(it.model_id ? { variacao_id: String(it.model_id), variacao: it.model_name || '' } : {}), // custo por variação (tela Produtos)
   }));
   const total = r2(o.total_amount);
   const subtotal = r2(itens.reduce((s, i) => s + i.preco * i.qtd, 0));
@@ -330,6 +331,7 @@ function mapearPedidoML(contaId, o) {
   const itens = (o.order_items || []).map(i => ({
     item_id: i.item?.id || '', sku: i.item?.seller_sku || '', nome: i.item?.title || '',
     qtd: parseInt(i.quantity) || 1, preco: r2(i.unit_price), tarifa_venda: r2(i.sale_fee),
+    ...(i.item?.variation_id ? { variacao_id: String(i.item.variation_id), variacao: (i.item.variation_attributes || []).map(a => a.value_name).filter(Boolean).join(' / ') } : {}), // custo por variação
   }));
   return {
     marketplace: 'ml', conta_id: String(contaId), pedido_id: String(o.id),

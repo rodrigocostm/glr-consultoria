@@ -55,6 +55,8 @@ const ACOES_EQUIPE = new Set([
   'shopee_get_discount_list','shopee_get_discount','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
   // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
   'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
+  // Produtos: variações (modelos) do anúncio para lançar custo por variação — leitura
+  'shopee_get_models',
   'tiktok_create_product','tiktok_get_brands','tiktok_get_categories','tiktok_get_warehouses',
   'tiktok_listing_schemas','tiktok_recommend_category','tiktok_upload_image',
   'update_item',
@@ -342,7 +344,7 @@ async function handler(req, res) {
       const todos = (await r.json())[0]?.dados;
       const cli = String(identity.portal?.clienteId ?? '');
       const produtos = (Array.isArray(todos) ? todos : []).filter(x => cli && String(x?.clienteId) === cli).map(x => ({
-        id: x.id, clienteId: x.clienteId, sku: x.sku || '', nome: x.nome || '', imagem: x.imagem || '', custo: x.custo || 0, custoExtra: x.custoExtra || 0,
+        id: x.id, clienteId: x.clienteId, sku: x.sku || '', nome: x.nome || '', imagem: x.imagem || '', custo: x.custo || 0, custoExtra: x.custoExtra || 0, custosVariacao: x.custosVariacao || {},
         anuncios: (x.anuncios || []).filter(a => contasPermitidas.has(String(a.conta))),
       }));
       return res.status(200).json({ produtos });

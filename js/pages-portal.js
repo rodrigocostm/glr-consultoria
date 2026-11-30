@@ -56,7 +56,7 @@ function _portalCatalogoCusto() {
 // Custo dos produtos do pedido = custo unitário (lançado no pedido ou do catálogo) × quantidade, item a item
 function _portalCustoProdutos(p, custoManual) {
   const itens = (p.itens && p.itens.length ? p.itens : [{ nome: p.produto, qtd: p.qtd }])
-    .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', nome: i.nome, qtd: i.qtd }));
+    .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', variacao_id: i.variacaoId || '', nome: i.nome, qtd: i.qtd }));
   if (window.BaseDados?.custoProdutosPedido)
     return BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itens, custoManual, _portalCatalogoCusto(), p.id);
   return (parseFloat(custoManual) || 0) * (parseInt(p.qtd) || 1);
@@ -483,7 +483,7 @@ async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
           const itens = (o.order_items||o.items||[]).map(i => ({
             nome: i.item?.title || '—', qtd: i.quantity||1,
             preco: parseFloat(i.unit_price)||0, imagem: '',
-            itemId: i.item?.id || '',
+            itemId: i.item?.id || '', variacaoId: i.item?.variation_id ? String(i.item.variation_id) : '',
           }));
           const totalAmount = parseFloat(o.total_amount)||0;
           const comissaoML = itens.reduce((s,i) => s+((parseFloat(i.sale_fee)||0)*(i.qtd||1)), 0);
@@ -554,7 +554,7 @@ async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
             // em contas com volume alto (confirmado com pedido real).
             if (ord.create_time && (ord.create_time < tsFrom || ord.create_time > tsTo)) continue;
             const itens = (ord.item_list||[]).map(it => ({
-              nome: it.item_name||'—', qtd: it.model_quantity_purchased||1, shopeeItemId: it.item_id,
+              nome: it.item_name||'—', qtd: it.model_quantity_purchased||1, shopeeItemId: it.item_id, variacaoId: it.model_id ? String(it.model_id) : '',
               preco: parseFloat(it.model_discounted_price)||0, imagem: it.image_info?.image_url||'',
             }));
             detMap[ord.order_sn] = { itens, imagem: itens[0]?.imagem||'', produto: itens.length>1?`${itens[0].nome} (+${itens.length-1})`:(itens[0]?.nome||'—') };
