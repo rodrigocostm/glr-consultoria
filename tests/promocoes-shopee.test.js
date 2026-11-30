@@ -59,12 +59,61 @@ test('custo do cupom: porcentagem com teto, valor fixo, moedas e compra mínima'
   assert.equal(calc.custoCupom({ reward_type: 2, percentage: 10, min_basket_price: 200 }, 100), null);
 });
 
-test('a tela de Promoções carrega a visão Shopee e o proxy libera só leituras de promoção', () => {
+test('a tela de Promoções carrega a visão Shopee; a única escrita é a oferta relâmpago, depois da confirmação', () => {
   const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
   assert.ok(html.indexOf('js/promocoes-shopee.js') > -1 && html.indexOf('js/promocoes-shopee.js') < html.indexOf('js/pages-promocoes.js'));
   const src = fs.readFileSync(path.join(__dirname, '../js/promocoes-shopee.js'), 'utf8');
-  // primeira versão: nenhuma escrita na Shopee
-  assert.equal(/shopee_(add|update|delete|end)_|flash_sale_(create|add|update|delete)|add_voucher/.test(src), false);
+  // descontos, cupons e preço seguem só leitura
+  assert.equal(/shopee_(add|update|delete|end)_|flash_sale_(update|delete)|add_voucher/.test(src), false);
+  // criar/adicionar na oferta relâmpago: só dentro de criarFlash, depois do GLR.confirmar, sem repetir sozinho
+  const corpo = src.slice(src.indexOf('async function criarFlash'), src.indexOf('window._pmcAbrir = '));
+  for (const a of ['shopee_flash_sale_create', 'shopee_flash_sale_add_items']) {
+    assert.equal(src.split(`'${a}'`).length, 2, `${a} aparece uma vez só`);
+    assert.ok(corpo.indexOf(`'${a}'`) > corpo.indexOf('GLR.confirmar('), `${a} depois da confirmação`);
+    assert.ok(!new RegExp(`tentar\\([^\\n]*${a}`).test(src), `${a} sem repetição automática`);
+  }
   const mcp = fs.readFileSync(path.join(__dirname, '../api/mcp.js'), 'utf8');
-  for (const a of ['shopee_get_discount_list', 'shopee_get_discount', 'shopee_flash_sale_list', 'shopee_flash_sale_items', 'shopee_get_voucher_list']) assert.ok(mcp.includes(`'${a}'`), a);
+  for (const a of ['shopee_get_discount_list', 'shopee_get_discount', 'shopee_flash_sale_list', 'shopee_flash_sale_items', 'shopee_get_voucher_list', 'shopee_flash_sale_time_slots', 'shopee_flash_sale_item_criteria', 'shopee_flash_sale_create', 'shopee_flash_sale_add_items']) assert.ok(mcp.includes(`'${a}'`), a);
+  // escrita só para a equipe: fora do conjunto do portal
+  const portal = mcp.slice(mcp.indexOf('const ALLOWED_ACTIONS'), mcp.indexOf('const ACOES_EQUIPE'));
+  assert.equal(/flash_sale_(create|add_items)/.test(portal), false);
+});
+
+test('oferta relâmpago: regra da Shopee pela categoria do produto, senão a de "All"', () => {
+  const r = { criteria: [{ criteria_id: 17, min_discount: 1, max_discount: 99 }, { criteria_id: 20, min_discount: 10, max_discount: 50 }], pair_ids: [{ criteria_id: 17, category_list: [{ category_id: 0 }] }, { criteria_id: 20, category_list: [{ category_id: 100636 }] }] };
+  assert.equal(calc.criterioDoItem(r, 100636).criteria_id, 20);
+  assert.equal(calc.criterioDoItem(r, 555).criteria_id, 17);
+  assert.equal(calc.criterioDoItem({}, 1), null);
+});
+
+test('oferta relâmpago: conferência bloqueia preço, estoque e regra da Shopee; margem só avisa', () => {
+  const crit = { min_discount: 10, max_discount: 60, min_promo_stock: 1, max_promo_stock: 1000, min_discount_price: -1, max_discount_price: -1 };
+  const base = { orig: 100, atual: 90, preco: 80, estoque: 5, estoqueDisp: 10, margem: 20, margemMin: 15, temCusto: true };
+  assert.deepEqual(calc.checarModeloFlash(base, crit), { bloqueios: [], alertas: [] });
+  assert.ok(calc.checarModeloFlash({ ...base, preco: null }, crit).bloqueios[0].includes('preço'));
+  assert.ok(calc.checarModeloFlash({ ...base, preco: 100 }, crit).bloqueios.some(b => b.includes('preço cheio')));
+  assert.ok(calc.checarModeloFlash({ ...base, preco: 95 }, crit).bloqueios.some(b => b.includes('desconto mínimo')));
+  assert.ok(calc.checarModeloFlash({ ...base, preco: 30 }, crit).bloqueios.some(b => b.includes('desconto máximo')));
+  assert.ok(calc.checarModeloFlash({ ...base, estoque: 11 }, crit).bloqueios.some(b => b.includes('estoque')));
+  assert.ok(calc.checarModeloFlash({ ...base, estoque: null }, crit).bloqueios.some(b => b.includes('estoque')));
+  assert.ok(calc.checarModeloFlash({ ...base, estoque: 2.5 }, crit).bloqueios.length);
+  const ab = calc.checarModeloFlash({ ...base, margem: 5 }, crit);
+  assert.equal(ab.bloqueios.length, 0); assert.ok(ab.alertas[0].includes('margem'));
+  assert.ok(calc.checarModeloFlash({ ...base, temCusto: false, margem: null }, crit).alertas.some(a => a.includes('sem custo')));
+  assert.ok(calc.checarModeloFlash({ ...base, preco: 92 }, crit).alertas.some(a => a.includes('hoje')));
+  assert.ok(calc.checarModeloFlash(base, null).alertas.some(a => a.includes('regras')));
+});
+
+test('oferta relâmpago: monta o envio com e sem variação e lê as recusas', () => {
+  const itens = calc.montarItensFlash([
+    { item_id: '11', limite: 2, modelos: [{ model_id: 5, preco: 79.999, estoque: 3 }, { model_id: 6, preco: 70, estoque: 4 }] },
+    { item_id: '12', limite: null, modelos: [{ model_id: 0, preco: 50, estoque: 7 }] },
+    { item_id: '13', limite: 1, modelos: [] },
+  ]);
+  assert.deepEqual(itens, [
+    { item_id: 11, purchase_limit: 2, models: [{ model_id: 5, input_promo_price: 80, stock: 3 }, { model_id: 6, input_promo_price: 70, stock: 4 }] },
+    { item_id: 12, purchase_limit: 0, item_input_promo_price: 50, item_stock: 7 },
+  ]);
+  assert.deepEqual(calc.recusasFlash({ failed_items: [{ item_id: 11, model_id: 5, err_msg: 'price too high' }] }), [{ item_id: '11', model_id: 5, motivo: 'price too high' }]);
+  assert.deepEqual(calc.recusasFlash({}), []);
 });

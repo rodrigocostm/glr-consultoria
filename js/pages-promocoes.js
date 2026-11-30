@@ -36,10 +36,10 @@ function renderShell() {
   if (!root) return;
   root.innerHTML = `
     ${window._portalConfig ? '' : `<div class="pm-mkt" role="tablist" aria-label="Marketplace">
-      <button data-mkt="ml" class="${mktPromo === 'ml' ? 'on' : ''}" onclick="window._pmMkt('ml')">🟡 Mercado Livre</button>
-      <button data-mkt="shopee" class="${mktPromo === 'shopee' ? 'on' : ''}" onclick="window._pmMkt('shopee')">🟠 Shopee</button>
+      <button data-mkt="ml" class="${mktPromo === 'ml' ? 'on' : ''}" onclick="window._pmMkt('ml')">${GLR.iconeMkt ? GLR.iconeMkt('ml') : ''}<span class="mkt-sem-icone">Mercado Livre</span></button>
+      <button data-mkt="shopee" class="${mktPromo === 'shopee' ? 'on' : ''}" onclick="window._pmMkt('shopee')">${GLR.iconeMkt ? GLR.iconeMkt('shopee') : ''}<span class="mkt-sem-icone">Shopee</span></button>
     </div>
-    <style>.pm-mkt{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--border);border-radius:99px;background:var(--bg-card);margin-bottom:16px}.pm-mkt button{border:none;background:none;color:var(--text-secondary);border-radius:99px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}.pm-mkt button.on{background:var(--text-primary);color:var(--bg-card)}</style>`}
+    <style>.pm-mkt{display:inline-flex;gap:4px;padding:4px;border:1px solid var(--border);border-radius:99px;background:var(--bg-card);margin-bottom:16px}.pm-mkt button{display:inline-flex;align-items:center;gap:6px;border:none;background:none;color:var(--text-secondary);border-radius:99px;padding:7px 16px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit}.pm-mkt button.on{background:var(--text-primary);color:var(--bg-card)}</style>`}
     <div id="pm-shopee" style="${mktPromo === 'shopee' ? '' : 'display:none'}"></div>
     <div id="pm-ml" style="${mktPromo === 'ml' ? '' : 'display:none'}">
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:24px;">
@@ -87,7 +87,7 @@ async function carregarContas() {
     const sel = document.getElementById('promo-sel-conta');
     if (!sel) return;
     sel.innerHTML = `<option value="">— Selecione a conta —</option>` +
-      contasSel.map((c, i) => `<option value="${i}">🟡 ${nomeConta(c)}</option>`).join('');
+      contasSel.map((c, i) => `<option value="${i}">${nomeConta(c)}</option>`).join('');
 
     sel.addEventListener('change', e => {
       const idx = parseInt(e.target.value);
