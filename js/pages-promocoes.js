@@ -287,7 +287,8 @@ const PM = (() => {
       it.opcoes.push({ promo: p, preco, ...r, bate: r.margem != null && r.margem >= m - 0.01, motivo, desconto: it.preco > 0 ? (1 - preco / it.preco) * 100 : 0 });
     }
     // Em vigor
-    const ativa = it.promos.find(p => p.status === 'started' && parseFloat(p.price) > 0);
+    // com duas em vigor (ex.: campanha do ML e desconto próprio) o comprador paga a de menor preço
+    const ativa = it.promos.filter(p => p.status === 'started' && parseFloat(p.price) > 0).sort((a, b) => parseFloat(a.price) - parseFloat(b.price))[0];
     if (ativa) { const pr = parseFloat(ativa.price); if (semCusto) it.ativa = { promo: ativa, ...doCache(pr) }; else { const { tx, fr } = await custosNoPreco(it, pr); it.ativa = { promo: ativa, ...conta(it, pr, tx, fr) }; } } else it.ativa = null;
     // Padrão: a que bate a margem com o menor preço (mais competitiva); depois a de maior margem
     const ordem = [...it.opcoes].sort((a, b) => (b.bate - a.bate) || (a.bate ? a.preco - b.preco : (b.margem ?? -999) - (a.margem ?? -999)));
@@ -300,6 +301,7 @@ const PM = (() => {
     const meli = meliDe(contaAtual);
     const quem = (await _sb.auth.getSession().catch(() => null))?.data?.session?.user?.id || 'anon';
     const chave = `glr_promo_cache2_${quem}_${meli}`; // por usuário: o cache de um login não vale para outro
+    st.chaveCache = chave;
     try { Object.keys(localStorage).filter(k => k.startsWith('glr_promo_cache_')).forEach(k => localStorage.removeItem(k)); } catch (e) {} // formato antigo (não separava usuário e guardava erro)
     if (!forcar) {
       const c = lerJSON(chave, null);
@@ -351,9 +353,24 @@ const PM = (() => {
       const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
       const res = (r?.results || r?.data?.results || [])[0] || {};
       if (res.error || res.erro) throw new Error(res.error || res.erro);
-      const aplicado = parseFloat(res.aplicado?.price) || op.preco;
-      st.resultado[id] = { ok: true, txt: `Aplicado: ${TIPO[p.type] || p.type} a ${R(aplicado)}${res.atencao ? ` — ${res.atencao}` : ''}` };
-      p.status = 'started'; p.price = aplicado;
+      let aplicado = parseFloat(res.aplicado?.price) || op.preco;
+      // Relê no ML o que ficou no anúncio (e corrige o guardado da equipe: sem isso a tela
+      // reabria com o estado de antes por até 6 h e parecia que não tinha aplicado)
+      const lido = await apiPromos({ acao: 'item', conta: st.meli, item_id: id }).catch(() => null);
+      let txt;
+      if (Array.isArray(lido?.promos)) {
+        it.promos = lido.promos;
+        const entrou = lido.promos.find(x => ['started', 'pending'].includes(x.status) && x.type === p.type && parseFloat(x.price) > 0);
+        if (!entrou) throw new Error('o ML não recusou, mas a promoção não aparece no anúncio. Confira em alguns minutos com Atualizar.');
+        aplicado = parseFloat(entrou.price);
+        const menor = lido.promos.filter(x => x.status === 'started' && parseFloat(x.price) > 0).sort((a, b) => parseFloat(a.price) - parseFloat(b.price))[0];
+        txt = `${entrou.status === 'pending' ? 'Agendado' : 'Aplicado'}: ${TIPO[p.type] || p.type} a ${R(aplicado)}` + (menor && parseFloat(menor.price) < aplicado - 0.005 ? ` — o comprador paga ${R(menor.price)} (${TIPO[menor.type] || menor.type} em vigor, mais barata)` : '');
+      } else {
+        p.status = 'started'; p.price = aplicado;
+        txt = `Aplicado: ${TIPO[p.type] || p.type} a ${R(aplicado)} (não consegui reler no ML para conferir)`;
+      }
+      st.resultado[id] = { ok: true, txt: txt + (res.atencao ? ` — ${res.atencao}` : '') };
+      try { const c = lerJSON(st.chaveCache, null); const x = c?.itens?.find(y => y.id === id); if (x) { x.promos = it.promos; localStorage.setItem(st.chaveCache, JSON.stringify(c)); } } catch (e) {}
       await avaliar(it);
       return true;
     } catch (e) {

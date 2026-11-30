@@ -40,3 +40,11 @@ test('busca nova: promoções de todos, tarifa por categoria, frete só de quem 
   assert.ok(fretes.every(p => p.includes('item_id=MLB1'))); assert.equal(r.body.fretes['MLB1|90.00'], 20);
   assert.ok(calls.some(c => c.url.includes('on_conflict') && c.body[0].recurso === 'promos_ml'));
 });
+test('item: relê as promoções de um anúncio e corrige o guardado (depois de Aplicar)', async () => {
+  const cache = { em: Date.now() - 60000, completo: true, itens: [{ id: 'MLB1', promos: [] }, { id: 'MLB2', promos: [] }], taxas: {}, fretes: {} };
+  const calls = mocks({ cache }); const r = res();
+  await handler(req({ acao: 'item', conta: '111', item_id: 'MLB1' }), r);
+  assert.equal(r.code, 200); assert.equal(r.body.promos[0].type, 'DEAL');
+  const patch = calls.find(c => c.init.method === 'PATCH');
+  assert.ok(patch); assert.equal(patch.body.cursor.itens[0].promos.length, 1); assert.equal(patch.body.cursor.itens[1].promos.length, 0);
+});
