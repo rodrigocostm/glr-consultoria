@@ -102,6 +102,29 @@ const BaseDados = (() => {
   // Nome do produto quase igual ao cadastrado (o título do anúncio muda um pouco): ignora maiúsculas,
   // acentos, pontuação e "P/" × "para"; aceita UMA palavra a mais/a menos só se houver um único
   // produto assim no cadastro (CJ nov/2026: "Mesa Escrivaninha Game Mdf…" × "Mesa Escrivaninha Game…").
+  // Custo direto do cadastro de Produtos (glr_produtos): anúncio associado → custo + custo extra.
+  // O catálogo de custos (glr_vendas_custo_catalogo) é um objeto só, sincronizado inteiro; quando uma
+  // cópia antiga é salva por cima, perde chaves (Compra Comprador 30/11/2026: produto cadastrado com
+  // custo e 230 vendas contadas com custo zero). O cadastro vira a segunda fonte.
+  let _pmRaw = null, _pm = {};
+  function mapaCustoProdutos() {
+    let raw = null; try { raw = localStorage.getItem('glr_produtos'); } catch (e) {}
+    if (!raw) return {};
+    if (raw === _pmRaw) return _pm;
+    const m = {};
+    try {
+      for (const p of JSON.parse(raw) || []) {
+        const base = (parseFloat(p.custo) || 0) + (parseFloat(p.custoExtra) || 0);
+        for (const a of (p.anuncios || [])) {
+          if (base > 0) { if (a.id != null && !(String(a.id) in m)) m[String(a.id)] = base; if (a.nome && !(a.nome in m)) m[a.nome] = base; }
+        }
+        for (const [k, vc] of Object.entries(p.custosVariacao || {})) { const v = (parseFloat(vc) || 0) + (parseFloat(p.custoExtra) || 0); if (v > 0 && !(k in m)) m[k] = v; } // chave "idAnúncio#idVariação"
+      }
+    } catch (e) { return {}; }
+    _pmRaw = raw; _pm = m;
+    return m;
+  }
+
   const _idxAprox = new WeakMap();
   const normNome = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/\bp\s*\/\s*/g, 'para ').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -138,7 +161,12 @@ const BaseDados = (() => {
     const qtdTotal = itens.reduce((s, i) => s + qtdDe(i), 0) || 1;
     // custoManual (custo digitado no pedido) não conta mais: o custo vem só do cadastro de produtos
     const cat = catalogo || {};
-    const unit = keys => { for (const k of keys) { const v = parseFloat(cat[k]) || 0; if (v > 0) return v; } return 0; };
+    const prodMap = mapaCustoProdutos();
+    const unit = keys => {
+      for (const k of keys) { const v = parseFloat(cat[k]) || 0; if (v > 0) return v; }
+      for (const k of keys) { const v = prodMap[k] || 0; if (v > 0) return v; } // cadastro de Produtos (se o catálogo perdeu a chave)
+      return 0;
+    };
     let total = 0;
     for (const it of itens) {
       // custo da variação (tela Produtos grava "idDoAnúncio#idDaVariação") vem antes do custo do anúncio
