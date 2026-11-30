@@ -304,6 +304,13 @@ Router.register('financeiro', async (params, el) => {
       a.taxaMoedas  += parseFloat(tx.moedas)||0;
       a.taxaTransacao += parseFloat(tx.imposto)||0;
       a.custoProd   += custo;
+      if (!(custo > 0)) { // venda sem custo cadastrado: o lucro sai maior do que é
+        a.semCusto = (a.semCusto||0) + 1; a.semCustoValor = (a.semCustoValor||0) + valor;
+        const its = Array.isArray(p.itensCusto) ? p.itensCusto : [];
+        const nomeP = String(its[0]?.nome || p.produto || 'Produto sem nome').slice(0, 90);
+        const q = its.reduce((s2, i) => s2 + (parseInt(i?.qtd) || 1), 0) || 1;
+        (a.semCustoProd = a.semCustoProd || {})[nomeP] = (a.semCustoProd[nomeP] || 0) + q;
+      }
       a.custoExtra  += extra;
       a.imposto     += impostoPedido(p);
 
@@ -769,7 +776,20 @@ Router.register('financeiro', async (params, el) => {
       </div>
     </div>`;
 
-    cont.innerHTML = sFat + sLiq + sDetalheTaxas + sPedidosCancelados + sPedidosDevolvidos + sLucro + sArmaz + sAds + sAdsDetalhados + sAfiliados + sPayout + sComGLR + sDepois + sReceita + sDespesas + sFinal;
+    // Aviso: vendas sem custo cadastrado (o lucro aparece maior do que é)
+    const semN = nomes.reduce((t,n)=>t+(plats[n].semCusto||0),0);
+    let sSemCusto = '';
+    if (semN) {
+      const semV = nomes.reduce((t,n)=>t+(plats[n].semCustoValor||0),0);
+      const prods = {}; for (const n of nomes) for (const [k,v] of Object.entries(plats[n].semCustoProd||{})) prods[`${k}|${n}`] = v;
+      const lista = Object.entries(prods).sort((x,y)=>y[1]-x[1]);
+      const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+      sSemCusto = `<div class="fin-sem-custo" role="alert" style="margin:12px 0;padding:14px 16px;border-radius:10px;border:1px solid color-mix(in srgb,var(--yellow) 55%,var(--border));background:color-mix(in srgb,var(--yellow) 9%,var(--bg-card));">
+        <div style="font-weight:700;font-size:14px;">⚠ ${semN} venda(s) sem custo cadastrado — ${R$(semV)} em faturamento</div>
+        <div style="font-size:12.5px;color:var(--text-secondary);margin:4px 0 8px;line-height:1.5;">Essas vendas entraram com custo zero, então o Lucro Bruto abaixo está <b>maior do que o real</b>. Cadastre o custo destes produtos em <a href="#produtos" onclick="Router.navigate('produtos');return false;" style="color:var(--accent);font-weight:600;">Produtos</a>:</div>
+        <ul style="margin:0;padding-left:18px;font-size:12.5px;line-height:1.7;">${lista.slice(0,12).map(([k,q])=>{const [nm,pl]=k.split('|');return `<li>${esc(nm)} <span style="color:var(--text-muted);">· ${esc(pl)} · ${q} un.</span></li>`;}).join('')}${lista.length>12?`<li style="color:var(--text-muted);">e mais ${lista.length-12} produto(s)</li>`:''}</ul></div>`;
+    }
+    cont.innerHTML = sFat + sLiq + sDetalheTaxas + sPedidosCancelados + sPedidosDevolvidos + sSemCusto + sLucro + sArmaz + sAds + sAdsDetalhados + sAfiliados + sPayout + sComGLR + sDepois + sReceita + sDespesas + sFinal;
 
     cont.querySelectorAll('.fin-inp').forEach(inp=>{
       inp.addEventListener('change', ()=>{
