@@ -1,18 +1,23 @@
 // ============================================================
-// GLR Consultoria — Agente de ADS do Mercado Livre via Adman (CONSULTIVO)
+// GLR Consultoria — Agente de ADS AUTÔNOMO do Mercado Livre (via Adman)
 // ------------------------------------------------------------
-// Lê as campanhas do ML pela Adman todo dia e registra SUGESTÕES para a
-// equipe aplicar no painel (Adman ou ML). NUNCA aplica nada sozinho:
-// no ML não há autonomia (decisão do dono em 29/11/2026, mesma regra do
-// ML_SO_SUGERIR de api/_agente-ml.js). Este arquivo não tem nenhuma
-// chamada de escrita para a Adman.
-// Cada sugestão vai para glr_agente_log (origem='adman', resultado='sugerido')
-// com o motivo, o valor atual e o valor sugerido.
+// Autonomia no ML pela Adman decidida pelo dono em 30/11/2026 ("vai ser a
+// automação, porque a Adman está liberando"). Só executa numa conta com
+// ligado=true E modo='execucao' na glr_ads_autonomo; o padrão é simulação.
+// O copiloto antigo (api/_agente-ml.js, via Tiops) continua só sugerindo.
 //
-// Liga/desliga por conta na tabela glr_ads_autonomo (ligado=false → não lê nada).
-// Chave geral: env ADS_AUTONOMO_DESLIGADO=1 desliga para todas.
+// Igual ao agente da Shopee: analisa as campanhas todo dia e AGE SOZINHO,
+// sem pedir aprovação a cada mudança, mas só dentro dos LIMITES abaixo.
+// Tudo que ele faz (ou faria, em simulação) vai para glr_agente_log com o
+// motivo, o valor antes e o valor depois.
 //
-// O QUE ELE PODE SUGERIR (e nada além disso):
+// Liga/desliga e modo ficam na tabela glr_ads_autonomo (uma linha por conta):
+//   ligado=false            → não faz nada (chave de desligar)
+//   modo='simulacao'        → só registra o que faria (padrão)
+//   modo='execucao'         → aplica no Mercado Livre pela Adman
+// Chave geral de emergência: env ADS_AUTONOMO_DESLIGADO=1 desliga para todas.
+//
+// O QUE ELE PODE FAZER (e nada além disso):
 //   1. Pausar ANÚNCIO (grupo de anúncios) que gastou e não vendeu nada
 //   2. Pausar CAMPANHA inteira que gastou e não vendeu nada
 //   3. Subir o ROAS alvo (apertar) de campanha com ACOS acima do alvo
@@ -22,15 +27,12 @@
 //      e está dentro do alvo
 //   6. Baixar orçamento de campanha muito acima do alvo que já está no
 //      ROAS máximo (não dá para apertar mais pelo ROAS)
-// NUNCA SUGERE: criar campanha, reativar campanha/anúncio pausado,
+// O QUE ELE NUNCA FAZ: criar campanha, reativar campanha/anúncio pausado,
 // mover anúncio de campanha, mexer em campanha pausada/eliminada, mudar
 // regra de anúncio, aceitar ou rejeitar alertas da Adman.
 //
 // Arquivo com "_" na frente: não vira rota na Vercel; usado por agente-cron.js.
 // ============================================================
-
-// sugestão (ou ação antiga) na mesma entidade espera alguns dias antes de repetir
-const CONTA_ESPERA = new Set(['sugerido', 'executado']);
 
 const LIMITES_PADRAO = {
   // gerais
@@ -86,7 +88,7 @@ function alvoAcos(c) {
 //   dados = { hoje, metaAcos, conta7: {tacos, acos}, campanhas: [{ id, nome, status,
 //             criadaEm, m7: <métricas Adman 7d>, m14: <métricas 14d> }],
 //             anuncios14: [<adgroup Adman 14d>] }
-//   historico = [{ entidade, criado_em, resultado }] sugestões já feitas (para espera)
+//   historico = [{ entidade, criado_em, resultado }] ações já executadas (para espera)
 // ------------------------------------------------------------
 function decidir(dados, cfg = {}, historico = []) {
   const L = limitesDe(cfg);
@@ -97,7 +99,7 @@ function decidir(dados, cfg = {}, historico = []) {
   const metaAcos = Number(dados.metaAcos) || null;
   const tacosConta = dados.conta7 ? num(dados.conta7.tacos) : null;
   const contaNaMeta = metaAcos != null && tacosConta != null && tacosConta <= metaAcos;
-  const emEspera = ent => historico.some(h => h.entidade === ent && CONTA_ESPERA.has(h.resultado) && (Date.parse(`${hoje}T12:00:00Z`) - Date.parse(h.criado_em)) / 864e5 < L.espera_dias);
+  const emEspera = ent => historico.some(h => h.entidade === ent && h.resultado === 'executado' && (Date.parse(`${hoje}T12:00:00Z`) - Date.parse(h.criado_em)) / 864e5 < L.espera_dias);
   const ativas = (dados.campanhas || []).filter(c => String(c.status).toLowerCase() === 'active');
   const somaOrc = ativas.reduce((s, c) => s + num(c.m7?.dailyBudget), 0);
   const tocadas = new Set();
@@ -157,12 +159,12 @@ function decidir(dados, cfg = {}, historico = []) {
         const precisa = acos / alvo - 1;
         const novo = r2(Math.min(L.roas_max, roas * (1 + Math.min(L.roas_subir_max_pct / 100, precisa))));
         acoes.push({ ...base, acao: 'subir_roas', antes: roas, depois: novo, prioridade: 3,
-          motivo: `ACOS de ${pct(acos)} em ${L.janela_campanha_dias} dias, acima do alvo de ${pct(r2(alvo))} (gatilho: ${String(L.apertar_se_acos_acima).replace(".", ",")}× o alvo). Sugestão: apertar o ROAS alvo de ${roas} para ${novo} (máx. +${L.roas_subir_max_pct}% por vez).` });
+          motivo: `ACOS de ${pct(acos)} em ${L.janela_campanha_dias} dias, acima do alvo de ${pct(r2(alvo))} (gatilho: ${String(L.apertar_se_acos_acima).replace(".", ",")}× o alvo). Aperto o ROAS alvo de ${roas} para ${novo} (máx. +${L.roas_subir_max_pct}% por vez).` });
       } else if (acos > alvo * L.cortar_verba_se_acos_acima && orc > L.orcamento_min) {
         // 6. ROAS já no máximo: corta verba
         const novo = r2(Math.max(L.orcamento_min, orc * (1 - L.orcamento_var_max_pct / 100)));
         acoes.push({ ...base, acao: 'baixar_orcamento', antes: orc, depois: novo, prioridade: 4,
-          motivo: `ACOS de ${pct(acos)}, mais que o dobro do alvo (${pct(r2(alvo))}), e o ROAS alvo já está no máximo (${L.roas_max}). Sugestão: cortar o orçamento de ${R$(orc)} para ${R$(novo)}/dia (−${L.orcamento_var_max_pct}%).` });
+          motivo: `ACOS de ${pct(acos)}, mais que o dobro do alvo (${pct(r2(alvo))}), e o ROAS alvo já está no máximo (${L.roas_max}). Corto o orçamento de ${R$(orc)} para ${R$(novo)}/dia (−${L.orcamento_var_max_pct}%).` });
       }
       continue;
     }
@@ -173,7 +175,7 @@ function decidir(dados, cfg = {}, historico = []) {
       if (somaOrc + orcExtra + (novo - orc) > L.orcamento_teto_conta) { ignoradas.push({ entidade: ent, motivo: `subiria verba, mas passaria do teto da conta (${R$(L.orcamento_teto_conta)}/dia)` }); continue; }
       orcExtra += novo - orc;
       acoes.push({ ...base, acao: 'subir_orcamento', antes: orc, depois: novo, prioridade: 5,
-        motivo: `Perde ${pct(perdaVerba)} das impressões por falta de orçamento com ACOS de ${pct(acos)} (alvo ${pct(r2(alvo))}). Sugestão: subir de ${R$(orc)} para ${R$(novo)}/dia (+${L.orcamento_var_max_pct}%).` });
+        motivo: `Perde ${pct(perdaVerba)} das impressões por falta de orçamento com ACOS de ${pct(acos)} (alvo ${pct(r2(alvo))}). Subo de ${R$(orc)} para ${R$(novo)}/dia (+${L.orcamento_var_max_pct}%).` });
       continue;
     }
     // 4. soltar ROAS (ganhar exposição)
@@ -183,13 +185,13 @@ function decidir(dados, cfg = {}, historico = []) {
       const novo = r2(Math.max(piso, roas * (1 - L.roas_descer_max_pct / 100)));
       if (novo >= roas) { ignoradas.push({ entidade: ent, motivo: `soltaria o ROAS, mas ${roas} já está no piso (${r2(piso)})` }); continue; }
       acoes.push({ ...base, acao: 'baixar_roas', antes: roas, depois: novo, prioridade: 6,
-        motivo: `ACOS de ${pct(acos)}, bem abaixo do alvo de ${pct(r2(alvo))}, e perde ${pct(perdaRank)} das impressões por ranking, com a conta dentro da meta (TACOS ${pct(tacosConta)} ≤ ${pct(metaAcos)}). Sugestão: soltar o ROAS alvo de ${roas} para ${novo} para ganhar exposição (máx. −${L.roas_descer_max_pct}%).` });
+        motivo: `ACOS de ${pct(acos)}, bem abaixo do alvo de ${pct(r2(alvo))}, e perde ${pct(perdaRank)} das impressões por ranking, com a conta dentro da meta (TACOS ${pct(tacosConta)} ≤ ${pct(metaAcos)}). Solto o ROAS alvo de ${roas} para ${novo} para ganhar exposição (máx. −${L.roas_descer_max_pct}%).` });
     }
   }
 
   // limites do dia
   acoes.sort((a, b) => a.prioridade - b.prioridade);
-  const feitasHoje = historico.filter(h => CONTA_ESPERA.has(h.resultado) && String(h.criado_em).slice(0, 10) === hoje);
+  const feitasHoje = historico.filter(h => h.resultado === 'executado' && String(h.criado_em).slice(0, 10) === hoje);
   let total = feitasHoje.length, pausas = feitasHoje.filter(h => h.pausa).length;
   const finais = [];
   for (const a of acoes) {
@@ -227,6 +229,16 @@ async function coletar(adman, custId, hoje, L = LIMITES_PADRAO) {
   return { hoje, periodo7: [de7, ontem], periodo14: [de14, ontem], campanhas, anuncios14, conta7: conta.metrics || conta };
 }
 
+// Aplica uma ação na Adman (só em modo execução)
+async function aplicar(adman, custId, a) {
+  const b = { marketplace: 'meli', custId: String(custId) };
+  if (a.acao === 'pausar_anuncio') return adman.chamar('update_adgroup_status', { ...b, adgroupId: a.adgroup_id, body: { status: 'paused' } });
+  if (a.acao === 'pausar_campanha') return adman.chamar('update_campaign_status', { ...b, campaignId: a.campaign_id, body: { status: 'paused' } });
+  if (a.acao === 'subir_roas' || a.acao === 'baixar_roas') return adman.chamar('update_campaign_roas', { ...b, campaignId: a.campaign_id, limitRoas: a.depois });
+  if (a.acao === 'subir_orcamento' || a.acao === 'baixar_orcamento') return adman.chamar('update_campaign_budget', { ...b, campaignId: a.campaign_id, body: { budget: a.depois } });
+  throw new Error(`ação desconhecida: ${a.acao}`); // nunca deveria chegar aqui
+}
+
 const TITULO = {
   pausar_anuncio: a => `Pausar anúncio — ${a.nome}`,
   pausar_campanha: a => `Pausar campanha — ${a.campanha}`,
@@ -244,6 +256,7 @@ async function rodadaConta(cfg, h, opc = {}) {
   const custId = cfg.adman_cust_id || cfg.conta_id;
   if (process.env.ADS_AUTONOMO_DESLIGADO === '1') return { conta_id: cfg.conta_id, skip: 'chave geral ADS_AUTONOMO_DESLIGADO=1' };
   if (!cfg.ligado) return { conta_id: cfg.conta_id, skip: 'agente desligado para esta conta' };
+  const executar = cfg.modo === 'execucao' && !opc.simular;
   const L = limitesDe(cfg);
   const dados = await coletar(h.adman, custId, h.hoje, L);
   const desde = new Date(Date.parse(`${h.hoje}T00:00:00-03:00`) - (L.espera_dias + 1) * 864e5).toISOString();
@@ -252,23 +265,26 @@ async function rodadaConta(cfg, h, opc = {}) {
   const { acoes, ignoradas } = decidir({ ...dados, metaAcos: cfg.meta_acos }, cfg, hist);
   const saida = [];
   for (const a of acoes) {
-    const resultado = 'sugerido';
+    let resultado = executar ? 'executado' : 'simulado', erro = null;
+    if (executar) {
+      try { await aplicar(h.adman, custId, a); } catch (e) { resultado = 'erro'; erro = String(e.message || e).slice(0, 400); }
+    }
     const linha = {
       conta_id: cfg.conta_id, cliente_nome: cfg.cliente_nome || null, tipo: 'decisao',
-      titulo: '[Sugestão] ' + TITULO[a.acao](a),
-      explicacao: a.motivo + ' Só sugestão: aplique no painel da Adman ou do Mercado Livre se concordar.',
-      dados: { marketplace: 'ml', fonte: 'adman', modo: 'consultivo', acao: a.acao, entidade: a.entidade, pausa: !!a.pausa,
+      titulo: (resultado === 'simulado' ? '[Simulação] ' : '') + TITULO[a.acao](a),
+      explicacao: a.motivo + (erro ? ` Falhou: ${erro}` : ''),
+      dados: { marketplace: 'ml', fonte: 'adman', modo: executar ? 'execucao' : 'simulacao', acao: a.acao, entidade: a.entidade, pausa: !!a.pausa,
         campaign_id: a.campaign_id, adgroup_id: a.adgroup_id || null, campanha: a.campanha, anuncio: a.nome || null,
-        antes: a.antes, depois: a.depois, metricas: a.metricas, periodo7: dados.periodo7, periodo14: dados.periodo14 },
+        antes: a.antes, depois: a.depois, metricas: a.metricas, periodo7: dados.periodo7, periodo14: dados.periodo14, erro },
       resultado, origem: 'adman',
     };
     if (!opc.semRegistro) await h.sbInsert('glr_agente_log', linha).catch(e => console.warn('[adman] log:', e.message));
-    saida.push({ ...a, resultado });
+    saida.push({ ...a, resultado, erro });
   }
-  return { conta_id: cfg.conta_id, modo: 'consultivo', acoes: saida, ignoradas, tacos_conta_7d: num(dados.conta7?.tacos), acos_conta_7d: num(dados.conta7?.acos), periodo7: dados.periodo7 };
+  return { conta_id: cfg.conta_id, modo: executar ? 'execucao' : 'simulacao', acoes: saida, ignoradas, tacos_conta_7d: num(dados.conta7?.tacos), acos_conta_7d: num(dados.conta7?.acos), periodo7: dados.periodo7 };
 }
 
 // A Adman recusa tudo quando a conta não tem o plano Agentic Pro
 const semPlano = e => /agentic pro/i.test(String(e?.message || e || ''));
 
-module.exports = { LIMITES_PADRAO, limitesDe, decidir, coletar, rodadaConta, alvoAcos, semPlano };
+module.exports = { LIMITES_PADRAO, limitesDe, decidir, coletar, aplicar, rodadaConta, alvoAcos, semPlano };

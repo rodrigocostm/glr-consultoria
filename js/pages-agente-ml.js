@@ -60,6 +60,8 @@ Router.register('agente-ml', (params, el) => {
         _sb.from('glr_storage').select('chave,dados').like('chave','glr_ml_crescimento_%'),
         _sb.from('glr_sync_estado').select('conta_id,cursor').eq('marketplace','ml').eq('recurso','crescimento'),
       ]);
+      // Automação Adman (tabela glr_ads_autonomo; se ainda não existir, o cartão avisa)
+      try { const a = await _sb.from('glr_ads_autonomo').select('*'); state.adman = a.error ? null : (a.data || []); } catch (e) { state.adman = null; }
       state.contasML = (contas || []).filter(c => ['meli', 'ml', 'mercadolivre'].includes(String(c.marketplace || '').toLowerCase()));
       state.planosErro = !!planos.error;
       if (!planos.error) state.planos = Object.fromEntries((planos.data || []).filter(x=>x.chave.startsWith('glr_ml_crescimento_')).map(x=>[x.chave.slice('glr_ml_crescimento_'.length),x.dados]));
@@ -306,6 +308,41 @@ Router.register('agente-ml', (params, el) => {
     const { error } = await _sb.from('glr_agente_config').update({ ativo: ligado, atualizado_em: new Date().toISOString() }).eq('conta_id', cfg.conta_id);
     if (error) { GLR.avisar('Não consegui salvar: ' + error.message, 'erro'); return; }
     cfg.ativo = ligado; render();
+  }
+
+  // ── Automação Adman (agente autônomo do ML, api/_agente-ml-adman.js) ──
+  async function admanSalvar(id, campos, msg) {
+    const row = { conta_id: String(id), adman_cust_id: String(id), cliente_nome: nomeDe(id), ...campos, atualizado_em: new Date().toISOString(), atualizado_por: 'tela' };
+    const { error } = await _sb.from('glr_ads_autonomo').upsert(row, { onConflict: 'conta_id' });
+    if (error) { GLR.avisar('Não consegui salvar a automação: ' + error.message, 'erro'); return; }
+    GLR.avisar(msg, 'sucesso'); await carregar();
+  }
+  async function admanModo(id, modo) {
+    if (modo === 'execucao' && !(await GLR.confirmar(`Passar ${nomeDe(id)} para AUTOMÁTICO? O agente vai pausar anúncios sem venda e mudar ROAS e orçamento sozinho pela Adman, dentro dos limites (6 ações/dia, ±20% por vez, teto R$ 1.000/dia).`, { perigo: true }))) return;
+    await admanSalvar(id, { ligado: true, modo }, modo === 'execucao' ? 'Automação ligada: aplica a partir da próxima rodada (09:00).' : 'Ligado em simulação: só registra o que faria.');
+  }
+  async function admanDesligar(id) { await admanSalvar(id, { ligado: false }, 'Automação desligada nesta conta.'); }
+  async function admanPararTudo() {
+    if (!(await GLR.confirmar('Parar a automação da Adman em TODAS as contas?', { perigo: true }))) return;
+    const { error } = await _sb.from('glr_ads_autonomo').update({ ligado: false, atualizado_em: new Date().toISOString(), atualizado_por: 'parar_tudo' }).eq('ligado', true);
+    if (error) { GLR.avisar('Não consegui parar: ' + error.message, 'erro'); return; }
+    GLR.avisar('Automação parada em todas as contas.', 'sucesso'); await carregar();
+  }
+  function renderAutomacao(id) {
+    if (state.adman == null) return `<div class="card" style="padding:14px 20px;margin-bottom:18px;"><b>Automação Adman</b><div class="aml-sub">A tabela da automação ainda não foi criada no banco.</div></div>`;
+    const a = state.adman.find(x => String(x.conta_id) === String(id));
+    const ligadas = state.adman.filter(x => x.ligado).length;
+    const st = !a || !a.ligado ? ['Desligada', 'var(--text-muted)'] : a.modo === 'execucao' ? ['Automático (aplica sozinho)', 'var(--green)'] : ['Simulação (só registra)', 'var(--yellow)'];
+    const ult = state.logs.find(l => String(l.conta_id) === String(id) && l.origem === 'adman');
+    return `<div class="card" style="padding:14px 20px;margin-bottom:18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+      <div style="flex:1;min-width:220px;"><b>Automação Adman</b> · <span style="color:${st[1]};font-weight:700;">${st[0]}</span>
+        <div class="aml-sub">Pausa anúncio sem venda e ajusta ROAS e orçamento às 09:00, no máximo 6 ações/dia e ±20% por vez.${ult ? ` Última ação: ${new Date(ult.criado_em).toLocaleDateString('pt-BR')}.` : ''}</div></div>
+      ${!a || !a.ligado ? `<button class="btn btn-secondary btn-sm" onclick="window._amlAdmanModo('${h(id)}','simulacao')">Ligar em simulação</button>` : ''}
+      ${a?.ligado && a.modo !== 'execucao' ? `<button class="btn btn-primary btn-sm" onclick="window._amlAdmanModo('${h(id)}','execucao')">Passar para automático</button>` : ''}
+      ${a?.ligado && a.modo === 'execucao' ? `<button class="btn btn-secondary btn-sm" onclick="window._amlAdmanModo('${h(id)}','simulacao')">Voltar para simulação</button>` : ''}
+      ${a?.ligado ? `<button class="btn btn-secondary btn-sm" onclick="window._amlAdmanDesligar('${h(id)}')">Desligar</button>` : ''}
+      ${ligadas ? `<button class="btn btn-perigo btn-sm" onclick="window._amlAdmanPararTudo()">Parar tudo (${ligadas})</button>` : ''}
+    </div>`;
   }
 
   // ── Render ──
@@ -800,7 +837,7 @@ Router.register('agente-ml', (params, el) => {
   function renderHistorico(id) {
     const lista = state.logs.filter(l => String(l.conta_id) === String(id) && !(l.tipo === 'alerta' && l.resultado === 'so_alerta')).slice(0, 15);
     const quando = s => new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    const rot = l => l.tipo === 'sistema' ? 'análise ·' : l.resultado === 'executado' ? (l.dados?.aplicado_por === 'detectado' ? 'aplicada (detectada no painel) ·' : l.dados?.aplicado_por === 'agente' ? 'aplicada pelo agente ·' : 'aplicada ·') : l.resultado === 'descartado' ? 'descartada ·' : l.resultado === 'expirado' ? 'venceu (refeita se ainda valia) ·' : '';
+    const rot = l => l.tipo === 'sistema' ? 'análise ·' : l.resultado === 'executado' ? (l.dados?.aplicado_por === 'detectado' ? 'aplicada (detectada no painel) ·' : l.dados?.aplicado_por === 'agente' ? 'aplicada pelo agente ·' : 'aplicada ·') : l.resultado === 'simulado' ? 'simulação (não aplicada) ·' : l.resultado === 'erro' ? 'erro ·' : l.resultado === 'descartado' ? 'descartada ·' : l.resultado === 'expirado' ? 'venceu (refeita se ainda valia) ·' : '';
     return `<details class="card" style="padding:14px 20px;margin-bottom:18px;"><summary style="cursor:pointer;font-weight:700;">Registro</summary>
       ${lista.length ? lista.map(l => `<div class="aml-hist"><span class="aml-sub">${quando(l.criado_em)}</span> ${rot(l)} <b>${h(l.titulo)}</b><div class="aml-sub">${h(semInstrucao(l.explicacao).slice(0, 260))}</div></div>`).join('') : '<div class="aml-sub" style="margin-top:8px;">Nada registrado ainda.</div>'}
     </details>`;
@@ -842,6 +879,7 @@ Router.register('agente-ml', (params, el) => {
         <button class="btn btn-primary btn-sm" ${state.analisando ? 'disabled' : ''} onclick="window._amlAnalisar()">${state.analisando ? '⏳ Analisando…' : 'Analisar agora'}</button>
       </div>
       ${state.editando ? renderConfig(cfg) : ''}
+      ${renderAutomacao(id)}
       ${renderResumo(id, mesDe(id, state.periodo), cfg)}
       ${renderCrescimento(id)}
       ${renderSugestoes(id)}
@@ -861,6 +899,9 @@ Router.register('agente-ml', (params, el) => {
   window._amlSalvar = salvarConfig;
   window._amlSalvarLote = salvarLote;
   window._amlAtivo = alternarAtivo;
+  window._amlAdmanModo = admanModo;
+  window._amlAdmanDesligar = admanDesligar;
+  window._amlAdmanPararTudo = admanPararTudo;
   window._amlAnalisar = analisarAgora;
   window._amlMarcar = marcar;
   window._amlMarcarGrupo = marcarGrupo;

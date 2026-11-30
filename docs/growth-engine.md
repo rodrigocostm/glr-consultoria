@@ -18,7 +18,7 @@ Documento vivo. Auditoria feita em 29/11/2026 sobre o `main` (commit 2415eaa, PR
 | Score | Score da operação (`js/score-contas.js`, `#score-operacao`, histórico diário) e score do cliente na Casa do cliente. |
 | Metas, projeção, semáforo | Data combinada, Meta diária, Projeção, metas `glr_metas*`, semáforo editável. |
 | Playbook, checklists, revisões 3/7/15 dias | `js/playbook-*.js`, `#playbook-glr`, `glr_playbook_review_history`, `glr_playbook_checklist`, `docs/playbook-glr.md`. |
-| Piloto de ADS | Shopee executa sozinho com limites (agente-cron). ML: copiloto sugere; agente consultivo pela Adman (só sugere; parado até o plano Agentic Pro e as variáveis ADMAN_MCP_*). Medição 7 dias antes × depois (`api/_medicao-ads.js`). |
+| Piloto de ADS | Shopee executa sozinho com limites (agente-cron). ML: copiloto sugere; agente autônomo pela Adman (piloto Expresso em simulação; precisa do plano Agentic Pro e das variáveis ADMAN_MCP_*). Medição 7 dias antes × depois (`api/_medicao-ads.js`). |
 | Aprendizado / memória | Segundo Cérebro: `api/_cerebro-agentes.js` escreve a nota de cada cliente e o placar da carteira por tipo de ajuste; `glr_conhecimento`. |
 | Concorrência | Tela Mercado e concorrência (`api/_tiops-market.js`, Tiops). |
 | Retenção, onboarding, reputação | `api/_retencao.js`, `api/_onboarding.js`, `api/_reputacao.js`. |
@@ -51,7 +51,7 @@ Caixa de decisões (entrada e resolução), Plano de ação (tela do cliente), `
 
 ## 6. Integrações disponíveis
 
-- No sistema: Tiops MCP (ML, Shopee, Amazon, TikTok, Magalu, Shein, Bling, Olist) para leitura e para as escritas já existentes; Anthropic; web-push; Adman (agente consultivo, sem plano Agentic Pro ativo).
+- No sistema: Tiops MCP (ML, Shopee, Amazon, TikTok, Magalu, Shein, Bling, Olist) para leitura e para as escritas já existentes; Anthropic; web-push; Adman (agente autônomo do ML, `api/_agente-ml-adman.js`).
 - Na conta do Claude, ainda não ligadas ao sistema: Avantpro (mercado e concorrência), MCP Seller, Marketplace Coneccet, Kondado, Pluggy, Google Drive.
 
 ## 7. Limitações técnicas

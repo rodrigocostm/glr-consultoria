@@ -775,8 +775,8 @@ module.exports = async function handler(req, res) {
       return res.status(200).json({ ok: true, rodada: 'estoque', clientes: r });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
-  // ?rodada=adman — Agente de ADS do ML pela Adman, CONSULTIVO (api/_agente-ml-adman.js), 09:00 uma vez por dia.
-  // Só registra sugestões (nunca aplica nada no ML). &simular=1 não grava nada; &conta_id=X roda só aquela conta.
+  // ?rodada=adman — Agente de ADS AUTÔNOMO do ML pela Adman (api/_agente-ml-adman.js), 09:00 uma vez por dia.
+  // Aplica só nas contas com modo='execucao'; as outras simulam. &simular=1 nunca aplica nada; &conta_id=X roda só aquela conta.
   if (req.query?.rodada === 'adman') {
     try {
       const adman = require('./_adman');
@@ -791,7 +791,7 @@ module.exports = async function handler(req, res) {
         const resultados = [];
         for (const l of linhas) {
           const cfg = { ...l, meta_acos: metas.find(m => m.conta_id === l.conta_id)?.meta_acos ?? null };
-          const r = await agenteAdman.rodadaConta(cfg, h, { semRegistro: simular }).catch(e => ({ conta_id: l.conta_id, erro: e.message || String(e), sem_plano: agenteAdman.semPlano(e) }));
+          const r = await agenteAdman.rodadaConta(cfg, h, { simular }).catch(e => ({ conta_id: l.conta_id, erro: e.message || String(e), sem_plano: agenteAdman.semPlano(e) }));
           if (r.sem_plano) return [{ skip: 'A Adman recusou: falta o plano Agentic Pro na conta da Adman (perfil → Plano). Nenhuma conta foi lida.' }];
           resultados.push(r);
         }

@@ -1,5 +1,5 @@
 const { test } = require('node:test'); const assert = require('node:assert/strict');
-const { decidir, rodadaConta, semPlano } = require('../api/_agente-ml-adman');
+const { decidir, rodadaConta, aplicar, semPlano } = require('../api/_agente-ml-adman');
 const { criarCliente } = require('../api/_adman');
 
 const v = x => ({ value: x });
@@ -70,8 +70,7 @@ test('poucos dados: não mexe em ROAS/orçamento', () => {
 test('espera de 3 dias na mesma entidade e limite de ações/pausas por dia', () => {
   const hist = [{ entidade: 'campanha:a', criado_em: '2026-11-25T12:00:00Z', resultado: 'executado' }];
   assert.equal(decidir(base({ campanhas: [camp('a', {}, { acos: v(12) })] }), {}, hist).acoes.length, 0);
-  // sugestão também espera; simulado antigo não conta
-  assert.equal(decidir(base({ campanhas: [camp('a', {}, { acos: v(12) })] }), {}, [{ ...hist[0], resultado: 'sugerido' }]).acoes.length, 0);
+  // simulado não conta para espera
   assert.equal(decidir(base({ campanhas: [camp('a', {}, { acos: v(12) })] }), {}, [{ ...hist[0], resultado: 'simulado' }]).acoes.length, 1);
   const ads = Array.from({ length: 5 }, (_, i) => ad(String(i), 'a', { investment: v(60), unitsQuantity: v(0), totalAmount: v(0), clicks: v(100) }));
   const r = decidir(base({ campanhas: [camp('a')], anuncios14: ads }));
@@ -96,26 +95,24 @@ function admanFalsa() {
 }
 const sb = () => { const ins = []; return { ins, sbSelect: async () => [], sbInsert: async (t, r) => ins.push([t, r]) }; };
 
-test('rodada consultiva: registra sugestão com antes/depois/motivo e nunca escreve na Adman', async () => {
+test('rodada em simulação: registra antes/depois/motivo e não escreve nada na Adman', async () => {
   const ad = admanFalsa(), s = sb();
-  // mesmo com modo antigo 'execucao' na tabela, só sugere
-  const r = await rodadaConta({ conta_id: '802228249', ligado: true, modo: 'execucao', meta_acos: 6 }, { ...s, adman: ad, hoje: '2026-11-27' });
-  assert.equal(r.modo, 'consultivo');
+  const r = await rodadaConta({ conta_id: '802228249', ligado: true, modo: 'execucao', meta_acos: 6 }, { ...s, adman: ad, hoje: '2026-11-27' }, { simular: true });
+  assert.equal(r.modo, 'simulacao');
   assert.ok(!ad.chamadas.some(([n]) => n.startsWith('update_')));
   assert.equal(s.ins.length, 2);
-  assert.ok(s.ins.every(([, l]) => l.resultado === 'sugerido' && l.origem === 'adman'));
   const [, linha] = s.ins.find(([, l]) => l.dados.acao === 'subir_roas');
-  assert.equal(linha.dados.antes, 15); assert.equal(linha.dados.depois, 18); assert.match(linha.titulo, /^\[Sugestão\]/);
+  assert.equal(linha.resultado, 'simulado'); assert.equal(linha.origem, 'adman');
+  assert.equal(linha.dados.antes, 15); assert.equal(linha.dados.depois, 18); assert.match(linha.titulo, /^\[Simulação\]/);
 });
 
-test('o agente não tem nenhuma chamada de escrita para a Adman', () => {
-  const fonte = require('fs').readFileSync(require('path').join(__dirname, '../api/_agente-ml-adman.js'), 'utf8');
-  assert.ok(!/['"]update_|['"]create_|['"]move_|accept_agent|reject_agent/.test(fonte));
-});
-
-test('reconhece a recusa por falta do plano Agentic Pro', () => {
-  assert.ok(semPlano(new Error('Adman: The AdMan MCP is part of the Agentic Pro plan and this user does not have it.')));
-  assert.ok(!semPlano(new Error('timeout')));
+test('rodada em execução: aplica pela Adman e registra executado', async () => {
+  const ad = admanFalsa(), s = sb();
+  await rodadaConta({ conta_id: '802228249', ligado: true, modo: 'execucao', meta_acos: 6 }, { ...s, adman: ad, hoje: '2026-11-27' });
+  const escritas = ad.chamadas.filter(([n]) => n.startsWith('update_'));
+  assert.deepEqual(escritas.map(([n]) => n).sort(), ['update_adgroup_status', 'update_campaign_roas']);
+  assert.deepEqual(escritas.find(([n]) => n === 'update_campaign_roas')[1], { marketplace: 'meli', custId: '802228249', campaignId: 'a', limitRoas: 18 });
+  assert.ok(s.ins.every(([, l]) => l.resultado === 'executado'));
 });
 
 test('chave de desligar: conta desligada ou chave geral não lê nem escreve', async () => {
@@ -125,6 +122,32 @@ test('chave de desligar: conta desligada ou chave geral não lê nem escreve', a
   try { assert.match((await rodadaConta({ conta_id: 'x', ligado: true, modo: 'execucao' }, { ...s, adman: ad, hoje: '2026-11-27' })).skip, /chave geral/); }
   finally { delete process.env.ADS_AUTONOMO_DESLIGADO; }
   assert.equal(ad.chamadas.length, 0); assert.equal(s.ins.length, 0);
+});
+
+test('erro da Adman vira registro de erro, sem parar as outras ações', async () => {
+  const ad = admanFalsa(); const orig = ad.chamar;
+  ad.chamar = async (n, a) => { if (n === 'update_adgroup_status') throw new Error('status 400: só 1 vez a cada 24h'); return orig(n, a); };
+  const s = sb();
+  const r = await rodadaConta({ conta_id: '1', ligado: true, modo: 'execucao', meta_acos: 6 }, { ...s, adman: ad, hoje: '2026-11-27' });
+  assert.deepEqual(r.acoes.map(a => a.resultado).sort(), ['erro', 'executado']);
+});
+
+test('aplicar só conhece as 6 ações permitidas', async () => {
+  await assert.rejects(aplicar({ chamar: async () => ({}) }, '1', { acao: 'criar_campanha' }), /desconhecida/);
+});
+
+test('reconhece a recusa por falta do plano Agentic Pro', () => {
+  assert.ok(semPlano(new Error('Adman: The AdMan MCP is part of the Agentic Pro plan and this user does not have it.')));
+  assert.ok(!semPlano(new Error('timeout')));
+});
+
+test('modo padrão (sem modo ou simulação) nunca escreve na Adman', async () => {
+  for (const modo of [undefined, 'simulacao', 'qualquer']) {
+    const ad = admanFalsa(), s = sb();
+    const r = await rodadaConta({ conta_id: '1', ligado: true, modo, meta_acos: 6 }, { ...s, adman: ad, hoje: '2026-11-27' });
+    assert.equal(r.modo, 'simulacao');
+    assert.ok(!ad.chamadas.some(([n]) => n.startsWith('update_')));
+  }
 });
 
 test('cliente MCP: initialize + tools/call, lê SSE e repassa erro', async () => {

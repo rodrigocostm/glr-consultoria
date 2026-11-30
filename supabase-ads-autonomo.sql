@@ -1,6 +1,6 @@
--- Agente de ADS do Mercado Livre via Adman, CONSULTIVO — api/_agente-ml-adman.js
--- Uma linha por conta. Chave de desligar: ligado=false. O agente só sugere; a coluna modo é ignorada pelo código
--- (fica para o dia em que o dono liberar autonomia no ML).
+-- Agente de ADS autônomo do Mercado Livre (via Adman) — api/_agente-ml-adman.js
+-- Uma linha por conta. Chave de desligar: ligado=false. Modo: 'simulacao' (só registra) ou 'execucao' (aplica).
+-- Ligar/desligar, passar para automático e "Parar tudo" ficam na tela Agente ML.
 -- Rodar no SQL Editor do Supabase.
 create table if not exists public.glr_ads_autonomo (
   conta_id       text primary key,          -- ID da conta ML (o mesmo de glr_agente_config)
@@ -17,7 +17,7 @@ do $$ begin if not exists (select 1 from pg_policies where tablename='glr_ads_au
 create policy glr_ads_autonomo_staff on public.glr_ads_autonomo for all to authenticated using ((select public.glr_eh_equipe())) with check ((select public.glr_eh_equipe()));
 end if; end $$;
 
--- Piloto: Expresso Móveis, LIGADO (só sugestões; não mexe em nada no ML)
+-- Piloto: Expresso Móveis, ligado em SIMULAÇÃO (não mexe em nada no ML até o dono passar para automático)
 insert into public.glr_ads_autonomo (conta_id, adman_cust_id, cliente_nome, ligado, modo)
 values ('802228249', '802228249', 'Expresso Móveis', true, 'simulacao')
 on conflict (conta_id) do nothing;
