@@ -99,6 +99,39 @@ const BaseDados = (() => {
   // pela página Vendas (custo por produto / "Aplicar a todos") também grava o valor
   // de uma unidade — por isso os dois são multiplicados pela quantidade.
   //   itens: [{ item_id, nome, qtd }]   custoManual: glr_vendas_custos[pedido].custo
+  // Nome do produto quase igual ao cadastrado (o título do anúncio muda um pouco): ignora maiúsculas,
+  // acentos, pontuação e "P/" × "para"; aceita UMA palavra a mais/a menos só se houver um único
+  // produto assim no cadastro (CJ nov/2026: "Mesa Escrivaninha Game Mdf…" × "Mesa Escrivaninha Game…").
+  const _idxAprox = new WeakMap();
+  const normNome = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/\bp\s*\/\s*/g, 'para ').replace(/[^a-z0-9]+/g, ' ').trim();
+  function custoAproximado(cat, nome) {
+    let idx = _idxAprox.get(cat);
+    if (!idx) {
+      idx = { exato: new Map(), lista: [] };
+      for (const [k, v] of Object.entries(cat)) {
+        const c = parseFloat(v) || 0; if (!(c > 0) || /^\d|#/.test(k)) continue; // só chaves de nome
+        const n = normNome(k); if (!n) continue;
+        if (!idx.exato.has(n)) idx.exato.set(n, c);
+        idx.lista.push({ toks: n.split(' '), c });
+      }
+      _idxAprox.set(cat, idx);
+    }
+    const n = normNome(nome); if (!n) return 0;
+    if (idx.exato.has(n)) return idx.exato.get(n);
+    const t = n.split(' ');
+    if (t.length < 4) return 0;
+    const umaDif = (a, b) => { // b = a com uma palavra a mais
+      if (b.length !== a.length + 1) return false;
+      let i = 0, j = 0, pulou = 0;
+      while (i < a.length && j < b.length) { if (a[i] === b[j]) { i++; j++; } else { j++; if (++pulou > 1) return false; } }
+      return true;
+    };
+    const achados = idx.lista.filter(x => umaDif(x.toks, t) || umaDif(t, x.toks));
+    const custos = [...new Set(achados.map(x => x.c))];
+    return custos.length === 1 ? custos[0] : 0;
+  }
+
   function custoProdutosPedido(mkt, itensBrutos, custoManual, catalogo, pedidoId) {
     const itens = Array.isArray(itensBrutos) ? itensBrutos : [];
     const qtdDe = i => parseInt(i?.qtd) || 1;
@@ -111,7 +144,7 @@ const BaseDados = (() => {
       // custo da variação (tela Produtos grava "idDoAnúncio#idDaVariação") vem antes do custo do anúncio
       const varKey = it.item_id && it.variacao_id ? `${it.item_id}#${it.variacao_id}` : '';
       const keys = [varKey, ...(mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id])].filter(Boolean).map(String);
-      total += unit(keys) * qtdDe(it);
+      total += (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0)) * qtdDe(it);
     }
     if (total > 0) return total;
     // Pedido sem itens, ou custo gravado só na chave do pedido inteiro ("Nome (+1)")
