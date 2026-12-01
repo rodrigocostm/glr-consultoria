@@ -61,7 +61,7 @@ Router.register('agente-ml', (params, el) => {
         _sb.from('glr_sync_estado').select('conta_id,cursor').eq('marketplace','ml').eq('recurso','crescimento'),
       ]);
       // Automação Adman (tabela glr_ads_autonomo; se ainda não existir, o cartão avisa)
-      try { const a = await _sb.from('glr_ads_autonomo').select('*'); state.adman = a.error ? null : (a.data || []); } catch (e) { state.adman = null; }
+      try { const {data}=await _sb.auth.getSession();const resp=await fetch('/api/ml-agent-status',{headers:{Authorization:'Bearer '+data?.session?.access_token},cache:'no-store'});if(!resp.ok)throw Error('Modo da automação indisponível');const a=await resp.json();state.adman=a.contas||[]; } catch (e) { state.adman = null; }
       admanStatus();
       state.contasML = (contas || []).filter(c => ['meli', 'ml', 'mercadolivre'].includes(String(c.marketplace || '').toLowerCase()));
       state.planosErro = !!planos.error;
@@ -481,6 +481,7 @@ Router.register('agente-ml', (params, el) => {
     return `<div class="aml-grid">
       ${state.configs.map(cfg => {
         const id = String(cfg.conta_id), m = mesDe(id), fila = pendentes(id).length;
+        const auto=(state.adman||[]).some(a=>String(a.conta_id)===id&&a.ligado&&a.modo==='execucao');
         const cor = corTacos(m?.tacos, cfg.meta_acos);
         return `<div class="card aml-card" style="--c:${cor}" onclick="window._amlAbrir('${h(id)}')">
           <div style="font-weight:700;font-size:15px;">${h(nomeDe(id))}</div>
@@ -488,7 +489,7 @@ Router.register('agente-ml', (params, el) => {
           <div style="display:flex;gap:18px;margin-top:12px;flex-wrap:wrap;">
             <div><div class="aml-rot">TACOS mês</div><div class="aml-val" style="font-size:18px;color:${cor};">${pct(m?.tacos)}</div></div>
             <div><div class="aml-rot">Projeção mês</div><div class="aml-val" style="font-size:18px;">${m ? R$(m.proj).replace(/,\d{2}$/, '') : '—'}</div></div>
-            <div><div class="aml-rot">Sugestões</div><div class="aml-val" style="font-size:18px;color:${fila ? 'var(--yellow)' : 'inherit'};">${fila}</div></div>
+            <div><div class="aml-rot">${auto?'Automação Adman':'Sugestões'}</div><div class="aml-val" style="font-size:18px;color:${!auto&&fila ? 'var(--yellow)' : 'inherit'};">${auto?'Ativa':fila}</div></div>
           </div>
         </div>`;
       }).join('')}
@@ -906,20 +907,22 @@ Router.register('agente-ml', (params, el) => {
         </select>
         <label style="display:flex;gap:6px;align-items:center;font-size:13px;"><input type="checkbox" ${cfg?.ativo ? 'checked' : ''} onchange="window._amlAtivo(this.checked)"> Análise diária 07:00</label>
         <span class="aml-sub" style="flex:1;">${ultima ? `Última análise: ${new Date(ultima.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Ainda não analisou'}</span>
+        <button class="btn btn-primary btn-sm" onclick="window._amlChatFoco()">Conversar com o agente ML</button>
         <button class="btn btn-secondary btn-sm" onclick="window._amlEditar(${state.editando ? 'false' : 'true'})">Guardrails</button>
         <button class="btn btn-primary btn-sm" ${state.analisando ? 'disabled' : ''} onclick="window._amlAnalisar()">${state.analisando ? '⏳ Analisando…' : 'Analisar agora'}</button>
       </div>
       ${state.editando ? renderConfig(cfg) : ''}
+      <div id="aml-agent-chat" style="scroll-margin-top:100px"></div>
       ${renderAutomacao(id)}
       ${renderResumo(id, mesDe(id, state.periodo), cfg)}
-      ${automatica?`<div class="card" style="padding:16px;margin:12px 0"><b>Conta em modo automático Adman</b><p>O agente aplica ajustes dentro dos limites. Acompanhe o Registro e converse com o agente abaixo. Alertas e falhas continuam disponíveis no histórico.</p><details><summary>Ver recomendações manuais do copiloto</summary>${renderCrescimento(id)}${renderSugestoes(id)}</details></div>`:`${renderCrescimento(id)}${renderSugestoes(id)}`}
-      <div id="aml-agent-chat"></div>
+      ${automatica?`<div class="card" style="padding:16px;margin:12px 0"><b>Automação Adman ativa</b><p>As recomendações manuais de rotina não são exibidas nesta conta. Consulte o agente, os resultados e o Registro para acompanhar ações, falhas e alertas.</p></div>`:state.adman===null?'<p role="alert">Não foi possível confirmar o modo da conta. Atualize para conferir a automação.</p>':`${renderCrescimento(id)}${renderSugestoes(id)}`}
       ${renderResultados(id)}
       ${renderCampanhas(id)}
       ${renderHistorico(id)}`;
     MLAgentChat.mount(root.querySelector('#aml-agent-chat'),id,nomeDe(id));
   }
 
+  window._amlChatFoco=()=>{const chat=document.getElementById('aml-agent-chat');chat?.scrollIntoView({behavior:'smooth',block:'start'});chat?.querySelector('textarea')?.focus();};
   window._amlAbrir = id => {
     state.aberta = id || null; state.editando = false;
     if (!id) GLR.ctx?.definir('', true); else if (!especial(id)) GLR.ctx?.definirPorConta('ml', id);
