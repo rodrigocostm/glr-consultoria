@@ -485,6 +485,7 @@ Router.register('plano-acao', (params, el) => {
   window._plSalvarMeta = async cid => {
     const fat = numBR(document.getElementById('pl-meta-fat')?.value), ped = numBR(document.getElementById('pl-meta-ped')?.value), tac = numBR(document.getElementById('pl-meta-tac')?.value);
     if (tac != null && (tac <= 0 || tac > 60)) { GLR.avisar('O teto de ADS é um percentual do faturamento — use um valor entre 0,5 e 60 (ex.: 8 para 8%).', 'info'); return; }
+    GLR.metasMes?.congelar(cid, GLR.metasMes.mesDe(new Date())); // meses passados guardam a meta que tinham (Gestores)
     const mf = lerJSON('glr_metas', {}), mp = lerJSON('glr_metas_pedidos', {}), mt = lerJSON('glr_metas_tacos', {});
     if (fat > 0) mf[cid] = fat; else delete mf[cid];
     if (ped > 0) mp[cid] = Math.round(ped); else delete mp[cid];

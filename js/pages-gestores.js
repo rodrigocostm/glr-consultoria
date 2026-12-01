@@ -62,12 +62,23 @@ Router.register('gestores', (params, el) => {
   const pad2 = n => String(n).padStart(2, '0');
   const isoD = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   const ontemG = new Date(hoje); ontemG.setDate(hoje.getDate() - 1);
-  const diasDecG = ontemG.getDate();
-  const diasMesG = new Date(ontemG.getFullYear(), ontemG.getMonth() + 1, 0).getDate();
-  const mesIniG = isoD(new Date(ontemG.getFullYear(), ontemG.getMonth(), 1));
-  const mesFechado = off => { const d = new Date(ontemG.getFullYear(), ontemG.getMonth() - off, 1); return { de: isoD(d), ate: isoD(new Date(d.getFullYear(), d.getMonth() + 1, 0)) }; };
+  // Mês escolhido no seletor ('AAAA-MM'). Padrão: o mês de ontem — o mês atual,
+  // exceto no dia 1, quando o mês que acabou de fechar é o que interessa.
+  const mesTrabalho = GLR.metasMes.mesDe(ontemG);
+  let mesSel = mesTrabalho;
+  // Período do mês escolhido: do dia 1 até ontem (mês aberto) ou até o último dia (mês fechado)
+  function periodo(mes) {
+    const [a, m] = mes.split('-').map(Number);
+    const ini = new Date(a, m - 1, 1), fim = new Date(a, m, 0);
+    const ate = fim < ontemG ? fim : ontemG;
+    const diasDec = ate >= ini ? ate.getDate() : 0;
+    return { mes, ano: a, mesIdx: m - 1, de: isoD(ini), ate: isoD(ate), diasDec, diasMes: fim.getDate(), fechado: fim <= ontemG, trabalho: mes === mesTrabalho };
+  }
+  const mesOff = (mes, off) => { const [a, m] = mes.split('-').map(Number); return GLR.metasMes.mesDe(new Date(a, m - 1 - off, 1)); };
+  const mesFechado = off => { const p = periodo(mesOff(mesSel, off)); return { de: p.de, ate: p.ate }; };
   function baseDoCliente(c) {
     if (!baseG || !window.BaseDados) return null;
+    const P = periodo(mesSel);
     let vinculos = {};
     try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
     const contas = vinculos[String(c.id)] || [];
@@ -76,24 +87,26 @@ Router.register('gestores', (params, el) => {
       const mkt = BaseDados.mktDe(ct.marketplace);
       const id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
       const info = mkt ? baseG[BaseDados.chave(mkt, id)] : null;
-      if (!info || !BaseDados.cobre(info, mesIniG)) continue;
+      if (!info || !BaseDados.cobre(info, P.de)) continue;
       r.cobertas++; r.ids.add(id);
-      const t = BaseDados.somar(info, mesIniG, isoD(ontemG));
+      const t = P.diasDec ? BaseDados.somar(info, P.de, P.ate) : { faturamento: 0, unidades: 0, pedidos: 0, ads: 0 };
       r.fat += t.faturamento; r.unid += t.unidades || t.pedidos;
       if (GLR.contaGeraComissao(ct)) r.unidCom += GLR.vendasComissao(ct, t.unidades, t.pedidos);
-      if (BaseDados.cobreAds(info, mesIniG)) { r.ads += t.ads; r.temAds = true; }
+      if (BaseDados.cobreAds(info, P.de)) { r.ads += t.ads; r.temAds = true; }
       for (const off of [1, 2, 3]) { const mf = mesFechado(off); if (BaseDados.cobre(info, mf.de)) r.m[off] += BaseDados.somar(info, mf.de, mf.ate).faturamento; }
     }
     return r.cobertas ? r : null;
   }
 
-  // Dados de performance de um cliente
+  // Dados de performance de um cliente no mês escolhido (mesSel)
   function perfCliente(c) {
+    const P = periodo(mesSel);
     let projecoes = [], dres = [];
     try { projecoes = JSON.parse(localStorage.getItem('glr_projecoes')||'[]'); } catch(e) {}
     try { dres      = JSON.parse(localStorage.getItem('glr_dre')||'[]');       } catch(e) {}
 
-    const proj  = projecoes.find(p => parseInt(p.chave) === c.id);
+    // A Projeção salva é sempre do mês em andamento: só vale quando ele está escolhido
+    const proj  = P.trabalho ? projecoes.find(p => parseInt(p.chave) === c.id) : null;
     const plats = proj?.plataformas || [];
     const dd    = Math.max(parseInt(proj?.diasDecorridos)||1, 1);
     const dm    = Math.max(parseInt(proj?.diasNoMes)||30, 1);
@@ -109,14 +122,15 @@ Router.register('gestores', (params, el) => {
 
     const dresMes = dres.filter(d =>
       parseInt(d.clienteId)===c.id &&
-      d.mes===hoje.getMonth() && d.ano===hoje.getFullYear()
+      d.mes===P.mesIdx && d.ano===P.ano
     );
     const fatReal = dresMes.reduce((s,d)=>s+(parseFloat(d.valores?.faturamento)||0),0);
     const adsReal = dresMes.reduce((s,d)=>s+(parseFloat(d.valores?.ads)||0),0);
+    if (!P.trabalho && fatReal > 0) { fatProj = fatReal; adsProj = adsReal; adsBase = adsReal; pctADS = pctADSProj = adsReal / fatReal * 100; }
 
-    // Meses anteriores — busca no DRE primeiro, depois no historico
+    // Meses anteriores ao escolhido — busca no DRE primeiro, depois no historico
     function fatOffset(off) {
-      const d    = new Date(hoje.getFullYear(), hoje.getMonth()-off, 1);
+      const d    = new Date(P.ano, P.mesIdx-off, 1);
       const nome = meses[d.getMonth()]+' '+d.getFullYear();
       // 1) Tenta DRE do mês
       const dreOff = dres.filter(x =>
@@ -130,15 +144,16 @@ Router.register('gestores', (params, el) => {
     }
     let fatM1 = fatOffset(1), fatM2 = fatOffset(2), fatM3 = fatOffset(3);
 
-    // Base automática tem prioridade: mês até ontem, projeção linear e meses fechados
+    // Base automática tem prioridade: mês até ontem (projeção linear) ou o mês fechado inteiro
     const b = baseDoCliente(c);
     let fatMes = null, viaBase = false;
     if (b) {
       viaBase = true; fatMes = b.fat;
-      fatProj = b.fat / diasDecG * diasMesG;
-      if (b.temAds) { adsBase = b.ads; adsProj = b.ads / diasDecG * diasMesG; pctADS = b.fat > 0 ? b.ads / b.fat * 100 : 0; pctADSProj = pctADS; }
-      vendasProjBase = b.unid / diasDecG * diasMesG;
-      vendasComBase = b.unidCom / diasDecG * diasMesG;
+      const fator = P.diasDec ? P.diasMes / P.diasDec : 0; // mês fechado: 1 (projeção = realizado)
+      fatProj = b.fat * fator;
+      if (b.temAds) { adsBase = b.ads; adsProj = b.ads * fator; pctADS = b.fat > 0 ? b.ads / b.fat * 100 : 0; pctADSProj = pctADS; }
+      vendasProjBase = b.unid * fator;
+      vendasComBase = b.unidCom * fator;
       // loja vinculada que a base ainda não cobre no mês (histórico incompleto, token vencido):
       // entra pelo valor salvo na Projeção em vez de contar zero
       for (const p of plats) {
@@ -152,20 +167,21 @@ Router.register('gestores', (params, el) => {
       if (b.m[1] > 0) fatM1 = b.m[1]; if (b.m[2] > 0) fatM2 = b.m[2]; if (b.m[3] > 0) fatM3 = b.m[3];
     }
 
-    // Meta manual (glr_metas) sobrescreve fatBase se definida
-    let metas = {};
-    try { metas = JSON.parse(localStorage.getItem('glr_metas')||'{}'); } catch(e) {}
-    const metaManual = metas[c.id] ? parseFloat(metas[c.id]) : null;
+    // Meta do mês escolhido (glr_metas_mes; o mês sem meta própria herda a vigente).
+    // Sem meta: no mês em andamento usa a base da Projeção, como antes.
+    const metaManual = GLR.metasMes.doMes(mesSel, c.id);
     const metaFinal  = metaManual !== null ? metaManual : fatBase;
 
-    // Com a base, meta e "vs mês anterior" comparam a PROJEÇÃO do mês (não o parcial)
+    // Mês em andamento: meta e "vs mês anterior" comparam a PROJEÇÃO do mês (não o parcial).
+    // Mês fechado: comparam o realizado.
     const fatRef    = viaBase ? fatProj : (fatReal || fatProj);
     const pctMeta   = metaFinal>0 ? (fatRef/metaFinal)*100 : null;
     const faltaMeta = metaFinal>0 ? metaFinal-fatRef : null;
-    const compM1    = fatM1>0 ? ((fatRef-fatM1)/fatM1)*100 : null;
+    const compM1    = fatM1>0 && P.diasDec ? ((fatRef-fatM1)/fatM1)*100 : null;
     const vendasProj = vendasProjBase != null ? vendasProjBase : plats.reduce((s,p)=>s+calcP(p.vendasBase),0);
     const vendasCom = vendasComBase != null ? vendasComBase : plats.reduce((s,p)=>s+(GLR.linhaGeraComissao(c.id, p) ? calcP(GLR.contaPorPedido(p.contaId) && p.pedidosBase != null ? p.pedidosBase : p.vendasBase) : 0),0);
-    const recGLR    = GLR.comissao.estimar(c, vendasCom, vendasProj > 0 ? fatProj * vendasCom / vendasProj : 0); // modelo de comissão do cliente; só contas que contam comissão
+    // Comissão do mês escolhido (modelo do cliente; só contas que contam comissão)
+    const recGLR    = GLR.comissao.estimar(c, vendasCom, vendasProj > 0 ? fatProj * vendasCom / vendasProj : 0);
 
     return { fatBase, metaFinal, adsBase, pctADS, fatProj, adsProj, pctADSProj,
              fatReal: viaBase ? fatMes : fatReal, adsReal, fatM1, fatM2, fatM3, viaBase, semVinculo: !b,
@@ -184,7 +200,8 @@ Router.register('gestores', (params, el) => {
   }
 
   function mesAbrev(off) {
-    const d = new Date(hoje.getFullYear(), hoje.getMonth()-off, 1);
+    const P = periodo(mesSel);
+    const d = new Date(P.ano, P.mesIdx-off, 1);
     return meses[d.getMonth()].substring(0,3).toUpperCase();
   }
 
@@ -196,6 +213,7 @@ Router.register('gestores', (params, el) => {
       </div>`;
 
     const rows = clientes.map(c=>({c, d:perfCliente(c)}));
+    const P = periodo(mesSel);
     const tot = {
       metaFinal: rows.reduce((s,r)=>s+r.d.metaFinal,0),
       fatProj:   rows.reduce((s,r)=>s+r.d.fatProj,0),
@@ -216,7 +234,7 @@ Router.register('gestores', (params, el) => {
     <table style="width:100%;border-collapse:collapse;font-size:12px;min-width:980px;">
       <thead>
         <tr style="background:var(--bg-base);border-bottom:2px solid var(--border);">
-          ${['Empresa','Meta Base','ADS%','Projeção','Fat. até ontem','vs Mês Ant.','Falta p/ Meta','% Meta','ADS Proj.','%ADS','Rec. GLR',mesAbrev(3),mesAbrev(2),mesAbrev(1)]
+          ${['Empresa','Meta do mês','ADS%',P.fechado?'Fechou em':'Projeção',P.fechado?'Faturado no mês':'Fat. até ontem','vs Mês Ant.','Falta p/ Meta','% Meta',P.fechado?'ADS':'ADS Proj.','%ADS',P.fechado?'Comissão GLR':'Comissão GLR (proj.)',mesAbrev(3),mesAbrev(2),mesAbrev(1)]
             .map((h,i)=>`<th style="padding:8px ${i===0?'14px':'8px'};text-align:${i===0?'left':'right'};color:var(--text-muted);font-weight:600;font-size:10px;text-transform:none;letter-spacing:0;white-space:nowrap;">${h}</th>`).join('')}
         </tr>
       </thead>
@@ -233,7 +251,7 @@ Router.register('gestores', (params, el) => {
             <td style="padding:6px 8px;text-align:right;">
               <div style="display:flex;align-items:center;gap:4px;justify-content:flex-end;">
                 <span aria-hidden="true" style="font-size:12px;color:var(--text-secondary)">R$</span>
-                <input type="text" inputmode="decimal" aria-label="Meta Base em reais" id="inp-meta-${c.id}"
+                <input type="text" inputmode="decimal" aria-label="Meta do mês em reais" id="inp-meta-${c.id}"
                   value="${d.metaFinal>0?fmtMeta(d.metaFinal):''}"
                   placeholder="${d.fatBase>0?fmtMeta(d.fatBase):'0,00'}"
                   data-fat-ref="${Math.round((d.viaBase ? d.fatProj : (d.fatReal||d.fatProj))||0)}"
@@ -291,6 +309,20 @@ Router.register('gestores', (params, el) => {
     </div>`;
   }
 
+  // Últimos 12 meses até o mês atual (o mais recente primeiro)
+  function opcoesMes() {
+    const out = [];
+    for (let i = 0; i < 12; i++) out.push(GLR.metasMes.mesDe(new Date(hoje.getFullYear(), hoje.getMonth() - i, 1)));
+    return out;
+  }
+  function legendaPeriodo() {
+    const P = periodo(mesSel);
+    if (!P.diasDec) return 'Mês ainda sem dia fechado — números a partir de amanhã';
+    if (P.fechado) return 'Mês fechado · comissão e meta pelo realizado do mês';
+    return `Até ontem (${P.diasDec} de ${P.diasMes} dias) · comissão e meta pela projeção do mês`;
+  }
+  window._gestMes = m => { if (/^\d{4}-\d\d$/.test(m)) { mesSel = m; montar(); } };
+
   // ── Render principal ───────────────────────────────────────────
   function montar() {
   el.innerHTML = `<div class="page">
@@ -298,10 +330,16 @@ Router.register('gestores', (params, el) => {
     <!-- Header -->
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;flex-wrap:wrap;gap:12px;">
       <div>
-        <div class="section-title" style="font-size:20px;">Gestores — Performance ${meses[hoje.getMonth()]} ${hoje.getFullYear()}</div>
-        <div class="section-subtitle">${GLR.gestores.length} gestor${GLR.gestores.length!==1?'es':''} cadastrado${GLR.gestores.length!==1?'s':''} · Dados em tempo real</div>
+        <div class="section-title" style="font-size:20px;">Gestores — Performance ${meses[periodo(mesSel).mesIdx]} ${periodo(mesSel).ano}</div>
+        <div class="section-subtitle">${GLR.gestores.length} gestor${GLR.gestores.length!==1?'es':''} cadastrado${GLR.gestores.length!==1?'s':''} · ${legendaPeriodo()}</div>
       </div>
-      <div style="display:flex;gap:10px;">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);">Mês
+          <select id="gest-mes" aria-label="Mês da comissão e das metas" onchange="_gestMes(this.value)"
+            style="background:var(--bg-card);border:1px solid var(--border);border-radius:8px;padding:7px 10px;color:var(--text-primary);font-size:13px;">
+            ${opcoesMes().map(m=>`<option value="${m}"${m===mesSel?' selected':''}>${meses[+m.slice(5)-1]} ${m.slice(0,4)}</option>`).join('')}
+          </select>
+        </label>
         <button class="btn" style="background:var(--bg-card);border:1px solid var(--border);" onclick="window.print()">
           <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
           Imprimir
@@ -348,12 +386,12 @@ Router.register('gestores', (params, el) => {
               <div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">META</div>
               <div id="hdr-meta-${gid}" style="font-size:14px;font-weight:700;color:var(--text-primary);">${totMeta>0?fmtR(totMeta):'—'}</div>
             </div>
-            ${totRef>0?`<div style="text-align:center;"><div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">PROJEÇÃO/REAL</div><div style="font-size:14px;font-weight:700;color:var(--accent-light);">${fmtR(totRef)}</div></div>`:''}
+            ${totRef>0?`<div style="text-align:center;"><div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">${periodo(mesSel).fechado?'REALIZADO':'PROJEÇÃO'}</div><div style="font-size:14px;font-weight:700;color:var(--accent-light);">${fmtR(totRef)}</div></div>`:''}
             <div style="text-align:center;">
               <div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">% META</div>
               <div id="hdr-pct-${gid}" style="font-size:18px;font-weight:700;color:${totPct!==null?corTot.text:'var(--text-muted)'};">${totPct!==null?totPct.toFixed(0)+'%':'—'}</div>
             </div>
-            ${totRecGLR>0?`<div style="text-align:center;"><div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">RECEITA GLR</div><div style="font-size:14px;font-weight:700;color:var(--green);">${fmtR(totRecGLR)}</div></div>`:''}
+            ${totRecGLR>0?`<div style="text-align:center;"><div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">COMISSÃO GLR</div><div style="font-size:14px;font-weight:700;color:var(--green);">${fmtR(totRecGLR)}</div></div>`:''}
             <div style="display:flex;align-items:center;gap:6px;margin-left:8px;">
               ${g.loginCriado ? `<span title="Login criado em ${g.loginCriadoEm ? new Date(g.loginCriadoEm).toLocaleDateString('pt-BR') : ''}" style="font-size:10px;background:rgba(16,185,129,0.2);color:var(--green);padding:3px 8px;border-radius:99px;font-weight:700;">✅ Login criado</span>` : ''}
               <button class="btn btn-ghost btn-sm" style="color:var(--text-secondary);border:1px solid var(--border);" onclick="abrirModalLoginGestor(${GLR.gestores.indexOf(g)})">${g.loginCriado ? 'Acesso' : 'Criar Login'}</button>
@@ -426,14 +464,11 @@ Router.register('gestores', (params, el) => {
   };
 
   window.salvarMeta = (clienteId, valor, fatRefStr, gestorId) => {
-    let metas = {};
-    try { metas = JSON.parse(localStorage.getItem('glr_metas')||'{}'); } catch(e) {}
     const v      = lerMeta(valor);
     if (!Number.isFinite(v)) return;
     const fatRef = parseFloat(fatRefStr) || 0;
-    if (v > 0) metas[clienteId] = v;
-    else delete metas[clienteId];
-    localStorage.setItem('glr_metas', JSON.stringify(metas));
+    // Meta do mês escolhido; no mês atual ela também vira a meta vigente (glr_metas)
+    GLR.metasMes.salvar(mesSel, clienteId, v, hoje);
 
     // Atualiza células visuais da linha
     atualizarCelulasMeta(clienteId, v > 0 ? v : 0, fatRef);
