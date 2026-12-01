@@ -321,6 +321,44 @@ Router.register('agente-ml', (params, el) => {
     await carregar();
   }
 
+  // Remover uma conta do agente de ADS do ML (igual ao "Excluir do agente" da Shopee):
+  // 1) desliga a Automação Adman dela (glr_ads_autonomo.ligado=false, a linha fica);
+  // 2) apaga a configuração (glr_agente_config), então sai da grade e a análise
+  //    diária das 07:00 para. Campanhas no ML não mudam; histórico (glr_agente_log)
+  //    fica guardado; dá para adicionar de novo em "+ Adicionar conta".
+  async function excluirConta(id) {
+    id = String(id);
+    const cfg = cfgDe(id); if (!cfg) return;
+    const nome = nomeDe(id);
+    const adman = (state.adman || []).find(a => String(a.conta_id) === id && a.ligado);
+    if (!(await GLR.confirmar(`Remover "${nome}" do agente de ADS do Mercado Livre?\n\nA conta sai desta tela, a análise diária para${adman ? ' e a Automação Adman dela é desligada' : ''}. As campanhas no Mercado Livre não mudam e o histórico fica guardado.\n\nVocê pode adicionar a conta de novo depois.`, { perigo: true }))) return;
+    try {
+      // Desliga a automação ANTES de apagar a config: se falhar, nada é removido
+      // (evita conta fora da grade com a Adman ainda agindo nela).
+      if (adman) {
+        const { error } = await _sb.from('glr_ads_autonomo').update({ ligado: false, atualizado_em: new Date().toISOString(), atualizado_por: 'removida_do_agente' }).eq('conta_id', id);
+        if (error) throw new Error('não consegui desligar a Automação Adman: ' + error.message);
+      }
+      const { data: apagadas, error } = await _sb.from('glr_agente_config').delete().eq('conta_id', cfg.conta_id).eq('marketplace', 'ml').select('conta_id');
+      if (error) throw error;
+      // RLS sem permissão de DELETE não dá erro: só apaga 0 linhas
+      if (!apagadas || !apagadas.length) throw new Error('o banco não deixou apagar (falta permissão de exclusão na tabela glr_agente_config)');
+      try {
+        await _sb.from('glr_agente_log').insert({
+          conta_id: cfg.conta_id, cliente_nome: cfg.cliente_nome || nome, tipo: 'sistema',
+          titulo: 'Conta removida do agente ML',
+          explicacao: 'Conta removida do agente de ADS do Mercado Livre pelo analista: sem análise diária' + (adman ? ' e com a Automação Adman desligada' : '') + '. Regras anteriores: ' + JSON.stringify({ meta_acos: cfg.meta_acos ?? null, ativo: !!cfg.ativo, adman: adman ? adman.modo : null }),
+          dados: { marketplace: 'ml', config_anterior: cfg, adman_anterior: adman || null }, resultado: 'executado', origem: 'analista',
+        });
+      } catch (e) { console.warn('[Agente ML] log da remoção:', e.message); }
+      if (String(state.aberta) === id) { state.aberta = null; try { localStorage.removeItem('glr_aml_conta'); } catch (e) {} }
+      GLR.avisar(`${nome} removida do agente de ADS.`, 'sucesso');
+    } catch (e) {
+      GLR.avisar('Não consegui remover a conta do agente: ' + (e.message || e), 'erro');
+    }
+    await carregar();
+  }
+
   async function alternarAtivo(ligado) {
     const cfg = cfgDe(state.aberta); if (!cfg) return;
     const { error } = await _sb.from('glr_agente_config').update({ ativo: ligado, atualizado_em: new Date().toISOString() }).eq('conta_id', cfg.conta_id);
@@ -501,7 +539,8 @@ Router.register('agente-ml', (params, el) => {
         const auto=(state.adman||[]).some(a=>String(a.conta_id)===id&&a.ligado&&a.modo==='execucao');
         const cor = corTacos(m?.tacos, cfg.meta_acos);
         return `<div class="card aml-card" style="--c:${cor}" onclick="window._amlAbrir('${h(id)}')">
-          <div style="font-weight:700;font-size:15px;">${h(nomeDe(id))}</div>
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;"><div style="font-weight:700;font-size:15px;">${h(nomeDe(id))}</div>
+            <button type="button" class="btn btn-secondary btn-sm" style="padding:2px 7px;line-height:1.2;" onclick="event.stopPropagation();window._amlExcluir('${h(id)}')" title="Remover esta conta do agente de ADS" aria-label="Remover ${h(nomeDe(id))} do agente">🗑</button></div>
           <div class="aml-sub">Mercado Livre · ${cfg.ativo ? 'análise diária ligada' : 'análise diária desligada'}</div>
           <div style="display:flex;gap:18px;margin-top:12px;flex-wrap:wrap;">
             <div><div class="aml-rot">TACOS mês</div><div class="aml-val" style="font-size:18px;color:${cor};">${pct(m?.tacos)}</div></div>
@@ -969,6 +1008,7 @@ Router.register('agente-ml', (params, el) => {
         <button class="btn btn-primary btn-sm" onclick="window._amlChatFoco()">Conversar com o agente ML</button>
         <button class="btn btn-secondary btn-sm" onclick="window._amlAba('config')">Guardrails</button>
         <button class="btn btn-primary btn-sm" ${state.analisando ? 'disabled' : ''} onclick="window._amlAnalisar()">${state.analisando ? '⏳ Analisando…' : 'Analisar agora'}</button>
+        ${cfg ? `<button class="btn btn-secondary btn-sm" style="color:var(--red);" onclick="window._amlExcluir('${h(id)}')" title="Tira esta conta do agente de ADS: para a análise diária e desliga a Automação Adman. As campanhas no ML não mudam.">Remover do agente</button>` : ''}
       </div>
       ${abasHtml(id)}
       <div class="ag-setor ag-setor-${state.aba}">${corpoAba(id, cfg, automatica)}</div>`;
@@ -1024,6 +1064,7 @@ Router.register('agente-ml', (params, el) => {
   window._amlSalvar = salvarConfig;
   window._amlSalvarLote = salvarLote;
   window._amlAtivo = alternarAtivo;
+  window._amlExcluir = excluirConta;
   window._amlAdmanModo = admanModo;
   window._amlAdmanDesligar = admanDesligar;
   window._amlAdmanPararTudo = admanPararTudo;
