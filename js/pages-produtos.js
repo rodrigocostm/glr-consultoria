@@ -317,9 +317,13 @@ Router.register('produtos', (params, el) => {
   // Planilha de custo: uma linha por produto (com a CONTA de cada anúncio — cliente com várias lojas
   // tem o mesmo SKU em contas diferentes) e, logo abaixo, uma linha por VARIAÇÃO (custo próprio; vazio =
   // usa o do produto). As colunas "anuncio" e "codigo da variacao" fazem a importação casar sem dúvida.
-  async function exportarCsv() {
+  // so: 'comvenda' → só os produtos sem custo que venderam nos últimos 90 dias (mais vendidos primeiro)
+  async function exportarCsv(so) {
     if (st.carregando) { GLR.avisar('Espere os anúncios do cliente terminarem de carregar.', 'info'); return; }
-    const rowsAntes = montarLinhas();
+    if (so === 'comvenda' && !st.vendas90) { GLR.avisar('Espere terminar de ler as vendas dos últimos 90 dias e tente de novo.', 'info'); return; }
+    const filtrar = rs => so === 'comvenda' ? rs.filter(F.comvenda).sort((a, b) => vendidosDaLinha(b) - vendidosDaLinha(a)) : rs;
+    const rowsAntes = filtrar(montarLinhas());
+    if (so === 'comvenda' && !rowsAntes.length) { GLR.avisar('Nenhum produto sem custo com venda nos últimos 90 dias.', 'info'); return; }
     const pend = rowsAntes.filter(r => variacoesDaLinha(r).pendentes);
     if (pend.length) {
       GLR.avisar(`Lendo as variações de ${pend.length} produto(s) da Shopee antes de exportar…`, 'info');
@@ -328,18 +332,18 @@ Router.register('produtos', (params, el) => {
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const d = v => num(v) > 0 ? num(v).toFixed(2).replace('.', ',') : '';
     const nomeMkt = m => m === 'ml' ? 'Mercado Livre' : m === 'shopee' ? 'Shopee' : (MKT[m]?.sigla || m);
-    const linhas = [['tipo', 'conta', 'marketplace', 'sku', 'titulo', 'variacao', 'anuncio', 'codigo da variacao', 'custo', 'custo extra'].join(';')];
-    for (const r of montarLinhas()) {
+    const linhas = [['tipo', 'conta', 'marketplace', 'sku', 'titulo', 'variacao', 'anuncio', 'codigo da variacao', 'custo', 'custo extra', 'vendidos 90 dias'].join(';')];
+    for (const r of filtrar(montarLinhas())) {
       const ans = r.anuncios || [];
       const contas = [...new Set(ans.map(a => a.contaNome || a.conta).filter(Boolean))].join(' + ');
       const mkts = [...new Set(ans.map(a => nomeMkt(a.mkt)))].join(' + ');
-      linhas.push(['produto', q(contas), q(mkts), q(r.sku), q(r.nome), '', q(ans.map(a => `${a.mkt}:${a.id}`).join(' ')), '', d(r.custo), d(r.custoExtra)].join(';'));
+      linhas.push(['produto', q(contas), q(mkts), q(r.sku), q(r.nome), '', q(ans.map(a => `${a.mkt}:${a.id}`).join(' ')), '', d(r.custo), d(r.custoExtra), st.vendas90 ? vendidosDaLinha(r) : ''].join(';'));
       for (const v of variacoesDaLinha(r).lista)
-        linhas.push(['variacao', q(v.a.contaNome || v.a.conta), q(nomeMkt(v.a.mkt)), q(v.sku || r.sku), q(r.nome), q(v.nome || 'Variação sem nome'), q(`${v.a.mkt}:${v.a.id}`), q(v.chave), d(r.custosVariacao?.[v.chave]), ''].join(';'));
+        linhas.push(['variacao', q(v.a.contaNome || v.a.conta), q(nomeMkt(v.a.mkt)), q(v.sku || r.sku), q(r.nome), q(v.nome || 'Variação sem nome'), q(`${v.a.mkt}:${v.a.id}`), q(v.chave), d(r.custosVariacao?.[v.chave]), '', ''].join(';'));
     }
     const blob = new Blob(['\ufeff' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = `produtos_${(GLR.clientes.find(c => String(c.id) === String(st.cliente))?.nome || st.cliente).replace(/\s+/g, '_')}.csv`; a.click();
+    a.download = `produtos_${so === 'comvenda' ? 'sem_custo_com_venda_' : ''}${(GLR.clientes.find(c => String(c.id) === String(st.cliente))?.nome || st.cliente).replace(/\s+/g, '_')}.csv`; a.click();
   }
   // Importar planilha (.xlsx ou .csv): casa cada linha com um produto e mostra a
   // pré-visualização; só grava o custo das linhas marcadas, depois do "Aplicar".
@@ -636,6 +640,7 @@ Router.register('produtos', (params, el) => {
         <span style="flex:1"></span>
         ${portal ? '' : `<button class="btn btn-secondary btn-sm" onclick="document.getElementById('pr-arquivo').click()">Importar planilha</button>
         <button class="btn btn-secondary btn-sm" onclick="window._prExportar()">Exportar</button>
+        <button class="btn btn-secondary btn-sm" onclick="window._prExportar('comvenda')" title="Planilha só com os produtos sem custo que venderam nos últimos 90 dias, os que mais vendem primeiro. Preencha o custo e importe de volta.">Exportar sem custo com venda</button>
         <button class="btn btn-primary btn-sm" onclick="window._prNovo()">+ Novo produto</button>
         <input type="file" id="pr-arquivo" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="if(this.files[0])window._prImportar(this.files[0]);this.value=''">`}
       </div>
