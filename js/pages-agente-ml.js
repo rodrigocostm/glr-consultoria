@@ -30,6 +30,7 @@ Router.register('agente-ml', (params, el) => {
     periodo: 'mes', carregando: true, contasML: [], configs: [], logs: [], base: null,
     aberta: (() => { try { return localStorage.getItem('glr_aml_conta') || null; } catch (e) { return null; } })(),
     diario: {}, metResumo: 'vendas',
+    aba: (() => { try { return localStorage.getItem('glr_aml_aba') || 'geral'; } catch (e) { return 'geral'; } })(), // setor aberto (igual ADS Shopee)
     campanhas: {}, carregandoCamp: false, aberto: null, produtos: {}, vendasItem: {}, analisando: false, editando: false, salvando: false, processando: null,
   };
 
@@ -391,7 +392,7 @@ Router.register('agente-ml', (params, el) => {
     const met = (k, rot, val, sub, cor) => `<button type="button" class="aml-met${state.metResumo === k ? ' sel' : ''}" onclick="window._amlMet('${k}')" aria-pressed="${state.metResumo === k}"><div class="aml-met-rot">${rot}</div><div class="aml-met-val"${cor ? ` style="color:${cor}"` : ''}>${val}</div><div class="aml-met-sub">${sub || '&nbsp;'}</div></button>`;
     return `<div class="card aml-resumo">
       <div class="aml-resumo-t">Resumo de Product Ads <span class="aml-sub">${state.periodo === 'hoje' ? `hoje (${dm(hojeIso)}), dia em andamento` : `${dm(janela(state.periodo).de)} a ${dm(hojeIso)}`} · vendas sem cancelados</span>
-        <div class="tabs aml-per">${PERIODOS.map(([v, l]) => `<button class="tab-btn ${state.periodo === v ? 'active' : ''}" onclick="window._amlPeriodo('${v}')">${l}</button>`).join('')}</div></div>
+</div>
       <div class="aml-mets">
         ${met('vendas', 'Vendas por publicidade', vendas == null ? espera : R$(vendas))}
         ${met('invest', 'Investimento', gasto == null ? espera : R$(gasto), ativas == null ? '' : `${ativas} campanha${ativas === 1 ? '' : 's'} ativa${ativas === 1 ? '' : 's'}`)}
@@ -908,21 +909,52 @@ Router.register('agente-ml', (params, el) => {
         <label style="display:flex;gap:6px;align-items:center;font-size:13px;"><input type="checkbox" ${cfg?.ativo ? 'checked' : ''} onchange="window._amlAtivo(this.checked)"> Análise diária 07:00</label>
         <span class="aml-sub" style="flex:1;">${ultima ? `Última análise: ${new Date(ultima.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Ainda não analisou'}</span>
         <button class="btn btn-primary btn-sm" onclick="window._amlChatFoco()">Conversar com o agente ML</button>
-        <button class="btn btn-secondary btn-sm" onclick="window._amlEditar(${state.editando ? 'false' : 'true'})">Guardrails</button>
+        <button class="btn btn-secondary btn-sm" onclick="window._amlAba('config')">Guardrails</button>
         <button class="btn btn-primary btn-sm" ${state.analisando ? 'disabled' : ''} onclick="window._amlAnalisar()">${state.analisando ? '⏳ Analisando…' : 'Analisar agora'}</button>
       </div>
-      ${state.editando ? renderConfig(cfg) : ''}
-      <div id="aml-agent-chat" style="scroll-margin-top:100px"></div>
-      ${renderAutomacao(id)}
-      ${renderResumo(id, mesDe(id, state.periodo), cfg)}
-      ${automatica?`<div class="card" style="padding:16px;margin:12px 0"><b>Automação Adman ativa</b><p>As recomendações manuais de rotina não são exibidas nesta conta. Consulte o agente, os resultados e o Registro para acompanhar ações, falhas e alertas.</p></div>`:state.adman===null?'<p role="alert">Não foi possível confirmar o modo da conta. Atualize para conferir a automação.</p>':`${renderCrescimento(id)}${renderSugestoes(id)}`}
-      ${renderResultados(id)}
-      ${renderCampanhas(id)}
-      ${renderHistorico(id)}`;
-    MLAgentChat.mount(root.querySelector('#aml-agent-chat'),id,nomeDe(id));
+      ${abasHtml(id)}
+      <div class="ag-setor ag-setor-${state.aba}">${corpoAba(id, cfg, automatica)}</div>`;
+    const chatEl = root.querySelector('#aml-agent-chat'); if (chatEl) MLAgentChat.mount(chatEl, id, nomeDe(id));
+    const des = document.getElementById('aml-desempenho'); if (des) des.style.display = state.aba === 'campanhas' ? '' : 'none';
   }
+  // ── Setores (abas), iguais aos do ADS Shopee ──
+  const ABAS_ML = [['geral', 'Visão geral'], ['acoes', 'Ações'], ['campanhas', 'Campanhas'], ['produtos', 'Produtos'], ['config', 'Configuração'], ['historico', 'Histórico']];
+  function abasHtml(id) {
+    if (!ABAS_ML.some(([k]) => k === state.aba)) state.aba = 'geral';
+    const nPend = pendentes(id).length;
+    return `<div class="ag-abas">
+      <div class="ag-abas-lista">${ABAS_ML.map(([k, t]) => `<button class="ag-aba ${state.aba === k ? 'on' : ''}" onclick="window._amlAba('${k}')">${t}${k === 'acoes' && nPend ? ` <span class="ag-aba-n">${nPend}</span>` : ''}</button>`).join('')}</div>
+      <div class="tabs ag-abas-per">${PERIODOS.map(([v, l]) => `<button class="tab-btn ${state.periodo === v ? 'active' : ''}" onclick="window._amlPeriodo('${v}')">${l}</button>`).join('')}</div>
+    </div>`;
+  }
+  // Visão geral: as 3 pendências mais recentes + atalho para Ações (como no Shopee)
+  function resumoPendenciasML(id) {
+    const pend = pendentes(id);
+    if (!pend.length) return '<div class="ag-resumo-pend ag-resumo-ok">Nada pendente — o agente não precisa de você agora.</div>';
+    const ult = [...pend].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em)).slice(0, 3);
+    return `<div class="ag-resumo-pend">
+      <div class="ag-resumo-cab"><b>Precisa de você</b> <span class="ag-aba-n">${pend.length}</span><span style="flex:1"></span><button class="btn btn-ghost btn-sm" onclick="window._amlAba('acoes')">Ver todas →</button></div>
+      ${ult.map(l => `<div class="ag-resumo-li" onclick="window._amlAba('acoes')"><span class="ag-resumo-dot"></span><span class="ag-resumo-t">${h(String(l.titulo || '').replace(/^Sugestão:\s*/, ''))}</span>${l.dados?.campanha ? `<span class="ag-resumo-tag">${h(l.dados.campanha)}</span>` : ''}</div>`).join('')}
+    </div>`;
+  }
+  function corpoAba(id, cfg, automatica) {
+    const semModo = state.adman === null ? '<p role="alert">Não foi possível confirmar o modo da conta. Atualize para conferir a automação.</p>' : '';
+    // Visão geral primeiro: conversa com o agente no topo da conta
+    if (!['acoes', 'campanhas', 'produtos', 'config', 'historico'].includes(state.aba)) return `<div id="aml-agent-chat" style="scroll-margin-top:100px"></div>${resumoPendenciasML(id)}${renderResumo(id, mesDe(id, state.periodo), cfg)}`;
+    switch (state.aba) {
+      case 'acoes':
+        return automatica
+          ? `<div class="card" style="padding:16px;margin:12px 0"><b>Automação Adman ativa</b><p>As recomendações manuais de rotina não são exibidas nesta conta. Acompanhe ações, falhas e alertas em Histórico.</p></div>${renderResultados(id)}`
+          : `${semModo}${renderSugestoes(id)}${renderResultados(id)}`;
+      case 'campanhas': return renderCampanhas(id);
+      case 'produtos': return renderCrescimento(id) || '<div class="card aml-sub" style="padding:18px">Os produtos de cada campanha abrem na aba Campanhas (clique na campanha).</div>';
+      case 'config': return `${renderConfig(cfg)}${renderAutomacao(id)}`;
+      case 'historico': return renderHistorico(id);
+    }
+  }
+  window._amlAba = k => { state.aba = k; state.editando = false; try { localStorage.setItem('glr_aml_aba', k); } catch (e) {} render(); window.scrollTo({ top: 0 }); };
 
-  window._amlChatFoco=()=>{const chat=document.getElementById('aml-agent-chat');chat?.scrollIntoView({behavior:'smooth',block:'start'});chat?.querySelector('textarea')?.focus();};
+  window._amlChatFoco=()=>{if(state.aba!=='geral'){state.aba='geral';render();}const chat=document.getElementById('aml-agent-chat');chat?.scrollIntoView({behavior:'smooth',block:'start'});chat?.querySelector('textarea')?.focus();};
   window._amlAbrir = id => {
     state.aberta = id || null; state.editando = false;
     if (!id) GLR.ctx?.definir('', true); else if (!especial(id)) GLR.ctx?.definirPorConta('ml', id);

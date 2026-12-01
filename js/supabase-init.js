@@ -134,7 +134,7 @@ async function _tentarGravar1(key, fn) {
   }
   console.warn('[Supabase] Não gravou', key, ultimo?.message || ultimo);
   const nome = { glr_produtos: 'os produtos', glr_vendas_custo_catalogo: 'os custos', glr_vendas_custos: 'os custos', glr_ncm_catalogo: 'o NCM' }[key] || 'a alteração';
-  try { window.GLR?.avisar?.(`Não consegui salvar ${nome} no servidor (banco ocupado). Não recarregue a página: tente salvar de novo em alguns segundos.`, 'erro'); } catch (e) {}
+  try { if (typeof GLR !== 'undefined' && GLR.avisar) GLR.avisar(`Não consegui salvar ${nome} no servidor (banco ocupado). Não recarregue a página: tente salvar de novo em alguns segundos.`, 'erro'); } catch (e) {}
   return false;
 }
 
