@@ -917,45 +917,42 @@ Router.register('dre', (params, el) => {
     const vals = getBaseData(estado.clienteId, plat, estado.mes, estado.ano) || getAutoData(estado.clienteId, plat, estado.mes, estado.ano) || getValoresDaProjecao(estado.clienteId, plat) || {};
     return { vals, linhas: [], ocult: new Set(), rot: {} };
   }
-  window.dreExportarPlanilha = function() {
+  // Matriz do DRE: linhas × (cada conta + consolidado geral). Usada pela planilha e pelo PDF.
+  function montarMatrizDRE() {
     const plats = getPlataformasDoCliente(estado.clienteId);
-    if (!plats.length) return;
     const contas = plats.map(p => ({ nome: p, ...valoresDaConta(p) }));
     const fixos = camposDRE.filter(c => !(ocultarGLR && c.key === 'comissaoGLR'));
     const extras = [...new Map(contas.flatMap(c => c.linhas).map(l => [`${l.tipo}|${String(l.label).trim().toLowerCase()}`, l])).values()];
+    const valorFixo = (c, k) => c.ocult.has(k) ? null : (parseFloat(c.vals[k]) || 0);
+    const valorExtra = (c, e) => { const l = c.linhas.find(x => x.tipo === e.tipo && String(x.label).trim().toLowerCase() === String(e.label).trim().toLowerCase()); return l ? (parseFloat(l.valor) || 0) : null; };
+    const fat = contas.map(c => parseFloat(c.vals.faturamento) || 0);
+    const fatTot = fat.reduce((a, b) => a + b, 0);
+    const soma = vs => vs.reduce((a, v) => a + (v || 0), 0);
+    const nomeFixo = f => contas.map(c => c.rot[f.key]).find(Boolean) || rotulosFix[f.key] || f.label;
+    const linhas = [];
+    for (const f of fixos) {
+      if (contas.every(c => c.ocult.has(f.key))) continue;
+      const vs = contas.map(c => valorFixo(c, f.key));
+      linhas.push({ nome: nomeFixo(f), tipo: f.tipo, vs, tot: soma(vs) });
+    }
+    for (const e of extras) {
+      const vs = contas.map(c => valorExtra(c, e));
+      linhas.push({ nome: e.label, tipo: e.tipo, extra: true, vs, tot: soma(vs) });
+    }
+    const res = contas.map((c, k) => linhas.reduce((s, l) => s + (l.vs[k] == null ? 0 : (l.tipo === 'receita' ? l.vs[k] : -l.vs[k])), 0));
+    linhas.push({ nome: 'Resultado', tipo: 'resultado', vs: res, tot: soma(res) });
+    return { contas: contas.map(c => c.nome), linhas, fat, fatTot };
+  }
+  const nomeArquivoDRE = ext => `DRE_${(clientes.find(c => c.id === estado.clienteId)?.nome || 'cliente').replace(/[^\w\-]+/g, '_')}_${String(estado.mes + 1).padStart(2, '0')}-${estado.ano}.${ext}`;
+  window.dreExportarPlanilha = function() {
+    const M = montarMatrizDRE(); if (!M.contas.length) return;
     const n2 = v => (Math.round((+v || 0) * 100) / 100).toFixed(2).replace('.', ',');
     const pc = (v, f) => f > 0 ? ((+v || 0) / f * 100).toFixed(2).replace('.', ',') + '%' : '';
     const q = t => `"${String(t ?? '').replace(/"/g, '""')}"`;
-    const valorFixo = (c, k) => c.ocult.has(k) ? null : (parseFloat(c.vals[k]) || 0);
-    const valorExtra = (c, e) => { const l = c.linhas.find(x => x.tipo === e.tipo && String(x.label).trim().toLowerCase() === String(e.label).trim().toLowerCase()); return l ? (parseFloat(l.valor) || 0) : null; };
-    const fatDe = c => parseFloat(c.vals.faturamento) || 0;
-    const totalLinha = get => contas.reduce((s, c) => s + (get(c) || 0), 0);
-    const resultadoDe = get => { // receita − custos daquela coluna
-      let fat = get(null, 'faturamento') || 0, rec = 0, cus = 0;
-      fixos.forEach(f => { if (f.tipo === 'custo') cus += get(null, f.key) || 0; });
-      extras.forEach(e => { const v = get(e) || 0; if (e.tipo === 'receita') rec += v; else cus += v; });
-      return fat + rec - cus;
-    };
-    const cab = ['Linha', ...contas.flatMap(c => [`${c.nome} (R$)`, `${c.nome} (%)`]), 'Consolidado Geral (R$)', 'Consolidado Geral (%)'];
-    const linhas = [cab.map(q).join(';')];
-    const fatTot = totalLinha(fatDe);
-    const nomeFixo = f => contas.map(c => c.rot[f.key]).find(Boolean) || rotulosFix[f.key] || f.label;
-    for (const f of fixos) {
-      if (contas.every(c => c.ocult.has(f.key))) continue; // apagada em todas as contas
-      const tot = totalLinha(c => valorFixo(c, f.key));
-      linhas.push([q(nomeFixo(f)), ...contas.flatMap(c => { const v = valorFixo(c, f.key); return v == null ? ['', ''] : [n2(v), pc(v, fatDe(c))]; }), n2(tot), pc(tot, fatTot)].join(';'));
-    }
-    for (const e of extras) {
-      const tot = totalLinha(c => valorExtra(c, e));
-      linhas.push([q(`${e.label} (${e.tipo === 'receita' ? 'receita' : 'custo'})`), ...contas.flatMap(c => { const v = valorExtra(c, e); return v == null ? ['', ''] : [n2(v), pc(v, fatDe(c))]; }), n2(tot), pc(tot, fatTot)].join(';'));
-    }
-    const resConta = c => resultadoDe((e, k) => e ? valorExtra(c, e) : valorFixo(c, k));
-    const resTot = contas.reduce((s, c) => s + resConta(c), 0);
-    linhas.push([q('Resultado'), ...contas.flatMap(c => [n2(resConta(c)), pc(resConta(c), fatDe(c))]), n2(resTot), pc(resTot, fatTot)].join(';'));
-    const cli = (clientes.find(c => c.id === estado.clienteId)?.nome || 'cliente').replace(/[^\w\-]+/g, '_');
-    const blob = new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = `DRE_${cli}_${String(estado.mes + 1).padStart(2, '0')}-${estado.ano}.csv`; a.click();
+    const out = [['Linha', ...M.contas.flatMap(c => [`${c} (R$)`, `${c} (%)`]), 'Consolidado Geral (R$)', 'Consolidado Geral (%)'].map(q).join(';')];
+    for (const l of M.linhas) out.push([q(l.extra ? `${l.nome} (${l.tipo})` : l.nome), ...l.vs.flatMap((v, k) => v == null ? ['', ''] : [n2(v), pc(v, M.fat[k])]), n2(l.tot), pc(l.tot, M.fatTot)].join(';'));
+    const blob = new Blob(['﻿' + out.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nomeArquivoDRE('csv'); a.click();
   };
 
   window.dreRemoverLinha = function(id) {
@@ -1026,13 +1023,38 @@ Router.register('dre', (params, el) => {
     if(hist) hist.innerHTML=`<h3 style="font-size:14px;font-weight:700;margin:0 0 16px;">Histórico de DREs</h3>${renderHistorico()}`;
   };
 
+  // PDF: relatório próprio (cada conta + consolidado geral) num quadro invisível — antes imprimia a página
+  // inteira do sistema (cabeçalho do cliente, filtros) e a tabela caía quebrada na 2ª página.
   window.dreExportarPDF = function() {
-    const c    = clientes.find(c=>c.id===estado.clienteId)?.nome||'DRE';
-    const plat = estado.plataforma==='GERAL'?'Geral':estado.plataforma;
-    const orig = document.title;
-    document.title=`DRE - ${c} - ${plat} - ${meses[estado.mes]} ${estado.ano}`;
-    window.print();
-    setTimeout(()=>{document.title=orig;},1000);
+    const M = montarMatrizDRE(); if (!M.contas.length) return;
+    const cli = clientes.find(c => c.id === estado.clienteId)?.nome || 'DRE';
+    const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0);
+    const pc = (v, f) => f > 0 ? ((+v || 0) / f * 100).toFixed(2).replace('.', ',') + '%' : '—';
+    const cel = (v, f, forte) => v == null ? '<td class="n">—</td><td class="p"></td>' : `<td class="n${forte ? ' f' : ''}${v < 0 ? ' neg' : ''}">${brl(v)}</td><td class="p">${pc(v, f)}</td>`;
+    const titulo = `DRE - ${cli} - ${meses[estado.mes]} ${estado.ano}`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>
+      @page { size: A4 ${M.contas.length > 2 ? 'landscape' : 'portrait'}; margin: 14mm; }
+      * { box-sizing: border-box; } body { font: 11px/1.4 -apple-system, 'Segoe UI', Arial, sans-serif; color: #101828; margin: 0; }
+      .cab { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #101828; padding-bottom: 8px; margin-bottom: 14px; }
+      .marca { font-weight: 800; font-size: 18px; letter-spacing: .5px; } h1 { font-size: 17px; margin: 0; } .sub { color: #667085; font-size: 11px; margin-top: 2px; }
+      table { width: 100%; border-collapse: collapse; } th, td { padding: 6px 8px; border-bottom: 1px solid #e4e7ec; } th { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #475467; text-align: right; background: #f9fafb; }
+      th.l, td.l { text-align: left; } td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } td.p { text-align: right; color: #667085; font-size: 10px; white-space: nowrap; }
+      tr.receita td.l { font-weight: 700; } tr.resultado td { border-top: 2px solid #101828; font-weight: 800; font-size: 12px; } td.f { font-weight: 800; } td.neg { color: #b42318; }
+      .geral { background: #f2f4f7; } .rod { margin-top: 12px; color: #98a2b3; font-size: 9px; }
+    </style></head><body>
+      <div class="cab"><div><h1>${esc(cli)}</h1><div class="sub">DRE · ${esc(meses[estado.mes])} ${estado.ano} · ${M.contas.length} conta(s) + consolidado geral</div></div><div class="marca">GLR</div></div>
+      <table><thead><tr><th class="l">Linha</th>${M.contas.map(c => `<th colspan="2">${esc(c)}</th>`).join('')}<th colspan="2" class="geral">Consolidado Geral</th></tr></thead><tbody>
+      ${M.linhas.map(l => `<tr class="${l.tipo}"><td class="l">${esc(l.nome)}${l.extra ? ` <span style="color:#98a2b3">(${l.tipo})</span>` : ''}</td>${l.vs.map((v, k) => cel(v, M.fat[k], l.tipo === 'resultado')).join('')}${cel(l.tot, M.fatTot, true).replace('<td class="n', '<td class="geral n').replace('<td class="p', '<td class="geral p')}</tr>`).join('')}
+      </tbody></table>
+      <div class="rod">Gerado em ${new Date().toLocaleString('pt-BR')} · % sobre o faturamento de cada conta · consolidado = soma das contas</div>
+    </body></html>`;
+    const fr = document.createElement('iframe');
+    fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+    document.body.appendChild(fr);
+    const doc = fr.contentWindow.document; doc.open(); doc.write(html); doc.close();
+    const orig = document.title; document.title = titulo; // nome sugerido do arquivo
+    setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => { document.title = orig; fr.remove(); }, 1500); }, 250);
   };
 
   window.dreAbrir = function(cid, plat, mes, ano) {
