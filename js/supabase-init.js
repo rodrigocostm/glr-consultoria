@@ -161,6 +161,34 @@ function _salvarMesclando(key, local) {
   return _filaSync[key];
 }
 
+// ── Mapas compartilhados (custo por anúncio, NCM): gravação CHAVE A CHAVE ──
+// O catálogo de custos era salvo inteiro: com dois gestores lançando custo ao mesmo tempo, o
+// último a salvar subia a cópia dele e apagava o que o outro acabou de lançar (dez/2026: 432
+// custos de anúncio sumiram em uma semana). Agora: lê o mapa atual do banco, aplica só as chaves
+// que mudaram NESTE navegador (novas, alteradas, apagadas) e grava o resultado.
+const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custos', 'glr_ncm_catalogo'];
+const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
+function _salvarMapaMesclando(key, local) {
+  const base = _ehMapa(_baseSync[key]) ? _baseSync[key] : null;
+  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(async () => {
+    const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', key).maybeSingle();
+    if (error) { console.warn('[Supabase] Erro ao ler antes de gravar', key, error.message); return; }
+    const remoto = _ehMapa(data?.dados) ? data.dados : {};
+    const final = { ...remoto };
+    const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (base) for (const k of Object.keys(base)) if (!(k in local)) delete final[k];        // apagadas aqui
+    for (const [k, v] of Object.entries(local)) {
+      if (!base) { if (!(k in remoto)) final[k] = v; continue; } // ainda sem a versão do banco: só acrescenta, não sobrescreve
+      if (!(k in base) || !igual(base[k], v)) final[k] = v;      // novas/alteradas aqui
+    }
+    const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
+    if (e2) { console.warn('[Supabase] Erro sync:', e2.message); return; }
+    _baseSync[key] = final;
+    _guardarLocal(key, JSON.stringify(final));
+  }).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
+  return _filaSync[key];
+}
+
 try { localStorage.removeItem('glr_mc_apikey'); } catch (e) {}
 
 localStorage.setItem = function(key, value) {
@@ -169,6 +197,10 @@ localStorage.setItem = function(key, value) {
   if (CHAVES_POR_ITEM.includes(key)) {
     let dados; try { dados = JSON.parse(value); } catch (e) { dados = null; }
     if (Array.isArray(dados)) { _salvarMesclando(key, dados); return; }
+  }
+  if (CHAVES_POR_CHAVE.includes(key)) {
+    let dados; try { dados = JSON.parse(value); } catch (e) { dados = null; }
+    if (_ehMapa(dados)) { _salvarMapaMesclando(key, dados); return; }
   }
   if (GLR_KEYS.includes(key)) {
     // Nem todo valor salvo é JSON — se JSON.parse falhar, sobe o valor cru mesmo
@@ -231,6 +263,7 @@ async function sincronizarDoSupabase() {
       if (row.chave === 'glr_mc_apikey') return;
       // Lista com gravação item a item que ainda está sendo gravada: não atropela
       if (CHAVES_POR_ITEM.includes(row.chave)) _baseSync[row.chave] = Array.isArray(row.dados) ? row.dados : [];
+      if (CHAVES_POR_CHAVE.includes(row.chave)) _baseSync[row.chave] = _ehMapa(row.dados) ? row.dados : {};
       _guardarLocal(row.chave, _paraLocalStorage(row.dados));
     });
     console.log(`[Supabase] ${data.length} coleções sincronizadas.`);
@@ -272,7 +305,8 @@ function ativarRealtime() {
       if (payload.new?.chave && payload.new?.dados != null) {
         if (payload.new.chave === 'glr_mc_apikey') return;
         if (CHAVES_POR_ITEM.includes(payload.new.chave)) _baseSync[payload.new.chave] = Array.isArray(payload.new.dados) ? payload.new.dados : [];
-        _localSetItem(payload.new.chave, _paraLocalStorage(payload.new.dados));
+        if (CHAVES_POR_CHAVE.includes(payload.new.chave)) _baseSync[payload.new.chave] = _ehMapa(payload.new.dados) ? payload.new.dados : {};
+        _guardarLocal(payload.new.chave, _paraLocalStorage(payload.new.dados));
         if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
         // Mostra notificação discreta
         mostrarNotifSync(payload.new.chave);
