@@ -47,3 +47,18 @@ test('releitura do pedido mantém o cupom fora do bruto', async () => {
   assert.equal(b.valor_bruto, 100); assert.equal(b.situacao, 'devolvido');
   assert.equal(gravados.find(g => g.pedido_id === 'C3').valor_bruto, 75); // escrow antigo: cupom só em detalhes.voucher_from_seller
 });
+
+test('moedas do comprador também saem do bruto da Shopee', () => {
+  assert.equal(S.brutoShopee(300, 300, 20, 5.5), 274.5);
+  assert.equal(S.brutoShopee(300, 300, 0, 3), 297);
+});
+
+test('TikTok: bruto sem o desconto pago pela TikTok; valor_itens guarda o valor antes dele', () => {
+  const l = S.mapearPedidoTikTok('o1', { id: '587132110983562625', create_time: 1794433740, status: 'DELIVERED',
+    payment: { original_total_product_price: '499.99', seller_discount: '25', platform_discount: '60', sub_total: '414.99' },
+    line_items: [{ sku_id: 's', product_id: 'p', original_price: '499.99', seller_discount: '25', platform_discount: '60' }] });
+  assert.equal(l.valor_bruto, 414.99); assert.equal(l.valor_itens, 474.99);
+  const semPg = S.mapearPedidoTikTok('o1', { id: '2', create_time: 1794433740, status: 'DELIVERED',
+    line_items: [{ sku_id: 's', original_price: '100', seller_discount: '10', platform_discount: '5' }] });
+  assert.equal(semPg.valor_bruto, 85);
+});

@@ -2095,13 +2095,14 @@ Router.register('vendas', async (params, el) => {
       // Shopee: mesma ordem do Seller Centre / Gestor Seller, fechando no valor a receber (escrow_amount)
       const n = v => parseFloat(v) || 0, d = tx.detalhes || {};
       const cupom = n(tx.cupomVendedor ?? d.voucher_from_seller);
+      const moedasDesc = n(tx.moedasDesconto ?? tx.moedas); // o bruto já vem sem as moedas (pagas pela Shopee): o valor cheio as inclui
       const afiliado = n(tx.afiliado ?? d.order_ams_commission_fee);
       const fretePago = n(tx.fretePagoComprador ?? p.freteComprador);
       const freteVendedor = Math.max(0, n(tx.frete));
       // O faturamento bruto já vem sem o cupom do vendedor (sync-dados → brutoShopee): mostra o valor cheio e tira o cupom.
-      const ajuste = l.liquido != null ? (l.receita - afiliado - l.comissao - l.taxaServico - freteVendedor) - l.liquido : 0;
+      const ajuste = l.liquido != null ? (l.receita + moedasDesc - afiliado - l.comissao - l.taxaServico - freteVendedor) - l.liquido : 0;
       linhasBreakdown = [
-        { label:'Valor dos produtos',                 v: l.receita + cupom,  cor:'var(--blue)', sinal:'+' },
+        { label:'Valor dos produtos',                 v: l.receita + cupom + moedasDesc, cor:'var(--blue)', sinal:'+' },
         fretePago>0 ? { label:'Frete pago pelo comprador',   v: fretePago,      cor:'var(--green)', sinal:'+' } : null,
         fretePago>0 || freteVendedor>0 ? { label:'Frete descontado pela Shopee', v: -(fretePago + freteVendedor), cor:'var(--orange)', sinal:'-' } : null,
         cupom>0     ? { label:'Cupom do vendedor',           v: -cupom,         cor:'var(--red)', sinal:'-' } : null,
@@ -2120,8 +2121,10 @@ Router.register('vendas', async (params, el) => {
       const nomes={platform_commission_amount:'Comissão TikTok',affiliate_commission_amount:'Comissão de afiliado',affiliate_partner_commission_amount:'Comissão de parceiro afiliado',affiliate_ads_commission_amount:'Comissão de afiliado via anúncios',fee_per_item_sold_amount:'Taxa fixa por item vendido',transaction_fee_amount:'Taxa de transação',sfp_service_fee_amount:'Programa de frete grátis',referral_fee_amount:'Taxa de indicação',cofunded_creator_bonus_amount:'Bônus de criador cofinanciado'};
       const partes=Object.entries(tx.componentes).filter(([,v])=>+v!==0).map(([k,v])=>({label:nomes[k] || 'Rubrica TikTok: '+String(k).replace(/[<>&"']/g,''),v:-v,cor:v>0?'var(--red)':'var(--green)',sinal:v>0?'-':'+'}));
       const soma=Object.values(tx.componentes).reduce((s,v)=>s+(+v || 0),0)+(+tx.naoDiscriminado || 0)+(+tx.freteVendedor || 0);
-      const ajuste=l.liquido!=null ? l.receita-soma-l.liquido : 0;
-      linhasBreakdown=[{label:'Valor dos Produtos',v:l.receita,cor:'var(--blue)',sinal:'+'},...partes,
+      // o bruto já vem sem o cupom pago pela TikTok (sync-dados → mapearPedidoTikTok); o valor cheio e o repasse o incluem
+      const descTT=+p.descontoPlataforma || 0;
+      const ajuste=l.liquido!=null ? l.receita+descTT-soma-l.liquido : 0;
+      linhasBreakdown=[{label:'Valor dos Produtos',v:l.receita+descTT,cor:'var(--blue)',sinal:'+'},...partes,
         tx.naoDiscriminado ? {label:'Saldo de taxas não discriminado pela API',v:-tx.naoDiscriminado,cor:'var(--yellow)',sinal:tx.naoDiscriminado>0?'-':'+'}:null,
         tx.freteVendedor ? {label:'Frete líquido do vendedor (API)',v:-tx.freteVendedor,cor:'var(--orange)',sinal:tx.freteVendedor>0?'-':'+'}:null,
         Math.abs(ajuste)>.02 ? {label:'Outros ajustes entre produtos e repasse (API)',v:-ajuste,cor:'var(--yellow)',sinal:ajuste>0?'-':'+'}:null,
@@ -2237,7 +2240,8 @@ Router.register('vendas', async (params, el) => {
       const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: i.imagem || '', itemId:i.item_id||'', variacaoId: i.variacao_id || '', sku: i.sku || '' }));
       return { id: r.pedido_id, plataforma: { amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' }[mkt] || mkt, contaId, data: diaBR(ts), dataTs: ts,
         produto: itens.length > 1 ? `${itens[0].nome} (+${itens.length - 1})` : (itens[0]?.nome || r.pedido_id), imagem: itens[0]?.imagem || '',
-        qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status, itens, taxas, taxasPendente:mkt==='tiktok' && (ttEstimado || liq==null) && !tarifa, _base: true };
+        qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status, itens, taxas, taxasPendente:mkt==='tiktok' && (ttEstimado || liq==null) && !tarifa, _base: true,
+        ...(mkt === 'tiktok' ? { descontoPlataforma: Math.max(0, (parseFloat(r.valor_itens) || 0) - valor) } : {}) };
     }
     if (mkt === 'shopee') {
       // Shopee: chave de produto = nome (igual à busca antiga — preserva custos já salvos)
@@ -2291,7 +2295,7 @@ Router.register('vendas', async (params, el) => {
     const lista = [];
     for (let off = 0; off < 200000; off += 1000) {
       const { data, error } = await _sb.from('glr_pedidos')
-        .select('conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,frete,liquido,taxas,itens')
+        .select('conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,valor_itens,frete,liquido,taxas,itens')
         .eq('marketplace', mkt).eq('conta_id', idBase).gte('criado_em', ini).lt('criado_em', fim)
         .order('criado_em').order('pedido_id').range(off, off + 999);
       if (error) throw error;
