@@ -966,7 +966,7 @@ Router.register('agente-ml', (params, el) => {
   };
 
   // volta do login da Adman (api/adman-oauth.js → /#agente-ml?adman=...)
-  { const st = (window.location.hash.split('?')[1] || '').match(/(?:^|&)adman=(\w+)/)?.[1];
+  { const st = (String(window.location?.hash || '').split('?')[1] || '').match(/(?:^|&)adman=(\w+)/)?.[1];
     const MSG = { conectado: ['Adman conectada ao sistema.', 'sucesso'], recusado: ['O login na Adman foi cancelado.', 'erro'], expirado: ['O login na Adman expirou. Clique em Conectar Adman de novo.', 'erro'], invalido: ['Conexão com a Adman inválida. Clique em Conectar Adman de novo.', 'erro'], falhou: ['A Adman recusou a conexão. Tente de novo.', 'erro'] };
     if (st && MSG[st]) { GLR.avisar(...MSG[st]); try { history.replaceState(null, '', '#agente-ml'); } catch (e) {} } }
 
