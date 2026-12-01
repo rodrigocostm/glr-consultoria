@@ -170,9 +170,14 @@ function _salvarMesclando(key, local, anterior) {
     if (base) for (const id of mB.keys()) if (mA.has(id) && !mL.has(id)) resultado.delete(id);
     // Novos ou editados neste navegador (item igual à versão conhecida não reescreve —
     // assim não ressuscita o que outra pessoa excluiu)
+    // Editado AQUI = diferente do que esta aba tinha antes desta gravação (não do banco): aba com cópia
+    // atrasada não regrava produto antigo por cima do custo que outro gestor acabou de lançar.
+    const temAnterior = Array.isArray(anterior);
     for (const [id, item] of mL) {
-      const antes = mB.get(id);
-      if (!antes || JSON.stringify(antes) !== JSON.stringify(item)) resultado.set(id, item);
+      if (!temAnterior) { if (!resultado.has(id) && !mB.has(id)) resultado.set(id, item); continue; } // sem cópia anterior: só acrescenta novos
+      const antes = mA.get(id);
+      if (!antes) { if (!(mB.has(id) && !resultado.has(id))) resultado.set(id, item); continue; } // novo aqui (não ressuscita o que outro apagou)
+      if (JSON.stringify(antes) !== JSON.stringify(item)) resultado.set(id, item);
     }
     // Itens sem id (formato antigo): mantém os do banco e acrescenta os novos daqui
     const semIdR = remoto.filter(x => !idDe(x)), vistos = new Set(semIdR.map(x => JSON.stringify(x)));
@@ -205,8 +210,8 @@ function _salvarMapaMesclando(key, local, anterior) {
     const ant = _ehMapa(anterior) ? anterior : {};
     if (base) for (const k of Object.keys(base)) if ((k in ant) && !(k in local)) delete final[k]; // apagadas AQUI (estavam na cópia local e saíram)
     for (const [k, v] of Object.entries(local)) {
-      if (!base) { if (!(k in remoto)) final[k] = v; continue; } // ainda sem a versão do banco: só acrescenta, não sobrescreve
-      if (!(k in base) || !igual(base[k], v)) final[k] = v;      // novas/alteradas aqui
+      if (!_ehMapa(anterior)) { if (!(k in remoto)) final[k] = v; continue; } // sem cópia anterior: só acrescenta, não sobrescreve
+      if (!(k in ant) || !igual(ant[k], v)) final[k] = v;      // novas/alteradas AQUI (comparado com a cópia desta aba)
     }
     const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
     if (e2) return { error: e2 };
