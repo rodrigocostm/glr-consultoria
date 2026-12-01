@@ -181,7 +181,7 @@ const BaseDados = (() => {
       // custo da variação (tela Produtos grava "idDoAnúncio#idDaVariação") vem antes do custo do anúncio
       const varKey = it.item_id && it.variacao_id ? `${it.item_id}#${it.variacao_id}` : '';
       const keys = [varKey, ...(mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id])].filter(Boolean).map(String);
-      total += (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0) || mediaVariacoes(cat, prodMap, it.item_id)) * qtdDe(it);
+      total += (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0) || (it.variacao_id ? 0 : mediaVariacoes(cat, prodMap, it.item_id))) * qtdDe(it); // variação vendida sem custo = sem custo (não usa a média)
     }
     if (total > 0) return total;
     // Pedido sem itens, ou custo gravado só na chave do pedido inteiro ("Nome (+1)")

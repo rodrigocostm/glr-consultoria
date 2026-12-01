@@ -343,7 +343,14 @@ Router.register('produtos', (params, el) => {
     }
     return rows.sort((a, b) => (a.sku ? 0 : 1) - (b.sku ? 0 : 1) || String(a.sku || a.nome).localeCompare(String(b.sku || b.nome), 'pt-BR', { numeric: true }));
   }
-  const temCusto = r => r.custo + r.custoExtra > 0 || Object.values(r.custosVariacao || {}).some(v => num(v) > 0);
+  // Com custo: o produto (pai) tem custo, OU todas as variações conhecidas têm custo próprio.
+  // Só parte das variações com custo e o pai vazio = continua sem custo (faltam variações).
+  const temCusto = r => {
+    if (r.custo + r.custoExtra > 0) return true;
+    const cv = r.custosVariacao || {}; if (!Object.values(cv).some(v => num(v) > 0)) return false;
+    const { lista, pendentes } = variacoesDaLinha(r);
+    return lista.length > 0 && !pendentes && lista.every(v => num(cv[v.chave]) > 0);
+  };
   const materializar = r => ({ id: novoId(), clienteId: st.cliente, sku: r.sku, nome: r.nome, imagem: r.imagem, custo: r.custo, custoExtra: r.custoExtra,
     anuncios: r.anuncios.map(enxuto), criadoEm: new Date().toISOString() });
   const linha = i => st.rows[i]; // índice em st.rows (refeito a cada render)
@@ -556,8 +563,10 @@ Router.register('produtos', (params, el) => {
   }
   function celulaCusto(r, campo, i) {
     const v = r[campo];
-    const soVar = campo === 'custo' && !(num(r.custo) > 0) && Object.values(r.custosVariacao || {}).some(x => num(x) > 0); // custo só nas variações: o pai não precisa
-    return `<input class="pr-in ${campo === 'custo' && !temCusto(r) ? 'vazio' : ''}" id="pr-${campo}-${i}" inputmode="decimal" placeholder="${campo === 'custo' ? (soVar ? 'por variação' : 'sem custo') : '0,00'}" title="${soVar ? 'O custo está nas variações — não precisa preencher o do produto' : ''}" value="${dec(v)}"
+    const temVar = campo === 'custo' && !(num(r.custo) > 0) && Object.values(r.custosVariacao || {}).some(x => num(x) > 0);
+    const soVar = temVar && temCusto(r); // todas as variações com custo: o pai não precisa
+    const faltam = temVar && !soVar ? (() => { const { lista } = variacoesDaLinha(r); return lista.filter(v => !(num(r.custosVariacao?.[v.chave]) > 0)).length; })() : 0;
+    return `<input class="pr-in ${campo === 'custo' && !temCusto(r) ? 'vazio' : ''}" id="pr-${campo}-${i}" inputmode="decimal" placeholder="${campo === 'custo' ? (soVar ? 'por variação' : faltam ? `faltam ${faltam} var.` : 'sem custo') : '0,00'}" title="${soVar ? 'O custo está nas variações — não precisa preencher o do produto' : faltam ? `${faltam} variação(ões) sem custo: preencha nelas ou coloque o custo do produto (vale para as que faltam)` : ''}" value="${dec(v)}"
       onchange="window._prCusto(${st.rows.indexOf(r)},'${campo}',this)" onkeydown="if(event.key==='Enter')this.blur()">`;
   }
 
