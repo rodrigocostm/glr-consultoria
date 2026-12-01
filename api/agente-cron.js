@@ -780,7 +780,7 @@ module.exports = async function handler(req, res) {
   if (req.query?.rodada === 'adman') {
     try {
       const adman = require('./_adman');
-      if (!adman.configurado()) return res.status(200).json({ ok: true, skip: 'ADMAN_MCP_URL / ADMAN_MCP_TOKEN não configuradas no Vercel' });
+      if (!(await adman.disponivel())) return res.status(200).json({ ok: true, skip: 'Adman não conectada: use Agente ML → Conectar Adman (ou ADMAN_MCP_TOKEN no Vercel)' });
       const simular = req.query?.simular === '1';
       if (!simular && !req.query?.conta_id && !(await reservarRodada(`${agoraBRT().dia}-adman`))) return res.status(200).json({ ok: true, skip: 'rodada de hoje já executada' });
       const linhas = await sbSelect('glr_ads_autonomo', `ligado=eq.true${req.query?.conta_id ? `&conta_id=eq.${encodeURIComponent(req.query.conta_id)}` : ''}`);

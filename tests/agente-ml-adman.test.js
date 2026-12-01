@@ -1,5 +1,6 @@
 const { test } = require('node:test'); const assert = require('node:assert/strict');
 const { decidir, rodadaConta, aplicar, semPlano } = require('../api/_agente-ml-adman');
+const admanLib = require('../api/_adman');
 const { criarCliente } = require('../api/_adman');
 
 const v = x => ({ value: x });
@@ -164,4 +165,49 @@ test('cliente MCP: initialize + tools/call, lê SSE e repassa erro', async () =>
   assert.deepEqual(await c.chamar('get_accounts', { marketplace: 'meli' }), { ok: 1 });
   assert.deepEqual(corpos.map(b => b.method), ['initialize', 'notifications/initialized', 'tools/call']);
   await assert.rejects(c.chamar('ruim', {}), e => e.status === 400);
+});
+
+test('cliente MCP com token por função: 401 renova o acesso uma vez e refaz a sessão', async () => {
+  const usados = [], pedidos = [];
+  const fetchFn = async (url, o) => {
+    const b = JSON.parse(o.body); const tk = o.headers.Authorization; usados.push(tk); pedidos.push(b.method);
+    const h = new Map([['content-type', 'application/json']]);
+    if (tk === 'Bearer velho' && b.method === 'tools/call') return { ok: false, status: 401, headers: { get: () => null }, text: async () => 'expired' };
+    const res = b.method === 'initialize' ? { jsonrpc: '2.0', id: b.id, result: {} } : b.method === 'tools/call' ? { jsonrpc: '2.0', id: b.id, result: { content: [{ type: 'text', text: '{"ok":2}' }] } } : null;
+    return { ok: true, status: 200, headers: { get: k => h.get(k.toLowerCase()) || null }, text: async () => (res ? JSON.stringify(res) : '') };
+  };
+  const token = async ({ forcarRenovacao } = {}) => (forcarRenovacao ? 'novo' : 'velho');
+  const c = admanLib.criarCliente({ url: 'https://x', token, fetchFn });
+  assert.deepEqual(await c.chamar('get_accounts', {}), { ok: 2 });
+  assert.equal(usados.at(-1), 'Bearer novo');
+  assert.deepEqual(pedidos.filter(m => m === 'initialize').length, 2);
+});
+
+test('tokenServidor: chave do Vercel tem prioridade; sem nada, não há acesso', async () => {
+  process.env.ADMAN_MCP_TOKEN = 'fixo';
+  try { assert.equal(await admanLib.tokenServidor(), 'fixo'); } finally { delete process.env.ADMAN_MCP_TOKEN; }
+  const antes = process.env.SUPABASE_SERVICE_ROLE_KEY; delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try { assert.equal(await admanLib.tokenServidor(), null); assert.equal(await admanLib.disponivel(), false); }
+  finally { if (antes) process.env.SUPABASE_SERVICE_ROLE_KEY = antes; }
+});
+
+test('tokenServidor: renova pelo refresh token quando está para vencer e grava o novo', async () => {
+  const antes = process.env.SUPABASE_SERVICE_ROLE_KEY; process.env.SUPABASE_SERVICE_ROLE_KEY = 'svc';
+  const gravados = [];
+  const json = (o, status = 200) => ({ ok: status < 400, status, json: async () => o });
+  const fetchFn = async (url, o = {}) => {
+    url = String(url);
+    if (url.includes('glr_config_privada') && o.method === 'POST') { gravados.push(JSON.parse(o.body)); return json({}, 201); }
+    if (url.includes('chave=eq.adman_oauth&')) return json([{ valor: JSON.stringify({ access_token: 'a1', refresh_token: 'r1', client_id: 'c1', redirect: 'https://glr/api/adman-oauth', expira_em: new Date(Date.now() + 30000).toISOString() }) }]);
+    if (url.includes('adman_oauth_cliente')) return json([{ valor: JSON.stringify({ client_id: 'c1', client_secret: 's1' }) }]);
+    if (url.includes('oauth-protected-resource')) return json({ authorization_servers: ['https://mcp.ad-man.io/'] });
+    if (url.includes('oauth-authorization-server')) return json({ authorization_endpoint: 'https://mcp.ad-man.io/authorize', token_endpoint: 'https://mcp.ad-man.io/token' });
+    if (url === 'https://mcp.ad-man.io/token') { const p = new URLSearchParams(o.body); assert.equal(p.get('grant_type'), 'refresh_token'); assert.equal(p.get('client_secret'), 's1'); return json({ access_token: 'a2', expires_in: 3600 }); }
+    throw new Error('inesperado ' + url);
+  };
+  try {
+    assert.equal(await admanLib.tokenServidor({ fetchFn }), 'a2');
+    const v = JSON.parse(gravados[0].valor);
+    assert.equal(gravados[0].chave, 'adman_oauth'); assert.equal(v.access_token, 'a2'); assert.equal(v.refresh_token, 'r1');
+  } finally { if (antes) process.env.SUPABASE_SERVICE_ROLE_KEY = antes; else delete process.env.SUPABASE_SERVICE_ROLE_KEY; }
 });

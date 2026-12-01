@@ -62,6 +62,7 @@ Router.register('agente-ml', (params, el) => {
       ]);
       // Automação Adman (tabela glr_ads_autonomo; se ainda não existir, o cartão avisa)
       try { const a = await _sb.from('glr_ads_autonomo').select('*'); state.adman = a.error ? null : (a.data || []); } catch (e) { state.adman = null; }
+      admanStatus();
       state.contasML = (contas || []).filter(c => ['meli', 'ml', 'mercadolivre'].includes(String(c.marketplace || '').toLowerCase()));
       state.planosErro = !!planos.error;
       if (!planos.error) state.planos = Object.fromEntries((planos.data || []).filter(x=>x.chave.startsWith('glr_ml_crescimento_')).map(x=>[x.chave.slice('glr_ml_crescimento_'.length),x.dados]));
@@ -322,21 +323,50 @@ Router.register('agente-ml', (params, el) => {
     await admanSalvar(id, { ligado: true, modo }, modo === 'execucao' ? 'Automação ligada: aplica a partir da próxima rodada (09:00).' : 'Ligado em simulação: só registra o que faria.');
   }
   async function admanDesligar(id) { await admanSalvar(id, { ligado: false }, 'Automação desligada nesta conta.'); }
+  // Conexão com a Adman (login OAuth, api/adman-oauth.js) — vale para o sistema todo
+  async function admanStatus() {
+    try { const r = await window.glrApiFetch('/api/adman-oauth?acao=status'); state.admanConexao = r.ok ? await r.json() : { erro: true }; }
+    catch (e) { state.admanConexao = { erro: true }; }
+    render();
+  }
+  async function admanConectar() {
+    try {
+      const r = await window.glrApiFetch('/api/adman-oauth?acao=iniciar', { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.authorization_url) { GLR.avisar(j.error || 'Não consegui iniciar a conexão com a Adman.', 'erro'); return; }
+      window.location.href = j.authorization_url;
+    } catch (e) { GLR.avisar('Não consegui iniciar a conexão com a Adman: ' + e.message, 'erro'); }
+  }
+  async function admanDesconectar() {
+    if (!(await GLR.confirmar('Desconectar a Adman? A automação para de ler e agir em todas as contas até conectar de novo.', { perigo: true }))) return;
+    const r = await window.glrApiFetch('/api/adman-oauth?acao=desconectar', { method: 'POST' });
+    if (!r.ok) { GLR.avisar('Não consegui desconectar.', 'erro'); return; }
+    GLR.avisar('Adman desconectada.', 'sucesso'); admanStatus();
+  }
   async function admanPararTudo() {
     if (!(await GLR.confirmar('Parar a automação da Adman em TODAS as contas?', { perigo: true }))) return;
     const { error } = await _sb.from('glr_ads_autonomo').update({ ligado: false, atualizado_em: new Date().toISOString(), atualizado_por: 'parar_tudo' }).eq('ligado', true);
     if (error) { GLR.avisar('Não consegui parar: ' + error.message, 'erro'); return; }
     GLR.avisar('Automação parada em todas as contas.', 'sucesso'); await carregar();
   }
+  function admanConexaoHtml() {
+    const cx = state.admanConexao;
+    return !cx ? '<span class="aml-sub">verificando conexão…</span>'
+      : cx.conectado ? `<span style="color:var(--green);font-weight:700;">Adman conectada</span>${cx.conectado_em ? ` <span class="aml-sub">desde ${new Date(cx.conectado_em).toLocaleDateString('pt-BR')}</span>` : ''} <button class="btn btn-secondary btn-sm" onclick="window._amlAdmanDesconectar()">Desconectar</button>`
+      : cx.variaveis_vercel ? '<span style="color:var(--green);font-weight:700;">Adman conectada pela chave do Vercel</span>'
+      : `<span style="color:var(--yellow);font-weight:700;">Adman não conectada</span> <button class="btn btn-primary btn-sm" onclick="window._amlAdmanConectar()">Conectar Adman</button>`;
+  }
   function renderAutomacao(id) {
-    if (state.adman == null) return `<div class="card" style="padding:14px 20px;margin-bottom:18px;"><b>Automação Adman</b><div class="aml-sub">A tabela da automação ainda não foi criada no banco.</div></div>`;
+    const conexao = admanConexaoHtml();
+    if (state.adman == null) return `<div class="card" style="padding:14px 20px;margin-bottom:18px;"><b>Automação Adman</b><div class="aml-sub">A tabela da automação ainda não foi criada no banco.</div><div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${conexao}</div></div>`;
     const a = state.adman.find(x => String(x.conta_id) === String(id));
     const ligadas = state.adman.filter(x => x.ligado).length;
     const st = !a || !a.ligado ? ['Desligada', 'var(--text-muted)'] : a.modo === 'execucao' ? ['Automático (aplica sozinho)', 'var(--green)'] : ['Simulação (só registra)', 'var(--yellow)'];
     const ult = state.logs.find(l => String(l.conta_id) === String(id) && l.origem === 'adman');
     return `<div class="card" style="padding:14px 20px;margin-bottom:18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
       <div style="flex:1;min-width:220px;"><b>Automação Adman</b> · <span style="color:${st[1]};font-weight:700;">${st[0]}</span>
-        <div class="aml-sub">Pausa anúncio sem venda e ajusta ROAS e orçamento às 09:00, no máximo 6 ações/dia e ±20% por vez.${ult ? ` Última ação: ${new Date(ult.criado_em).toLocaleDateString('pt-BR')}.` : ''}</div></div>
+        <div class="aml-sub">Pausa anúncio sem venda e ajusta ROAS e orçamento às 09:00, no máximo 6 ações/dia e ±20% por vez.${ult ? ` Última ação: ${new Date(ult.criado_em).toLocaleDateString('pt-BR')}.` : ''}</div>
+        <div style="margin-top:6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${conexao}</div></div>
       ${!a || !a.ligado ? `<button class="btn btn-secondary btn-sm" onclick="window._amlAdmanModo('${h(id)}','simulacao')">Ligar em simulação</button>` : ''}
       ${a?.ligado && a.modo !== 'execucao' ? `<button class="btn btn-primary btn-sm" onclick="window._amlAdmanModo('${h(id)}','execucao')">Passar para automático</button>` : ''}
       ${a?.ligado && a.modo === 'execucao' ? `<button class="btn btn-secondary btn-sm" onclick="window._amlAdmanModo('${h(id)}','simulacao')">Voltar para simulação</button>` : ''}
@@ -902,6 +932,8 @@ Router.register('agente-ml', (params, el) => {
   window._amlAdmanModo = admanModo;
   window._amlAdmanDesligar = admanDesligar;
   window._amlAdmanPararTudo = admanPararTudo;
+  window._amlAdmanConectar = admanConectar;
+  window._amlAdmanDesconectar = admanDesconectar;
   window._amlAnalisar = analisarAgora;
   window._amlMarcar = marcar;
   window._amlMarcarGrupo = marcarGrupo;
@@ -932,6 +964,11 @@ Router.register('agente-ml', (params, el) => {
     state.aberto = state.aberto === campId ? null : campId; render();
     if (state.aberto) { carregarProdutos(state.aberta, campId); carregarVendasItem(state.aberta); }
   };
+
+  // volta do login da Adman (api/adman-oauth.js → /#agente-ml?adman=...)
+  { const st = (window.location.hash.split('?')[1] || '').match(/(?:^|&)adman=(\w+)/)?.[1];
+    const MSG = { conectado: ['Adman conectada ao sistema.', 'sucesso'], recusado: ['O login na Adman foi cancelado.', 'erro'], expirado: ['O login na Adman expirou. Clique em Conectar Adman de novo.', 'erro'], invalido: ['Conexão com a Adman inválida. Clique em Conectar Adman de novo.', 'erro'], falhou: ['A Adman recusou a conexão. Tente de novo.', 'erro'] };
+    if (st && MSG[st]) { GLR.avisar(...MSG[st]); try { history.replaceState(null, '', '#agente-ml'); } catch (e) {} } }
 
   el.innerHTML = `<div class="page aml-ml">
     <div class="aml-copiloto"><span class="aml-chip" title="Analisa e sugere; você aplica no painel do ML">Copiloto</span></div>

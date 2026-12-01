@@ -21,10 +21,13 @@ Tabela `glr_ads_autonomo` (uma linha por conta, `supabase-ads-autonomo.sql`), me
 Chave de emergência no servidor: `ADS_AUTONOMO_DESLIGADO=1` no Vercel desliga para todas as contas.
 Teste manual: `/api/agente-cron?rodada=adman&simular=1` (nunca aplica, mesmo em modo automático).
 
-## O que falta para funcionar
+## Conectar a Adman
 
-1. **Plano Agentic Pro na Adman.** Sem ele a Adman recusa tudo; a rodada para e registra o motivo sem mexer em nada.
-2. **Variáveis no Vercel:** `ADMAN_MCP_URL` e `ADMAN_MCP_TOKEN` (endereço e chave do MCP da Adman).
+Na tela **ADS e promoções → ADS Mercado Livre**, abra uma conta: o cartão **Automação Adman** tem o botão **Conectar Adman**. Ele faz o mesmo login que o conector do claude.ai (`api/adman-oauth.js`): descoberta OAuth do MCP da Adman (`https://mcp.ad-man.io/v1/mcp`), registro dinâmico do cliente, login com PKCE e troca por access + refresh token. O acesso fica em `glr_config_privada` (chave `adman_oauth`, só o servidor lê) e vale para o sistema todo; `api/_adman.js` renova sozinho antes de vencer e tenta de novo uma vez se a Adman responder 401. O botão Desconectar apaga o acesso.
+
+Alternativa: se a Adman fornecer uma chave fixa, `ADMAN_MCP_TOKEN` no Vercel tem prioridade (e `ADMAN_MCP_URL` troca o endereço, se precisar). Para trocar o endereço de retorno do login: `ADMAN_OAUTH_REDIRECT_URI` (padrão: `https://<domínio>/api/adman-oauth`).
+
+A conta da Adman precisa do plano **Agentic Pro**; sem ele a Adman recusa tudo e a rodada para avisando, sem mexer em nada.
 
 ## O que ele pode fazer
 
