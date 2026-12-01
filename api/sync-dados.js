@@ -196,9 +196,10 @@ function mapearPedidoShopee(shopId, o) {
   };
 }
 
-// Faturamento bruto da Shopee = valor dos produtos − cupom pago pelo vendedor (decisão do dono, 01/12/2026).
-// O cupom só vem no escrow (taxas.cupomVendedor); o líquido já vinha sem ele. Sem produtos, mantém o total.
-const brutoShopee = (valorItens, bruto, cupom) => (parseFloat(valorItens) > 0 ? r2(Math.max(0, parseFloat(valorItens) - (parseFloat(cupom) || 0))) : bruto);
+// Faturamento bruto da Shopee = valor dos produtos − cupom pago pelo vendedor − moedas que o comprador usou
+// (decisões do dono, 01/12/2026: o mesmo critério do Gestor Seller). Os dois só vêm no escrow; o líquido não muda.
+// Sem produtos, mantém o total.
+const brutoShopee = (valorItens, bruto, cupom, moedas) => (parseFloat(valorItens) > 0 ? r2(Math.max(0, parseFloat(valorItens) - (parseFloat(cupom) || 0) - (parseFloat(moedas) || 0))) : bruto);
 
 // Grava lote a lote (50 pedidos): o que já foi buscado fica salvo mesmo se o
 // tempo da rodada acabar no meio. Devolve { n, completo }.
@@ -217,14 +218,15 @@ async function gravarPedidos(apiKey, shopId, sns, prazo) {
       // Devolução aceita vem de outra lista (get_return_list) e o pedido segue
       // COMPLETED — não deixa a releitura do pedido desfazer a marcação.
       // Releitura também não pode devolver o cupom do vendedor ao bruto (o pedido não traz o cupom; o escrow traz).
-      const ant = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,cupom:taxas->>cupomVendedor,cupomDet:taxas->detalhes->>voucher_from_seller`).catch(() => []);
+      const ant = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,cupom:taxas->>cupomVendedor,cupomDet:taxas->detalhes->>voucher_from_seller,moedasDesc:taxas->>moedasDesconto,moedas:taxas->>moedas`).catch(() => []);
       const porSn = new Map(ant.map(d => [d.pedido_id, d]));
       for (const l of linhas) {
         const a = porSn.get(l.pedido_id);
         if (a?.situacao === 'devolvido' && l.situacao === 'valido') l.situacao = 'devolvido';
         // escrow gravado antes de 27/11/2026 guarda o cupom só em detalhes.voucher_from_seller
         const cupom = parseFloat(a?.cupom ?? a?.cupomDet) || 0;
-        if (cupom > 0) l.valor_bruto = brutoShopee(l.valor_itens, l.valor_bruto, cupom);
+        const moedas = parseFloat(a?.moedasDesc ?? a?.moedas) || 0; // moedasDesconto desde 01/12/2026; antes só a soma moedas
+        if (cupom > 0 || moedas > 0) l.valor_bruto = brutoShopee(l.valor_itens, l.valor_bruto, cupom, moedas);
         tocar('shopee', shopId, l.criado_em);
       }
       await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id');
@@ -500,6 +502,7 @@ function taxasDoEscrow(oi) {
     // para a composição do lucro igual ao Seller Centre: cupom pago pelo vendedor, afiliado e frete
     cupomVendedor: n(oi.voucher_from_seller), afiliado: n(oi.order_ams_commission_fee), fretePagoComprador: n(oi.buyer_paid_shipping_fee), freteReal: n(oi.actual_shipping_fee), freteSubsidio: n(oi.shopee_shipping_rebate),
     taxaCartao: n(oi.credit_card_promotion), moedas: n(oi.coins) + n(oi.shopee_coins_cash_back),
+    moedasDesconto: n(oi.coins), // moedas que o comprador usou para pagar: saem do faturamento bruto
     detalhes,
   };
 }
@@ -529,7 +532,7 @@ async function enriquecerTaxasShopee(apiKey, shopId, t, prazo) {
     // Pedido concluído grava o líquido final mesmo zero/negativo (devolvido depois do repasse,
     // item perdido): sem isso ficava sem líquido e as telas estimavam uma renda que não existiu.
     const temLiquido = p => { const l = porSn[p.pedido_id]?.liquido; return l > 0 || (p.status_original === 'COMPLETED' && l < 0); }; // 0 pode ser escrow ainda não fechado: tenta de novo depois
-    const linhas = lote.filter(temLiquido).map(p => { const { status_original, ...base } = p; return { ...base, valor_bruto: brutoShopee(p.valor_itens, p.valor_bruto, porSn[p.pedido_id].cupomVendedor), liquido: r2(porSn[p.pedido_id].liquido), taxas: { ...porSn[p.pedido_id], ...(status_original === 'COMPLETED' ? {} : { estimado: true }) } }; });
+    const linhas = lote.filter(temLiquido).map(p => { const { status_original, ...base } = p; return { ...base, valor_bruto: brutoShopee(p.valor_itens, p.valor_bruto, porSn[p.pedido_id].cupomVendedor, porSn[p.pedido_id].moedasDesconto), liquido: r2(porSn[p.pedido_id].liquido), taxas: { ...porSn[p.pedido_id], ...(status_original === 'COMPLETED' ? {} : { estimado: true }) } }; });
     if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('shopee', shopId, l.criado_em)); n += linhas.length; }
   }
   return n;
@@ -723,13 +726,17 @@ function mapearPedidoTikTok(openId, o) {
   }
   const itens = [...grupos.values()];
   const somaItens = r2(itens.reduce((s, i) => s + i.preco * i.qtd, 0));
-  const valor = pg.original_total_product_price != null ? r2((parseFloat(pg.original_total_product_price) || 0) - (parseFloat(pg.seller_discount) || 0)) : somaItens;
+  // Faturamento bruto = produtos − desconto do vendedor − cupom/desconto pago pela TikTok (decisão do dono, 01/12/2026:
+  // o mesmo critério do Gestor Seller). valor_itens guarda o valor antes do desconto da TikTok, que é a base do repasse.
+  const valor = pg.original_total_product_price != null
+    ? r2((parseFloat(pg.original_total_product_price) || 0) - (parseFloat(pg.seller_discount) || 0) - (parseFloat(pg.platform_discount) || 0))
+    : r2(somaItens - (o.line_items || []).reduce((s, li) => s + (parseFloat(li.platform_discount) || 0), 0));
   const status = String(o.status || '').toUpperCase();
   return {
     marketplace: 'tiktok', conta_id: String(openId), pedido_id: String(o.id),
     criado_em: isoDeUnix(o.create_time), atualizado_mkt: o.update_time ? isoDeUnix(o.update_time) : null,
     status_original: o.status || '', situacao: statusPedido.situacaoBase(status === 'CANCELLED' ? 'cancelado' : 'valido', o.status),
-    valor_bruto: valor, valor_itens: somaItens, frete: null,
+    valor_bruto: Math.max(0, valor), valor_itens: somaItens, frete: null,
     // líquido e taxas NÃO vão aqui: vêm do acerto (enriquecerTaxasTikTok) e não podem ser apagados a cada atualização
     itens, sincronizado_em: new Date().toISOString(),
   };
@@ -1229,6 +1236,10 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
       cursor.reproc_ate = t;
     }
 
+    // TikTok v2 (01/12/2026): o bruto passou a descontar o cupom pago pela TikTok, que só vem na releitura do
+    // pedido — refaz uma vez o histórico de 90 dias da loja.
+    if (mkt === 'tiktok' && cursor.tiktok_bruto_v !== 2) { delete cursor.historico_ate; cursor.tiktok_bruto_v = 2; }
+
     const prazoConta = Math.min(prazo, Date.now() + TEMPO_FUNDO_POR_CONTA_MS);
     const limite = t - DIAS_HISTORICO * DIA;
     while (Date.now() < prazoConta) {
@@ -1689,6 +1700,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, brutoShopee };
+module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, brutoShopee, mapearPedidoTikTok };
 
 
