@@ -209,9 +209,24 @@ Router.register('agente-ml', (params, el) => {
     const id = state.aberta; if (!id) return;
     state.analisando = true; render();
     try {
+      // Conta no modo autônomo da Adman: roda agora também o agente de regras da Adman (o da agenda é às 09:00),
+      // antes do especialista — assim o especialista já enxerga o que ele mudou e não mexe na mesma campanha.
+      const autonoma = (state.adman || []).some(a => String(a.conta_id) === String(id) && a.ligado && a.modo === 'execucao');
+      let resumoAdman = '';
+      if (autonoma) {
+        const ra = await window.glrApiFetch(`/api/agente-cron?rodada=adman&conta_id=${encodeURIComponent(id)}`);
+        const ja = await ra.json().catch(() => ({}));
+        if (!ra.ok) throw new Error(ja.error || `Adman: HTTP ${ra.status}`);
+        const res = (ja.resultados || [])[0] || {};
+        if (ja.skip || res.skip) resumoAdman = `Agente de regras da Adman: ${ja.skip || res.skip}`;
+        else if (res.erro) resumoAdman = `Agente de regras da Adman falhou: ${res.erro}`;
+        else { const n = (res.acoes || []).filter(a => a.resultado === 'executado').length, f = (res.acoes || []).filter(a => a.resultado === 'erro').length; resumoAdman = `Agente de regras da Adman: ${n} ação(ões) aplicada(s)${f ? `, ${f} com falha` : ''}.`; }
+      }
       const r = await window.glrApiFetch(`/api/agente-cron?conta_id=${encodeURIComponent(id)}`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      const res2 = (j.resultados || [j])[0] || {};
+      if (autonoma) GLR.avisar(`${resumoAdman} Especialista: ${res2.aplicadas ?? 0} recomendação(ões) aplicada(s) pela Adman${res2.sugestoes ? `, ${res2.sugestoes} ficaram como sugestão` : ''}. Detalhes em Histórico.`, 'sucesso');
     } catch (e) { GLR.avisar('Não consegui analisar agora: ' + (e.message || e), 'erro'); }
     state.analisando = false;
     state.campanhas[id] = null;

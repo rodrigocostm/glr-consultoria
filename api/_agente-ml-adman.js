@@ -262,6 +262,14 @@ async function rodadaConta(cfg, h, opc = {}) {
   const desde = new Date(Date.parse(`${h.hoje}T00:00:00-03:00`) - (L.espera_dias + 1) * 864e5).toISOString();
   const hist = (await h.sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(cfg.conta_id)}&origem=eq.adman&criado_em=gte.${encodeURIComponent(desde)}&select=criado_em,resultado,dados&limit=500`).catch(() => []))
     .map(l => ({ criado_em: l.criado_em, resultado: l.resultado, entidade: l.dados?.entidade, pausa: !!l.dados?.pausa }));
+  // o especialista (copiloto) também mexe em campanha — aplicado pela Adman ou à mão: conta para a espera, casando pelo nome
+  const nomeN = t => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const copiloto = await h.sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(cfg.conta_id)}&tipo=eq.alerta&resultado=eq.executado&criado_em=gte.${encodeURIComponent(desde)}&select=criado_em,dados&limit=300`).catch(() => []);
+  for (const l of copiloto) {
+    if (!['roas_target', 'orcamento', 'pausar'].includes(l.dados?.acao)) continue;
+    const c = (dados.campanhas || []).find(x => nomeN(x.nome) === nomeN(l.dados?.campanha)); if (!c) continue;
+    hist.push({ criado_em: l.dados?.aplicado_em || l.criado_em, resultado: 'executado', entidade: `campanha:${c.id}`, pausa: l.dados?.acao === 'pausar' });
+  }
   const { acoes, ignoradas } = decidir({ ...dados, metaAcos: cfg.meta_acos }, cfg, hist);
   const saida = [];
   for (const a of acoes) {
