@@ -117,6 +117,27 @@ function _guardarLocal(k, v) {
   }
 }
 
+// Gravação que falhou (banco ocupado / tempo esgotado): tenta de novo e, se não der, AVISA —
+// antes o erro ficava só no console e o custo sumia quando o gestor recarregava a página.
+let _gravando = 0;
+window.addEventListener('beforeunload', e => { if (_gravando > 0) { e.preventDefault(); e.returnValue = ''; } }); // ainda salvando: o navegador pergunta antes de sair
+async function _tentarGravar(key, fn) {
+  _gravando++;
+  try { return await _tentarGravar1(key, fn); } finally { _gravando--; }
+}
+async function _tentarGravar1(key, fn) {
+  let ultimo;
+  for (let t = 0; t < 4; t++) {
+    try { const r = await fn(); if (!r?.error) return true; ultimo = r.error; }
+    catch (e) { ultimo = e; }
+    await new Promise(res => setTimeout(res, 1500 * (t + 1) + Math.random() * 800));
+  }
+  console.warn('[Supabase] Não gravou', key, ultimo?.message || ultimo);
+  const nome = { glr_produtos: 'os produtos', glr_vendas_custo_catalogo: 'os custos', glr_vendas_custos: 'os custos', glr_ncm_catalogo: 'o NCM' }[key] || 'a alteração';
+  try { window.GLR?.avisar?.(`Não consegui salvar ${nome} no servidor (banco ocupado). Não recarregue a página: tente salvar de novo em alguns segundos.`, 'erro'); } catch (e) {}
+  return false;
+}
+
 // ── Listas compartilhadas por vários analistas: gravação ITEM A ITEM ──
 // Antes, cada navegador subia a lista INTEIRA e sobrescrevia a do banco: quem
 // estava com a cópia velha (aba aberta de um dia pro outro, notebook dormindo)
@@ -133,9 +154,9 @@ function _salvarMesclando(key, local) {
     if (!changed.length) return Promise.resolve();
     return window.glrSalvarAcoes(changed).catch(e => console.warn('[Relatórios] Lançamentos pendentes:', e.message));
   }
-  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(async () => {
+  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(() => _tentarGravar(key, async () => {
     const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', key).maybeSingle();
-    if (error) { console.warn('[Supabase] Erro ao ler antes de gravar', key, error.message); return; }
+    if (error) return { error };
     const remoto = Array.isArray(data?.dados) ? data.dados : [];
     const base = Array.isArray(_baseSync[key]) ? _baseSync[key] : null;
     const idDe = x => (x && x.id != null) ? String(x.id) : null;
@@ -153,11 +174,12 @@ function _salvarMesclando(key, local) {
     const semIdR = remoto.filter(x => !idDe(x)), vistos = new Set(semIdR.map(x => JSON.stringify(x)));
     const final = [...resultado.values(), ...semIdR, ...local.filter(x => !idDe(x) && !vistos.has(JSON.stringify(x)))];
     const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
-    if (e2) { console.warn('[Supabase] Erro sync:', e2.message); return; }
+    if (e2) return { error: e2 };
     _baseSync[key] = final;
     _guardarLocal(key, JSON.stringify(final));
     if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
-  }).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
+    return {};
+  })).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
   return _filaSync[key];
 }
 
@@ -170,9 +192,9 @@ const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custos', 'glr
 const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
 function _salvarMapaMesclando(key, local) {
   const base = _ehMapa(_baseSync[key]) ? _baseSync[key] : null;
-  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(async () => {
+  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(() => _tentarGravar(key, async () => {
     const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', key).maybeSingle();
-    if (error) { console.warn('[Supabase] Erro ao ler antes de gravar', key, error.message); return; }
+    if (error) return { error };
     const remoto = _ehMapa(data?.dados) ? data.dados : {};
     const final = { ...remoto };
     const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -182,10 +204,11 @@ function _salvarMapaMesclando(key, local) {
       if (!(k in base) || !igual(base[k], v)) final[k] = v;      // novas/alteradas aqui
     }
     const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
-    if (e2) { console.warn('[Supabase] Erro sync:', e2.message); return; }
+    if (e2) return { error: e2 };
     _baseSync[key] = final;
     _guardarLocal(key, JSON.stringify(final));
-  }).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
+    return {};
+  })).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
   return _filaSync[key];
 }
 
