@@ -196,6 +196,10 @@ function mapearPedidoShopee(shopId, o) {
   };
 }
 
+// Faturamento bruto da Shopee = valor dos produtos − cupom pago pelo vendedor (decisão do dono, 01/12/2026).
+// O cupom só vem no escrow (taxas.cupomVendedor); o líquido já vinha sem ele. Sem produtos, mantém o total.
+const brutoShopee = (valorItens, bruto, cupom) => (parseFloat(valorItens) > 0 ? r2(Math.max(0, parseFloat(valorItens) - (parseFloat(cupom) || 0))) : bruto);
+
 // Grava lote a lote (50 pedidos): o que já foi buscado fica salvo mesmo se o
 // tempo da rodada acabar no meio. Devolve { n, completo }.
 async function gravarPedidos(apiKey, shopId, sns, prazo) {
@@ -212,9 +216,15 @@ async function gravarPedidos(apiKey, shopId, sns, prazo) {
     if (linhas.length) {
       // Devolução aceita vem de outra lista (get_return_list) e o pedido segue
       // COMPLETED — não deixa a releitura do pedido desfazer a marcação.
-      const dev = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&situacao=eq.devolvido&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id`).catch(() => []);
-      const devSet = new Set(dev.map(d => d.pedido_id));
-      for (const l of linhas) { if (devSet.has(l.pedido_id) && l.situacao === 'valido') l.situacao = 'devolvido'; tocar('shopee', shopId, l.criado_em); }
+      // Releitura também não pode devolver o cupom do vendedor ao bruto (o pedido não traz o cupom; o escrow traz).
+      const ant = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,cupom:taxas->>cupomVendedor`).catch(() => []);
+      const porSn = new Map(ant.map(d => [d.pedido_id, d]));
+      for (const l of linhas) {
+        const a = porSn.get(l.pedido_id);
+        if (a?.situacao === 'devolvido' && l.situacao === 'valido') l.situacao = 'devolvido';
+        if (parseFloat(a?.cupom) > 0) l.valor_bruto = brutoShopee(l.valor_itens, l.valor_bruto, a.cupom);
+        tocar('shopee', shopId, l.criado_em);
+      }
       await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id');
     }
     n += linhas.length;
@@ -493,7 +503,7 @@ async function enriquecerTaxasShopee(apiKey, shopId, t, prazo) {
   // A Shopee já informa comissão, taxa de serviço e o valor a receber (escrow_amount) desde o pagamento.
   // Pedido ainda não concluído grava esse valor como ESTIMADO (taxas.estimado) e, quando conclui,
   // é buscado de novo para o valor final (devolução/ajuste muda o número).
-  const sel = 'select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,status_original';
+  const sel = 'select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,valor_itens,status_original';
   const [semTaxa, aConfirmar] = await Promise.all([
     sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&situacao=eq.valido&status_original=in.(READY_TO_SHIP,PROCESSED,SHIPPED,TO_CONFIRM_RECEIVE,COMPLETED,INVOICE_PENDING)&liquido=is.null&criado_em=gte.${desdeTaxas(t)}&order=criado_em.desc&limit=300&${sel}`),
     sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&status_original=eq.COMPLETED&taxas->>estimado=eq.true&criado_em=gte.${desdeTaxas(t)}&order=criado_em.desc&limit=200&${sel}`).catch(() => []),
@@ -514,7 +524,7 @@ async function enriquecerTaxasShopee(apiKey, shopId, t, prazo) {
     // Pedido concluído grava o líquido final mesmo zero/negativo (devolvido depois do repasse,
     // item perdido): sem isso ficava sem líquido e as telas estimavam uma renda que não existiu.
     const temLiquido = p => { const l = porSn[p.pedido_id]?.liquido; return l > 0 || (p.status_original === 'COMPLETED' && l < 0); }; // 0 pode ser escrow ainda não fechado: tenta de novo depois
-    const linhas = lote.filter(temLiquido).map(p => { const { status_original, ...base } = p; return { ...base, liquido: r2(porSn[p.pedido_id].liquido), taxas: { ...porSn[p.pedido_id], ...(status_original === 'COMPLETED' ? {} : { estimado: true }) } }; });
+    const linhas = lote.filter(temLiquido).map(p => { const { status_original, ...base } = p; return { ...base, valor_bruto: brutoShopee(p.valor_itens, p.valor_bruto, porSn[p.pedido_id].cupomVendedor), liquido: r2(porSn[p.pedido_id].liquido), taxas: { ...porSn[p.pedido_id], ...(status_original === 'COMPLETED' ? {} : { estimado: true }) } }; });
     if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('shopee', shopId, l.criado_em)); n += linhas.length; }
   }
   return n;
@@ -1674,6 +1684,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML };
+module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, brutoShopee };
 
 
