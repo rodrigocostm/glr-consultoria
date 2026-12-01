@@ -35,13 +35,15 @@ test('releitura do pedido mantém o cupom fora do bruto', async () => {
     if (url.includes('mcp.tiops.com.br')) return ok({ data: { response: { order_list: [
       { order_sn: 'A1', order_status: 'COMPLETED', create_time: 1762776000, total_amount: 310, item_list: [{ item_id: 1, model_quantity_purchased: 1, model_discounted_price: 300 }] },
       { order_sn: 'B2', order_status: 'COMPLETED', create_time: 1762776000, total_amount: 100, item_list: [{ item_id: 2, model_quantity_purchased: 1, model_discounted_price: 100 }] },
+      { order_sn: 'C3', order_status: 'COMPLETED', create_time: 1762776000, total_amount: 90, item_list: [{ item_id: 3, model_quantity_purchased: 1, model_discounted_price: 90 }] },
     ] } } });
-    if (url.includes('/rest/v1/glr_pedidos') && (init.method || 'GET') === 'GET') return ok([{ pedido_id: 'A1', situacao: 'valido', cupom: '20' }, { pedido_id: 'B2', situacao: 'devolvido', cupom: null }]);
+    if (url.includes('/rest/v1/glr_pedidos') && (init.method || 'GET') === 'GET') return ok([{ pedido_id: 'A1', situacao: 'valido', cupom: '20' }, { pedido_id: 'B2', situacao: 'devolvido', cupom: null }, { pedido_id: 'C3', situacao: 'valido', cupom: null, cupomDet: '15' }]);
     if (url.includes('/rest/v1/')) { if (init.method === 'POST' && url.includes('glr_pedidos')) gravados.push(...JSON.parse(init.body)); return ok([]); }
     throw new Error('url inesperada ' + url);
   };
-  await S.gravarPedidos('k', '9', ['A1', 'B2'], Date.now() + 60000);
+  await S.gravarPedidos('k', '9', ['A1', 'B2', 'C3'], Date.now() + 60000);
   const a = gravados.find(g => g.pedido_id === 'A1'), b = gravados.find(g => g.pedido_id === 'B2');
   assert.equal(a.valor_bruto, 280); assert.equal(a.valor_itens, 300); assert.equal(a.frete, 10);
   assert.equal(b.valor_bruto, 100); assert.equal(b.situacao, 'devolvido');
+  assert.equal(gravados.find(g => g.pedido_id === 'C3').valor_bruto, 75); // escrow antigo: cupom só em detalhes.voucher_from_seller
 });

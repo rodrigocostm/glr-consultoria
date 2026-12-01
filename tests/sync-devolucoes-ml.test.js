@@ -27,7 +27,8 @@ test('reclamação a favor do comprador marca devolvido (por pedido ou pacote); 
     if (url.includes('/rest/v1/glr_pedidos') && (init.method || 'GET') === 'GET') {
       const q = decodeURIComponent(url);
       assert.ok(!/333|222/.test(q), 'só busca os pedidos a favor do comprador e não parciais');
-      if (q.includes('pedido_id=in.')) return ok([{ marketplace: 'ml', conta_id: '1', pedido_id: '111', criado_em: '2026-10-20T12:00:00Z', situacao: 'valido', valor_bruto: 50 }]);
+      if (q.includes('pedido_id=in.')) return ok([{ marketplace: 'ml', conta_id: '1', pedido_id: '111', criado_em: '2026-10-20T12:00:00Z', situacao: 'valido', valor_bruto: 50, status_original: 'paid' },
+        { marketplace: 'ml', conta_id: '1', pedido_id: '444', criado_em: '2026-10-20T12:00:00Z', situacao: 'valido', valor_bruto: 40, status_original: 'partially_refunded' }]);
       if (q.includes('pack_id=in.')) return ok([{ marketplace: 'ml', conta_id: '1', pedido_id: '555', criado_em: '2026-10-21T12:00:00Z', situacao: 'valido', valor_bruto: 70 }]);
       return ok([]);
     }
@@ -37,7 +38,8 @@ test('reclamação a favor do comprador marca devolvido (por pedido ou pacote); 
   const t = Math.floor(Date.now() / 1000);
   const r = await S.marcarDevolucoesML('mock', '1', t - 90 * 86400, t, Date.now() + 60000);
   assert.equal(r.completo, true); assert.equal(r.n, 2);
-  assert.deepEqual(gravados.map(g => [g.pedido_id, g.situacao]).sort(), [['111', 'devolvido'], ['555', 'devolvido']]);
+  assert.deepEqual(gravados.map(g => [g.pedido_id, g.situacao]).sort(), [['111', 'devolvido'], ['555', 'devolvido']]); // 444: reembolso parcial segue válido pelo que sobrou
+  assert.ok(gravados.every(g => !('status_original' in g)));
   assert.match(decodeURIComponent(path), /status=closed&type=mediations&sort=last_updated:desc&range=last_updated:after:\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000-03:00/);
 });
 
