@@ -291,6 +291,7 @@ Router.register('financeiro', async (params, el) => {
         continue;
       }
       a.n++;
+      a.unidades = (a.unidades||0) + ((Array.isArray(p.itensCusto) ? p.itensCusto : []).reduce((t,i)=>t+(parseInt(i?.qtd)||1),0) || 1);
       a.fat         += valor;
       a.liquido     += liq;
       a.recargaAds  += recarga;
@@ -436,9 +437,13 @@ Router.register('financeiro', async (params, el) => {
     const totDeducoes = totFat - totLiq;
 
     // ── 1. Faturamento ──
+    // vendas (pedidos válidos) e unidades vendidas por plataforma — cancelados e devolvidos não contam
+    const nInt = v => Number(v||0).toLocaleString('pt-BR');
+    const qtdTxt = (nv, nu) => `<span style="font-size:12px;color:var(--text-muted);font-weight:400;margin-left:6px;">${nInt(nv)} venda${nv===1?'':'s'} · ${nInt(nu)} unidade${nu===1?'':'s'}</span>`;
+    const totVendas = nomes.reduce((t,n)=>t+(plats[n].n||0),0), totUnid = nomes.reduce((t,n)=>t+(plats[n].unidades||0),0);
     const sFat = secao('fat','Faturamento',{num:totFat,txt:R$(totFat)},
-      nomes.map(n=>linha(n, plats[n].fat)).join('') +
-      (nomes.length>1 ? `<div class="fin-row" style="border-top:1px solid var(--border);margin-top:6px;"><span>Total:</span><strong>${R$(totFat)}</strong></div>` : '')
+      nomes.map(n=>`<div class="fin-row"><span>${n}:${qtdTxt(plats[n].n||0, plats[n].unidades||0)}</span><strong>${R$(plats[n].fat)}</strong></div>`).join('') +
+      (nomes.length>1 ? `<div class="fin-row" style="border-top:1px solid var(--border);margin-top:6px;"><span>Total:${qtdTxt(totVendas, totUnid)}</span><strong>${R$(totFat)}</strong></div>` : `<div class="fin-row" style="border-top:1px solid var(--border);margin-top:6px;"><span>Total:${qtdTxt(totVendas, totUnid)}</span><strong>${R$(totFat)}</strong></div>`)
     );
 
     // ── 2. Líquido Marketplace ──
