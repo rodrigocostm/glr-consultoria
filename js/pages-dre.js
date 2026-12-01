@@ -941,7 +941,8 @@ Router.register('dre', (params, el) => {
     }
     const res = contas.map((c, k) => linhas.reduce((s, l) => s + (l.vs[k] == null ? 0 : (l.tipo === 'receita' ? l.vs[k] : -l.vs[k])), 0));
     linhas.push({ nome: 'Resultado', tipo: 'resultado', vs: res, tot: soma(res) });
-    return { contas: contas.map(c => c.nome), linhas, fat, fatTot };
+    const pv = contas.map(c => parseFloat(c.vals.produtosVendidos) || 0), ads = contas.map(c => parseFloat(c.vals.ads) || 0);
+    return { contas: contas.map(c => c.nome), linhas, fat, fatTot, pv, ads };
   }
   const nomeArquivoDRE = ext => `DRE_${(clientes.find(c => c.id === estado.clienteId)?.nome || 'cliente').replace(/[^\w\-]+/g, '_')}_${String(estado.mes + 1).padStart(2, '0')}-${estado.ano}.${ext}`;
   window.dreExportarPlanilha = function() {
@@ -1025,36 +1026,62 @@ Router.register('dre', (params, el) => {
 
   // PDF: relatório próprio (cada conta + consolidado geral) num quadro invisível — antes imprimia a página
   // inteira do sistema (cabeçalho do cliente, filtros) e a tabela caía quebrada na 2ª página.
+  // PDF: um DRE embaixo do outro — Conta 1, Conta 2…, Consolidado Geral —, no mesmo formato da tela
+  // (Linha · Moeda · DRE · Percentual + Resultado + métricas). Janela própria só com o relatório.
   window.dreExportarPDF = function() {
     const M = montarMatrizDRE(); if (!M.contas.length) return;
     const cli = clientes.find(c => c.id === estado.clienteId)?.nome || 'DRE';
     const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
     const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0);
-    const pc = (v, f) => f > 0 ? ((+v || 0) / f * 100).toFixed(2).replace('.', ',') + '%' : '—';
-    const cel = (v, f, forte) => v == null ? '<td class="n">—</td><td class="p"></td>' : `<td class="n${forte ? ' f' : ''}${v < 0 ? ' neg' : ''}">${brl(v)}</td><td class="p">${pc(v, f)}</td>`;
+    const n2 = v => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v || 0);
+    const pc = (v, f) => (f > 0 ? (v || 0) / f * 100 : 0).toFixed(2).replace('.', ',') + '%';
+    const dias = diasNoMes(estado.mes, estado.ano);
     const titulo = `DRE - ${cli} - ${meses[estado.mes]} ${estado.ano}`;
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>
-      @page { size: A4 ${M.contas.length > 2 ? 'landscape' : 'portrait'}; margin: 14mm; }
-      * { box-sizing: border-box; } body { font: 11px/1.4 -apple-system, 'Segoe UI', Arial, sans-serif; color: #101828; margin: 0; }
-      .cab { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #101828; padding-bottom: 8px; margin-bottom: 14px; }
-      .marca { font-weight: 800; font-size: 18px; letter-spacing: .5px; } h1 { font-size: 17px; margin: 0; } .sub { color: #667085; font-size: 11px; margin-top: 2px; }
-      table { width: 100%; border-collapse: collapse; } th, td { padding: 6px 8px; border-bottom: 1px solid #e4e7ec; } th { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #475467; text-align: right; background: #f9fafb; }
-      th.l, td.l { text-align: left; } td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } td.p { text-align: right; color: #667085; font-size: 10px; white-space: nowrap; }
-      tr.receita td.l { font-weight: 700; } tr.resultado td { border-top: 2px solid #101828; font-weight: 800; font-size: 12px; } td.f { font-weight: 800; } td.neg { color: #b42318; }
-      .geral { background: #f2f4f7; } .rod { margin-top: 12px; color: #98a2b3; font-size: 9px; }
-    </style></head><body>
-      <div class="cab"><div><h1>${esc(cli)}</h1><div class="sub">DRE · ${esc(meses[estado.mes])} ${estado.ano} · ${M.contas.length} conta(s) + consolidado geral</div></div><div class="marca">GLR</div></div>
-      <table><thead><tr><th class="l">Linha</th>${M.contas.map(c => `<th colspan="2">${esc(c)}</th>`).join('')}<th colspan="2" class="geral">Consolidado Geral</th></tr></thead><tbody>
-      ${M.linhas.map(l => `<tr class="${l.tipo}"><td class="l">${esc(l.nome)}${l.extra ? ` <span style="color:#98a2b3">(${l.tipo})</span>` : ''}</td>${l.vs.map((v, k) => cel(v, M.fat[k], l.tipo === 'resultado')).join('')}${cel(l.tot, M.fatTot, true).replace('<td class="n', '<td class="geral n').replace('<td class="p', '<td class="geral p')}</tr>`).join('')}
-      </tbody></table>
-      <div class="rod">Gerado em ${new Date().toLocaleString('pt-BR')} · % sobre o faturamento de cada conta · consolidado = soma das contas</div>
+    // colunas: cada conta (k) e o consolidado (-1)
+    const blocos = [...M.contas.map((nome, k) => ({ nome, k })), { nome: 'Consolidado Geral', k: -1 }];
+    const bloco = ({ nome, k }) => {
+      const val = l => k < 0 ? l.tot : l.vs[k];
+      const fat = k < 0 ? M.fatTot : M.fat[k];
+      const pv = k < 0 ? M.pv.reduce((a, b) => a + b, 0) : M.pv[k];
+      const ads = k < 0 ? M.ads.reduce((a, b) => a + b, 0) : M.ads[k];
+      const res = M.linhas.find(l => l.tipo === 'resultado');
+      const r = val(res), cor = r >= 0 ? '#027a48' : '#b42318';
+      const linhas = M.linhas.filter(l => l.tipo !== 'resultado' && val(l) != null);
+      return `<section class="dre">
+        <div class="cab"><div><h1>${esc(cli)}</h1><div class="sub">${esc(nome)} · ${esc(meses[estado.mes])} ${estado.ano} · ${dias} dias</div></div>
+          <div class="res"><div class="rot">Resultado</div><div class="val" style="color:${cor}">${brl(r)}</div><div class="pct" style="color:${cor}">${pc(r, fat)} sobre faturamento</div></div></div>
+        <table><thead><tr><th class="l">${esc(nome)}</th><th class="c">Moeda</th><th>DRE</th><th>Percentual</th></tr></thead><tbody>
+          ${linhas.map(l => `<tr class="${l.tipo === 'receita' ? 'rec' : ''}"><td class="l">${esc(l.nome)}${l.extra ? ` <span class="x">(${l.tipo})</span>` : ''}</td><td class="c">R$</td><td class="n">${n2(val(l))}</td><td class="n p">${pc(val(l), fat)}</td></tr>`).join('')}
+          <tr class="tot"><td class="l">Resultado</td><td class="c">R$</td><td class="n" style="color:${cor}">${brl(r)}</td><td class="n" style="color:${cor}">${pc(r, fat)}</td></tr>
+        </tbody></table>
+        <div class="met-t">Métricas operacionais · ${dias} dias no mês</div>
+        <table class="met"><tbody>
+          <tr><td class="l">Produtos vendidos</td><td class="c"></td><td class="n">${pv ? Math.round(pv).toLocaleString('pt-BR') : '-'}</td><td></td></tr>
+          <tr><td class="l">Média de venda/dia</td><td class="c"></td><td class="n">${pv ? (pv / dias).toFixed(0) : '-'}</td><td></td></tr>
+          <tr><td class="l">Média faturamento/dia</td><td class="c">R$</td><td class="n">${fat ? n2(fat / dias) : '-'}</td><td></td></tr>
+          <tr><td class="l">Ticket médio</td><td class="c">R$</td><td class="n">${pv ? n2(fat / pv) : '-'}</td><td></td></tr>
+          <tr><td class="l">Média ADS/dia</td><td class="c">R$</td><td class="n">${ads ? n2(ads / dias) : '-'}</td><td></td></tr>
+        </tbody></table>
+      </section>`;
+    };
+    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>
+      @page { size: A4 portrait; margin: 14mm; }
+      * { box-sizing: border-box; } body { font: 12px/1.45 -apple-system, 'Segoe UI', Arial, sans-serif; color: #101828; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .dre { break-after: page; page-break-after: always; } .dre:last-child { break-after: auto; page-break-after: auto; }
+      .cab { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 2px solid #101828; }
+      h1 { font-size: 18px; margin: 0; } .sub { color: #667085; font-size: 12px; margin-top: 3px; }
+      .res { text-align: right; } .res .rot { font-size: 10px; color: #667085; } .res .val { font-size: 20px; font-weight: 800; } .res .pct { font-size: 11px; }
+      table { width: 100%; border-collapse: collapse; } th { font-size: 10px; color: #475467; text-align: right; padding: 7px 10px; border-bottom: 1px solid #d0d5dd; background: #f9fafb; }
+      td { padding: 8px 10px; border-bottom: 1px solid #eaecf0; } .l { text-align: left; font-style: italic; width: 46%; } th.l { font-style: normal; } .c { text-align: center; color: #98a2b3; width: 10%; }
+      .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .p { font-style: italic; color: #475467; } .x { color: #98a2b3; font-style: normal; font-size: 10px; }
+      tr.rec td.l { font-weight: 700; } tr.tot td { font-weight: 800; font-style: normal; border-top: 2px solid #101828; border-bottom: none; font-size: 13px; }
+      .met-t { margin: 18px 0 6px; font-size: 10px; font-weight: 600; color: #667085; } .met td { padding: 5px 10px; font-size: 11px; }
+    </style></head><body>${blocos.map(bloco).join('')}
+      <script>window.onload = function () { setTimeout(function () { window.focus(); window.print(); }, 200); }; window.onafterprint = function () { window.close(); };<\/script>
     </body></html>`;
-    const fr = document.createElement('iframe');
-    fr.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
-    document.body.appendChild(fr);
-    const doc = fr.contentWindow.document; doc.open(); doc.write(html); doc.close();
-    const orig = document.title; document.title = titulo; // nome sugerido do arquivo
-    setTimeout(() => { fr.contentWindow.focus(); fr.contentWindow.print(); setTimeout(() => { document.title = orig; fr.remove(); }, 1500); }, 250);
+    const w = window.open('', '_blank');
+    if (!w) { GLR.avisar('O navegador bloqueou a janela do PDF. Permita pop-ups para consultoriaglr.com.br e clique em PDF de novo.', 'erro'); return; }
+    w.document.open(); w.document.write(html); w.document.close();
   };
 
   window.dreAbrir = function(cid, plat, mes, ano) {
