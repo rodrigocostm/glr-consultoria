@@ -148,6 +148,12 @@
       const chaveVar = col.variacao >= 0 ? String(l[col.variacao] ?? '').trim() : '';
       const r = { linha: i + 2, sku, titulo, custo: r2(num(l[col.custo])), extra: col.extra >= 0 ? r2(num(l[col.extra])) : null, ...(chaveVar ? { chaveVar } : {}) };
       if (chaveVar && (l[col.custo] === '' || l[col.custo] == null)) return; // variação sem custo próprio: usa o do produto
+      // produto pai sem custo, mas com variações com custo na planilha: o pai não precisa de custo (não é erro)
+      if (!chaveVar && (l[col.custo] === '' || l[col.custo] == null) && col.anuncio >= 0 && col.variacao >= 0) {
+        const meus = new Set(idsDe(l[col.anuncio]));
+        const temVarComCusto = linhas.slice(1).some(o => { const cv = String(o[col.variacao] ?? '').trim(); return cv && meus.has(cv.split('#')[0]) && num(o[col.custo]) > 0; });
+        if (temVarComCusto) return;
+      }
       if (!(r.custo > 0)) { r.status = 'erro'; r.motivo = 'custo vazio ou inválido'; res.push(r); return; }
       let cands = [];
       // 1) código do anúncio / da variação (exportados pela tela): resolve SKU repetido em contas diferentes

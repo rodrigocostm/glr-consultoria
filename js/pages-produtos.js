@@ -556,7 +556,8 @@ Router.register('produtos', (params, el) => {
   }
   function celulaCusto(r, campo, i) {
     const v = r[campo];
-    return `<input class="pr-in ${campo === 'custo' && !temCusto(r) ? 'vazio' : ''}" id="pr-${campo}-${i}" inputmode="decimal" placeholder="${campo === 'custo' ? 'sem custo' : '0,00'}" value="${dec(v)}"
+    const soVar = campo === 'custo' && !(num(r.custo) > 0) && Object.values(r.custosVariacao || {}).some(x => num(x) > 0); // custo só nas variações: o pai não precisa
+    return `<input class="pr-in ${campo === 'custo' && !temCusto(r) ? 'vazio' : ''}" id="pr-${campo}-${i}" inputmode="decimal" placeholder="${campo === 'custo' ? (soVar ? 'por variação' : 'sem custo') : '0,00'}" title="${soVar ? 'O custo está nas variações — não precisa preencher o do produto' : ''}" value="${dec(v)}"
       onchange="window._prCusto(${st.rows.indexOf(r)},'${campo}',this)" onkeydown="if(event.key==='Enter')this.blur()">`;
   }
 

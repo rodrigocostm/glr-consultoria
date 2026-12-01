@@ -155,6 +155,15 @@ const BaseDados = (() => {
     return custos.length === 1 ? custos[0] : 0;
   }
 
+  // Produto com custo só por variação (sem custo no anúncio) e pedido que não diz qual variação vendeu:
+  // usa a média do custo das variações daquele anúncio (em vez de custo zero).
+  function mediaVariacoes(cat, prodMap, itemId) {
+    if (!itemId) return 0;
+    const pre = `${itemId}#`, vs = [];
+    for (const fonte of [cat, prodMap]) { for (const [k, v] of Object.entries(fonte || {})) if (k.startsWith(pre) && (parseFloat(v) || 0) > 0) vs.push(parseFloat(v)); if (vs.length) break; }
+    return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0;
+  }
+
   function custoProdutosPedido(mkt, itensBrutos, custoManual, catalogo, pedidoId) {
     const itens = Array.isArray(itensBrutos) ? itensBrutos : [];
     const qtdDe = i => parseInt(i?.qtd) || 1;
@@ -172,7 +181,7 @@ const BaseDados = (() => {
       // custo da variação (tela Produtos grava "idDoAnúncio#idDaVariação") vem antes do custo do anúncio
       const varKey = it.item_id && it.variacao_id ? `${it.item_id}#${it.variacao_id}` : '';
       const keys = [varKey, ...(mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id])].filter(Boolean).map(String);
-      total += (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0)) * qtdDe(it);
+      total += (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0) || mediaVariacoes(cat, prodMap, it.item_id)) * qtdDe(it);
     }
     if (total > 0) return total;
     // Pedido sem itens, ou custo gravado só na chave do pedido inteiro ("Nome (+1)")
