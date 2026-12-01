@@ -59,6 +59,7 @@ const GLR_KEYS = [
   'glr_contas_inativas', // lojas desligadas ({ 'shopee:123': {nome, desde} }): fora da sync, alertas e listas
   'glr_margem_minima',   // margem mínima de lucro por conta (agente de Margem → ACOS alvo)
   'glr_metas',           // meta de faturamento por cliente (Gestores, Projeção, Plano de ação) — o Gerente lê no servidor
+  'glr_metas_mes',       // meta de faturamento por mês { 'AAAA-MM': { clienteId: valor } } (Gestores; glr_metas é a vigente)
   'glr_metas_pedidos',   // meta de pedidos por cliente (Plano de ação)
   'glr_metas_tacos',     // teto de ADS (TACOS %) por cliente (Plano de ação) — os agentes de ADS não aceleram acima dele
   'glr_metas_data_combinada', // Data combinada: meta do dia de campanha por loja { 'AAAA-MM-DD': { 'mkt:conta': valor } }

@@ -121,7 +121,7 @@ Router.register('meta-diaria', (params, el) => {
     if (focado) { const i = root.querySelector(`.md-metames input[data-cli="${focado}"]`); if (i) i.focus(); }
   }
 
-  window._mdMetaMes = (cid, v) => { const m = lerJSON('glr_metas', {}) || {}, n = lerMoeda(v); if (n > 0) m[cid] = n; else delete m[cid]; gravar('glr_metas', m); render(); };
+  window._mdMetaMes = (cid, v) => { GLR.metasMes?.congelar(cid, GLR.metasMes.mesDe(new Date())); const m = lerJSON('glr_metas', {}) || {}, n = lerMoeda(v); if (n > 0) m[cid] = n; else delete m[cid]; gravar('glr_metas', m); render(); };
   window._mdDia = d => { if (!/^\d{4}-\d\d-\d\d$/.test(d)) return; st.dia = d; render(); };
   window._mdGestor = g => { st.gestor = g; gravar('glr_md_sel', { gestor: g }); render(); };
   window._mdRecarregar = () => { if (BaseDados.invalidar) BaseDados.invalidar(); carregar(true); };
