@@ -782,6 +782,20 @@ Router.register('agente-ml', (params, el) => {
     </div>`;
   }
   window._amlFiltroSug = k => { state.filtroSug = k; render(); };
+  // O que foi aplicado em cada campanha nos últimos 7 dias (agente de regras da Adman, especialista ou equipe)
+  const nNome = t => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  function mudancasDaCampanha(id, camp) {
+    const desde = Date.now() - 7 * 864e5, nome = nNome(camp.name);
+    return aplicadasDe(id, desde).filter(l => l.resultado === 'executado' && !l.dados?.erro && (
+      String(l.dados?.campaign_id) === String(camp.id) || String(l.dados?.destino_id) === String(camp.id)
+      || nNome(l.dados?.campanha) === nome || nNome(l.dados?.destino) === nome));
+  }
+  function chipsMudancas(lista) {
+    if (!lista.length) return '';
+    const quando = s => { const d = new Date(s), hoje = new Date(); return d.toDateString() === hoje.toDateString() ? `hoje ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); };
+    const curto = l => String(l.titulo || '').replace(/^(Aplicado|Sugestão):\s*/, '').replace(/\s+—\s+[^—]*$/, m => /Pausar anúncio|Mover produto/i.test(l.titulo) ? m : '');
+    return lista.slice(0, 3).map(l => `<div class="aml-mud" title="${h(semInstrucao(l.explicacao).slice(0, 300))}">✓ ${quando(l.dados?.aplicado_em || l.criado_em)} · ${h(curto(l).slice(0, 90))} <span class="aml-sub">(${h(quemAplicou(l))})</span></div>`).join('') + (lista.length > 3 ? `<div class="aml-sub">e mais ${lista.length - 3} em Histórico</div>` : '');
+  }
   function renderCampanhas(id) {
     const c = state.campanhas[id], m = mesDe(id, state.periodo), cfg = cfgDe(id);
     const tetoT = tetoConta(id); // TACOS tem teto independente do ACOS
@@ -806,7 +820,7 @@ Router.register('agente-ml', (params, el) => {
           const roasAlvo = parseFloat(x.roas_target) || (x.acos_target ? 100 / x.acos_target : 0);
           const aberta = state.aberto === String(x.id);
           const estrat = { PROFITABILITY: 'Rentabilidade', INCREASE: 'Crescimento', VISIBILITY: 'Visibilidade' }[x.strategy] || x.strategy || '';
-          return `<tr class="aml-linha${aberta ? ' aberta' : ''}" onclick="window._amlProdutos('${x.id}')"><td><div class="aml-c-nome"><span class="aml-seta">${aberta ? '▾' : '▸'}</span><div><div class="aml-c-n">${h(x.name)}${pend.has(String(x.id)) ? ' <span class="aml-chip" title="Tem sugestão pendente">sugestão</span>' : ''}</div>${estrat ? `<div class="aml-sub">${h(estrat)}</div>` : ''}</div></div></td>
+          return `<tr class="aml-linha${aberta ? ' aberta' : ''}" onclick="window._amlProdutos('${x.id}')"><td><div class="aml-c-nome"><span class="aml-seta">${aberta ? '▾' : '▸'}</span><div><div class="aml-c-n">${h(x.name)}${pend.has(String(x.id)) ? ' <span class="aml-chip" title="Tem sugestão pendente">sugestão</span>' : ''}</div>${estrat ? `<div class="aml-sub">${h(estrat)}</div>` : ''}${chipsMudancas(mudancasDaCampanha(id, x))}</div></div></td>
             <td>${statusPill(x.status)}</td>
             <td class="num">${x.budget ? R$(x.budget) : '—'}</td><td class="num">${roasAlvo ? roasX(roasAlvo) : '—'}</td>
             <td class="num">${R$(g)}</td><td class="num">${R$(v)}</td><td class="num">${g > 0 ? roasX(v / g) : '—'}</td><td class="num" style="color:${cor};font-weight:700;">${acos === Infinity ? '∞' : pct(acos)}</td><td class="num" style="color:${tacosC === Infinity ? 'var(--red)' : corTacos(tacosC, tetoT)};font-weight:700;" title="${fatC != null ? `os produtos da campanha venderam ${R$(fatC)} ${noPeriodo(state.periodo)} (orgânico + ADS)` : 'calculando pelos produtos da campanha…'}">${tacosC === undefined ? '…' : tacosC === Infinity ? '∞' : tacosC == null ? '—' : pct(tacosC)}</td></tr>
@@ -821,6 +835,14 @@ Router.register('agente-ml', (params, el) => {
       </div>${corpo}</div>`;
   }
   const roasX = v => v && isFinite(v) ? `${(+v).toFixed(1).replace('.', ',')}x` : '—';
+  function pausadoPeloAgente(contaId, f) {
+    const ids = new Set((f.itens || []).map(it => String(it.id))), nome = nNome(f.nome);
+    const l = aplicadasDe(contaId, Date.now() - 14 * 864e5).find(l => l.resultado === 'executado' && ['pausar_anuncio', 'retirar_produto'].includes(l.dados?.acao)
+      && (nNome(l.dados?.anuncio) === nome || (l.dados?.item_ids || []).some(i => ids.has(String(i)))));
+    if (!l) return '';
+    const d = new Date(l.dados?.aplicado_em || l.criado_em);
+    return d.toDateString() === new Date().toDateString() ? 'hoje' : `em ${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`;
+  }
   function renderProdutos(contaId, campId, tx, cfg) {
     const p = state.produtos[`${contaId}:${campId}`];
     if (!p || p.carregando) return '<div class="aml-sub" style="padding:10px 14px;">⏳ Carregando produtos…</div>';
@@ -841,7 +863,7 @@ Router.register('agente-ml', (params, el) => {
         const nomeCamp = id => (state.campanhas[contaId]?.lista || []).find(c => String(c.id) === String(id))?.name || `campanha ${id}`;
         const movTxt = Object.entries(f.movidos || {}).map(([id, n]) => `${n} movido${n > 1 ? 's' : ''} para ${h(nomeCamp(id))}`).join(', ');
         return `<tr><td style="white-space:normal;min-width:240px;">${f.permalink ? `<a href="${h(f.permalink)}" target="_blank" rel="noopener">${h(f.nome)}</a>` : h(f.nome)}${f.recomendado ? ' <span class="aml-chip" title="O ML recomenda anunciar">recomendado ML</span>' : ''}${pend.has(f.chave) ? ' <span class="aml-chip">sugestão</span>' : ''}</td>
-          <td style="white-space:normal;">${f.itens.length - nMov ? `${f.ativos}/${f.itens.length - nMov}` : '—'}${pausados ? ` <span class="aml-sub">(${pausados} fora)</span>` : ''}${movTxt ? `<div class="aml-sub" title="O gasto ao lado é o que ficou nesta campanha antes de mover">→ ${movTxt}</div>` : ''}</td><td class="num">${R$(f.gasto)}</td><td class="num">${Math.round(f.gasto / gastoCamp * 100)}%</td><td class="num">${R$(v)}</td><td class="num">${f.unidades}</td>
+          <td style="white-space:normal;">${f.itens.length - nMov ? `${f.ativos}/${f.itens.length - nMov}` : '—'}${pausados ? ` <span class="aml-sub">(${pausados} pausado${pausados > 1 ? 's' : ''})</span>` : ''}${pausadoPeloAgente(contaId, f) ? `<div class="aml-mud">✓ pausado pelo agente ${h(pausadoPeloAgente(contaId, f))}</div>` : ''}${movTxt ? `<div class="aml-sub" title="O gasto ao lado é o que ficou nesta campanha antes de mover">→ ${movTxt}</div>` : ''}</td><td class="num">${R$(f.gasto)}</td><td class="num">${Math.round(f.gasto / gastoCamp * 100)}%</td><td class="num">${R$(v)}</td><td class="num">${f.unidades}</td>
           <td class="num">${f.gasto > 0 ? roasX(v / f.gasto) : '—'}</td><td class="num" style="color:${cor};font-weight:700;">${acos === Infinity ? '∞' : pct(acos)}</td>
           <td class="num" style="color:${corTacos(tacosP(f), tetoT)};font-weight:700;" title="${vendaTotal(f) != null ? `vendeu ${R$(vendaTotal(f))} ${noPeriodo(state.periodo)} (orgânico + ADS)` : ''}">${vi?.carregando ? '…' : tacosP(f) === Infinity ? '∞' : tacosP(f) == null ? '—' : pct(tacosP(f))}</td></tr>`;
       }).join('')}</tbody></table></div>`;
@@ -1054,6 +1076,7 @@ Router.register('agente-ml', (params, el) => {
     .aml-esp{font-size:12px;color:var(--text-secondary);margin-top:4px;line-height:1.45;padding-left:8px;border-left:2px solid var(--purple);}
     .aml-espq{margin:10px 0 12px;padding:11px 14px;border-radius:10px;background:color-mix(in srgb,var(--purple) 8%,var(--bg-card));border:1px solid color-mix(in srgb,var(--purple) 25%,transparent);}
     .aml-espq-t{font-weight:650;font-size:13px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px;} .aml-espq-x{font-size:13px;line-height:1.55;color:var(--text-primary);} .aml-espq-e{font-size:12.5px;color:var(--text-secondary);margin-top:6px;} .aml-espq-l{margin:6px 0 0 18px;padding:0;line-height:1.55;} .aml-p-mot{font-size:13px;line-height:1.5;margin:4px 0 2px;color:var(--text-primary);}
+    .aml-mud{font-size:11.5px;color:var(--green);margin-top:3px;font-weight:600;line-height:1.4;white-space:normal;}
     .aml-chip{display:inline-block;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(99,102,241,.12);color:var(--accent);vertical-align:middle;}
     .aml-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;}
     .aml-card{padding:16px 18px;cursor:pointer;border-left:4px solid var(--c,var(--text-muted));}
