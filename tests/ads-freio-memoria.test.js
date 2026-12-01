@@ -35,11 +35,13 @@ test('ML consultivo: sugestão ignorada 2 vezes descansa; pausar e estoque nunca
   assert.doesNotMatch(linha, /tentarAplicar/);
 });
 
-test('ML: o agente só sugere e nunca tenta aplicar sozinho', () => {
+test('ML: só sugere, exceto conta com o modo autônomo da Adman em execução (01/12/2026)', () => {
   const ml = fs.readFileSync(path.join(__dirname, '../api/_agente-ml.js'), 'utf8');
   assert.match(ml, /const ML_SO_SUGERIR = true;/);
   const ini = ml.indexOf('async function tentarAplicar(d) {');
   const corpo = ml.slice(ini, ml.indexOf('aplicarAcaoML(d', ini));
-  assert.match(corpo, /if \(ML_SO_SUGERIR\) return \{ ok: false \};/);
+  assert.match(corpo, /if \(ML_SO_SUGERIR && !admanA\) return \{ ok: false \};/);
+  // a escrita pela Adman só liga com ligado=true e modo=execucao na glr_ads_autonomo
+  assert.match(ml, /glr_ads_autonomo', `conta_id=eq\.\$\{encodeURIComponent\(contaId\)\}&ligado=eq\.true&modo=eq\.execucao/);
   assert.strictEqual(ml.split('await aplicarAcaoML(').length - 1, 1, 'só tentarAplicar chama a escrita');
 });

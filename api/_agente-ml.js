@@ -151,7 +151,49 @@ async function vendas3x3(sbSelect, contaId, ontem, isoMenos) {
 // (lance mais agressivo) é sempre automático; pausar campanha e tirar produto seguem
 // o contrato ("pausar"). Mover/colocar produto e as informativas não têm escrita.
 // Devolve { ok } | { ok:false, motivo } | { ok:false, bloqueado:true } (ML recusou por permissão).
-async function aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey }) {
+// ── Escrita pela Adman (conta em modo execução na glr_ads_autonomo) ──
+// A Adman usa código próprio de campanha: acha pelo NOME (igual ao do ML); anúncio pelo MLB → grupo.
+const normNomeCamp = t => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+async function aplicarPelaAdman(d, A) {
+  const b = { marketplace: 'meli', custId: String(A.cust) };
+  const campId = async (mlId, nome) => {
+    if (!A.camps) { const r = await A.cli.chamar('get_campaigns', b); A.camps = r.campaigns || []; }
+    const alvo = normNomeCamp(A.nomeDe(mlId) || nome);
+    const m = A.camps.filter(c => normNomeCamp(c.name) === alvo && String(c.status).toLowerCase() !== 'deleted');
+    return m.length === 1 ? m[0].campaignId : null;
+  };
+  const gruposDe = async ids => (await A.cli.chamar('get_adgroups', { ...b, listingIds: ids.join(','), page: 1 })).adgroups || [];
+  try {
+    if (['roas_target', 'orcamento', 'pausar'].includes(d.acao)) {
+      const id = await campId(d.campaign_id, d.campanha);
+      if (!id) return { ok: false, motivo: `Não achei a campanha "${d.campanha}" na Adman pelo nome.` };
+      if (d.acao === 'roas_target') await A.cli.chamar('update_campaign_roas', { ...b, campaignId: id, limitRoas: +d.para });
+      else if (d.acao === 'orcamento') await A.cli.chamar('update_campaign_budget', { ...b, campaignId: id, body: { budget: +d.para } });
+      else await A.cli.chamar('update_campaign_status', { ...b, campaignId: id, body: { status: 'paused' } });
+      return { ok: true, via: 'adman' };
+    }
+    if (d.acao === 'retirar_produto' || d.acao === 'mover_produto') {
+      const ids = (d.item_ids || []).map(String); if (!ids.length) return { ok: false };
+      const grupos = await gruposDe(ids);
+      if (!grupos.length) return { ok: false, motivo: 'A Adman não achou o grupo de anúncios destes itens.' };
+      // grupo com OUTROS anúncios ativos além destes: pausar/mover afetaria produto que não foi analisado
+      const fora = grupos.filter(g => (g.listings || []).some(l => String(l.status).toLowerCase() === 'active' && !ids.includes(String(l.listingId))));
+      if (fora.length) return { ok: false, motivo: 'O grupo de anúncios na Adman tem outros produtos junto: aplicar à mão para não afetar os outros.' };
+      let dest = null;
+      if (d.acao === 'mover_produto') { dest = await campId(d.destino_id, d.destino); if (!dest) return { ok: false, motivo: `Não achei a campanha de destino "${d.destino || ''}" na Adman pelo nome.` }; }
+      for (const g of grupos) {
+        if (d.acao === 'retirar_produto') await A.cli.chamar('update_adgroup_status', { ...b, adgroupId: String(g.adgroupId), body: { status: 'paused' } });
+        else if (String(g.campaignId) !== String(dest)) await A.cli.chamar('move_adgroup', { ...b, adgroupId: String(g.adgroupId), body: { destinationCampaignId: dest } });
+      }
+      return { ok: true, via: 'adman' };
+    }
+    return { ok: false }; // colocar produto / criar campanha: continuam com a equipe
+  } catch (e) {
+    return { ok: false, motivo: `A Adman recusou: ${String(e.message || e).slice(0, 160)}.` };
+  }
+}
+
+async function aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey, adman }) {
   if (d?.experimento?.requer_aprovacao) return { ok:false, motivo:'Teste em piloto: aplicar e registrar pelo gestor no painel do Mercado Livre.' };
   if (!d?.acao || d.campaign_id == null) return { ok: false };
   const nivel = k => cfg.autonomia_ml?.[k] === 'sugerir' ? 'sugerir' : 'executar';
@@ -170,6 +212,8 @@ async function aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey }) {
       ? [['ml_ads_update_campaign', { meliUserId: contaId, campaign_id: String(d.campaign_id), status: 'paused' }]]
       : (d.item_ids || []).map(i => ['ml_ads_update_ad', { meliUserId: contaId, item_id: String(i), status: 'paused' }]);
   }
+  if (d.acao === 'mover_produto' && nivel('ajuste') === 'sugerir') return { ok: false, motivo: 'O contrato deste cliente pede aprovação para ajustar.' };
+  if (adman) return aplicarPelaAdman(d, adman);
   if (!chamadas.length) return { ok: false };
   let feitas = 0;
   try {
@@ -196,14 +240,18 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   // Escrita no Mercado Ads: null = ainda não tentou nesta rodada; true = ML aceitou;
   // false = ML recusou por permissão (401) — não tenta de novo até a próxima rodada.
   let escritaML = null;
+  let admanA = null; // escrita pela Adman: só conta com modo autônomo em execução (glr_ads_autonomo)
   const aplicadas = [];
   async function tentarAplicar(d) {
     // Decisão do dono (29/11/2026): no Mercado Livre o agente só sugere. Não tenta aplicar sozinho,
     // mesmo que o ML libere a escrita por integração; quem aplica é a equipe, no painel.
-    if (ML_SO_SUGERIR) return { ok: false };
+    // Exceção (01/12/2026): conta com o modo autônomo da Adman em EXECUÇÃO aplica as próprias recomendações pela Adman.
+    if (ML_SO_SUGERIR && !admanA) return { ok: false };
     if (d.experimento?.requer_aprovacao) return { ok: false, motivo: 'Piloto de escala: revisão e aplicação pelo gestor.' };
-    if (opc.simular || escritaML === false) return { ok: false };
-    const r = await aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey });
+    if (opc.simular || (!admanA && escritaML === false)) return { ok: false };
+    if (admanA && admanA.feitasHoje >= admanA.maxDia) return { ok: false, motivo: `Já apliquei ${admanA.maxDia} ações hoje nesta conta (limite diário).` };
+    const r = await aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey, adman: admanA });
+    if (r.ok && admanA) admanA.feitasHoje++;
     if (r.ok) escritaML = true; else if (r.bloqueado) escritaML = false;
     return r;
   }
@@ -255,6 +303,21 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     // Sugestões dos últimos 45 dias: pendentes (conferir se já foram aplicadas),
     // aplicadas (medir o resultado) e as recentes (não repetir)
     const logs = await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(contaId)}&tipo=eq.alerta&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 45 * 86400000).toISOString())}&select=id,titulo,resultado,criado_em,dados&order=criado_em.desc&limit=800`).catch(() => []);
+    // Modo autônomo da Adman em EXECUÇÃO nesta conta → o agente aplica as próprias recomendações pela Adman
+    if (!opc.simular && !opc.soMomento) {
+      const auto = (await sbSelect('glr_ads_autonomo', `conta_id=eq.${encodeURIComponent(contaId)}&ligado=eq.true&modo=eq.execucao&select=*`).catch(() => []))[0];
+      if (auto && process.env.ADS_AUTONOMO_DESLIGADO !== '1') {
+        try {
+          const ad = require('./_adman');
+          if (await ad.disponivel()) {
+            const hojeA = dataBRT(0).iso;
+            admanA = { cli: ad.criarCliente(), cust: auto.adman_cust_id || contaId, camps: null, maxDia: +(auto.limites?.max_acoes_dia) || 6,
+              feitasHoje: logs.filter(l => l.dados?.aplicado_por === 'agente' && (l.dados?.aplicado_dia === hojeA)).length,
+              nomeDe: id => { const c = campanhas.find(x => String(x.id) === String(id)); return c ? c.name : null; } };
+          }
+        } catch (e) { console.warn('[ML] Adman indisponível:', e.message); }
+      }
+    }
     const ocupadas = new Set();
     const descanso = new Set(); let descansando = 0; // sugestões ignoradas 2 vezes (preenchido mais abaixo)
     const livre = chave => !ocupadas.has(chave) && sugestoes.length < MAX_SUGESTOES;
@@ -297,8 +360,8 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
       const exec = await tentarAplicar(dados);
       if (exec.ok) {
         // gravada como aplicada: entra no acompanhamento e na medição de 7×7 dias como as do analista
-        await logar('alerta', titulo.replace(/^Sugestão:\s*/, 'Aplicado: '), `${explicacao} Aplicado pelo agente no Mercado Ads.`,
-          { chave, ...dados, aplicado_em: new Date().toISOString(), aplicado_dia: dataBRT(0).iso, aplicado_por: 'agente' }, 'executado');
+        await logar('alerta', titulo.replace(/^Sugestão:\s*/, 'Aplicado: '), `${explicacao} Aplicado pelo agente no Mercado Ads${exec.via === 'adman' ? ' (pela Adman, modo autônomo)' : ''}.`,
+          { chave, ...dados, aplicado_em: new Date().toISOString(), aplicado_dia: dataBRT(0).iso, aplicado_por: 'agente', ...(exec.via ? { aplicado_via: exec.via } : {}) }, 'executado');
         aplicadas.push(titulo);
         return true;
       }
@@ -378,6 +441,13 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
       const t = Date.parse(d.aplicado_em || l.criado_em), k = String(d.campaign_id);
       if (t && (!ultimaMudanca.has(k) || t > ultimaMudanca.get(k))) ultimaMudanca.set(k, t);
     }
+    // mudanças do agente de regras da Adman (código de campanha próprio): casa pelo nome da campanha
+    const logsAdman = await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(contaId)}&origem=eq.adman&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 14 * 864e5).toISOString())}&select=criado_em,dados&limit=300`).catch(() => []);
+    for (const l of logsAdman) {
+      const x = C.find(o => normNomeCamp(o.c.name) === normNomeCamp(l.dados?.campanha)); if (!x) continue;
+      const t = Date.parse(l.criado_em), k = String(x.id);
+      if (t && (!ultimaMudanca.has(k) || t > ultimaMudanca.get(k))) ultimaMudanca.set(k, t);
+    }
     for (const x of C) {
       x.idadeDias = x.c.date_created ? (agora - new Date(x.c.date_created).getTime()) / 864e5 : Infinity;
       x.mudouHa = ultimaMudanca.has(String(x.id)) ? (agora - ultimaMudanca.get(String(x.id))) / 864e5 : Infinity;
@@ -436,7 +506,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
           const dados = { ...d, aplicado_em: new Date().toISOString(), aplicado_dia: diaBRT(l.criado_em) < ontem ? ontem : hojeIso, aplicado_por: 'detectado', deteccao: obs };
           await sbUpdate('glr_agente_log', `id=eq.${l.id}`, { resultado: 'executado', dados });
           l.resultado = 'executado'; l.dados = dados; detectadas++;
-        } else if (Date.now() - new Date(l.criado_em).getTime() > 7 * 86400000) {
+        } else if (Date.now() - new Date(l.criado_em).getTime() > 7 * 86400000 || (admanA && ['roas_target', 'orcamento', 'pausar', 'retirar_produto', 'mover_produto'].includes(d.acao))) {
           const dados = { ...d, expirado_em: new Date().toISOString() };
           await sbUpdate('glr_agente_log', `id=eq.${l.id}`, { resultado: 'expirado', dados });
           l.resultado = 'expirado'; l.dados = dados; expiradas++;
@@ -990,7 +1060,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     }
     const nProdutos = C.reduce((s, x) => s + x.familias.length, 0);
     await logar('sistema', `Análise ML concluída — ${aplicadas.length ? `${aplicadas.length} aplicada(s) pelo agente, ` : ''}${sugestoes.length} sugestão(ões)`,
-      `${ML_SO_SUGERIR ? 'No Mercado Livre o agente só sugere: as ações ficam para a equipe aplicar no painel. ' : escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}${descansando ? `${descansando} sugestão(ões) que venceram 2 vezes sem ser aplicadas ficaram em descanso. ` : ''}Modo copiloto: aplique no painel do ML.`,
+      `${admanA ? `Modo autônomo pela Adman: ${aplicadas.length} ação(ões) aplicada(s) sozinho nesta análise (limite ${admanA.maxDia}/dia). ` : ML_SO_SUGERIR ? 'No Mercado Livre o agente só sugere: as ações ficam para a equipe aplicar no painel. ' : escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}${descansando ? `${descansando} sugestão(ões) que venceram 2 vezes sem ser aplicadas ficaram em descanso. ` : ''}${admanA ? 'O que não deu para aplicar ficou como sugestão.' : 'Modo copiloto: aplique no painel do ML.'}`,
       { campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML === null ? 'nao_testada' : escritaML ? 'liberada' : 'bloqueada', tacos_mes: tacosMes, limite_pausa: limitePausa, taxa_cancelamento: taxaCancel, detectadas, medidas, expiradas, descansando }, 'executado');
     return { conta_id: contaId, marketplace: 'ml', campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML, tacos_mes: tacosMes, detectadas, medidas, expiradas };
   } catch (e) {
@@ -999,4 +1069,4 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   }
 }
 
-module.exports = { processarContaML, aplicarAcaoML, agruparFamilias, listarAnunciosML, normalizarAnuncios };
+module.exports = { processarContaML, aplicarAcaoML, aplicarPelaAdman, agruparFamilias, listarAnunciosML, normalizarAnuncios };

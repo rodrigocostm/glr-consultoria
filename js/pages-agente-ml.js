@@ -944,7 +944,7 @@ Router.register('agente-ml', (params, el) => {
     switch (state.aba) {
       case 'acoes':
         return automatica
-          ? `<div class="card" style="padding:16px;margin:12px 0"><b>Automação Adman ativa</b><p>As recomendações manuais de rotina não são exibidas nesta conta. Acompanhe ações, falhas e alertas em Histórico.</p></div>${renderResultados(id)}`
+          ? `<div class="card" style="padding:16px;margin:12px 0"><b>Modo autônomo pela Adman</b><p class="aml-sub" style="margin:4px 0 0">O agente aplica sozinho as próprias recomendações (ROAS, orçamento, pausar e mover anúncio), dentro dos limites do contrato e de até 6 ações por dia. O que ele aplicou fica em Histórico. Abaixo aparece só o que ele não conseguiu aplicar — esses passos ficam com a equipe.</p></div>${renderSugestoes(id)}${renderResultados(id)}`
           : `${semModo}${renderSugestoes(id)}${renderResultados(id)}`;
       case 'campanhas': return renderCampanhas(id);
       case 'produtos': return renderCrescimento(id) || '<div class="card aml-sub" style="padding:18px">Os produtos de cada campanha abrem na aba Campanhas (clique na campanha).</div>';
