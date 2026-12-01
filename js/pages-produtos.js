@@ -25,8 +25,8 @@ Router.register('produtos', (params, el) => {
   const num = v => { const x = parseFloat(String(v ?? '').replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isNaN(x) ? 0 : x; };
   const dec = v => (num(v) > 0 ? num(v).toFixed(2).replace('.', ',') : '');
   const clone = o => JSON.parse(JSON.stringify(o));
-  const MKT = { ml: { nome: 'Mercado Livre', cor: '#d9a400', sigla: 'ML' }, shopee: { nome: 'Shopee', cor: '#eb6834', sigla: 'SH' } };
-  const mktDe = m => { m = String(m || '').toLowerCase(); return m.includes('shopee') ? 'shopee' : (['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : null); };
+  const MKT = { ml: { nome: 'Mercado Livre', cor: '#d9a400', sigla: 'ML' }, shopee: { nome: 'Shopee', cor: '#eb6834', sigla: 'SH' }, tiktok: { nome: 'TikTok Shop', cor: '#111111', sigla: 'TT' } };
+  const mktDe = m => { m = String(m || '').toLowerCase(); return m.includes('shopee') ? 'shopee' : m.startsWith('tiktok') ? 'tiktok' : (['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : null); };
   const POR_PAGINA = 25;
   const cfgPortal = window._portalConfig || null;
   const portal = !!cfgPortal;
@@ -58,7 +58,7 @@ Router.register('produtos', (params, el) => {
   const novoId = () => Date.now() * 100 + Math.floor(Math.random() * 100);
 
   // Chaves do catálogo de custos para um anúncio (as que Vendas/Promoções procuram)
-  const chavesCatalogo = a => a.mkt === 'shopee' ? [String(a.id), a.nome].filter(Boolean) : [String(a.id)];
+  const chavesCatalogo = a => a.mkt === 'shopee' || a.mkt === 'tiktok' ? [String(a.id), a.nome].filter(Boolean) : [String(a.id)];
   const custoTotal = p => (num(p.custo) + num(p.custoExtra));
   // Grava o custo do produto em cada anúncio associado; tira dos que saíram
   // (só se o valor ainda for o do produto — não apaga custo lançado à mão)
@@ -127,6 +127,20 @@ Router.register('produtos', (params, el) => {
         }
         if (lote.length < 100) break;
       }
+    } else if (c.mkt === 'tiktok') {
+      let token = '';
+      for (let pg = 0; pg < 60; pg++) {
+        st.progresso = `${c.nome}: produtos ${out.length}…`; render();
+        const r = await tentar(() => MarketplaceAPI.call('tiktok_search_products', { open_id: c.id, page_size: 100, status: 'ACTIVATE', ...(token ? { page_token: token } : {}) }));
+        const d = r?.data || r || {};
+        for (const p of (d.products || [])) {
+          const skus = p.skus || [];
+          const vars = skus.length > 1 ? skus.map(k => ({ id: String(k.id), sku: k.seller_sku || '', nome: String(k.seller_sku || k.id).trim() })) : null;
+          out.push({ mkt: 'tiktok', conta: c.id, contaNome: c.nome, id: String(p.id), nome: p.title, sku: skus.length === 1 ? (skus[0].seller_sku || '') : '', imagem: '', preco: parseFloat(skus[0]?.price?.tax_exclusive_price) || null, ...(vars ? { variacoes: vars } : {}) });
+        }
+        token = d.next_page_token || '';
+        if (!token || !(d.products || []).length) break;
+      }
     } else {
       const ids = [];
       for (let off = 0; off < 5000; off += 100) {
@@ -157,6 +171,7 @@ Router.register('produtos', (params, el) => {
     const extras = new Map();
     const vendas = new Map(); // unidades vendidas em 90 dias por anúncio: 'mkt:id' e 'mkt:n:nome'
     const somaV = (k, q) => vendas.set(k, (vendas.get(k) || 0) + q);
+    const fotos = new Map(); // 'mkt:id' → imagem do item no pedido (TikTok não manda foto na lista de produtos)
     for (const c of st.contas || []) {
       for (let off = 0; off < 6000; off += 1000) {
         const { data, error } = await _sb.from('glr_pedidos').select('itens').eq('marketplace', c.mkt).eq('conta_id', String(c.id))
@@ -166,6 +181,7 @@ Router.register('produtos', (params, el) => {
           const id = String(it.item_id || ''), nome = String(it.nome || '').trim();
           if (!id && !nome) continue;
           const qtd = parseInt(it.qtd) || 1;
+          if (id && it.imagem && !fotos.has(`${c.mkt}:${id}`)) fotos.set(`${c.mkt}:${id}`, String(it.imagem));
           if (id) somaV(`${c.mkt}:${id}`, qtd);
           if (nome) somaV(`${c.mkt}:n:${nome.toLowerCase()}`, qtd);
           if ((id && temId.has(`${c.mkt}:${id}`)) || temNome.has(`${c.mkt}:${nome.toLowerCase()}`)) continue;
@@ -180,7 +196,7 @@ Router.register('produtos', (params, el) => {
     }
     // foto: o anúncio pausado/encerrado ainda responde pelo id na conta do próprio vendedor
     const porConta = new Map();
-    for (const e of extras.values()) if (e.id && /^\d|^MLB/i.test(e.id)) { const k = `${e.mkt}:${e.conta}`; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(e); }
+    for (const e of extras.values()) if (e.mkt !== 'tiktok' && e.id && /^\d|^MLB/i.test(e.id)) { const k = `${e.mkt}:${e.conta}`; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(e); }
     for (const [k, es] of porConta) {
       const [mkt, conta] = k.split(':');
       try {
@@ -203,6 +219,7 @@ Router.register('produtos', (params, el) => {
       if (minha !== geracao) return;
     }
     st.vendas90 = vendas;
+    for (const a of [...st.anuncios, ...extras.values()]) if (!a.imagem && fotos.has(`${a.mkt}:${a.id}`)) a.imagem = fotos.get(`${a.mkt}:${a.id}`);
     st.anuncios = [...st.anuncios, ...extras.values()];
   }
  // troca de cliente no meio da busca: descarta a busca antiga
@@ -381,7 +398,7 @@ Router.register('produtos', (params, el) => {
     }
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const d = v => num(v) > 0 ? num(v).toFixed(2).replace('.', ',') : '';
-    const nomeMkt = m => m === 'ml' ? 'Mercado Livre' : m === 'shopee' ? 'Shopee' : (MKT[m]?.sigla || m);
+    const nomeMkt = m => m === 'ml' ? 'Mercado Livre' : m === 'shopee' ? 'Shopee' : m === 'tiktok' ? 'TikTok Shop' : (MKT[m]?.sigla || m);
     const linhas = [['tipo', 'conta', 'marketplace', 'sku', 'titulo', 'variacao', 'anuncio', 'codigo da variacao', 'custo', 'custo extra', 'vendidos 90 dias'].join(';')];
     for (const r of filtrar(montarLinhas())) {
       const ans = r.anuncios || [];
