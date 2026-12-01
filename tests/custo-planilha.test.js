@@ -17,7 +17,7 @@ test('lê o .xlsx sem biblioteca e acha as colunas do relatório do Gestor Selle
   assert.deepEqual(linhas[0].slice(0, 3), ['SKU Interno', 'Título', 'Custo Unitário Médio']);
   assert.equal(linhas[5][1], 'Kit Cozinha Infantil & Cia');
   assert.equal(linhas[1][2], 119);
-  assert.deepEqual(CP.acharColunas(linhas[0]), { sku: 0, titulo: 1, custo: 2, extra: -1 }); // ignora "Custo Ads"
+  assert.deepEqual(CP.acharColunas(linhas[0]), { sku: 0, titulo: 1, custo: 2, extra: -1, anuncio: -1, variacao: -1 }); // ignora "Custo Ads"
 });
 
 test('casa por SKU do produto ou do anúncio, cai para o título e separa os erros', async () => {
@@ -46,4 +46,15 @@ test('CSV com ; aspas e vírgula decimal', () => {
   assert.deepEqual(l, [['sku', 'nome', 'custo'], ['A;1', 'Mesa "X"', '1.234,50']]);
   assert.equal(CP.num('1.234,50'), 1234.5);
   assert.equal(CP.casar([['titulo'], ['x']], alvos).erro.includes('custo'), true);
+});
+
+test('SKU repetido em contas diferentes casa pelo anúncio; variação recebe custo próprio', () => {
+  const alvos = [{ id: 1, sku: 'A', nome: 'Mesa', custo: 0, anuncios: [{ id: '111', sku: 'A', nome: 'Mesa' }] },
+    { id: 2, sku: 'A', nome: 'Mesa', custo: 50, anuncios: [{ id: '222', sku: 'A', nome: 'Mesa' }], custosVariacao: { '222#9': 40 } }];
+  const r = CP.casar([['tipo', 'conta', 'sku', 'titulo', 'variacao', 'anuncio', 'codigo da variacao', 'custo', 'custo extra'],
+    ['produto', 'Loja 1', 'A', 'Mesa', '', 'shopee:111', '', '100', ''],
+    ['produto', 'Loja 2', 'A', 'Mesa', '', 'shopee:222', '', '60', ''],
+    ['variacao', 'Loja 2', 'A', 'Mesa', 'Preto', 'shopee:222', '222#9', '45', ''],
+    ['variacao', 'Loja 2', 'A', 'Mesa', 'Branco', 'shopee:222', '222#8', '', '']], alvos);
+  assert.deepEqual(r.linhas.map(x => [x.status, x.alvo && x.alvo.id, x.chaveVar || null, x.custo]), [['muda', 1, null, 100], ['muda', 2, null, 60], ['muda', 2, '222#9', 45]]);
 });

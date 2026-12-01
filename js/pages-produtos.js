@@ -308,10 +308,30 @@ Router.register('produtos', (params, el) => {
   }
 
   // ── Planilha ──
-  function exportarCsv() {
-    const linhas = [['sku', 'nome', 'custo', 'custo_extra', 'anuncios'].join(';')];
-    for (const r of montarLinhas()) linhas.push([r.sku, `"${String(r.nome || '').replace(/"/g, '""')}"`, num(r.custo).toFixed(2).replace('.', ','), num(r.custoExtra).toFixed(2).replace('.', ','), r.anuncios.map(a => `${a.mkt}:${a.id}`).join(' ')].join(';'));
-    const blob = new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
+  // Planilha de custo: uma linha por produto (com a CONTA de cada anúncio — cliente com várias lojas
+  // tem o mesmo SKU em contas diferentes) e, logo abaixo, uma linha por VARIAÇÃO (custo próprio; vazio =
+  // usa o do produto). As colunas "anuncio" e "codigo da variacao" fazem a importação casar sem dúvida.
+  async function exportarCsv() {
+    if (st.carregando) { GLR.avisar('Espere os anúncios do cliente terminarem de carregar.', 'info'); return; }
+    const rowsAntes = montarLinhas();
+    const pend = rowsAntes.filter(r => variacoesDaLinha(r).pendentes);
+    if (pend.length) {
+      GLR.avisar(`Lendo as variações de ${pend.length} produto(s) da Shopee antes de exportar…`, 'info');
+      for (const r of pend) { try { await carregarVariacoesShopee(r); } catch (e) {} }
+    }
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const d = v => num(v) > 0 ? num(v).toFixed(2).replace('.', ',') : '';
+    const nomeMkt = m => m === 'ml' ? 'Mercado Livre' : m === 'shopee' ? 'Shopee' : (MKT[m]?.sigla || m);
+    const linhas = [['tipo', 'conta', 'marketplace', 'sku', 'titulo', 'variacao', 'anuncio', 'codigo da variacao', 'custo', 'custo extra'].join(';')];
+    for (const r of montarLinhas()) {
+      const ans = r.anuncios || [];
+      const contas = [...new Set(ans.map(a => a.contaNome || a.conta).filter(Boolean))].join(' + ');
+      const mkts = [...new Set(ans.map(a => nomeMkt(a.mkt)))].join(' + ');
+      linhas.push(['produto', q(contas), q(mkts), q(r.sku), q(r.nome), '', q(ans.map(a => `${a.mkt}:${a.id}`).join(' ')), '', d(r.custo), d(r.custoExtra)].join(';'));
+      for (const v of variacoesDaLinha(r).lista)
+        linhas.push(['variacao', q(v.a.contaNome || v.a.conta), q(nomeMkt(v.a.mkt)), q(v.sku || r.sku), q(r.nome), q(v.nome || 'Variação sem nome'), q(`${v.a.mkt}:${v.a.id}`), q(v.chave), d(r.custosVariacao?.[v.chave]), ''].join(';'));
+    }
+    const blob = new Blob(['\ufeff' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = `produtos_${(GLR.clientes.find(c => String(c.id) === String(st.cliente))?.nome || st.cliente).replace(/\s+/g, '_')}.csv`; a.click();
   }
@@ -353,9 +373,12 @@ Router.register('produtos', (params, el) => {
           let p = idReal ? porId.get(String(idReal)) : null;
           const ant = p ? clone(p) : null;
           if (!p) { p = materializar(r.alvo); p.id += n; lista.push(p); porId.set(String(p.id), p); if (r.alvo.virtual) st.materializados[r.alvo.id] = p.id; }
-          else if (!(custoTotal(ant) > 0)) p.custoExtra = num(r.alvo.custoExtra);
-          p.custo = r.custo;
-          if (r.extra != null && !isNaN(r.extra)) p.custoExtra = r.extra;
+          else if (!(custoTotal(ant) > 0) && !r.chaveVar) p.custoExtra = num(r.alvo.custoExtra);
+          if (r.chaveVar) { p.custosVariacao = { ...(p.custosVariacao || {}), [r.chaveVar]: r.custo }; } // custo só desta variação
+          else {
+            p.custo = r.custo;
+            if (r.extra != null && !isNaN(r.extra)) p.custoExtra = r.extra;
+          }
           p.atualizadoEm = agora;
           if (sincronizarCatalogo(p, ant, cat)) catMudou = true;
           n++;
@@ -427,7 +450,9 @@ Router.register('produtos', (params, el) => {
     const nMarc = res.linhas.filter(r => r.status === 'muda' && r.marcado).length;
     const aba = (k, t, n) => `<button class="pr-chip ${m.aba === k ? 'on' : ''}" onclick="window._prImpAba('${k}')">${t} <b>${n}</b></button>`;
     const lista = res.linhas.filter(r => m.aba === 'iguais' ? (r.status === 'igual' || r.status === 'repetida') : r.status === m.aba);
-    const cabProd = r => r.alvo ? `${h(r.alvo.nome)}<div class="pr-mut">${h(r.alvo.sku ? 'SKU ' + r.alvo.sku : 'anúncio sem SKU')}${r.alvo.virtual ? '' : ' · cadastrado'}</div>` : '';
+    const varNome = r => { if (!r.chaveVar || !r.alvo) return ''; const v = variacoesDaLinha(r.alvo).lista.find(x => x.chave === r.chaveVar); return v ? (v.nome || 'variação') : `variação ${r.chaveVar.split('#')[1] || ''}`; };
+    const contaDe = r => { if (!r.alvo) return ''; const ans = r.chaveVar ? (r.alvo.anuncios || []).filter(a => String(a.id) === r.chaveVar.split('#')[0]) : (r.alvo.anuncios || []); return [...new Set(ans.map(a => a.contaNome || a.conta).filter(Boolean))].join(' + '); };
+    const cabProd = r => r.alvo ? `${h(r.alvo.nome)}${r.chaveVar ? `<div><span class="pr-mut">↳</span> <b>${h(varNome(r))}</b></div>` : ''}<div class="pr-mut">${h(r.alvo.sku ? 'SKU ' + r.alvo.sku : 'anúncio sem SKU')}${contaDe(r) ? ' · ' + h(contaDe(r)) : ''}${r.alvo.virtual ? '' : ' · cadastrado'}</div>` : '';
     let tab;
     if (m.aba === 'erro') {
       tab = `<table class="pr-tab"><thead><tr><th>Linha</th><th>SKU na planilha</th><th>Título na planilha</th><th class="pr-n">Custo</th><th>Por que ficou de fora</th></tr></thead><tbody>${lista.map(r => `<tr>
@@ -438,7 +463,7 @@ Router.register('produtos', (params, el) => {
       tab = `<table class="pr-tab"><thead><tr>${editavel ? `<th><input type="checkbox" ${nMarc === rs.muda ? 'checked' : ''} onchange="window._prImpTodos(this.checked)"></th>` : ''}<th>Linha</th><th>SKU na planilha</th><th>Produto no sistema</th><th>Casou por</th><th class="pr-n">Custo atual</th><th class="pr-n">Custo novo</th></tr></thead><tbody>${lista.map(r => `<tr>
         ${editavel ? `<td><input type="checkbox" ${r.marcado ? 'checked' : ''} onchange="window._prImpMarcar(${r.i}, this.checked)"></td>` : ''}
         <td>${r.linha}</td><td class="pr-sku pr-imp-sku">${h(r.sku || '—')}</td><td class="pr-tit">${cabProd(r)}</td>
-        <td>${r.via === 'titulo' ? '<span style="color:var(--yellow)">título</span>' : 'SKU'}</td>
+        <td>${r.via === 'titulo' ? '<span style="color:var(--yellow)">título</span>' : r.via === 'anuncio' ? (r.chaveVar ? 'variação' : 'anúncio') : 'SKU'}</td>
         <td class="pr-n">${r.custoAntigo > 0 ? R$(r.custoAntigo) : '<span class="pr-sem">sem custo</span>'}</td>
         <td class="pr-n"><b>${R$(r.custo)}</b>${r.status === 'repetida' ? `<div class="pr-nota">${h(r.motivo)}</div>` : ''}</td></tr>`).join('')}</tbody></table>`;
     }

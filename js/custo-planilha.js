@@ -118,8 +118,10 @@
       sku: ach(x => x === 'sku interno', x => x === 'sku', x => x.startsWith('sku')),
       titulo: ach(x => x === 'titulo', x => x === 'nome', x => x.startsWith('titulo')),
       custo: ach(x => ['custo unitario medio', 'custo unitario', 'custo', 'preco de custo'].includes(x),
-        x => x.startsWith('custo') && !/extra|ads|frete|envio|total/.test(x)),
+        x => x.startsWith('custo') && !/extra|ads|frete|envio|total|atual/.test(x)),
       extra: ach(x => x.startsWith('custo extra')),
+      anuncio: ach(x => x === 'anuncio' || x === 'anuncios' || x === 'codigo do anuncio'),
+      variacao: ach(x => x === 'codigo da variacao' || x === 'id variacao' || x === 'variacao id' || x === 'codigo variacao'),
     };
   }
 
@@ -130,21 +132,28 @@
     const col = acharColunas(cab);
     if (col.sku < 0 && col.titulo < 0) return { erro: 'Não achei a coluna de SKU nem a de título na planilha.', col };
     if (col.custo < 0) return { erro: 'Não achei a coluna de custo (ex.: "Custo Unitário Médio" ou "custo").', col };
-    const porSku = new Map(), porTit = new Map();
+    const porSku = new Map(), porTit = new Map(), porAn = new Map();
     const add = (m, k, a) => { if (!k) return; if (!m.has(k)) m.set(k, new Set()); m.get(k).add(a); };
     for (const a of alvos) {
       add(porSku, normSku(a.sku), a); add(porTit, normTit(a.nome), a);
-      for (const an of a.anuncios || []) { add(porSku, normSku(an.sku), a); add(porTit, normTit(an.nome), a); }
+      for (const an of a.anuncios || []) { add(porSku, normSku(an.sku), a); add(porTit, normTit(an.nome), a); add(porAn, String(an.id), a); }
     }
+    // "shopee:123 ml:MLB456" ou "123" → ids de anúncio
+    const idsDe = v => String(v ?? '').split(/[\s,]+/).map(x => x.replace(/^[a-z]+:/i, '').trim()).filter(Boolean);
     const res = [];
     linhas.slice(1).forEach((l, i) => {
       const sku = col.sku >= 0 ? String(l[col.sku] ?? '').trim() : '';
       const titulo = col.titulo >= 0 ? String(l[col.titulo] ?? '').trim() : '';
       if (!sku && !titulo && (l[col.custo] === '' || l[col.custo] == null)) return; // linha vazia
-      const r = { linha: i + 2, sku, titulo, custo: r2(num(l[col.custo])), extra: col.extra >= 0 ? r2(num(l[col.extra])) : null };
+      const chaveVar = col.variacao >= 0 ? String(l[col.variacao] ?? '').trim() : '';
+      const r = { linha: i + 2, sku, titulo, custo: r2(num(l[col.custo])), extra: col.extra >= 0 ? r2(num(l[col.extra])) : null, ...(chaveVar ? { chaveVar } : {}) };
+      if (chaveVar && (l[col.custo] === '' || l[col.custo] == null)) return; // variação sem custo próprio: usa o do produto
       if (!(r.custo > 0)) { r.status = 'erro'; r.motivo = 'custo vazio ou inválido'; res.push(r); return; }
-      let cands = sku ? [...(porSku.get(normSku(sku)) || [])] : [];
-      r.via = 'sku';
+      let cands = [];
+      // 1) código do anúncio / da variação (exportados pela tela): resolve SKU repetido em contas diferentes
+      const ids = chaveVar ? [chaveVar.split('#')[0]] : col.anuncio >= 0 ? idsDe(l[col.anuncio]) : [];
+      if (ids.length) { const set = new Set(); for (const id of ids) for (const a of (porAn.get(id) || [])) set.add(a); cands = [...set]; r.via = 'anuncio'; }
+      if (!cands.length) { cands = sku ? [...(porSku.get(normSku(sku)) || [])] : []; r.via = 'sku'; }
       if (!cands.length && titulo) { cands = [...(porTit.get(normTit(titulo)) || [])]; r.via = 'titulo'; }
       if (!cands.length) { r.status = 'erro'; r.motivo = 'nenhum produto com esse SKU nem esse título'; r.via = null; }
       else if (cands.length > 1) { r.status = 'erro'; r.motivo = `${r.via === 'sku' ? 'SKU' : 'título'} bate com ${cands.length} produtos diferentes`; r.opcoes = cands.map(a => a.sku || a.nome); }
@@ -153,7 +162,7 @@
     });
     // mesmo produto recebendo custos diferentes de linhas diferentes: nenhuma vale
     const porAlvo = new Map();
-    for (const r of res) if (r.status === 'ok') { const k = String(r.alvo.id); if (!porAlvo.has(k)) porAlvo.set(k, []); porAlvo.get(k).push(r); }
+    for (const r of res) if (r.status === 'ok') { const k = String(r.alvo.id) + (r.chaveVar ? '#' + r.chaveVar : ''); if (!porAlvo.has(k)) porAlvo.set(k, []); porAlvo.get(k).push(r); }
     for (const grupo of porAlvo.values()) {
       if (grupo.length < 2) continue;
       const custos = new Set(grupo.map(r => r.custo));
@@ -161,6 +170,7 @@
       else for (const r of grupo.slice(1)) { r.status = 'repetida'; r.motivo = `mesmo produto e mesmo custo da linha ${grupo[0].linha}`; }
     }
     for (const r of res) if (r.status === 'ok') {
+      if (r.chaveVar) { r.custoAntigo = r2(+(r.alvo.custosVariacao || {})[r.chaveVar] || 0); r.status = Math.abs(r.custoAntigo - r.custo) < 0.005 ? 'igual' : 'muda'; continue; }
       r.custoAntigo = r2((+r.alvo.custo || 0));
       r.status = Math.abs(r.custoAntigo - r.custo) < 0.005 && (r.extra == null || Math.abs((+r.alvo.custoExtra || 0) - r.extra) < 0.005) ? 'igual' : 'muda';
     }
