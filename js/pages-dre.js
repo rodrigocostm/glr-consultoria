@@ -332,6 +332,9 @@ Router.register('dre', (params, el) => {
   };
 
   let linhasCustom   = [];
+  let rotulosFix     = {};          // nome editado das linhas fixas { key: 'Novo nome' }
+  let ocultosFix     = new Set();   // linhas fixas apagadas deste DRE (fora do cálculo)
+  const rotuloDe = c => rotulosFix[c.key] || c.label;
   let nextLinhaId    = 1;
   let ocultarGLR     = false;
 
@@ -363,7 +366,7 @@ Router.register('dre', (params, el) => {
 
   function calcular(vals, linhas, hideGLR) {
     const fat    = parseFloat(vals.faturamento) || 0;
-    let custos   = camposDRE.filter(c=>c.tipo==='custo'&&!(hideGLR&&c.key==='comissaoGLR')).reduce((s,c)=>s+(parseFloat(vals[c.key])||0),0);
+    let custos   = camposDRE.filter(c=>c.tipo==='custo'&&!ocultosFix.has(c.key)&&!(hideGLR&&c.key==='comissaoGLR')).reduce((s,c)=>s+(parseFloat(vals[c.key])||0),0);
     let recExtra = 0;
     (linhas||[]).forEach(l => {
       const v = parseFloat(l.valor) || 0;
@@ -431,6 +434,8 @@ Router.register('dre', (params, el) => {
       saved = findDRE(estado.clienteId, estado.plataforma, estado.mes, estado.ano);
     }
 
+    rotulosFix = { ...(saved?.rotulos || {}) };
+    ocultosFix = new Set(saved?.ocultos || []);
     if (saved?.linhasCustom) {
       linhasCustom = saved.linhasCustom.map(l => ({...l}));
       nextLinhaId  = linhasCustom.reduce((m,l)=>Math.max(m,l.id+1),1);
@@ -547,6 +552,10 @@ Router.register('dre', (params, el) => {
             <button class="btn" style="background:var(--bg-card);border:1px solid var(--border);" onclick="dreExportarPDF()" ${semProj?'disabled':''}>
               <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               PDF
+            </button>
+            <button class="btn" style="background:var(--bg-card);border:1px solid var(--border);" onclick="dreExportarPlanilha()" ${semProj?'disabled':''} title="Planilha com todas as contas do cliente lado a lado e o consolidado geral">
+              <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Exportar planilha
             </button>
           </div>
         </div>
@@ -702,14 +711,18 @@ Router.register('dre', (params, el) => {
         <tbody>
           ${camposDRE.map(campo => {
             if (ocultarGLR && campo.key === 'comissaoGLR') return '';
+            if (ocultosFix.has(campo.key)) return '';
             const v   = parseFloat(vals[campo.key]) || 0;
             const pct = calc.fat > 0 ? (v/calc.fat)*100 : 0;
             const isAuto = modoAuto && CAMPOS_AUTO.has(campo.key);
             return `
-            <tr class="${campo.tipo==='receita'?'dre-receita':''}">
+            <tr class="${campo.tipo==='receita'?'dre-receita':''}" id="row-fix-${campo.key}">
               <td style="font-style:italic;">
-                ${campo.label}
-                ${isAuto ? `<span class="dre-auto-badge">API</span>` : ''}
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <input class="dre-inp-label" id="lbl-fix-${campo.key}" type="text" value="${String(rotuloDe(campo)).replace(/"/g,'&quot;')}" title="Clique para renomear" oninput="dreRenomearFixa('${campo.key}', this.value)">
+                  ${isAuto ? `<span class="dre-auto-badge">API</span>` : ''}
+                  ${campo.key === 'faturamento' ? '' : `<button class="btn-rem-linha" onclick="dreOcultarFixa('${campo.key}')" style="border:none;background:none;cursor:pointer;color:var(--red);font-size:16px;line-height:1;padding:0 4px;opacity:.6;" title="Apagar esta linha do DRE">×</button>`}
+                </div>
               </td>
               <td style="text-align:center;color:var(--text-muted);font-size:12px;">R$</td>
               <td style="text-align:right;">
@@ -750,7 +763,8 @@ Router.register('dre', (params, el) => {
           <!-- Botões adicionar linha -->
           <tr>
             <td colspan="4" style="padding:8px 12px;border-bottom:none;">
-              <div style="display:flex;gap:8px;">
+              <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                ${ocultosFix.size ? `<button class="btn btn-add-linha" onclick="dreRestaurarFixas()" style="font-size:12px;padding:4px 12px;background:none;border:1px dashed var(--border);color:var(--text-secondary);border-radius:6px;cursor:pointer;">↺ Restaurar ${ocultosFix.size} linha(s) apagada(s)</button>` : ''}
                 <button class="btn btn-add-linha" onclick="dreAdicionarLinha('custo')"
                   style="font-size:12px;padding:4px 12px;background:rgba(248,113,113,0.08);border:1px dashed rgba(248,113,113,0.4);color:var(--red);border-radius:6px;cursor:pointer;">
                   + Linha de Custo
@@ -886,6 +900,64 @@ Router.register('dre', (params, el) => {
     }, 50);
   };
 
+  window.dreRenomearFixa = function(key, v) { const c = camposDRE.find(x => x.key === key); if (!c) return; if (!v.trim() || v.trim() === c.label) delete rotulosFix[key]; else rotulosFix[key] = v.trim(); editadoManual = true; };
+  // apagar linha fixa: tira da tela e do cálculo sem perder o que já foi digitado nas outras (Salvar fixa)
+  window.dreOcultarFixa = function(key) {
+    ocultosFix.add(key);
+    document.getElementById('row-fix-' + key)?.remove();
+    dreCalc();
+  };
+  window.dreRestaurarFixas = function() { lerInputs(); ocultosFix = new Set(); editadoManual = false; render(); };
+
+  // ── Exportar planilha: uma coluna por conta + consolidado geral (soma das contas) ──
+  function valoresDaConta(plat) {
+    if (plat === estado.plataforma) return { vals: lerInputs(), linhas: linhasCustom.map(l => ({ ...l })), ocult: new Set(ocultosFix), rot: { ...rotulosFix } };
+    const saved = findDRE(estado.clienteId, plat, estado.mes, estado.ano);
+    if (saved) return { vals: saved.valores || {}, linhas: saved.linhasCustom || [], ocult: new Set(saved.ocultos || []), rot: saved.rotulos || {} };
+    const vals = getBaseData(estado.clienteId, plat, estado.mes, estado.ano) || getAutoData(estado.clienteId, plat, estado.mes, estado.ano) || getValoresDaProjecao(estado.clienteId, plat) || {};
+    return { vals, linhas: [], ocult: new Set(), rot: {} };
+  }
+  window.dreExportarPlanilha = function() {
+    const plats = getPlataformasDoCliente(estado.clienteId);
+    if (!plats.length) return;
+    const contas = plats.map(p => ({ nome: p, ...valoresDaConta(p) }));
+    const fixos = camposDRE.filter(c => !(ocultarGLR && c.key === 'comissaoGLR'));
+    const extras = [...new Map(contas.flatMap(c => c.linhas).map(l => [`${l.tipo}|${String(l.label).trim().toLowerCase()}`, l])).values()];
+    const n2 = v => (Math.round((+v || 0) * 100) / 100).toFixed(2).replace('.', ',');
+    const pc = (v, f) => f > 0 ? ((+v || 0) / f * 100).toFixed(2).replace('.', ',') + '%' : '';
+    const q = t => `"${String(t ?? '').replace(/"/g, '""')}"`;
+    const valorFixo = (c, k) => c.ocult.has(k) ? null : (parseFloat(c.vals[k]) || 0);
+    const valorExtra = (c, e) => { const l = c.linhas.find(x => x.tipo === e.tipo && String(x.label).trim().toLowerCase() === String(e.label).trim().toLowerCase()); return l ? (parseFloat(l.valor) || 0) : null; };
+    const fatDe = c => parseFloat(c.vals.faturamento) || 0;
+    const totalLinha = get => contas.reduce((s, c) => s + (get(c) || 0), 0);
+    const resultadoDe = get => { // receita − custos daquela coluna
+      let fat = get(null, 'faturamento') || 0, rec = 0, cus = 0;
+      fixos.forEach(f => { if (f.tipo === 'custo') cus += get(null, f.key) || 0; });
+      extras.forEach(e => { const v = get(e) || 0; if (e.tipo === 'receita') rec += v; else cus += v; });
+      return fat + rec - cus;
+    };
+    const cab = ['Linha', ...contas.flatMap(c => [`${c.nome} (R$)`, `${c.nome} (%)`]), 'Consolidado Geral (R$)', 'Consolidado Geral (%)'];
+    const linhas = [cab.map(q).join(';')];
+    const fatTot = totalLinha(fatDe);
+    const nomeFixo = f => contas.map(c => c.rot[f.key]).find(Boolean) || rotulosFix[f.key] || f.label;
+    for (const f of fixos) {
+      if (contas.every(c => c.ocult.has(f.key))) continue; // apagada em todas as contas
+      const tot = totalLinha(c => valorFixo(c, f.key));
+      linhas.push([q(nomeFixo(f)), ...contas.flatMap(c => { const v = valorFixo(c, f.key); return v == null ? ['', ''] : [n2(v), pc(v, fatDe(c))]; }), n2(tot), pc(tot, fatTot)].join(';'));
+    }
+    for (const e of extras) {
+      const tot = totalLinha(c => valorExtra(c, e));
+      linhas.push([q(`${e.label} (${e.tipo === 'receita' ? 'receita' : 'custo'})`), ...contas.flatMap(c => { const v = valorExtra(c, e); return v == null ? ['', ''] : [n2(v), pc(v, fatDe(c))]; }), n2(tot), pc(tot, fatTot)].join(';'));
+    }
+    const resConta = c => resultadoDe((e, k) => e ? valorExtra(c, e) : valorFixo(c, k));
+    const resTot = contas.reduce((s, c) => s + resConta(c), 0);
+    linhas.push([q('Resultado'), ...contas.flatMap(c => [n2(resConta(c)), pc(resConta(c), fatDe(c))]), n2(resTot), pc(resTot, fatTot)].join(';'));
+    const cli = (clientes.find(c => c.id === estado.clienteId)?.nome || 'cliente').replace(/[^\w\-]+/g, '_');
+    const blob = new Blob(['﻿' + linhas.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = `DRE_${cli}_${String(estado.mes + 1).padStart(2, '0')}-${estado.ano}.csv`; a.click();
+  };
+
   window.dreRemoverLinha = function(id) {
     lerInputs();
     linhasCustom = linhasCustom.filter(l => l.id !== id);
@@ -938,6 +1010,7 @@ Router.register('dre', (params, el) => {
     const entry = { chave, clienteId:estado.clienteId, plataforma:estado.plataforma,
                     mes:estado.mes, ano:estado.ano, valores:vals,
                     linhasCustom: linhasCustom.map(l=>({...l})),
+                    rotulos: { ...rotulosFix }, ocultos: [...ocultosFix],
                     at:new Date().toISOString() };
     if (idx>=0) dres[idx]=entry; else dres.push(entry);
     saveDREs(dres);
