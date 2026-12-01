@@ -134,7 +134,7 @@ Router.register('vendometro', (params, el) => {
   // Cache local de datas encerradas, isolado por usuário/portal.
   // TTL de 24h permite correções tardias de pedidos sem recarregar a cada 2 minutos.
   const cacheScope = cfgPortal ? 'portal:' + cfgPortal.clienteId : 'gestor:' + (GLR?.usuario?.id || GLR?.user?.id || 'local');
-  const cachePrefix = 'glr_vm_dia_v2:' + cacheScope + ':';
+  const cachePrefix = 'glr_vm_dia_v3:' + cacheScope + ':';
   function lerCacheDia(dia) {
     if (dia >= isoDia(Date.now())) return null;
     try {
@@ -151,7 +151,7 @@ Router.register('vendometro', (params, el) => {
         let em = 0; try { em = JSON.parse(localStorage.getItem(k) || 'null')?.em || 0; } catch (e) {}
         return { k, em };
       });
-      const velho = x => Date.now() - x.em > 24 * HORA || !x.k.startsWith('glr_vm_dia_v2:'); // versão antiga não tem o status do pedido
+      const velho = x => Date.now() - x.em > 24 * HORA || !x.k.startsWith('glr_vm_dia_v3:'); // versão antiga: sem status do pedido (v1) ou com cupom Shopee no bruto (v2)
       const vivos = itens.filter(x => !velho(x)).sort((a, b) => b.em - a.em);
       for (const x of itens) if (velho(x)) localStorage.removeItem(x.k);
       for (const x of vivos.slice(manter)) localStorage.removeItem(x.k);

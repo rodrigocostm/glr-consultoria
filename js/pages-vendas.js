@@ -2098,9 +2098,10 @@ Router.register('vendas', async (params, el) => {
       const afiliado = n(tx.afiliado ?? d.order_ams_commission_fee);
       const fretePago = n(tx.fretePagoComprador ?? p.freteComprador);
       const freteVendedor = Math.max(0, n(tx.frete));
-      const ajuste = l.liquido != null ? (l.receita - cupom - afiliado - l.comissao - l.taxaServico - freteVendedor) - l.liquido : 0;
+      // O faturamento bruto já vem sem o cupom do vendedor (sync-dados → brutoShopee): mostra o valor cheio e tira o cupom.
+      const ajuste = l.liquido != null ? (l.receita - afiliado - l.comissao - l.taxaServico - freteVendedor) - l.liquido : 0;
       linhasBreakdown = [
-        { label:'Valor dos produtos',                 v: l.receita,          cor:'var(--blue)', sinal:'+' },
+        { label:'Valor dos produtos',                 v: l.receita + cupom,  cor:'var(--blue)', sinal:'+' },
         fretePago>0 ? { label:'Frete pago pelo comprador',   v: fretePago,      cor:'var(--green)', sinal:'+' } : null,
         fretePago>0 || freteVendedor>0 ? { label:'Frete descontado pela Shopee', v: -(fretePago + freteVendedor), cor:'var(--orange)', sinal:'-' } : null,
         cupom>0     ? { label:'Cupom do vendedor',           v: -cupom,         cor:'var(--red)', sinal:'-' } : null,
