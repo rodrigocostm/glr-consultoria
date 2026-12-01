@@ -21,3 +21,22 @@ test('grupo com outros anúncios ativos não é pausado nem movido', async () =>
   assert.equal(r.ok, false);
   assert.ok(!f.chamadas.some(([n]) => n === 'update_adgroup_status'));
 });
+test('mover para campanha nova: cria a conservadora uma vez por dia e move; reaproveita a mesma', async () => {
+  const camps = [{ campaignId: 'h1', name: 'Curva A', status: 'active' }];
+  const chamadas = [];
+  const cli = { chamar: async (n, a) => { chamadas.push([n, a]);
+    if (n === 'get_campaigns') return { campaigns: camps.slice() };
+    if (n === 'create_campaign') { camps.push({ campaignId: 'novo', name: a.body.name, status: 'active' }); return { campaignId: 'novo' }; }
+    if (n === 'get_adgroups') return { adgroups: [{ adgroupId: 5, campaignId: 'h1', listings: [{ listingId: String(a.listingIds), status: 'active' }] }] };
+    return {}; } };
+  const A = { cli, cust: '1', camps: null, nomeDe: () => 'Curva A' };
+  const r1 = await aplicarPelaAdman({ acao: 'mover_produto', campaign_id: 10, destino_id: null, item_ids: ['MLB1'], para: 22.5, gasto: 140, janela_dias: 14 }, A);
+  assert.equal(r1.ok, true);
+  const criar = chamadas.find(([n]) => n === 'create_campaign');
+  assert.deepEqual(criar[1].body, { name: 'GLR Conservadora ROAS 22,5', budget: 15, roas_target: 22.5 });
+  const r2 = await aplicarPelaAdman({ acao: 'mover_produto', campaign_id: 10, destino_id: null, item_ids: ['MLB2'], para: 22.5 }, A);
+  assert.equal(r2.ok, true);
+  assert.equal(chamadas.filter(([n]) => n === 'create_campaign').length, 1, 'reaproveita a campanha criada');
+  const r3 = await aplicarPelaAdman({ acao: 'mover_produto', campaign_id: 10, destino_id: null, item_ids: ['MLB3'], para: 30 }, A);
+  assert.equal(r3.ok, false, 'segunda campanha nova no mesmo dia é recusada');
+});

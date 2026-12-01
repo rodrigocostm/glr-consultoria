@@ -227,7 +227,7 @@ Router.register('agente-ml', (params, el) => {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
       const res2 = (j.resultados || [j])[0] || {};
-      if (autonoma) GLR.avisar(`${resumoAdman} Especialista: ${res2.aplicadas ?? 0} recomendação(ões) aplicada(s) pela Adman${res2.sugestoes ? `, ${res2.sugestoes} ficaram como sugestão` : ''}. Detalhes em Histórico.`, 'sucesso');
+      if (autonoma) GLR.avisar(`${resumoAdman} Especialista: ${res2.aplicadas ?? 0} alteração(ões) aplicada(s) pela Adman${res2.nao_aplicadas ? `, ${res2.nao_aplicadas} não deu para aplicar (motivo no Histórico)` : ''}.`, 'sucesso');
     } catch (e) { GLR.avisar('Não consegui analisar agora: ' + (e.message || e), 'erro'); }
     state.analisando = false;
     state.campanhas[id] = null;
@@ -883,19 +883,21 @@ Router.register('agente-ml', (params, el) => {
   const TIPOS_ROT = { retirar_produto: 'Tirar produto', pausar: 'Pausar campanha', mover_produto: 'Mover produto', roas_target: 'Ajustar ROAS', acos_target: 'Meta de ACOS', orcamento: 'Orçamento', adicionar_produto: 'Colocar no ADS', informativa: 'Melhorar anúncio' };
 
   // Alterações que de fato foram aplicadas no ML (agente de regras da Adman, especialista pela Adman ou equipe)
-  const aplicadasDe = (id, desdeMs) => state.logs.filter(l => String(l.conta_id) === String(id) && l.resultado === 'executado' && l.tipo !== 'sistema'
-    && (l.tipo === 'decisao' || l.dados?.aplicado_por) && Date.parse(l.dados?.aplicado_em || l.criado_em) >= desdeMs)
+  const aplicadasDe = (id, desdeMs) => state.logs.filter(l => String(l.conta_id) === String(id) && l.tipo !== 'sistema'
+    && ((l.resultado === 'executado' && (l.tipo === 'decisao' || l.dados?.aplicado_por)) || l.resultado === 'nao_aplicado' || (l.tipo === 'decisao' && l.resultado === 'erro'))
+    && Date.parse(l.dados?.aplicado_em || l.criado_em) >= desdeMs)
     .sort((a, b) => Date.parse(b.dados?.aplicado_em || b.criado_em) - Date.parse(a.dados?.aplicado_em || a.criado_em));
-  const quemAplicou = l => l.origem === 'adman' ? 'Agente de regras (Adman)' : l.dados?.aplicado_via === 'adman' ? 'Especialista (pela Adman)' : l.dados?.aplicado_por === 'agente' ? 'Agente' : l.dados?.aplicado_por === 'detectado' ? 'Equipe (detectado no painel)' : 'Equipe';
+  const quemAplicou = l => l.resultado === 'nao_aplicado' ? 'Agente (tentou pela Adman)' : l.origem === 'adman' ? 'Agente de regras (Adman)' : l.dados?.aplicado_via === 'adman' ? 'Especialista (pela Adman)' : l.dados?.aplicado_por === 'agente' ? 'Agente' : l.dados?.aplicado_por === 'detectado' ? 'Equipe (detectado no painel)' : 'Equipe';
   function listaAplicadas(lista) {
     const quando = s => new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    return lista.map(l => `<div class="aml-hist"><span class="aml-sub">${quando(l.dados?.aplicado_em || l.criado_em)} · ${h(quemAplicou(l))}</span> <b>${h(String(l.titulo || '').replace(/^(Aplicado|Sugestão):\s*/, ''))}</b>${l.dados?.erro ? ` <span style="color:var(--red)">falhou</span>` : ''}<div class="aml-sub">${h(semInstrucao(l.explicacao).slice(0, 220))}</div></div>`).join('');
+    return lista.map(l => `<div class="aml-hist"><span class="aml-sub">${quando(l.dados?.aplicado_em || l.criado_em)} · ${h(quemAplicou(l))}</span> <b>${h(String(l.titulo || '').replace(/^(Aplicado|Sugestão|Não aplicado):\s*/, ''))}</b>${l.dados?.erro || l.resultado === 'erro' || l.resultado === 'nao_aplicado' ? ` <span style="color:var(--red);font-weight:600">não aplicado</span>` : ''}<div class="aml-sub">${h(semInstrucao(l.explicacao).slice(0, 220))}</div></div>`).join('');
   }
   function aplicadasHoje(id) {
     const ini = new Date(); ini.setHours(0, 0, 0, 0);
     const lista = aplicadasDe(id, ini.getTime());
     if (!lista.length) return '';
-    return `<div class="card" style="padding:14px 18px;margin-bottom:18px;"><div style="display:flex;align-items:center;gap:8px;"><b>Aplicado hoje</b> <span class="ag-aba-n" style="background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)">${lista.length}</span><span style="flex:1"></span><button class="btn btn-ghost btn-sm" onclick="window._amlAba('historico')">Histórico →</button></div>${listaAplicadas(lista)}</div>`;
+    const nOk = lista.filter(l => l.resultado === 'executado' && !l.dados?.erro).length;
+    return `<div class="card" style="padding:14px 18px;margin-bottom:18px;"><div style="display:flex;align-items:center;gap:8px;"><b>Aplicado hoje</b> <span class="ag-aba-n" style="background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)">${nOk}</span><span style="flex:1"></span><button class="btn btn-ghost btn-sm" onclick="window._amlAba('historico')">Histórico →</button></div>${listaAplicadas(lista)}</div>`;
   }
   function renderHistorico(id) {
     const lista = state.logs.filter(l => String(l.conta_id) === String(id) && !(l.tipo === 'alerta' && l.resultado === 'so_alerta')).slice(0, 15);
@@ -978,7 +980,7 @@ Router.register('agente-ml', (params, el) => {
     switch (state.aba) {
       case 'acoes':
         return automatica
-          ? `<div class="card" style="padding:16px;margin:12px 0"><b>Modo autônomo pela Adman</b><p class="aml-sub" style="margin:4px 0 0">O agente aplica sozinho as próprias recomendações (ROAS, orçamento, pausar e mover anúncio), dentro dos limites do contrato e de até 6 ações por dia. O que ele aplicou fica em Histórico. Abaixo aparece só o que ele não conseguiu aplicar — esses passos ficam com a equipe.</p></div>${renderSugestoes(id)}${renderResultados(id)}`
+          ? `<div class="card" style="padding:16px;margin:12px 0"><b>Modo autônomo pela Adman</b><p class="aml-sub" style="margin:4px 0 0">Nesta conta o agente não gera recomendações: aplica direto (ROAS, orçamento, pausar, mover anúncio, colocar produto e criar campanha conservadora), dentro dos limites do contrato, até 6 ações e 1 campanha nova por dia. O que ele aplicou — e o que não conseguiu, com o motivo — fica em <a href="#" onclick="window._amlAba('historico');return false;">Histórico</a>.</p></div>${aplicadasHoje(id)}${renderResultados(id)}`
           : `${semModo}${renderSugestoes(id)}${renderResultados(id)}`;
       case 'campanhas': return renderCampanhas(id);
       case 'produtos': return renderCrescimento(id) || '<div class="card aml-sub" style="padding:18px">Os produtos de cada campanha abrem na aba Campanhas (clique na campanha).</div>';
