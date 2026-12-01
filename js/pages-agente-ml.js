@@ -208,6 +208,7 @@ Router.register('agente-ml', (params, el) => {
   async function analisarAgora() {
     const id = state.aberta; if (!id) return;
     state.analisando = true; render();
+    GLR.avisar('Rodando os agentes desta conta — leva de 2 a 3 minutos. Pode continuar usando o sistema.', 'info');
     try {
       // Conta no modo autônomo da Adman: roda agora também o agente de regras da Adman (o da agenda é às 09:00),
       // antes do especialista — assim o especialista já enxerga o que ele mudou e não mexe na mesma campanha.
@@ -881,11 +882,29 @@ Router.register('agente-ml', (params, el) => {
   }
   const TIPOS_ROT = { retirar_produto: 'Tirar produto', pausar: 'Pausar campanha', mover_produto: 'Mover produto', roas_target: 'Ajustar ROAS', acos_target: 'Meta de ACOS', orcamento: 'Orçamento', adicionar_produto: 'Colocar no ADS', informativa: 'Melhorar anúncio' };
 
+  // Alterações que de fato foram aplicadas no ML (agente de regras da Adman, especialista pela Adman ou equipe)
+  const aplicadasDe = (id, desdeMs) => state.logs.filter(l => String(l.conta_id) === String(id) && l.resultado === 'executado' && l.tipo !== 'sistema'
+    && (l.tipo === 'decisao' || l.dados?.aplicado_por) && Date.parse(l.dados?.aplicado_em || l.criado_em) >= desdeMs)
+    .sort((a, b) => Date.parse(b.dados?.aplicado_em || b.criado_em) - Date.parse(a.dados?.aplicado_em || a.criado_em));
+  const quemAplicou = l => l.origem === 'adman' ? 'Agente de regras (Adman)' : l.dados?.aplicado_via === 'adman' ? 'Especialista (pela Adman)' : l.dados?.aplicado_por === 'agente' ? 'Agente' : l.dados?.aplicado_por === 'detectado' ? 'Equipe (detectado no painel)' : 'Equipe';
+  function listaAplicadas(lista) {
+    const quando = s => new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return lista.map(l => `<div class="aml-hist"><span class="aml-sub">${quando(l.dados?.aplicado_em || l.criado_em)} · ${h(quemAplicou(l))}</span> <b>${h(String(l.titulo || '').replace(/^(Aplicado|Sugestão):\s*/, ''))}</b>${l.dados?.erro ? ` <span style="color:var(--red)">falhou</span>` : ''}<div class="aml-sub">${h(semInstrucao(l.explicacao).slice(0, 220))}</div></div>`).join('');
+  }
+  function aplicadasHoje(id) {
+    const ini = new Date(); ini.setHours(0, 0, 0, 0);
+    const lista = aplicadasDe(id, ini.getTime());
+    if (!lista.length) return '';
+    return `<div class="card" style="padding:14px 18px;margin-bottom:18px;"><div style="display:flex;align-items:center;gap:8px;"><b>Aplicado hoje</b> <span class="ag-aba-n" style="background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)">${lista.length}</span><span style="flex:1"></span><button class="btn btn-ghost btn-sm" onclick="window._amlAba('historico')">Histórico →</button></div>${listaAplicadas(lista)}</div>`;
+  }
   function renderHistorico(id) {
     const lista = state.logs.filter(l => String(l.conta_id) === String(id) && !(l.tipo === 'alerta' && l.resultado === 'so_alerta')).slice(0, 15);
     const quando = s => new Date(s).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
     const rot = l => l.tipo === 'sistema' ? 'análise ·' : l.resultado === 'executado' ? (l.dados?.aplicado_por === 'detectado' ? 'aplicada (detectada no painel) ·' : l.dados?.aplicado_por === 'agente' ? 'aplicada pelo agente ·' : 'aplicada ·') : l.resultado === 'simulado' ? 'simulação (não aplicada) ·' : l.resultado === 'erro' ? 'erro ·' : l.resultado === 'descartado' ? 'descartada ·' : l.resultado === 'expirado' ? 'venceu (refeita se ainda valia) ·' : '';
-    return `<details class="card" style="padding:14px 20px;margin-bottom:18px;"><summary style="cursor:pointer;font-weight:700;">Registro</summary>
+    const ap = aplicadasDe(id, Date.now() - 30 * 864e5);
+    return `<div class="card" style="padding:14px 20px;margin-bottom:18px;"><b>Alterações aplicadas nos últimos 30 dias</b> <span class="aml-sub">(${ap.length})</span>
+      ${ap.length ? listaAplicadas(ap.slice(0, 40)) : '<div class="aml-sub" style="margin-top:8px;">Nenhuma alteração aplicada nos últimos 30 dias.</div>'}</div>
+    <details class="card" style="padding:14px 20px;margin-bottom:18px;"><summary style="cursor:pointer;font-weight:700;">Registro completo das análises</summary>
       ${lista.length ? lista.map(l => `<div class="aml-hist"><span class="aml-sub">${quando(l.criado_em)}</span> ${rot(l)} <b>${h(l.titulo)}</b><div class="aml-sub">${h(semInstrucao(l.explicacao).slice(0, 260))}</div></div>`).join('') : '<div class="aml-sub" style="margin-top:8px;">Nada registrado ainda.</div>'}
     </details>`;
   }
@@ -955,7 +974,7 @@ Router.register('agente-ml', (params, el) => {
   function corpoAba(id, cfg, automatica) {
     const semModo = state.adman === null ? '<p role="alert">Não foi possível confirmar o modo da conta. Atualize para conferir a automação.</p>' : '';
     // Visão geral primeiro: conversa com o agente no topo da conta
-    if (!['acoes', 'campanhas', 'produtos', 'config', 'historico'].includes(state.aba)) return `<div id="aml-agent-chat" style="scroll-margin-top:100px"></div>${resumoPendenciasML(id)}${renderResumo(id, mesDe(id, state.periodo), cfg)}`;
+    if (!['acoes', 'campanhas', 'produtos', 'config', 'historico'].includes(state.aba)) return `<div id="aml-agent-chat" style="scroll-margin-top:100px"></div>${aplicadasHoje(id)}${resumoPendenciasML(id)}${renderResumo(id, mesDe(id, state.periodo), cfg)}`;
     switch (state.aba) {
       case 'acoes':
         return automatica
