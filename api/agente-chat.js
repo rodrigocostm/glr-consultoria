@@ -234,7 +234,7 @@ async function nomesDasLojas() {
 async function lojasDoEscopo(ctx, escopo) {
   if (ctx.lojas) return { lojas: ctx.lojas, cliente: ctx.cliente || null }; // chat central: as lojas do cliente já vêm prontas
   const nomes = await nomesDasLojas();
-  const propria = [{ marketplace: 'shopee', conta_id: ctx.shopId, nome: nomes[ctx.shopId] || ctx.nome || ctx.shopId }];
+  const propria = [{ marketplace: ctx.marketplace || 'shopee', conta_id: ctx.shopId, nome: nomes[ctx.shopId] || ctx.nome || ctx.shopId }];
   if (escopo !== 'cliente') return { lojas: propria, cliente: null };
   const vinc = (await lerStorage('glr_mc_vinculos')) || {};
   const clientes = (await lerStorage('glr_clientes')) || [];
@@ -503,7 +503,7 @@ module.exports = async function handler(req, res) {
 
   const { conta_id, system, messages } = req.body || {};
   if (!conta_id) return res.status(400).json({ error: 'conta_id obrigatório' });
-  const cfg = (await sbSelect('glr_agente_config', `conta_id=eq.${encodeURIComponent(conta_id)}&select=conta_id,cliente_nome&limit=1`).catch(() => []))[0];
+  const cfg = (await sbSelect('glr_agente_config', `conta_id=eq.${encodeURIComponent(conta_id)}${req.body?.marketplace==='ml'?'&marketplace=eq.ml':''}&select=conta_id,cliente_nome,marketplace&limit=1`).catch(() => []))[0];
   if (!cfg) return res.status(404).json({ error: 'Conta sem piloto configurado.' });
 
   const historico = (Array.isArray(messages) ? messages : [])
@@ -513,12 +513,17 @@ module.exports = async function handler(req, res) {
   if (!historico.length || historico[historico.length - 1].role !== 'user') return res.status(400).json({ error: 'A última mensagem precisa ser do analista.' });
   while (historico.length && historico[0].role !== 'user') historico.shift();
 
-  const ctx = { mcKey, shopId: String(conta_id), nome: cfg.cliente_nome || null };
+  const ml=MKT(cfg.marketplace)==='ml';
+  const mlTools=require('./_ml-chat-tools');
+  const ctx = { marketplace:ml?'ml':'shopee', mcKey, shopId: String(conta_id), nome: cfg.cliente_nome || null };
+  const tools=ml?[...FERRAMENTAS.filter(t=>mlTools.BASE.includes(t.name)),mlTools.definition]:FERRAMENTAS;
+  const execs=ml?Object.fromEntries(mlTools.BASE.map(k=>[k,EXECUTORES[k]])):EXECUTORES;
+  if(ml)execs.consultar_ads_ml=(c,i)=>mlTools.read(c,i,{cliente:require('./_adman').criarCliente(),db:require('./_push-db').db,validarPeriodo});
   const client = require('./_ia-uso').medir(new Anthropic(), 'agente-chat', { usuario: usuario.email || usuario.id, conta_id: String(conta_id) });
   // Cache de prompt: a parte fixa (instruções + guias + ferramentas) e a conversa
   // inteira ficam no cache; em cada rodada de ferramentas o modelo relê tudo a
   // ~10% do preço em vez de pagar a entrada cheia de novo.
-  const fixo = String(system || 'Você é o Agente Autônomo de ADS da GLR Consultoria. Responda em português.') + tiopsMarket.guide + guiaFerramentas(hojeBRT(), ctx.shopId, cfg.cliente_nome);
+  const fixo = ml ? `Você é o agente de ADS Mercado Livre da GLR. Conta ${ctx.shopId}, ${cfg.cliente_nome}. Hoje ${hojeBRT()}. Responda em português. Use a base sincronizada primeiro; consultas Adman para campanhas e métricas. Leia registro_agente para explicar decisões e consultar_ads_ml consulta automacao para limites e modo. Compare períodos iguais, diferencie ACOS e TACOS e não invente números. As ferramentas deste chat são somente leitura; nunca declare que executou uma alteração. A automação Adman roda separadamente, com histórico auditável. Se ligada em execução, explique as ações e destaque exceções; não despeje recomendações repetidas. Em escopo cliente, limite-se às contas do mesmo cliente. Não use ferramentas Shopee.` : String(system || 'Você é o Agente Autônomo de ADS da GLR Consultoria. Responda em português.') + tiopsMarket.guide + guiaFerramentas(hojeBRT(), ctx.shopId, cfg.cliente_nome);
   const sistema = [{ type: 'text', text: fixo, cache_control: { type: 'ephemeral' } }];
   const conhecimento = await require('./_conhecimento').contexto(historico.filter(m => m.role === "user").slice(-2).map(m => m.content).join(" "));
   if (conhecimento) sistema.push({ type: 'text', text: String(conhecimento) });
@@ -537,7 +542,7 @@ module.exports = async function handler(req, res) {
         fallbacks: 'default',
         output_config: { effort: 'medium' },
         system: sistema,
-        tools: FERRAMENTAS,
+        tools,
         tool_choice: semTempo ? { type: 'none' } : { type: 'auto' },
         messages: require('./_ia-uso').cacheNaConversa(mensagens),
       });
@@ -549,7 +554,7 @@ module.exports = async function handler(req, res) {
       const resultados = [];
       // Em sequência (não em paralelo): o conector corrompe respostas simultâneas.
       for (const bloco of resposta.content.filter(b => b.type === 'tool_use')) {
-        const exec = EXECUTORES[bloco.name];
+        const exec = execs[bloco.name];
         const passouTempo = Date.now() - inicio > ORCAMENTO_MS;
         try {
           if (!exec) throw new Error(`Ferramenta desconhecida: ${bloco.name}`);
@@ -587,3 +592,4 @@ module.exports = async function handler(req, res) {
 
 // Ferramentas de leitura da base, também usadas pelo chat central (api/chat-central.js)
 module.exports.base = { vendasBase, produtosBase, curvaAbcSemanal, adsBase, campanhas, nomesDasLojas, lerStorage, sbSelect, sbTodos, mcpCall, usuarioLogado, hojeBRT, somarDias, MKT, NOME_MKT, r2 };
+

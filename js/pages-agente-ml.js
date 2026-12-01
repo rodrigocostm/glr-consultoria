@@ -895,6 +895,7 @@ Router.register('agente-ml', (params, el) => {
     if (state.aberta === '__lote__') { root.innerHTML = `<button class="btn btn-secondary btn-sm" style="margin-bottom:14px;" onclick="window._amlAbrir(null)">← Voltar</button>${renderLote()}`; return; }
     if (state.aberta === '__novo__') { root.innerHTML = `<button class="btn btn-secondary btn-sm" style="margin-bottom:14px;" onclick="window._amlAbrir(null)">← Voltar</button>${renderConfig(null)}`; return; }
     const id = state.aberta, cfg = cfgDe(id), m = mesDe(id);
+    const automatica=(state.adman||[]).some(a=>String(a.conta_id)===String(id)&&a.ligado&&a.modo==='execucao');
     const ultima = state.logs.find(l => String(l.conta_id) === String(id) && l.tipo === 'sistema' && /^Análise ML|^Erro na análise ML/.test(l.titulo || ''));
     root.innerHTML = `
       <div class="card aml-topo">
@@ -911,11 +912,12 @@ Router.register('agente-ml', (params, el) => {
       ${state.editando ? renderConfig(cfg) : ''}
       ${renderAutomacao(id)}
       ${renderResumo(id, mesDe(id, state.periodo), cfg)}
-      ${renderCrescimento(id)}
-      ${renderSugestoes(id)}
+      ${automatica?`<div class="card" style="padding:16px;margin:12px 0"><b>Conta em modo automático Adman</b><p>O agente aplica ajustes dentro dos limites. Acompanhe o Registro e converse com o agente abaixo. Alertas e falhas continuam disponíveis no histórico.</p><details><summary>Ver recomendações manuais do copiloto</summary>${renderCrescimento(id)}${renderSugestoes(id)}</details></div>`:`${renderCrescimento(id)}${renderSugestoes(id)}`}
+      <div id="aml-agent-chat"></div>
       ${renderResultados(id)}
       ${renderCampanhas(id)}
       ${renderHistorico(id)}`;
+    MLAgentChat.mount(root.querySelector('#aml-agent-chat'),id,nomeDe(id));
   }
 
   window._amlAbrir = id => {
@@ -1148,3 +1150,4 @@ Router.register('agente-ml', (params, el) => {
   </style>`;
   carregar();
 });
+
