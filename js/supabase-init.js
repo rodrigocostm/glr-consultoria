@@ -167,7 +167,16 @@ function _salvarMesclando(key, local, anterior) {
     // Antes comparava com a última versão do banco: cópia local atrasada (falta de espaço, aba antiga)
     // não tinha os produtos novos dos outros gestores e o sistema os apagava (01/12/2026: 213 produtos).
     const mA = mapa(Array.isArray(anterior) ? anterior : []);
-    if (base) for (const id of mB.keys()) if (mA.has(id) && !mL.has(id)) resultado.delete(id);
+    const excluidosAqui = [];
+    if (base) for (const id of mB.keys()) if (mA.has(id) && !mL.has(id)) { resultado.delete(id); excluidosAqui.push(id); }
+    // Produto excluído de propósito: registra antes de gravar (o banco só aceita tirar produto que está nessa lista)
+    if (key === 'glr_produtos' && excluidosAqui.length) {
+      const { data: ex } = await _sb.from('glr_storage').select('dados').eq('chave', 'glr_produtos_excluidos').maybeSingle();
+      const lista = Array.isArray(ex?.dados) ? ex.dados : [];
+      const agora = new Date().toISOString();
+      const { error: e0 } = await _sb.from('glr_storage').upsert({ chave: 'glr_produtos_excluidos', dados: [...lista, ...excluidosAqui.map(id => ({ id, em: agora }))].slice(-5000), atualizado_em: agora }, { onConflict: 'chave' });
+      if (e0) return { error: e0 };
+    }
     // Novos ou editados neste navegador (item igual à versão conhecida não reescreve —
     // assim não ressuscita o que outra pessoa excluiu)
     // Editado AQUI = diferente do que esta aba tinha antes desta gravação (não do banco): aba com cópia
@@ -182,10 +191,12 @@ function _salvarMesclando(key, local, anterior) {
     // Itens sem id (formato antigo): mantém os do banco e acrescenta os novos daqui
     const semIdR = remoto.filter(x => !idDe(x)), vistos = new Set(semIdR.map(x => JSON.stringify(x)));
     const final = [...resultado.values(), ...semIdR, ...local.filter(x => !idDe(x) && !vistos.has(JSON.stringify(x)))];
-    const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
+    const { data: gravado, error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' }).select('dados').maybeSingle();
     if (e2) return { error: e2 };
-    _baseSync[key] = final;
-    _guardarLocal(key, JSON.stringify(final));
+    // o banco pode manter a versão mais nova de algum produto (proteção contra cópia antiga): fica com a dele
+    const salvo = Array.isArray(gravado?.dados) ? gravado.dados : final;
+    _baseSync[key] = salvo;
+    _guardarLocal(key, JSON.stringify(salvo));
     if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
     return {};
   })).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
