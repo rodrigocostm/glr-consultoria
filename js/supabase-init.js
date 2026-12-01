@@ -87,6 +87,9 @@ const GLR_KEYS = [
   'glr_track_prevenda_log',  // Histórico de Alterações — entradas/saídas de pré-venda detectadas
 ];
 
+// Caches sincronizados (estão no banco): a cópia local pode sair quando o navegador fica sem espaço
+const GLR_CACHES_SYNC = ['glr_fin_cache', 'glr_vendas_cache', 'glr_analytics_dados', 'glr_track_ads_snap', 'glr_track_precos_snap', 'glr_track_prevenda_snap', 'glr_track_ads_log', 'glr_track_precos_log', 'glr_track_prevenda_log'];
+
 // ── Intercepta localStorage.setItem para sincronizar com Supabase ──
 // Toda vez que qualquer parte do sistema salva no localStorage,
 // automaticamente também salva no Supabase — sem alterar nenhum outro arquivo.
@@ -96,8 +99,14 @@ const _localSetItem = localStorage.setItem.bind(localStorage);
 function _guardarLocal(k, v) {
   try { _localSetItem(k, v); return true; } catch (e) {
     if (!/quota/i.test(e.name + e.message)) throw e;
-    const caches = Object.keys(localStorage).filter(x => !GLR_KEYS.includes(x) && /_cache|^glr_prod_anuncios_|_snap$/.test(x))
-      .sort((a, b) => (localStorage.getItem(b) || '').length - (localStorage.getItem(a) || '').length);
+    // primeiro os caches só deste navegador; depois as cópias locais dos caches que também ficam no
+    // banco (pedidos de Vendas/Financeiro, Analytics, retratos) — voltam sozinhos quando a tela precisa
+    const ehCacheLocal = x => !GLR_KEYS.includes(x) && /_cache|^glr_prod_anuncios_|_snap$|^glr_portal_vendas_v/.test(x);
+    const tam = x => (localStorage.getItem(x) || '').length;
+    const caches = [
+      ...Object.keys(localStorage).filter(x => x !== k && ehCacheLocal(x)).sort((a, b) => tam(b) - tam(a)),
+      ...GLR_CACHES_SYNC.filter(x => x !== k && localStorage.getItem(x) != null).sort((a, b) => tam(b) - tam(a)),
+    ];
     localStorage.removeItem(k);
     for (const x of caches) {
       localStorage.removeItem(x);
@@ -146,7 +155,7 @@ function _salvarMesclando(key, local) {
     const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
     if (e2) { console.warn('[Supabase] Erro sync:', e2.message); return; }
     _baseSync[key] = final;
-    _localSetItem(key, JSON.stringify(final));
+    _guardarLocal(key, JSON.stringify(final));
     if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
   }).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
   return _filaSync[key];
@@ -156,7 +165,7 @@ try { localStorage.removeItem('glr_mc_apikey'); } catch (e) {}
 
 localStorage.setItem = function(key, value) {
   if (key === 'glr_mc_apikey') { localStorage.removeItem(key); return; }
-  _localSetItem(key, value); // salva local normalmente
+  _guardarLocal(key, value); // salva local (sem espaço: libera caches e tenta de novo; o banco recebe de qualquer jeito)
   if (CHAVES_POR_ITEM.includes(key)) {
     let dados; try { dados = JSON.parse(value); } catch (e) { dados = null; }
     if (Array.isArray(dados)) { _salvarMesclando(key, dados); return; }
@@ -215,6 +224,8 @@ async function sincronizarDoSupabase() {
     _localSetItem(flag, '1');
   }
   if (data?.length) {
+    // dados primeiro, caches por último: se faltar espaço, quem fica de fora é o cache
+    data.sort((a, b) => GLR_CACHES_SYNC.includes(a.chave) - GLR_CACHES_SYNC.includes(b.chave));
     data.forEach(row => {
       // A chave do Tiops não volta para o navegador, mesmo se ainda estiver na tabela.
       if (row.chave === 'glr_mc_apikey') return;
