@@ -49,6 +49,7 @@ window.glrApiFetch = async function(input, init = {}) {
 // Chaves gerenciadas pelo sistema
 const GLR_KEYS = [
   'glr_clientes', 'glr_gestores', 'glr_tarefas', 'glr_acoes', 'glr_produtos',
+  'glr_produtos_cfg',   // Produtos: opções por cliente ({ clienteId: { porConta: true } } = custo separado por conta)
   'glr_alertas', 'glr_oportunidades', 'glr_projecoes', 'glr_dre',
   'glr_mc_vinculos', 'glr_mc_nicknames', 'glr_portal_configs',
   'glr_vendas_custos',  // custo de produto lançado no admin — precisa chegar no portal do cliente

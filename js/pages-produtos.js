@@ -239,6 +239,11 @@ Router.register('produtos', (params, el) => {
 
   // ── Associação ──
   const chaveAnuncio = a => `${a.mkt}:${a.id}`;
+  // Cliente com empresas diferentes em cada conta (ex.: Mega Facil: EAP × MEGA): custo separado por conta —
+  // o mesmo SKU em contas diferentes vira produtos diferentes, cada um com o próprio custo.
+  const contaDe = a => `${a.mkt}:${a.conta}`;
+  const cfgProdutos = () => lerJSON('glr_produtos_cfg', {});
+  const porConta = () => !portal && !!cfgProdutos()[String(st.cliente)]?.porConta;
   function mapaAssociados() {
     const m = new Map();
     for (const p of doCliente()) for (const a of (p.anuncios || [])) m.set(chaveAnuncio(a), p);
@@ -251,10 +256,13 @@ Router.register('produtos', (params, el) => {
     if (portal) return;
     const prods = doCliente(); if (!prods.length) return;
     const assoc = mapaAssociados();
-    const porSku = new Map(prods.filter(p => normSku(p.sku)).map(p => [normSku(p.sku), p]));
+    const separar = porConta();
+    const porSku = new Map();
+    for (const p of prods.filter(p => normSku(p.sku))) { const k = normSku(p.sku); if (!porSku.has(k)) porSku.set(k, []); porSku.get(k).push(p); }
     const novos = new Map();
     for (const a of st.anuncios) {
-      const p = porSku.get(normSku(a.sku));
+      const cands = porSku.get(normSku(a.sku)) || [];
+      const p = separar ? cands.find(x => (x.anuncios || []).some(y => contaDe(y) === contaDe(a))) : cands[0];
       if (!p || assoc.has(chaveAnuncio(a))) continue;
       if (!novos.has(p.id)) novos.set(p.id, []);
       novos.get(p.id).push(a);
@@ -268,6 +276,41 @@ Router.register('produtos', (params, el) => {
     }
     salvarTodos(lista);
   }
+
+  // Separa cada produto que junta anúncios de contas diferentes em um produto por conta (mesmo SKU, nome e
+  // custo de partida — depois cada conta recebe o custo próprio). Devolve quantos produtos foram separados.
+  function separarProdutosPorConta() {
+    const lista = todos(); let n = 0;
+    for (const p of lista.filter(x => String(x.clienteId) === String(st.cliente))) {
+      const grupos = new Map();
+      for (const a of p.anuncios || []) { const k = contaDe(a); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(a); }
+      if (grupos.size < 2) continue;
+      const ant = clone(p), [primeiro, ...resto] = [...grupos.values()];
+      const varDe = ans => Object.fromEntries(Object.entries(p.custosVariacao || {}).filter(([k]) => ans.some(a => String(a.id) === k.split('#')[0])));
+      p.anuncios = primeiro; p.custosVariacao = varDe(primeiro); p.atualizadoEm = new Date().toISOString();
+      sincronizarCatalogo(p, ant);
+      for (const ans of resto) {
+        const novo = { ...clone(ant), id: novoId() + lista.length + n, anuncios: ans, custosVariacao: varDe(ans), atualizadoEm: new Date().toISOString() };
+        lista.push(novo); sincronizarCatalogo(novo, null);
+      }
+      n++;
+    }
+    if (n) salvarTodos(lista);
+    return n;
+  }
+  async function alternarPorConta(on) {
+    if (on) {
+      const juntos = doCliente().filter(p => new Set((p.anuncios || []).map(contaDe)).size > 1).length;
+      const ok = await GLR.confirmar(`Custo separado por conta: o mesmo SKU em contas diferentes vira um produto para cada conta, cada um com o próprio custo.${juntos ? ` ${juntos} produto(s) que hoje juntam contas diferentes serão separados (cada um começa com o custo atual).` : ''}`, { ok: 'Separar por conta' });
+      if (!ok) { render(); return; }
+    }
+    const cfg = cfgProdutos(); cfg[String(st.cliente)] = { ...(cfg[String(st.cliente)] || {}), porConta: !!on };
+    localStorage.setItem('glr_produtos_cfg', JSON.stringify(cfg));
+    const n = on ? separarProdutosPorConta() : 0;
+    if (on) GLR.avisar(n ? `${n} produto(s) separados por conta. Ajuste o custo de cada conta.` : 'Custo separado por conta ligado.', 'sucesso');
+    render();
+  }
+  window._prPorConta = alternarPorConta;
 
   // ── Linhas da tabela: produtos cadastrados + anúncios ainda sem produto ──
   function montarLinhas() {
@@ -288,7 +331,7 @@ Router.register('produtos', (params, el) => {
     const grupos = new Map();
     for (const a of st.anuncios) {
       if (assoc.has(chaveAnuncio(a))) continue;
-      const k = normSku(a.sku) ? 'sku:' + normSku(a.sku) : 'an:' + chaveAnuncio(a);
+      const k = normSku(a.sku) ? (porConta() ? contaDe(a) + '|' : '') + 'sku:' + normSku(a.sku) : 'an:' + chaveAnuncio(a);
       if (!grupos.has(k)) grupos.set(k, []);
       grupos.get(k).push(a);
     }
@@ -646,6 +689,7 @@ Router.register('produtos', (params, el) => {
       </div>
       <div class="pr-info">
         <span id="pr-chips" style="display:contents">${renderChips()}</span>
+        ${multiConta && !portal ? `<label class="pr-mut" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer" title="Para cliente com empresas diferentes em cada conta: o mesmo SKU tem custo diferente em cada conta"><input type="checkbox" ${porConta() ? 'checked' : ''} onchange="window._prPorConta(this.checked)"> Custo separado por conta</label>` : ''}
         ${multiConta ? `<select class="pr-sel" style="padding:5px 10px;font-size:12px" onchange="window._prConta(this.value)"><option value="">Todas as contas</option>${(sfx => st.contas.map(c => `<option value="${c.mkt}:${h(c.id)}" ${st.conta === `${c.mkt}:${c.id}` ? 'selected' : ''}>${MKT[c.mkt].sigla} · ${h(c.nome)}${h(sfx(c))}</option>`).join(''))(window.glrSufixoIdRepetido ? glrSufixoIdRepetido(st.contas, c => `${c.mkt}:${c.nome}`, c => c.id) : () => '')}</select>` : ''}
         <span class="pr-mut">${st.contas.length || st.carregando ? `${st.anuncios.length} anúncios em ${st.contas.length} conta(s)` : (portal ? 'nenhuma conta encontrada' : '⚠️ nenhuma conta vinculada a este cliente (vincule na Projeção)')}
         ${st.carregando ? ` · ⏳ ${h(st.progresso || 'carregando…')}` : ` · <a href="#" onclick="window._prRecarregar();return false;">atualizar anúncios</a>`}${st.erro ? ` · <span style="color:var(--red)">${h(st.erro)}</span>` : ''}</span>
