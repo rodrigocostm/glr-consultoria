@@ -632,3 +632,50 @@ async function _detectarPortalCliente(email) {
   mostrarLogin(error ? 'Não foi possível verificar suas permissões. Tente novamente.' : 'Acesso não autorizado ou desativado. Fale com a GLR Consultoria.');
   return { bloqueado: true };
 }
+
+// ── Versão nova publicada: avisa e recarrega a aba sozinha ────
+// Aba aberta desde cedo continuava com o sistema antigo (e as correções só valiam após F5).
+// A cada 2 min (e ao voltar para a aba) compara os scripts da página publicada com os desta aba.
+(function glrVigiarVersao() {
+  const assinatura = srcs => srcs.filter(s => /(^|\/)js\/[^?]+\?v=/.test(s)).map(s => s.replace(/^.*?js\//, '')).sort().join('|');
+  if (!/^\/(index\.html)?$/.test(location.pathname)) return; // só o sistema (index.html)
+  let minha = null; // lida depois da página carregar: os scripts abaixo deste ainda não existem agora
+  let avisado = false, ultima = 0;
+  async function recarregar() {
+    try { await Promise.all(Object.values(_filaSync)); } catch (e) {} // termina de salvar antes
+    if (_gravando > 0) { setTimeout(recarregar, 2000); return; }
+    location.reload();
+  }
+  function avisar() {
+    if (avisado) return; avisado = true;
+    const el = document.createElement('div');
+    el.id = 'glr-nova-versao';
+    el.setAttribute('role', 'status');
+    el.style.cssText = 'position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:99999;background:#1e293b;color:#fff;padding:12px 16px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.3);display:flex;gap:12px;align-items:center;font-size:14px;max-width:calc(100vw - 32px)';
+    el.innerHTML = '<span>Nova versão do sistema. Atualizando em <b id="glr-nv-seg">60</b>s…</span><button type="button" style="background:#6366f1;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:600">Atualizar agora</button>';
+    el.querySelector('button').onclick = recarregar;
+    document.body.appendChild(el);
+    let s = 60;
+    const t = setInterval(() => {
+      // não recarrega no meio de um campo sendo digitado: espera sair dele
+      const digitando = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      if (!digitando) s--;
+      const n = document.getElementById('glr-nv-seg'); if (n) n.textContent = Math.max(s, 0);
+      if (s <= 0) { clearInterval(t); recarregar(); }
+    }, 1000);
+  }
+  async function conferir() {
+    if (!minha) minha = assinatura([...document.querySelectorAll('script[src]')].map(s => s.getAttribute('src')));
+    if (!minha || avisado || Date.now() - ultima < 60000) return;
+    ultima = Date.now();
+    try {
+      const r = await fetch('/index.html?_=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok) return;
+      const html = await r.text();
+      const nova = assinatura([...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]));
+      if (nova && nova !== minha) avisar();
+    } catch (e) {}
+  }
+  setInterval(conferir, 120000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') conferir(); });
+})();
