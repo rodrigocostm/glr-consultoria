@@ -217,12 +217,14 @@ async function gravarPedidos(apiKey, shopId, sns, prazo) {
       // Devolução aceita vem de outra lista (get_return_list) e o pedido segue
       // COMPLETED — não deixa a releitura do pedido desfazer a marcação.
       // Releitura também não pode devolver o cupom do vendedor ao bruto (o pedido não traz o cupom; o escrow traz).
-      const ant = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,cupom:taxas->>cupomVendedor`).catch(() => []);
+      const ant = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,cupom:taxas->>cupomVendedor,cupomDet:taxas->detalhes->>voucher_from_seller`).catch(() => []);
       const porSn = new Map(ant.map(d => [d.pedido_id, d]));
       for (const l of linhas) {
         const a = porSn.get(l.pedido_id);
         if (a?.situacao === 'devolvido' && l.situacao === 'valido') l.situacao = 'devolvido';
-        if (parseFloat(a?.cupom) > 0) l.valor_bruto = brutoShopee(l.valor_itens, l.valor_bruto, a.cupom);
+        // escrow gravado antes de 27/11/2026 guarda o cupom só em detalhes.voucher_from_seller
+        const cupom = parseFloat(a?.cupom ?? a?.cupomDet) || 0;
+        if (cupom > 0) l.valor_bruto = brutoShopee(l.valor_itens, l.valor_bruto, cupom);
         tocar('shopee', shopId, l.criado_em);
       }
       await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id');
@@ -452,7 +454,7 @@ async function marcarDevolucoesML(apiKey, contaId, de, ate, prazo) {
   if (!ids.size) return { n: 0, completo: true };
   const lista = [...ids];
   let n = 0;
-  const sel = 'select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto';
+  const sel = 'select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,status_original';
   for (let i = 0; i < lista.length; i += 100) {
     const lote = lista.slice(i, i + 100).join(',');
     // a reclamação aponta para o pedido; em carrinho, pode apontar para o pacote
@@ -460,7 +462,10 @@ async function marcarDevolucoesML(apiKey, contaId, de, ate, prazo) {
       sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&pedido_id=in.(${lote})&${sel}`).catch(() => []),
       sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&taxas->>pack_id=in.(${lote})&${sel}`).catch(() => []),
     ]);
-    const rows = [...new Map([...porPedido, ...porPack].map(x => [x.pedido_id, x])).values()];
+    // Reembolso parcial (pedido partially_refunded) já está gravado só com o que ficou com o vendedor:
+    // segue válido por esse valor, mesmo que a reclamação feche a favor do comprador.
+    const rows = [...new Map([...porPedido, ...porPack].filter(x => String(x.status_original || '').toLowerCase() !== 'partially_refunded').map(x => [x.pedido_id, x])).values()]
+      .map(({ status_original, ...x }) => x);
     if (!rows.length) continue;
     rows.forEach(x => { x.situacao = 'devolvido'; tocar('ml', contaId, x.criado_em); });
     await sbUpsert('glr_pedidos', rows, 'marketplace,conta_id,pedido_id');
