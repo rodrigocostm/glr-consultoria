@@ -155,6 +155,8 @@ Router.register('produtos', (params, el) => {
     const temId = new Set(st.anuncios.map(a => `${a.mkt}:${a.id}`));
     const temNome = new Set(st.anuncios.map(a => `${a.mkt}:${String(a.nome || '').trim().toLowerCase()}`));
     const extras = new Map();
+    const vendas = new Map(); // unidades vendidas em 90 dias por anúncio: 'mkt:id' e 'mkt:n:nome'
+    const somaV = (k, q) => vendas.set(k, (vendas.get(k) || 0) + q);
     for (const c of st.contas || []) {
       for (let off = 0; off < 6000; off += 1000) {
         const { data, error } = await _sb.from('glr_pedidos').select('itens').eq('marketplace', c.mkt).eq('conta_id', String(c.id))
@@ -163,6 +165,9 @@ Router.register('produtos', (params, el) => {
         for (const p of data) for (const it of (p.itens || [])) {
           const id = String(it.item_id || ''), nome = String(it.nome || '').trim();
           if (!id && !nome) continue;
+          const qtd = parseInt(it.qtd) || 1;
+          if (id) somaV(`${c.mkt}:${id}`, qtd);
+          if (nome) somaV(`${c.mkt}:n:${nome.toLowerCase()}`, qtd);
           if ((id && temId.has(`${c.mkt}:${id}`)) || temNome.has(`${c.mkt}:${nome.toLowerCase()}`)) continue;
           const k = `${c.mkt}:${c.mkt === 'shopee' ? nome.toLowerCase() : id || nome.toLowerCase()}`;
           const e = extras.get(k) || { mkt: c.mkt, conta: c.id, contaNome: c.nome, id: id || nome, nome, sku: it.sku || '', imagem: '', preco: parseFloat(it.preco) || null, semAnuncio: true, vendidos90: 0 };
@@ -197,6 +202,7 @@ Router.register('produtos', (params, el) => {
       } catch (err) { /* sem foto não impede lançar o custo */ }
       if (minha !== geracao) return;
     }
+    st.vendas90 = vendas;
     st.anuncios = [...st.anuncios, ...extras.values()];
   }
  // troca de cliente no meio da busca: descarta a busca antiga
@@ -478,12 +484,28 @@ Router.register('produtos', (params, el) => {
     </div></div>`;
   }
 
-  const F = { todos: () => true, semcusto: r => !temCusto(r), comcusto: temCusto, semanuncio: r => !r.anuncios.length };
+  // unidades vendidas em 90 dias pelos anúncios da linha (pelo id; Shopee também pelo título)
+  function vendidosDaLinha(r) {
+    const V = st.vendas90; if (!V) return 0;
+    let n = 0; const vistos = new Set();
+    for (const a of r.anuncios || []) {
+      if (a.semAnuncio) { n += a.vendidos90 || 0; continue; }
+      const kId = `${a.mkt}:${a.id}`, kNome = `${a.mkt}:n:${String(a.nome || '').trim().toLowerCase()}`;
+      const k = V.has(kId) ? kId : (a.mkt === 'shopee' && V.has(kNome) ? kNome : null);
+      if (k && !vistos.has(k)) { vistos.add(k); n += V.get(k); }
+    }
+    return n;
+  }
+  const F = { todos: () => true, semcusto: r => !temCusto(r), comcusto: temCusto, semanuncio: r => !r.anuncios.length,
+    comvenda: r => !temCusto(r) && vendidosDaLinha(r) > 0, semvenda: r => !temCusto(r) && !vendidosDaLinha(r) };
   function renderChips() {
     const rows = st.rows;
     const chip = (k, t, n) => `<button class="pr-chip ${st.filtro === k ? 'on' : ''}" onclick="window._prFiltro('${k}')">${t} <b>${n}</b></button>`;
     const semAn = rows.filter(F.semanuncio).length;
-    return chip('todos', 'Todos', rows.length) + chip('semcusto', 'Sem custo', rows.filter(F.semcusto).length) + chip('comcusto', 'Com custo', rows.filter(F.comcusto).length) + (semAn ? chip('semanuncio', 'Sem anúncio', semAn) : '');
+    const nCV = st.vendas90 ? rows.filter(F.comvenda).length : null;
+    return chip('todos', 'Todos', rows.length)
+      + (st.vendas90 ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda <b>${nCV}</b></button>` : '')
+      + chip('semcusto', 'Sem custo', rows.filter(F.semcusto).length) + chip('comcusto', 'Com custo', rows.filter(F.comcusto).length) + (semAn ? chip('semanuncio', 'Sem anúncio', semAn) : '');
   }
   function celulaCusto(r, campo, i) {
     const v = r[campo];
@@ -603,6 +625,7 @@ Router.register('produtos', (params, el) => {
     const chaveConta = a => `${a.mkt}:${a.conta}`;
     if (st.conta && !st.contas.some(c => `${c.mkt}:${c.id}` === st.conta)) st.conta = '';
     const lista = st.rows.filter(F[st.filtro] || F.todos).filter(r => !st.conta || r.anuncios.some(a => chaveConta(a) === st.conta)).filter(r => !q || `${r.sku} ${r.nome} ${r.anuncios.map(a => a.id + ' ' + a.sku).join(' ')}`.toLowerCase().includes(q));
+    if (st.filtro === 'comvenda') lista.sort((a, b) => vendidosDaLinha(b) - vendidosDaLinha(a));
     const pags = Math.max(1, Math.ceil(lista.length / POR_PAGINA)); st.pagina = Math.min(st.pagina, pags - 1);
     const pagina = lista.slice(st.pagina * POR_PAGINA, (st.pagina + 1) * POR_PAGINA);
     const carregandoVazio = st.carregando && !st.anuncios.length;
@@ -632,7 +655,7 @@ Router.register('produtos', (params, el) => {
           return `<tr>
             <td class="pr-sku">${h(r.sku || '—')}${r.virtual && !r.sku ? '<div class="pr-nota">anúncio sem SKU</div>' : ''}</td>
             <td>${r.imagem ? `<img class="pr-img" src="${h(r.imagem)}" alt="" loading="lazy">` : '<span class="pr-img"></span>'}</td>
-            <td class="pr-tit">${h(r.nome)}${(r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
+            <td class="pr-tit">${h(r.nome)}${!temCusto(r) && !(r.anuncios || []).every(a => a.semAnuncio) && vendidosDaLinha(r) ? `<div class="pr-com-venda">sem custo · vendeu ${vendidosDaLinha(r)} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
             <td class="pr-n">${celulaCusto(r, 'custo', i)}${nota}</td>
             ${portal ? '' : `<td class="pr-n">${celulaCusto(r, 'custoExtra', i)}</td>`}
             <td>${celulaNcm(r, i)}</td>
@@ -770,6 +793,8 @@ Router.register('produtos', (params, el) => {
     .pr-info{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
     .pr-chip{border:1px solid var(--border);background:var(--bg-card);color:var(--text-secondary);border-radius:99px;padding:5px 12px;font-size:12px;cursor:pointer}
     .pr-chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+    .pr-chip-pri{border-color:color-mix(in srgb,var(--red) 45%,var(--border));color:var(--red);font-weight:600} .pr-chip-pri.on{background:var(--red);border-color:var(--red);color:#fff}
+    .pr-com-venda{display:inline-block;margin-top:4px;font-size:11px;font-weight:600;color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent);border-radius:5px;padding:1px 7px}
     .pr-tab{width:100%;border-collapse:collapse;font-size:13px}
     .pr-tab th{padding:10px 12px;text-align:left;font-size:10.5px;text-transform:none;color:var(--text-secondary);background:var(--bg-card-hover);white-space:nowrap}
     .pr-tab td{padding:9px 12px;border-bottom:1px solid var(--border);color:var(--text-secondary);vertical-align:middle}
