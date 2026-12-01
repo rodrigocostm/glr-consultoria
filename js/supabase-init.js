@@ -148,7 +148,7 @@ async function _tentarGravar1(key, fn) {
 const CHAVES_POR_ITEM = ['glr_acoes', 'glr_tarefas', 'glr_produtos'];
 const _baseSync = {};   // chave → última versão do banco que este navegador conhece
 const _filaSync = {};   // chave → promessa da gravação em andamento
-function _salvarMesclando(key, local) {
+function _salvarMesclando(key, local, anterior) {
   if (key === 'glr_acoes' && window.glrSalvarAcoes) {
     const base = new Map((_baseSync[key] || []).map(x => [String(x.id), x]));
     const changed = local.filter(x => !base.has(String(x.id)) || JSON.stringify(base.get(String(x.id))) !== JSON.stringify(x));
@@ -163,8 +163,11 @@ function _salvarMesclando(key, local) {
     const idDe = x => (x && x.id != null) ? String(x.id) : null;
     const mapa = arr => new Map(arr.filter(idDe).map(x => [idDe(x), x]));
     const mB = mapa(base || []), mL = mapa(local), resultado = mapa(remoto);
-    // Excluídos neste navegador: estavam na última versão conhecida e saíram daqui
-    if (base) for (const id of mB.keys()) if (!mL.has(id)) resultado.delete(id);
+    // Excluídos neste navegador: só o que ESTE navegador tinha (cópia local anterior) e tirou agora.
+    // Antes comparava com a última versão do banco: cópia local atrasada (falta de espaço, aba antiga)
+    // não tinha os produtos novos dos outros gestores e o sistema os apagava (01/12/2026: 213 produtos).
+    const mA = mapa(Array.isArray(anterior) ? anterior : []);
+    if (base) for (const id of mB.keys()) if (mA.has(id) && !mL.has(id)) resultado.delete(id);
     // Novos ou editados neste navegador (item igual à versão conhecida não reescreve —
     // assim não ressuscita o que outra pessoa excluiu)
     for (const [id, item] of mL) {
@@ -191,7 +194,7 @@ function _salvarMesclando(key, local) {
 // que mudaram NESTE navegador (novas, alteradas, apagadas) e grava o resultado.
 const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custos', 'glr_ncm_catalogo'];
 const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
-function _salvarMapaMesclando(key, local) {
+function _salvarMapaMesclando(key, local, anterior) {
   const base = _ehMapa(_baseSync[key]) ? _baseSync[key] : null;
   _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(() => _tentarGravar(key, async () => {
     const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', key).maybeSingle();
@@ -199,7 +202,8 @@ function _salvarMapaMesclando(key, local) {
     const remoto = _ehMapa(data?.dados) ? data.dados : {};
     const final = { ...remoto };
     const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    if (base) for (const k of Object.keys(base)) if (!(k in local)) delete final[k];        // apagadas aqui
+    const ant = _ehMapa(anterior) ? anterior : {};
+    if (base) for (const k of Object.keys(base)) if ((k in ant) && !(k in local)) delete final[k]; // apagadas AQUI (estavam na cópia local e saíram)
     for (const [k, v] of Object.entries(local)) {
       if (!base) { if (!(k in remoto)) final[k] = v; continue; } // ainda sem a versão do banco: só acrescenta, não sobrescreve
       if (!(k in base) || !igual(base[k], v)) final[k] = v;      // novas/alteradas aqui
@@ -217,14 +221,17 @@ try { localStorage.removeItem('glr_mc_apikey'); } catch (e) {}
 
 localStorage.setItem = function(key, value) {
   if (key === 'glr_mc_apikey') { localStorage.removeItem(key); return; }
+  // cópia local ANTES desta gravação: é ela que diz o que este navegador realmente apagou
+  let anterior = null;
+  if (CHAVES_POR_ITEM.includes(key) || CHAVES_POR_CHAVE.includes(key)) { try { anterior = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { anterior = null; } }
   _guardarLocal(key, value); // salva local (sem espaço: libera caches e tenta de novo; o banco recebe de qualquer jeito)
   if (CHAVES_POR_ITEM.includes(key)) {
     let dados; try { dados = JSON.parse(value); } catch (e) { dados = null; }
-    if (Array.isArray(dados)) { _salvarMesclando(key, dados); return; }
+    if (Array.isArray(dados)) { _salvarMesclando(key, dados, anterior); return; }
   }
   if (CHAVES_POR_CHAVE.includes(key)) {
     let dados; try { dados = JSON.parse(value); } catch (e) { dados = null; }
-    if (_ehMapa(dados)) { _salvarMapaMesclando(key, dados); return; }
+    if (_ehMapa(dados)) { _salvarMapaMesclando(key, dados, anterior); return; }
   }
   if (GLR_KEYS.includes(key)) {
     // Nem todo valor salvo é JSON — se JSON.parse falhar, sobe o valor cru mesmo
