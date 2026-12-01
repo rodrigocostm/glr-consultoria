@@ -59,6 +59,7 @@ const ACOES_EQUIPE = new Set([
   'shopee_get_models',
   'tiktok_create_product','tiktok_get_brands','tiktok_get_categories','tiktok_get_warehouses',
   'tiktok_listing_schemas','tiktok_recommend_category','tiktok_upload_image',
+  'tiktok_search_products', // tela Produtos: produtos do TikTok Shop (só leitura)
   'update_item',
 ]);
 
