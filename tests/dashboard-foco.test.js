@@ -29,6 +29,7 @@ function montar(foco) {
   };
   ctx.window = ctx; ctx.addEventListener = () => {};
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(require.resolve('../js/data.js'), 'utf8') + ';globalThis.GLR = Object.assign(GLR, globalThis.GLR);', ctx);
   vm.runInContext(fs.readFileSync(require.resolve('../js/pages-dashboard.js'), 'utf8'), ctx);
   return { ctx, store };
 }
@@ -48,4 +49,24 @@ test('com cliente em foco soma só as contas dele, num cache separado', async ()
   assert.equal(store.has('glr_dashboard_vendas_dia'), false, 'não sobrescreve o cache da carteira');
   assert.equal(total(JSON.parse(store.get('glr_dashboard_vendas_dia:2'))), 900);
   assert.equal(total(ctx._dashVendasDiaCache()), 900);
+});
+
+test('excluir cliente invalida cache e retira faturamento, não comissão; reativar restaura o total', async () => {
+  const { ctx } = montar('');
+  const GLR = ctx.GLR;
+  GLR.contaGeraComissao = () => true;
+  GLR.comissao = { temComissao: () => true, modelo: () => ({ modelo: 'venda', valor: 2 }) };
+  GLR.vendasComissao = (_conta, unidades) => unidades;
+  await ctx._dashBuscarVendasPorDia();
+  const comissao = c => c.dias.reduce((s, d) => s + d.comissao, 0);
+  assert.equal(comissao(ctx._dashVendasDiaCache()), 8);
+  GLR.clientes[1].incluirNosTotais = false;
+  assert.equal(ctx._dashVendasDiaCache(), null);
+  await ctx._dashBuscarVendasPorDia();
+  assert.equal(total(ctx._dashVendasDiaCache()), 100);
+  assert.equal(comissao(ctx._dashVendasDiaCache()), 8);
+  GLR.clientes[1].incluirNosTotais = true;
+  assert.equal(ctx._dashVendasDiaCache(), null);
+  await ctx._dashBuscarVendasPorDia();
+  assert.equal(total(ctx._dashVendasDiaCache()), 1000);
 });

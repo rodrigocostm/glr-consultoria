@@ -20,7 +20,9 @@ async function setup({slowVisits=false, uncovered=false, remoteFailure=false, pa
  Chart:class{constructor(canvas,config){this.canvas=canvas;this.data=config.data}stop(){}update(){}destroy(){}},
  _sb:{from(table){const filters=[];const q={select(){return q},gte(k,v){filters.push(r=>r[k]>=v);return q},lt(k,v){filters.push(r=>r[k]<v);return q},eq(k,v){filters.push(r=>r[k]===v);return q},order(){return q},range(a,b){queries.push({table,filters});return Promise.resolve({data:orders.filter(r=>filters.every(f=>f(r))).slice(a,b+1)})},then(resolve,reject){queries.push({table,filters});return Promise.resolve({data:[{marketplace:'ml',conta_id:'A',data:'2026-11-10',gasto:10},{marketplace:'ml',conta_id:'A',data:'2026-11-11',gasto:5}].filter(r=>filters.every(f=>f(r)))}).then(resolve,reject)}};return q}},
  addEventListener(){},removeEventListener(){}};
- context.window=context;vm.runInNewContext(source,context);handler({}, {innerHTML:''});
+ context.window=context;vm.createContext(context);
+ vm.runInContext(fs.readFileSync('js/data.js','utf8')+';globalThis.GLR = Object.assign(GLR, globalThis.GLR);',context);
+ vm.runInContext(source,context);handler({}, {innerHTML:''});
  const flush=async()=>{for(let i=0;i<25;i++)await Promise.resolve()};await flush();
  return{context,nodes,queries,visits,pending,flush};
 }

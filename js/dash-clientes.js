@@ -25,7 +25,7 @@ window.GLRDashClientes = (function () {
   const POR_PAGINA = 12;
   const st = { el: null, base: null, erro: null, gestor: lerLS('glr_dashcli_gestor', 'todos'), tend: 'todos', ordem: lerLS('glr_dashcli_ordem', 'projecao'), todos: false };
 
-  function calcular() {
+  function calcular(foco) {
     const ontem = diaMais(new Date(), -1), oIso = isoD(ontem);
     const mesIni = isoD(new Date(ontem.getFullYear(), ontem.getMonth(), 1)), dd = ontem.getDate(), dm = new Date(ontem.getFullYear(), ontem.getMonth() + 1, 0).getDate();
     const m1 = new Date(ontem.getFullYear(), ontem.getMonth() - 1, 1), m1de = isoD(m1), m1ate = isoD(new Date(m1.getFullYear(), m1.getMonth() + 1, 0));
@@ -33,6 +33,7 @@ window.GLRDashClientes = (function () {
     const gest = id => (GLR.gestores || []).find(g => String(g.id) === String(id));
     const out = [];
     for (const c of (GLR.clientes || [])) {
+      if (!GLR.clienteNosTotais(c, foco)) continue;
       if (/inativ|cancel|encerr/i.test(String(c.status || ''))) continue;
       const r = { mtd: 0, adsMtd: 0, temAds: false, m1: 0, temM1: false, serie: {}, cob: 0, ritmo: 0, contas: [] };
       for (const ct of (vinc[String(c.id)] || [])) {
@@ -114,8 +115,7 @@ window.GLRDashClientes = (function () {
     if (st.erro) { el.innerHTML = `<div class="card dc-vazio glr-estado-card">${GLR.estado('erro', { erro: st.erro, oque: 'os clientes' })}</div>`; return; }
     if (!st.base) { el.innerHTML = '<div class="card dc-vazio">Carregando os clientes…</div>'; return; }
     const foco = GLR.ctx?.cliente();
-    const carteira = calcular();
-    const todos = carteira.filter(x => !foco || x.id === String(foco));
+    const todos = calcular(foco);
     kpisTopo(todos); // com cliente em foco, a projeção do topo é só dele
     const doGestor = todos.filter(x => st.gestor === 'todos' || x.gestorId === st.gestor);
     const ORD = { projecao: (a, b) => b.proj - a.proj, queda: (a, b) => (a.t7 ?? 999) - (b.t7 ?? 999), alta: (a, b) => (b.t7 ?? -999) - (a.t7 ?? -999), tacos: (a, b) => (b.tacos ?? -1) - (a.tacos ?? -1), meta: (a, b) => (a.pctMeta ?? 999) - (b.pctMeta ?? 999) };

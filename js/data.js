@@ -5,6 +5,13 @@
 const GLR = {};
 
 GLR.clientes     = [];
+// Preferência da carteira, independente do status, dos vínculos e da sincronização.
+// Um cliente fora dos totais sempre pode ser consultado no seu próprio contexto.
+GLR.clienteNosTotais = (cliente, foco = '') => foco
+  ? String(cliente.id) === String(foco)
+  : cliente.incluirNosTotais !== false;
+GLR.chaveClientesForaDosTotais = () => JSON.stringify(GLR.clientes
+  .filter(c => !GLR.clienteNosTotais(c)).map(c => String(c.id)).sort());
 GLR.gestores     = [];
 GLR.tarefas      = [];
 GLR.eventos      = [];

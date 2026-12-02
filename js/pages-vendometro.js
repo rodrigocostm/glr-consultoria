@@ -18,12 +18,12 @@
 window.GLRVendometro = (() => {
   const HORA = 3600e3, DIA = 24 * HORA;
   const isoDia = t => new Date(t - 3 * HORA).toISOString().slice(0, 10);
-  function contasVinculadas(gestor = '') {
+  function contasVinculadas(gestor = '', { todas = false, clienteId = '' } = {}) {
     let vinc = {}; try { vinc = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}') || {}; } catch (e) {}
     const clientes = new Map((GLR.clientes || []).map(c => [String(c.id), c]));
     const mapa = new Map();
     for (const [cid, contas] of Object.entries(vinc)) {
-      const cli = clientes.get(String(cid)); if (!cli) continue;
+      const cli = clientes.get(String(cid)); if (!cli || (!todas && !GLR.clienteNosTotais(cli, clienteId))) continue;
       if (gestor && String(cli.gestorId || '') !== gestor) continue; // filtro por gestor: só a carteira dele
       for (const ct of contas || []) {
         const mkt = BaseDados.mktDe(ct.marketplace); if (!mkt) continue;
@@ -59,7 +59,7 @@ window.GLRVendometro = (() => {
   // Hoje (até agora) × ontem até a mesma hora, só pedidos válidos das contas vinculadas.
   async function hoje(clienteId = '') {
     const { dia, em, rh, ro } = await lerBase();
-    const contas = contasVinculadas();
+    const contas = contasVinculadas('', { clienteId });
     const soma = rows => rows.reduce((t, p) => {
       const ct = contas.get(`${p.marketplace}:${p.conta_id}`);
       if (!ct || (clienteId && String(ct.cli.id) !== String(clienteId)) || !window.GLRStatusPedido.valido(p)) return t;
@@ -123,12 +123,12 @@ Router.register('vendometro', (params, el) => {
   const rotuloDia = dia => dia === isoDia(Date.now()) ? 'Hoje' : dia === diaAnterior(isoDia(Date.now())) ? 'Ontem' : dataCurta(dia);
 
   // ── Contas da carteira: "ml:123" → cliente ──
-  function contasCarteira() {
+  function contasCarteira(todas = false) {
     if (cfgPortal) {
       const cli = { id: String(cfgPortal.clienteId), nome: cfgPortal.clienteNome || 'Minha loja' };
       return new Map((st.contasPortal || []).map(c => [`${c.mkt}:${c.id}`, { cli, ...c }]));
     }
-    return window.GLRVendometro.contasVinculadas(st.gestor);
+    return window.GLRVendometro.contasVinculadas(st.gestor, { todas, clienteId: st.cliente });
   }
 
   // Cache local de datas encerradas, isolado por usuário/portal.
@@ -483,7 +483,7 @@ Router.register('vendometro', (params, el) => {
   // só troca quando as opções mudaram e nunca com a lista em uso
   const porOpcoes = (sel, html) => { if (!sel || document.activeElement === sel || sel._vmHtml === html) return; sel.innerHTML = html; sel._vmHtml = html; };
   function montarSeletores() {
-    const contas = [...contasCarteira().entries()];
+    const contas = [...contasCarteira(true).entries()];
     const clientes = new Map(); for (const [, ct] of contas) clientes.set(String(ct.cli.id), ct.cli.nome);
     if (st.cliente && clientes.size && !clientes.has(st.cliente) && !cfgPortal) { st.cliente = ''; st.conta = ''; } // antes das contas carregarem não zera a escolha
     const doCli = contas.filter(([, ct]) => String(ct.cli.id) === st.cliente);

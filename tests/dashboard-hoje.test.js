@@ -30,6 +30,7 @@ function montar(pedidos) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(require.resolve('../js/data.js'), 'utf8') + ';globalThis.GLR = Object.assign(GLR, globalThis.GLR);', ctx);
   vm.runInContext(fs.readFileSync(require.resolve('../js/status-pedido.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(require.resolve('../js/pages-vendometro.js'), 'utf8'), ctx);
   return { ctx, consultas };
@@ -66,7 +67,7 @@ test('cliente em foco: só as contas dele', async () => {
 
 test('Vendômetro e Dashboard usam o mesmo mapa de contas', () => {
   const src = fs.readFileSync(require.resolve('../js/pages-vendometro.js'), 'utf8');
-  assert.match(src, /return window\.GLRVendometro\.contasVinculadas\(st\.gestor\)/);
+  assert.match(src, /return window\.GLRVendometro\.contasVinculadas\(st\.gestor, \{ todas, clienteId: st\.cliente \}\)/);
   const dash = fs.readFileSync(require.resolve('../js/pages-dashboard.js'), 'utf8');
   assert.match(dash, /window\.GLRVendometro\.hoje\(foco\)/);
 });
@@ -91,4 +92,17 @@ test('letreiro fica logo depois das abas (após "Mais") e só existe no menu do 
   assert.match(src, /mouseenter', \(\) => \{ pausado = true/);
   const nav = fs.readFileSync(require.resolve('../js/nav.js'), 'utf8');
   assert.match(nav, /window\.GLRLetreiro\?\.montar\?\.\(\)/);
+});
+
+test('cliente fora dos totais some do agregado mas mantém a consulta individual e o vínculo', async () => {
+  const { ctx } = montar(pedidos);
+  ctx.GLR.clientes[1].incluirNosTotais = false;
+  assert.deepEqual([...ctx.GLRVendometro.contasVinculadas().keys()], ['shopee:S1']);
+  assert.deepEqual([...ctx.GLRVendometro.contasVinculadas('', { todas: true }).keys()], ['shopee:S1', 'ml:M2']);
+  assert.deepEqual([...ctx.GLRVendometro.contasVinculadas('', { clienteId: '2' }).keys()], ['ml:M2']);
+  const hojeBRT = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
+  if (new Date(agora - 4000 - 3 * 3600e3).toISOString().slice(0, 10) !== hojeBRT) return;
+  assert.equal((await ctx.GLRVendometro.hoje()).fat, 100);
+  assert.equal((await ctx.GLRVendometro.hoje('2')).fat, 50);
+  assert.equal((await ctx.GLRVendometro.hojePorCliente()).fat, 100);
 });

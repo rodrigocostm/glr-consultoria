@@ -98,7 +98,7 @@ function _dashVendasDiaCache() {
   try {
     const c = JSON.parse(localStorage.getItem(_dashChaveVD(_dashFoco())) || 'null');
     const mesKey = `${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;
-    return (c && c.mesKey === mesKey) ? c : null;
+    return (c && c.mesKey === mesKey && (c.carteiraExclusoes || '[]') === (_dashFoco() ? '[]' : GLR.chaveClientesForaDosTotais())) ? c : null;
   } catch(e) { return null; }
 }
 
@@ -119,6 +119,7 @@ async function _dashBuscarVendasPorDia() {
   let vinculos = {};
   try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch(e) {}
   const foco = _dashFoco(); // escopo desta busca: o cliente em foco ou a carteira toda
+  const carteiraExclusoes = foco ? '[]' : GLR.chaveClientesForaDosTotais();
 
   const hoje = new Date();
   const pad = n => String(n).padStart(2,'0');
@@ -152,14 +153,15 @@ async function _dashBuscarVendasPorDia() {
   const baldes = {}; // clienteId → { cli, b: { 'dia|canal': { n, var } }, n }
   const balde = (cli, dataStr, canal) => { const B = baldes[cli.id] = baldes[cli.id] || { cli, b: {}, n: 0 }; const k = `${dataStr}|${canal}`; return (B.b[k] = B.b[k] || { n: 0, var: 0 }); };
   const addPedido = (dataStr, unidades, ctxCom, valorPedido, mkt) => {
-    if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
-    porDia[dataStr].pedidos += 1;
-    porDia[dataStr].faturamento += valorPedido || 0;
-
     const canal = NOME_CANAL[mkt] || mkt || 'Outro';
-    if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
-    porCanal[canal].pedidos += 1;
-    porCanal[canal].faturamento += valorPedido || 0;
+    if (ctxCom.contaFaturamento) {
+      if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
+      porDia[dataStr].pedidos += 1;
+      porDia[dataStr].faturamento += valorPedido || 0;
+      if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
+      porCanal[canal].pedidos += 1;
+      porCanal[canal].faturamento += valorPedido || 0;
+    }
     if (ctxCom?.com) { const x = balde(ctxCom.cli, dataStr, canal); x.n += 1; x.var += GLR.comissao.dePedido(ctxCom.cli, valorPedido, unidades); baldes[ctxCom.cli.id].n += 1; }
   };
 
@@ -175,13 +177,15 @@ async function _dashBuscarVendasPorDia() {
 
   await _mapLimit(clientesComConta, 3, async (c) => {
     const contas = vinculos[String(c.id)] || [];
+    const contaFaturamento = GLR.clienteNosTotais(c, foco);
     await _mapLimit(contas, 3, async (conta) => {
-      const ctxCom = { cli: c, com: GLR.contaGeraComissao(conta) && GLR.comissao.temComissao(c) };
+      const ctxCom = { cli: c, contaFaturamento, com: GLR.contaGeraComissao(conta) && GLR.comissao.temComissao(c) };
+      if (!ctxCom.contaFaturamento && !ctxCom.com) return;
       const mkt = (conta.marketplace||'').toLowerCase();
       const infoBase = base && BaseDados.mktDe(mkt) ? base[BaseDados.chave(mkt, conta.param_to_use?.shopId || conta.param_to_use?.meliUserId || conta.external_id)] : null;
       if (infoBase && BaseDados.cobre(infoBase, primeiroDia)) {
         lojasBase++;
-        if (BaseDados.cobre(infoBase, iniAnt)) {
+        if (contaFaturamento && BaseDados.cobre(infoBase, iniAnt)) {
           const x = cmpCanal[NOME_CANAL[mkt] || mkt] = cmpCanal[NOME_CANAL[mkt] || mkt] || { atual: 0, ant: 0, lojas: 0 };
           x.atual += BaseDados.somar(infoBase, primeiroDia, dataTo).faturamento || 0;
           x.ant += BaseDados.somar(infoBase, iniAnt, fimAnt).faturamento || 0;
@@ -191,13 +195,15 @@ async function _dashBuscarVendasPorDia() {
           if (dia < primeiroDia || dia > dataTo || !(v.pedidos > 0)) continue;
           const [, mm, dd] = dia.split('-');
           const dataStr = `${dd}/${mm}`;
-          if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
-          porDia[dataStr].pedidos += v.pedidos;
-          porDia[dataStr].faturamento += v.faturamento || 0;
           const canal = NOME_CANAL[mkt] || mkt;
-          if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
-          porCanal[canal].pedidos += v.pedidos;
-          porCanal[canal].faturamento += v.faturamento || 0;
+          if (contaFaturamento) {
+            if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
+            porDia[dataStr].pedidos += v.pedidos;
+            porDia[dataStr].faturamento += v.faturamento || 0;
+            if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
+            porCanal[canal].pedidos += v.pedidos;
+            porCanal[canal].faturamento += v.faturamento || 0;
+          }
           if (ctxCom.com) {
             const x = balde(c, dataStr, canal); x.n += v.pedidos; baldes[c.id].n += v.pedidos;
             const mdl = GLR.comissao.modelo(c);
@@ -337,7 +343,7 @@ async function _dashBuscarVendasPorDia() {
   const atualizadoEm = Date.now();
   const mesKey = `${ano}-${pad(mesN)}`;
   localStorage.setItem(_dashChaveVD(foco), JSON.stringify({
-    mesKey, atualizadoEm, lojasBase, lojasAPI, periodoAnt: { de: iniAnt, ate: fimAnt },
+    mesKey, carteiraExclusoes, atualizadoEm, lojasBase, lojasAPI, periodoAnt: { de: iniAnt, ate: fimAnt },
     dias: dias.map(d => ({ data: d, pedidos: porDia[d].pedidos, comissao: porDia[d].comissao, comissaoVariavel: porDia[d].comissaoVariavel || 0, fixoMensalRateado: porDia[d].fixoMensalRateado || 0, faturamento: porDia[d].faturamento })),
     canais: Object.keys(porCanal).map(nome => ({ nome, pedidos: porCanal[nome].pedidos, comissao: porCanal[nome].comissao, faturamento: porCanal[nome].faturamento, cmp: cmpCanal[nome] || null })),
   }));
@@ -396,15 +402,16 @@ function _dashHojeHtml(r, foco) {
 }
 async function _dashCarregarHoje(foco) {
   const cache = window._dashHojeCache = window._dashHojeCache || {};
-  const pinta = () => { const el = document.getElementById('dash-hoje'); if (el && el.dataset.foco === foco) el.innerHTML = _dashHojeHtml(cache[foco], foco) + _dashHojeLink; };
+  const chave = foco || GLR.chaveClientesForaDosTotais();
+  const pinta = () => { const el = document.getElementById('dash-hoje'); if (el && el.dataset.foco === foco && (foco || GLR.chaveClientesForaDosTotais()) === chave) el.innerHTML = _dashHojeHtml(cache[chave], foco) + _dashHojeLink; };
   pinta();
-  const r = cache[foco];
+  const r = cache[chave];
   if (!window.GLRVendometro || typeof _sb === 'undefined' || (r && !r.erro && r.dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) && Date.now() - r.em < 60e3)) return;
-  if (window._dashHojeBuscando?.[foco]) return;
-  (window._dashHojeBuscando = window._dashHojeBuscando || {})[foco] = true;
-  try { cache[foco] = await window.GLRVendometro.hoje(foco); }
-  catch (e) { if (!cache[foco] || cache[foco].erro) cache[foco] = { erro: e.message }; console.warn('[Dashboard] faturamento de hoje:', e.message); }
-  finally { window._dashHojeBuscando[foco] = false; }
+  if (window._dashHojeBuscando?.[chave]) return;
+  (window._dashHojeBuscando = window._dashHojeBuscando || {})[chave] = true;
+  try { cache[chave] = await window.GLRVendometro.hoje(foco); }
+  catch (e) { if (!cache[chave] || cache[chave].erro) cache[chave] = { erro: e.message }; console.warn('[Dashboard] faturamento de hoje:', e.message); }
+  finally { window._dashHojeBuscando[chave] = false; }
   pinta();
 }
 const _dashHojeLink = `<span class="dx-hoje-link">Abrir Vendômetro →</span>`;
@@ -473,7 +480,7 @@ Router.register('dashboard', (params, el) => {
   const analyticsCache = _dashAnalyticsCache();
   const foco = _dashFoco();
   const clienteFoco = foco ? GLR.clientes.find(c => String(c.id) === foco) : null;
-  const clientesTodos  = computarClientesAPI().filter(c => !clienteFoco || String(c.id) === foco);
+  const clientesTodos  = computarClientesAPI().filter(c => GLR.clienteNosTotais(c, foco));
   const clientes       = clientesTodos.filter(c => c._temAPI); // só quem tem conta vinculada e dado real
   const tarefasEscopo  = clienteFoco ? GLR.tarefas.filter(t => String(t.clienteId) === foco || t.cliente === clienteFoco.nome) : GLR.tarefas;
   let vincFoco = []; try { vincFoco = clienteFoco ? (JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}')[foco] || []) : []; } catch (e) {}
@@ -577,7 +584,7 @@ Router.register('dashboard', (params, el) => {
 
     <!-- Faturamento de hoje: mesmo número do Vendômetro, do cliente em foco ou da carteira -->
     <div class="card dx-hoje" id="dash-hoje" data-foco="${escFoco(foco)}" role="link" tabindex="0" title="Abrir o Vendômetro"
-      onclick="Router.navigate('vendometro')" onkeydown="if(event.key==='Enter')Router.navigate('vendometro')">${_dashHojeHtml((window._dashHojeCache || {})[foco], foco)}${_dashHojeLink}</div>
+      onclick="Router.navigate('vendometro')" onkeydown="if(event.key==='Enter')Router.navigate('vendometro')">${_dashHojeHtml((window._dashHojeCache || {})[foco || GLR.chaveClientesForaDosTotais()], foco)}${_dashHojeLink}</div>
 
     ${_dashSemCustoHtml(clienteFoco)}
 
@@ -775,7 +782,8 @@ Router.register('dashboard', (params, el) => {
     const ctx1 = document.getElementById('chart-evolucao');
     if (ctx1) {
       // 3 pontos reais vindos do Analytics: 2 meses anteriores + mês atual (projeção)
-      const d0 = analyticsCache?.dados || [];
+      const ids = new Set(clientesTodos.map(c => String(c.id)));
+      const d0 = (analyticsCache?.dados || []).filter(d => ids.has(String(d.clienteId)));
       const somaCampo = campo => d0.reduce((s,d)=>s+(parseFloat(d[campo])||0),0);
       const labelM1 = d0.find(d=>d.labelM1)?.labelM1 || 'Mês ant.';
       const labelM2 = d0.find(d=>d.labelM2)?.labelM2 || 'Mês retrasado';
