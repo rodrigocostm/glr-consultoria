@@ -95,14 +95,23 @@ const GLR_CACHES_SYNC = ['glr_fin_cache', 'glr_vendas_cache', 'glr_analytics_dad
 // Toda vez que qualquer parte do sistema salva no localStorage,
 // automaticamente também salva no Supabase — sem alterar nenhum outro arquivo.
 const _localSetItem = localStorage.setItem.bind(localStorage);
+// O que não coube no navegador fica na MEMÓRIA desta aba (o banco tem a cópia oficial). Antes a lista de
+// Produtos (2.400+ itens) não cabia, a tela abria vazia e cada custo lançado criava um produto duplicado
+// que sumia ao recarregar (01/12/2026).
+const _memLocal = {};
+const _temMem = k => Object.prototype.hasOwnProperty.call(_memLocal, k);
+const _localGetItem = localStorage.getItem.bind(localStorage);
+const _localRemoveItem = localStorage.removeItem.bind(localStorage);
+localStorage.getItem = function(k) { return _temMem(k) ? _memLocal[k] : _localGetItem(k); };
+localStorage.removeItem = function(k) { delete _memLocal[k]; return _localRemoveItem(k); };
 // Navegador sem espaço (~5 MB): apaga caches que as telas refazem sozinhas (fora do GLR_KEYS)
 // e tenta de novo; se ainda não couber, segue sem a cópia local em vez de travar a entrada.
 function _guardarLocal(k, v) {
-  try { _localSetItem(k, v); return true; } catch (e) {
+  try { _localSetItem(k, v); delete _memLocal[k]; return true; } catch (e) {
     if (!/quota/i.test(e.name + e.message)) throw e;
     // primeiro os caches só deste navegador; depois as cópias locais dos caches que também ficam no
     // banco (pedidos de Vendas/Financeiro, Analytics, retratos) — voltam sozinhos quando a tela precisa
-    const ehCacheLocal = x => !GLR_KEYS.includes(x) && /_cache|^glr_prod_anuncios_|_snap$|^glr_portal_vendas_v/.test(x);
+    const ehCacheLocal = x => !GLR_KEYS.includes(x) && /_cache|^glr_prod_anuncios_|_snap$|^glr_portal_vendas_v|^glr_vm_dia_v/.test(x);
     const tam = x => (localStorage.getItem(x) || '').length;
     const caches = [
       ...Object.keys(localStorage).filter(x => x !== k && ehCacheLocal(x)).sort((a, b) => tam(b) - tam(a)),
@@ -111,10 +120,11 @@ function _guardarLocal(k, v) {
     localStorage.removeItem(k);
     for (const x of caches) {
       localStorage.removeItem(x);
-      try { _localSetItem(k, v); console.warn('[GLR] Navegador sem espaço: limpei caches locais para caber', k); return true; } catch (e2) {}
+      try { _localSetItem(k, v); delete _memLocal[k]; console.warn('[GLR] Navegador sem espaço: limpei caches locais para caber', k); return true; } catch (e2) {}
     }
-    console.warn('[GLR] Sem espaço no navegador para', k, '— segue sem a cópia local');
-    return false;
+    _memLocal[k] = String(v); // não coube: a aba segue com a versão certa na memória
+    console.warn('[GLR] Sem espaço no navegador para', k, '— fica na memória desta aba');
+    return true;
   }
 }
 
