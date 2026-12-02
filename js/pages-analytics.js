@@ -550,7 +550,13 @@ Router.register('analytics-conteudo', async (params, el) => {
 
   // ── Renders ──────────────────────────────────────────────────
 
+  function dadosDoEscopo() {
+    const foco = GLR.ctx?.cliente?.();
+    const ids = new Set(GLR.clientes.filter(c => GLR.clienteNosTotais(c, foco)).map(c => String(c.id)));
+    return dadosClientes.filter(d => ids.has(String(d.clienteId)));
+  }
   function renderExecutivo() {
+    const dadosClientes = dadosDoEscopo();
     const comMeta = dadosClientes.filter(d => d.meta > 0);
     const metaTotal = comMeta.reduce((s,d)=>s+d.meta, 0);
     const projTotal = dadosClientes.reduce((s,d)=>s+d.projecao, 0);
@@ -860,6 +866,7 @@ Router.register('analytics-conteudo', async (params, el) => {
       document.getElementById(`analytics-tab-${id}`)?.addEventListener('click', () => { abaAtiva = id; render(); });
     });
 
+    const dadosClientes = dadosDoEscopo();
     if (abaAtiva === 'executivo' && dadosClientes.length) {
       setTimeout(() => {
         const ctxMeta = document.getElementById('analytics-chart-meta');

@@ -16,8 +16,8 @@ test('editar cliente tira e devolve as contas aos totais da Projeção sem mudar
   const fields = {
     'c-nome': { value: 'Cliente B' }, 'c-gestor': { value: '1' },
     'c-responsavel': { value: '' }, 'c-categoria': { value: '' },
-    'c-status': { value: 'ativo' }, 'c-meta-mensal': { value: '0' },
-    'c-ads-ideal': { value: '4' }, 'c-incluir-totais': { checked: false },
+    'c-status': { value: 'inativo' }, 'c-meta-mensal': { value: '0' },
+    'c-ads-ideal': { value: '4' },
   };
   const context = vm.createContext({
     Date, console, addEventListener() {}, localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
@@ -32,6 +32,7 @@ test('editar cliente tira e devolve as contas aos totais da Projeção sem mudar
   vm.runInContext("GLR.clientes = [{id:1,nome:'Cliente A',gestorId:1},{id:2,nome:'Cliente B',gestorId:1}]; GLR.gestores = [{id:1,nome:'Gestor'}]; setupClienteHandlers();", context);
   context.salvarCliente(2);
   assert.equal(JSON.parse(storage.get('glr_clientes'))[1].incluirNosTotais, false);
+  assert.equal(JSON.parse(storage.get('glr_clientes'))[1].status, 'inativo');
   assert.equal(storage.get('glr_mc_vinculos'), vinculos);
   routes.projecao({}, page);
   await new Promise(resolve => setImmediate(resolve));
@@ -42,7 +43,7 @@ test('editar cliente tira e devolve as contas aos totais da Projeção sem mudar
   assert.match(node('#pj-lista').innerHTML, /Cliente B/);
   assert.match(node('#pj-lista').innerHTML, /R\$ 500/);
   assert.doesNotMatch(node('#pj-resumo').innerHTML, /R\$/);
-  fields['c-incluir-totais'].checked = true;
+  fields['c-status'].value = 'ativo';
   context.salvarCliente(2);
   context._pjTotais('incluidos');
   assert.match(node('#pj-resumo').innerHTML, /Faturado <b>R\$ 600/);

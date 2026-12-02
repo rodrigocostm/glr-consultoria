@@ -1,3 +1,4 @@
+const {clienteNosTotais}=require('../js/data');
 // Fonte única: pedidos pagos sincronizados e alertas já calculados pelos agentes.
 // Não consulta marketplaces nem estima lucro. Resumos por dispositivo e categoria.
 const {db,listar,config,vapid,usuarioPerfil}=require('./_push-db');
@@ -37,6 +38,7 @@ module.exports=async(req,res)=>{
   let prejuizos=null;try{const ap=await require('./_vendas-prejuizo').carregar({cache:estado.cache_prejuizos,versaoBase:resumos.map(r=>[r.marketplace,r.conta_id,r.ultimo_sucesso]).sort()});prejuizos=ap.grupos;if(ap.cache.em!==estado.cache_prejuizos?.em)await db('push_event_state?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify({chave:'cache_prejuizos',dados:ap.cache,atualizado_em:agora.toISOString()})});}catch(e){console.warn('[push-cron] prejuízos não apurados:',e.message);}
   const monitor=novosAvisos.gerarEventos({agora,clientes,gestores:gestores||[],vinc,metas,pedidos,ads,resumos,historicos,sinais,curva,prejuizos,estado});
   if(monitor.alterados.length)await db('push_event_state?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(monitor.alterados)});
+  const clientesAtivos=(Array.isArray(clientes)?clientes:[]).filter(c=>clienteNosTotais(c));
   let enviados=0,falhas=0;const autorizados=new Map();
   const destinos=[...subs,...leitores.filter(l=>!subs.some(s=>s.user_id===l.user_id)).map(l=>({...l,preferencias:{},endpoint:null}))];
   for(const s of destinos){
@@ -45,17 +47,19 @@ module.exports=async(req,res)=>{
    const p=audience.preferencias(s.preferencias,perfil.tipo);const silencio=core.silencioso(p,agora);
    const contas=audience.carteira(vinc,clientes,p.contas);
    if(perfil.tipo==='portal')for(const [k,c]of contas)if(!perfil.contas.includes(c.id))contas.delete(k);
-   const coberto=[...contas.values()].every(c=>historicos.some(h=>h.marketplace===c.mkt&&String(h.conta_id)===c.id&&h.cursor?.historico_ate&&h.cursor.historico_ate<=Date.parse(dia+'T00:00:00-03:00')/1000-86400));
-   const resumo=audience.resumoVendometro(pedidos,ads,contas,agora,coberto);
+   const resumoContas=perfil.tipo==='consultoria'?audience.carteira(vinc,clientesAtivos,p.contas):contas;
+   const coberto=[...resumoContas.values()].every(c=>historicos.some(h=>h.marketplace===c.mkt&&String(h.conta_id)===c.id&&h.cursor?.historico_ate&&h.cursor.historico_ate<=Date.parse(dia+'T00:00:00-03:00')/1000-86400));
+   const resumo=audience.resumoVendometro(pedidos,ads,resumoContas,agora,coberto);
    const especificos=audience.oscilacoes(ads,contas,agora);
-   const resumoDia=novosAvisos.resumoAnterior({agora,pedidos,ads,contas});
-   const listaPerfil=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&contas.size?[resumo]:[]),...monitor.eventos,...(resumoDia?[resumoDia]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...(resumoDia?[resumoDia]:[])];
+   const resumoDia=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:resumoContas});
+   const listaPerfil=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&resumoContas.size?[resumo]:[]),...monitor.eventos,...(resumoDia?[resumoDia]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...(resumoDia?[resumoDia]:[])];
    // Histórico é completo para o perfil; filtros e silêncio do push não ocultam avisos da central.
    const todas=audience.carteira(vinc,clientes);
    if(perfil.tipo==='portal')for(const [k,c]of todas)if(!perfil.contas.includes(c.id))todas.delete(k);
-   const coberturaInbox=[...todas.values()].every(c=>historicos.some(h=>h.marketplace===c.mkt&&String(h.conta_id)===c.id&&h.cursor?.historico_ate&&h.cursor.historico_ate<=Date.parse(dia+'T00:00:00-03:00')/1000-86400));
-   const resumoInbox=audience.resumoVendometro(pedidos,ads,todas,agora,coberturaInbox),diaInbox=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:todas});
-   const listaInbox=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...audience.oscilacoes(ads,todas,agora),...(resumoInbox&&todas.size?[resumoInbox]:[]),...monitor.eventos,...(diaInbox?[diaInbox]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...(diaInbox?[diaInbox]:[])];
+   const resumoTodas=perfil.tipo==='consultoria'?audience.carteira(vinc,clientesAtivos):todas;
+   const coberturaInbox=[...resumoTodas.values()].every(c=>historicos.some(h=>h.marketplace===c.mkt&&String(h.conta_id)===c.id&&h.cursor?.historico_ate&&h.cursor.historico_ate<=Date.parse(dia+'T00:00:00-03:00')/1000-86400));
+   const resumoInbox=audience.resumoVendometro(pedidos,ads,resumoTodas,agora,coberturaInbox),diaInbox=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:resumoTodas});
+   const listaInbox=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...audience.oscilacoes(ads,todas,agora),...(resumoInbox&&resumoTodas.size?[resumoInbox]:[]),...monitor.eventos,...(diaInbox?[diaInbox]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...(diaInbox?[diaInbox]:[])];
    const inicioHistorico=leitores.find(l=>l.user_id===s.user_id)?.criado_em || s.criado_em;
    await inbox.registrar(s.user_id,perfil,listaInbox,inicioHistorico);
    if(!s.endpoint||!webpush)continue;

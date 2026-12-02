@@ -50,7 +50,7 @@ Router.register('gestores', (params, el) => {
   // Clientes de um gestor — aceita tanto gestorId quanto nome
   function clientesDoGestor(g) {
     return GLR.clientes.filter(c =>
-      c.gestorId === g.id || c.gestor === g.nome
+      GLR.clienteNosTotais(c) && (c.gestorId === g.id || c.gestor === g.nome)
     );
   }
 
@@ -598,7 +598,7 @@ Router.register('gestores', (params, el) => {
   window.editarGestor  = idx => abrirModalGestor(idx);
   window.removerGestor = async idx => {
     const g   = GLR.gestores[idx];
-    const cli = clientesDoGestor(g).length;
+    const cli = GLR.clientes.filter(c => c.gestorId === g.id || c.gestor === g.nome).length; // também protege os vínculos dos inativos
     const msg = cli>0 ? `"${g.nome}" possui ${cli} cliente(s). Remover mesmo assim?` : `Remover "${g.nome}"?`;
     if (!(await GLR.confirmar(msg, { perigo: true, ok: 'Remover' }))) return;
     GLR.gestores.splice(idx,1);

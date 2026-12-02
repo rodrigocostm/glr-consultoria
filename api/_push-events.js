@@ -1,3 +1,4 @@
+const {clienteNosTotais}=require('../js/data');
 const {dinheiro}=require('./_push-core');const {carteira}=require('./_push-audience');
 const dataBR=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
 function datas(agora){const dia=dataBR(agora),ini=Date.parse(dia+'T00:00:00-03:00'),ontem=dataBR(new Date(ini-864e5)),mes=dia.slice(0,8)+'01',ant=new Date(Date.UTC(+dia.slice(0,4),+dia.slice(5,7)-2,1)).toISOString().slice(0,10),dm=new Date(Date.UTC(+dia.slice(0,4),+dia.slice(5,7),0)).getUTCDate();return {dia,ini,ontem,mes,ant,dm};}
@@ -7,7 +8,7 @@ function gerarEventos({agora,clientes=[],gestores=[],vinc={},metas={},pedidos=[]
  const D=datas(agora),eventos=[],alterados=[],contas=carteira(vinc,clientes),mapaGestor=new Map(),locais=new Map();
  for(const c of clientes){const cs=carteira({[c.id]:vinc[c.id]||[]},[c]);for(const k of cs.keys())locais.set(k,c.nome);const ids=[...new Set([...cs.values()].map(x=>x.id))];if(!ids.length)continue;
  const meta=+(metas[c.id]||c.metaMensal)||0;
- if(meta>0&&c.gestorId!=null){const k=String(c.gestorId),g=mapaGestor.get(k)||{meta:0,fat:0,contas:new Set(),chaves:new Set()};g.meta+=meta/D.dm;for(const [ch,ct]of cs){g.contas.add(ct.id);g.chaves.add(ch);}mapaGestor.set(k,g);}
+ if(clienteNosTotais(c)&&meta>0&&c.gestorId!=null){const k=String(c.gestorId),g=mapaGestor.get(k)||{meta:0,fat:0,contas:new Set(),chaves:new Set()};g.meta+=meta/D.dm;for(const [ch,ct]of cs){g.contas.add(ct.id);g.chaves.add(ch);}mapaGestor.set(k,g);}
  const base=resumos.filter(r=>cs.has(`${r.marketplace}:${r.conta_id}`));
  const cobre=[...cs.entries()].every(([k,ct])=>historicos.some(h=>`${h.marketplace}:${h.conta_id}`===k&&h.cursor?.historico_ate&&h.cursor.historico_ate<=Date.parse(D.ant+'T00:00:00-03:00')/1000)&&base.some(r=>`${r.marketplace}:${r.conta_id}`===k&&Date.parse(r.ultimo_sucesso)>+agora-24*3600e3));
  if(!cobre||+D.dia.slice(8)<2)continue;

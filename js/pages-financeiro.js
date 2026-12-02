@@ -380,7 +380,7 @@ Router.register('financeiro', async (params, el) => {
   function renderConteudo() {
     const cont = document.getElementById('fin-conteudo');
     if (!cont) return;
-    if (!pedidos.length) {
+    if (!pedidos.length || (!window._portalConfig && empresaSel === 'todas' && contaSel === 'todas')) {
       cont.innerHTML = `<div style="text-align:center;padding:48px;color:var(--text-muted);">${empresaSel === 'todas' && contaSel === 'todas' ? 'Escolha uma empresa ou conta no filtro acima — os dados carregam sozinhos.' : '⏳ Carregando…'}</div>`;
       return;
     }
@@ -883,7 +883,8 @@ Router.register('financeiro', async (params, el) => {
     if (buscando) { if(statusEl) statusEl.textContent='⏳ Aguarde a busca atual terminar...'; return; }
     // Trava: sem conta/empresa nem reprocessamento específico selecionado, não busca
     // "todas as contas" de uma vez — isso empilhava chamada em cima de chamada.
-    if (!window._portalConfig && !forceReprocess && !contaReprocess && contaSel === 'todas' && empresaSel === 'todas') {
+    if (!window._portalConfig && !contaReprocess && contaSel === 'todas' && empresaSel === 'todas') {
+      forceReprocess = false;
       if (statusEl) statusEl.innerHTML = '⚠️ Selecione uma <strong>conta</strong> ou <strong>empresa</strong> no filtro para buscar os dados.';
       pedidos = [];
       renderConteudo();

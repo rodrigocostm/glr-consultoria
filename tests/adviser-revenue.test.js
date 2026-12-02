@@ -9,3 +9,18 @@ test('first day of the month has no closed day: unknown, not zero',()=>{const f=
 test('monthly GLR projection never imports October pace into November',()=>{const ini=Date.parse('2026-10-20T00:00:00-03:00')/1000;const dias={};for(let d=25;d<=31;d++)dias[`2026-10-${d}`]={unidades:10,faturamento:1000};dias['2026-11-01']={unidades:80,faturamento:8000};const f={clientes:[{id:3,nome:'C',valorPorVenda:1}],projecoes:[],vinculos:{3:[{marketplace:'shopee',external_id:'S',param_to_use:{shopId:'S'}}]},base:[{marketplace:'shopee',conta_id:'S',recurso:'pedidos',cursor:{historico_ate:ini}},{marketplace:'shopee',conta_id:'S',recurso:'resumo',ultimo_sucesso:'2026-11-02',cursor:{dias}}]};const r=receitaProjecao(f,'2026-11','2026-11-02');assert.equal(r.base,80);assert.equal(r.projetada,80*30);assert.equal(r.gmvProjetado,8000*30)});
 
 test('monthly fixed fee is applied once, not multiplied by month days',()=>{const f=fixture();f.clientes[0].comissao={modelo:'fixo',fixo:1500,franquia:100000,excedente:0};assert.equal(receitaProjecao(f,'2026-11').projetada,1500)});
+
+test('inativos não entram na receita GLR, inclusive contrato fixo e exclusão da versão anterior', () => {
+  const f = fixture();
+  f.clientes.push(
+    { id: 2, nome: 'Encerrado', status: 'inativo', comissao: { modelo: 'fixo', fixo: 1700 } },
+    { id: 3, nome: 'Exclusão antiga', incluirNosTotais: false, comissao: { modelo: 'fixo', fixo: 2200 } },
+    { id: 4, nome: 'Sem base e inativo', status: 'inativo' },
+  );
+  const r = receitaProjecao(f, '2026-11');
+  assert.equal(r.base, 200);
+  assert.equal(r.projetada, 600);
+  assert.equal(r.parcial, false);
+  assert.equal(r.detalhes.length, 1);
+  assert.equal(receitaProjecao({ ...f, clientes: f.clientes.slice(1) }, '2026-11').projetada, 0);
+});
