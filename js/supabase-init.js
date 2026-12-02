@@ -148,7 +148,12 @@ async function _tentarGravar1(key, fn) {
 const CHAVES_POR_ITEM = ['glr_acoes', 'glr_tarefas', 'glr_produtos'];
 const _baseSync = {};   // chave → última versão do banco que este navegador conhece
 const _filaSync = {};   // chave → promessa da gravação em andamento
+// chave → nº da última alteração feita NESTE navegador. A gravação que termina só devolve a versão do
+// banco para a tela se ninguém alterou nada depois dela: senão apagava a variação digitada em seguida
+// (custos de variação lançados um atrás do outro sumiam, 01/12/2026).
+const _seqSync = {};
 function _salvarMesclando(key, local, anterior) {
+  const meuSeq = _seqSync[key] = (_seqSync[key] || 0) + 1;
   if (key === 'glr_acoes' && window.glrSalvarAcoes) {
     const base = new Map((_baseSync[key] || []).map(x => [String(x.id), x]));
     const changed = local.filter(x => !base.has(String(x.id)) || JSON.stringify(base.get(String(x.id))) !== JSON.stringify(x));
@@ -196,7 +201,7 @@ function _salvarMesclando(key, local, anterior) {
     // o banco pode manter a versão mais nova de algum produto (proteção contra cópia antiga): fica com a dele
     const salvo = Array.isArray(gravado?.dados) ? gravado.dados : final;
     _baseSync[key] = salvo;
-    _guardarLocal(key, JSON.stringify(salvo));
+    if (_seqSync[key] === meuSeq) _guardarLocal(key, JSON.stringify(salvo)); // alteração mais nova ainda na fila: ela grava e devolve
     if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
     return {};
   })).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
@@ -211,6 +216,7 @@ function _salvarMesclando(key, local, anterior) {
 const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custos', 'glr_ncm_catalogo'];
 const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
 function _salvarMapaMesclando(key, local, anterior) {
+  const meuSeq = _seqSync[key] = (_seqSync[key] || 0) + 1;
   const base = _ehMapa(_baseSync[key]) ? _baseSync[key] : null;
   _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(() => _tentarGravar(key, async () => {
     const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', key).maybeSingle();
@@ -227,7 +233,7 @@ function _salvarMapaMesclando(key, local, anterior) {
     const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
     if (e2) return { error: e2 };
     _baseSync[key] = final;
-    _guardarLocal(key, JSON.stringify(final));
+    if (_seqSync[key] === meuSeq) _guardarLocal(key, JSON.stringify(final));
     return {};
   })).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
   return _filaSync[key];
