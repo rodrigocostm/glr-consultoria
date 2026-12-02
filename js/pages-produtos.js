@@ -239,7 +239,7 @@ Router.register('produtos', (params, el) => {
       }
       st.contas = await obterContas();
       if (minha !== geracao) return;
-      if (!forcar && cache && cache.v === 2 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; await somarVendidosSemAnuncio(minha); return; } // v2: com variações
+      if (!forcar && cache && cache.v === 2 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; aplicarVariacoesGuardadas(st.anuncios); await somarVendidosSemAnuncio(minha); return; } // v2: com variações
       const lista = [];
       for (const c of st.contas) {
         try { lista.push(...await buscarAnunciosConta(c)); }
@@ -370,7 +370,10 @@ Router.register('produtos', (params, el) => {
     if (r.custo + r.custoExtra > 0) return true;
     const cv = r.custosVariacao || {}; if (!Object.values(cv).some(v => num(v) > 0)) return false;
     const { lista, pendentes } = variacoesDaLinha(r);
-    return lista.length > 0 && !pendentes && lista.every(v => num(cv[v.chave]) > 0);
+    // Variações ainda não lidas da Shopee: o custo por variação já lançado vale até a conferência terminar
+    // (antes contava como "sem custo" e o contador pulava de 14 para 101 a cada recarga — Expresso, 02/12/2026).
+    if (pendentes) return lista.every(v => num(cv[v.chave]) > 0);
+    return lista.length > 0 && lista.every(v => num(cv[v.chave]) > 0);
   };
   const materializar = r => ({ id: novoId(), clienteId: st.cliente, sku: r.sku, nome: r.nome, imagem: r.imagem, custo: r.custo, custoExtra: r.custoExtra,
     anuncios: r.anuncios.map(enxuto), criadoEm: new Date().toISOString() });
@@ -634,6 +637,29 @@ Router.register('produtos', (params, el) => {
       + (erros.length ? aviso(`<span style="color:var(--yellow)">⚠ ${h(erros[0])}. A lista ficou incompleta; o custo do produto segue valendo.</span>`) : '')
       + (!lista.length && !pendentes && !erros.length ? aviso('O marketplace não devolveu variações para este anúncio.') : '');
   }
+  // Variações já lidas ficam guardadas (memória da aba + chave compacta própria): recarregar a tela não
+  // apaga a lista nem obriga a ler tudo de novo na Shopee. "Atualizar anúncios" lê de novo.
+  const VAR_MEM = window._glrVarMem || (window._glrVarMem = new Map());
+  const VAR_LS = 'glr_prod_var_v1';
+  function lembrarVariacoes(a) {
+    if (!a?.variacoes?.length) return;
+    VAR_MEM.set(chaveAnuncio(a), a.variacoes);
+    try {
+      const m = lerJSON(VAR_LS, {}), lim = Date.now() - 7 * 864e5;
+      for (const k of Object.keys(m)) if (!(m[k]?.em > lim)) delete m[k];
+      m[chaveAnuncio(a)] = { em: Date.now(), v: a.variacoes.map(v => [v.id, v.sku || '', String(v.nome || '').slice(0, 60)]) };
+      localStorage.setItem(VAR_LS, JSON.stringify(m));
+    } catch (e) {}
+  }
+  function aplicarVariacoesGuardadas(lista) {
+    const m = lerJSON(VAR_LS, {}), lim = Date.now() - 7 * 864e5;
+    for (const a of lista || []) {
+      if (a.mkt !== 'shopee' || !a.temVariacao || a.variacoes?.length) continue;
+      const k = chaveAnuncio(a);
+      const v = VAR_MEM.get(k) || (m[k]?.em > lim ? m[k].v.map(([id, sku, nome]) => ({ id, sku, nome })) : null);
+      if (v?.length) { a.variacoes = v; delete a.varErro; VAR_MEM.set(k, v); }
+    }
+  }
   // Shopee: modelos de cada anúncio com variação (shopee_get_models). Sem dado = sem lista, nunca custo zero.
   const alvosVariacao = r => { const vivos = st.porChave || new Map(); return (r.anuncios || []).map(a => vivos.get(chaveAnuncio(a))).filter(a => a && a.mkt === 'shopee' && a.temVariacao && !a.variacoes && !a.varErro); };
   async function carregarVariacoesShopee(r, silencioso) {
@@ -650,11 +676,12 @@ Router.register('produtos', (params, el) => {
           nome: m.model_name || (m.tier_index || []).map((t, j) => tiers[j]?.option_list?.[t]?.option).filter(Boolean).join(' / '),
         }));
         delete a.varErro;
+        lembrarVariacoes(a);
         if (!a.variacoes.length) a.varErro = `A Shopee não devolveu as variações do anúncio ${a.id}`;
       } catch (e) { a.varErro = `Não consegui ler as variações do anúncio ${a.id} (${e.message})`; }
     }
     if (!silencioso) st.carregandoVar = null;
-    try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+    if (!silencioso) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
     if (!silencioso) render();
   }
   // Produto com custo por variação: sem a lista de variações da Shopee a tela não sabe se TODAS têm custo e
@@ -705,7 +732,13 @@ Router.register('produtos', (params, el) => {
     if (!rows.length) return;
     st.conferindoVar = true;
     const cliente = st.cliente;
-    try { for (const r of rows) { if (st.cliente !== cliente) return; await carregarVariacoesShopee(r, true); } }
+    try {
+      for (let i = 0; i < rows.length; i += 4) {
+        if (st.cliente !== cliente) return;
+        await Promise.all(rows.slice(i, i + 4).map(r => carregarVariacoesShopee(r, true).catch(() => {})));
+      }
+      try { localStorage.setItem(`glr_prod_anuncios_${cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+    }
     finally { st.conferindoVar = false; }
     if (st.cliente === cliente) render();
   }
