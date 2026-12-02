@@ -38,6 +38,10 @@ Router.register('produtos', (params, el) => {
     abertos: new Set(), // linhas com a lista de variações aberta
   };
 
+  // Dashboard pediu para abrir um cliente no filtro "sem custo com venda" (ou conferir todos)
+  let _abrir = null; try { _abrir = JSON.parse(sessionStorage.getItem('glr_prod_abrir') || 'null'); sessionStorage.removeItem('glr_prod_abrir'); } catch (e) {}
+  if (!portal && _abrir?.cliente) { st.cliente = String(_abrir.cliente); st.filtro = _abrir.filtro || 'todos'; try { localStorage.setItem('glr_prod_cliente', st.cliente); } catch (e) {} }
+
   // ── Dados ──
   const todos = () => lerJSON('glr_produtos', []);
   // portal: os produtos cadastrados pela equipe chegam pelo servidor (só os do cliente)
@@ -656,6 +660,45 @@ Router.register('produtos', (params, el) => {
   // Produto com custo por variação: sem a lista de variações da Shopee a tela não sabe se TODAS têm custo e
   // devolvia o produto para "sem custo" depois de recarregar (D&V, 01/12/2026). Lê sozinha as variações
   // desses produtos (um anúncio por vez) e redesenha uma vez no fim.
+  // Monitor "sem custo com venda": a contagem desta tela (a mesma do botão) vai para glr_sem_custo_venda,
+  // que o dashboard lê para avisar quais clientes ainda têm produto vendido sem custo.
+  function gravarPendencias() {
+    if (portal || !st.cliente || !st.vendas90 || st.carregando || st.conferindoVar || st.erro) return;
+    if ((st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length)) return; // ainda conferindo variações
+    const pend = st.rows.filter(F.comvenda).map(r => ({ nome: r.nome || r.sku || '', sku: r.sku || '', un: vendidosDaLinha(r) })).sort((a, b) => b.un - a.un);
+    const mapa = lerJSON('glr_sem_custo_venda', {}), atual = mapa[String(st.cliente)];
+    const novo = { n: pend.length, un: pend.reduce((t, x) => t + x.un, 0), top: pend.slice(0, 5), em: new Date().toISOString() };
+    if (atual && atual.n === novo.n && atual.un === novo.un && Date.now() - new Date(atual.em).getTime() < 3600e3) return;
+    mapa[String(st.cliente)] = novo;
+    try { localStorage.setItem('glr_sem_custo_venda', JSON.stringify(mapa)); } catch (e) {}
+  }
+  // "Conferir todos": abre cliente por cliente e espera a contagem ficar pronta (como abrir na mão)
+  async function conferirTodos() {
+    if (portal || st.varredura) return;
+    const vinc = lerJSON('glr_mc_vinculos', {});
+    const lista = [...(GLR.clientes || [])].filter(c => (vinc[String(c.id)] || []).length).sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
+    const original = st.cliente;
+    st.varredura = { i: 0, total: lista.length, nome: '', parar: false };
+    for (const c of lista) {
+      if (st.varredura.parar || !document.getElementById('pr-root')) break;
+      st.varredura.i++; st.varredura.nome = c.nome;
+      window._prCliente(String(c.id));
+      const t0 = Date.now();
+      await new Promise(r => setTimeout(r, 1500));
+      while (Date.now() - t0 < 180000 && !st.varredura.parar) {
+        const pronto = st.vendas90 && !st.carregando && !st.conferindoVar && !(st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length);
+        if (pronto || st.erro) break;
+        await new Promise(r => setTimeout(r, 1500));
+      }
+      gravarPendencias();
+    }
+    const parou = st.varredura?.parar;
+    st.varredura = null;
+    if (original && document.getElementById('pr-root')) window._prCliente(original); else render();
+    GLR.avisar(parou ? 'Conferência interrompida. Os clientes já conferidos ficaram atualizados no dashboard.' : 'Conferência concluída: o dashboard já mostra quem tem produto vendido sem custo.', 'sucesso');
+  }
+  window._prConferirTodos = conferirTodos;
+  window._prPararConferir = () => { if (st.varredura) st.varredura.parar = true; };
   async function conferirVariacoesComCusto() {
     if (portal || st.conferindoVar || st.carregando) return;
     const rows = (st.rows || []).filter(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length);
@@ -716,7 +759,8 @@ Router.register('produtos', (params, el) => {
     const pags = Math.max(1, Math.ceil(lista.length / POR_PAGINA)); st.pagina = Math.min(st.pagina, pags - 1);
     const pagina = lista.slice(st.pagina * POR_PAGINA, (st.pagina + 1) * POR_PAGINA);
     const carregandoVazio = st.carregando && !st.anuncios.length;
-    box.innerHTML = `
+    const faixaVarredura = st.varredura ? `<div class="pr-varre" role="status">Conferindo os produtos sem custo com venda de todos os clientes: <b>${st.varredura.i} de ${st.varredura.total}</b> · ${h(st.varredura.nome)} <button type="button" class="btn btn-ghost btn-sm" onclick="window._prPararConferir()">Parar</button></div>` : '';
+    box.innerHTML = `${faixaVarredura}
       <div class="pr-topo">
         ${selCliente}
         <input class="pr-busca" style="max-width:320px" placeholder="Pesquisar SKU, título ou anúncio…" value="${h(st.busca)}" oninput="window._prBusca(this.value)">
@@ -724,6 +768,7 @@ Router.register('produtos', (params, el) => {
         ${portal ? '' : `<button class="btn btn-secondary btn-sm" onclick="document.getElementById('pr-arquivo').click()">Importar planilha</button>
         <button class="btn btn-secondary btn-sm" onclick="window._prExportar()">Exportar</button>
         <button class="btn btn-secondary btn-sm" onclick="window._prExportar('comvenda')" title="Planilha só com os produtos sem custo que venderam nos últimos 90 dias, os que mais vendem primeiro. Preencha o custo e importe de volta.">Exportar sem custo com venda</button>
+        ${portal ? '' : `<button class="btn btn-secondary btn-sm" onclick="window._prConferirTodos()" ${st.varredura ? 'disabled' : ''} title="Abre cliente por cliente e atualiza no dashboard quantos produtos venderam e estão sem custo">Conferir todos os clientes</button>`}
         <button class="btn btn-primary btn-sm" onclick="window._prNovo()">+ Novo produto</button>
         <input type="file" id="pr-arquivo" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none" onchange="if(this.files[0])window._prImportar(this.files[0]);this.value=''">`}
       </div>
@@ -756,7 +801,7 @@ Router.register('produtos', (params, el) => {
       ${pags > 1 ? `<div class="pr-pag"><button ${st.pagina === 0 ? 'disabled' : ''} onclick="window._prPagina(-1)">‹</button><span>${st.pagina + 1} de ${pags}</span><button ${st.pagina >= pags - 1 ? 'disabled' : ''} onclick="window._prPagina(1)">›</button></div>` : ''}
       </div>
       ${renderModal()}`;
-    if (!st.conferindoVar) setTimeout(conferirVariacoesComCusto, 0); // confere as variações dos produtos com custo por variação
+    if (!st.conferindoVar) setTimeout(() => { conferirVariacoesComCusto(); gravarPendencias(); }, 0); // confere as variações dos produtos com custo por variação
   }
 
   // ── Ações ──
@@ -924,8 +969,10 @@ Router.register('produtos', (params, el) => {
     .pr-an img{width:36px;height:36px;border-radius:6px;object-fit:cover;flex:none;background:var(--bg-card-hover)}
     .pr-an>div{flex:1;min-width:0} .pr-an-n{font-size:12.5px;font-weight:600;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .pr-imp-sku{white-space:normal!important;word-break:break-word;max-width:200px}
+    .pr-varre{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:var(--bg-card-hover);font-size:13px}
     .pr-des{border:1px solid var(--red)!important;color:var(--red)!important;background:none!important}
   </style>`;
   render();
-  if (st.cliente) carregarAnuncios(false);
+  if (_abrir?.conferirTodos) setTimeout(conferirTodos, 300);
+  else if (st.cliente) carregarAnuncios(false);
 });

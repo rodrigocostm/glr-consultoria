@@ -413,6 +413,32 @@ const _dashHojeLink = `<span class="dx-hoje-link">Abrir Vendômetro →</span>`;
 // Painel Executivo, Produtos em Queda, Plano de Ação, Checklist Diário) ficam
 // empilhados na mesma página, uma rolagem só.
 
+// Aviso: produtos que VENDERAM nos últimos 90 dias e estão sem custo (contagem da tela Produtos,
+// gravada em glr_sem_custo_venda). Produto sem custo que não vendeu não entra.
+function _dashSemCustoHtml(clienteFoco) {
+  let mapa = {}; try { mapa = JSON.parse(localStorage.getItem('glr_sem_custo_venda') || '{}') || {}; } catch (e) {}
+  let vinc = {}; try { vinc = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}') || {}; } catch (e) {}
+  const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const clientes = (GLR.clientes || []).filter(c => (vinc[String(c.id)] || []).length && (!clienteFoco || String(c.id) === String(clienteFoco.id)));
+  const pend = clientes.map(c => ({ c, m: mapa[String(c.id)] })).filter(x => x.m && x.m.n > 0).sort((a, b) => b.m.n - a.m.n);
+  const naoConferidos = clientes.filter(c => !mapa[String(c.id)]).length;
+  if (!pend.length && !naoConferidos) return '';
+  const quando = iso => { const h = Math.floor((Date.now() - new Date(iso).getTime()) / 3600e3); return h < 1 ? 'agora há pouco' : h < 24 ? `há ${h}h` : `há ${Math.floor(h / 24)} dia${h >= 48 ? 's' : ''}`; };
+  const total = pend.reduce((t, x) => t + x.m.n, 0);
+  const linhas = pend.map(({ c, m }) => `<button type="button" class="dx-sc-linha" onclick="window._dashAbrirSemCusto('${esc(c.id)}')" title="${esc((m.top || []).map(t => `${t.nome} (${t.un} un.)`).join('\n'))}">
+      <span class="dx-sc-nome">${esc(c.nome)}</span><span class="dx-sc-n"><b>${m.n}</b> produto${m.n !== 1 ? 's' : ''}</span><span class="dx-sc-un">${(m.un || 0).toLocaleString('pt-BR')} un. vendidas</span><span class="dx-sc-q">${quando(m.em)}</span></button>`).join('');
+  return `<div class="card dx-semcusto" role="region" aria-label="Produtos vendidos sem custo">
+    <div class="dx-sc-topo">
+      <div><b>${pend.length ? `${total} produto${total !== 1 ? 's' : ''} vendido${total !== 1 ? 's' : ''} sem custo` : 'Produtos vendidos sem custo'}</b>
+        <div class="dx-sc-sub">${pend.length ? `em ${pend.length} cliente${pend.length !== 1 ? 's' : ''} · venderam nos últimos 90 dias e entram no Financeiro sem custo` : 'nenhum cliente conferido com pendência'}${naoConferidos ? ` · ${naoConferidos} cliente${naoConferidos !== 1 ? 's' : ''} ainda não conferido${naoConferidos !== 1 ? 's' : ''}` : ''}</div></div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="window._dashConferirSemCusto()">Conferir todos</button>
+    </div>
+    ${linhas ? `<div class="dx-sc-lista">${linhas}</div>` : ''}
+  </div>`;
+}
+window._dashAbrirSemCusto = id => { try { sessionStorage.setItem('glr_prod_abrir', JSON.stringify({ cliente: String(id), filtro: 'comvenda' })); } catch (e) {} Router.navigate('produtos'); };
+window._dashConferirSemCusto = () => { try { sessionStorage.setItem('glr_prod_abrir', JSON.stringify({ conferirTodos: true })); } catch (e) {} Router.navigate('produtos'); };
+
 Router.register('dashboard', (params, el) => {
   if (!GLR.clientes.length) {
     el.innerHTML = `<div class="page">
@@ -552,6 +578,8 @@ Router.register('dashboard', (params, el) => {
     <!-- Faturamento de hoje: mesmo número do Vendômetro, do cliente em foco ou da carteira -->
     <div class="card dx-hoje" id="dash-hoje" data-foco="${escFoco(foco)}" role="link" tabindex="0" title="Abrir o Vendômetro"
       onclick="Router.navigate('vendometro')" onkeydown="if(event.key==='Enter')Router.navigate('vendometro')">${_dashHojeHtml((window._dashHojeCache || {})[foco], foco)}${_dashHojeLink}</div>
+
+    ${_dashSemCustoHtml(clienteFoco)}
 
     <!-- Clientes em cards: projeção, ADS e tendência (js/dash-clientes.js) -->
     <div id="dash-clientes"></div>

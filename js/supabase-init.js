@@ -50,6 +50,7 @@ window.glrApiFetch = async function(input, init = {}) {
 const GLR_KEYS = [
   'glr_clientes', 'glr_gestores', 'glr_tarefas', 'glr_acoes', 'glr_produtos',
   'glr_produtos_cfg',   // Produtos: opções por cliente ({ clienteId: { porConta: true } } = custo separado por conta)
+  'glr_sem_custo_venda', // monitor: por cliente, quantos produtos venderam em 90 dias e estão sem custo (tela Produtos → dashboard)
   'glr_alertas', 'glr_oportunidades', 'glr_projecoes', 'glr_dre',
   'glr_mc_vinculos', 'glr_mc_nicknames', 'glr_portal_configs',
   'glr_vendas_custos',  // custo de produto lançado no admin — precisa chegar no portal do cliente
@@ -223,7 +224,7 @@ function _salvarMesclando(key, local, anterior) {
 // último a salvar subia a cópia dele e apagava o que o outro acabou de lançar (dez/2026: 432
 // custos de anúncio sumiram em uma semana). Agora: lê o mapa atual do banco, aplica só as chaves
 // que mudaram NESTE navegador (novas, alteradas, apagadas) e grava o resultado.
-const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custos', 'glr_ncm_catalogo'];
+const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custos', 'glr_ncm_catalogo', 'glr_sem_custo_venda'];
 const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
 function _salvarMapaMesclando(key, local, anterior) {
   const meuSeq = _seqSync[key] = (_seqSync[key] || 0) + 1;
