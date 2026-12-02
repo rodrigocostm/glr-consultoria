@@ -31,14 +31,14 @@ Router.register('rentabilidade', (params, el) => {
   }
 
   // por cliente: o mesmo recorte da tela Gestores (só contas com a base cobrindo o período)
-  function linhas() {
+  function linhas(foco) {
     if (!st.base) return [];
     const { de, ate, dias } = intervalo(), escala = 30 / dias; // tudo "por mês" de 30 dias
     const vinc = lerJSON('glr_mc_vinculos', {});
     const gest = id => (GLR.gestores || []).find(g => String(g.id) === String(id))?.nome || '';
     const out = [];
     for (const c of (GLR.clientes || [])) {
-      if (/inativ|cancel|encerr/i.test(String(c.status || ''))) continue;
+      if (!GLR.clienteNosTotais(c, foco)) continue;
       const r = { fat: 0, ped: 0, fatCom: 0, unidCom: 0, cobertas: 0, contas: (vinc[String(c.id)] || []).length };
       for (const ct of (vinc[String(c.id)] || [])) {
         const mkt = BaseDados.mktDe(ct.marketplace), id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
@@ -70,7 +70,7 @@ Router.register('rentabilidade', (params, el) => {
     const root = document.getElementById('rtb-root'); if (!root) return;
     if (st.carregando && !st.base) { root.innerHTML = '<div class="card rtb-vazio">Carregando a base…</div>'; return; }
     if (st.erro) { root.innerHTML = `<div class="card rtb-vazio glr-estado-card">${GLR.estado('erro', { erro: st.erro, oque: 'a base' })}</div>`; return; }
-    const todos = linhas(), foco = GLR.ctx?.cliente();
+    const foco = GLR.ctx?.cliente(), todos = linhas(foco);
     const totFat = todos.reduce((s, x) => s + x.fat, 0), totCom = todos.reduce((s, x) => s + x.com, 0);
     const media = totFat > 0 ? totCom / totFat * 100 : 0;
     const ref = st.ref != null ? st.ref : Math.round(media * 100) / 100;

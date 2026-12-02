@@ -37,8 +37,8 @@ Router.register('meta-diaria', (params, el) => {
     const de30 = somaDias(st.dia, -30);
     const out = [];
     for (const c of (GLR.clientes || [])) {
-      if (/inativ|cancel|encerr/i.test(String(c.status || ''))) continue;
-      const foco = GLR.ctx?.cliente?.(); if (foco && String(c.id) !== foco) continue; // cliente em foco (barra de cima)
+      const foco = GLR.ctx?.cliente?.();
+      if (!GLR.clienteNosTotais(c, foco)) continue;
       const g = (GLR.gestores || []).find(x => String(x.id) === String(c.gestorId));
       if (!foco && st.gestor !== 'todos' && st.gestor !== (g ? String(g.id) : 'sem')) continue; // com cliente em foco, o filtro de gestor não vale
       const lojas = [];

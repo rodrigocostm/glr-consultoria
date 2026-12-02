@@ -23,7 +23,7 @@ function iniciaisGestor(gestorId) {
 Router.register('clientes', (params, el) => {
   let filtroGestor = params.gestor || '';
   let filtroStatus = params.status || '';
-  let filtroTotais = params.totais || '';
+  let filtroTotais = params.totais || 'incluidos';
 
   if (!GLR.clientes.length) {
     el.innerHTML = `<div class="page">
@@ -55,7 +55,7 @@ Router.register('clientes', (params, el) => {
 
     let lista = GLR.clientes.map(c => mapaAPI[c.id] || c);
     if (filtroGestor) lista = lista.filter(c => c.gestorId === parseInt(filtroGestor));
-    if (filtroStatus) lista = lista.filter(c => c.status === filtroStatus);
+    if (filtroStatus) lista = lista.filter(c => (GLR.clienteInativo(c) ? 'inativo' : c.status) === filtroStatus);
     if (filtroTotais) lista = lista.filter(c => GLR.clienteNosTotais(c) === (filtroTotais === 'incluidos'));
 
     if (!lista.length) return `<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--text-muted);">Nenhum cliente encontrado com os filtros aplicados.</td></tr>`;
@@ -84,7 +84,7 @@ Router.register('clientes', (params, el) => {
         <td>
           ${GLR.comissao.temComissao(c) ? `<span style="font-size:13px;font-weight:600;color:var(--green);">${GLR.comissao.descricao(c, true)}</span>` : '<span style="color:var(--text-muted);">—</span>'}
         </td>
-        <td><span class="badge ${GLR.statusColor[c.status] || 'status-ativo'}">${GLR.statusLabel[c.status] || c.status}</span></td>
+        <td><span class="badge ${GLR.statusColor[GLR.clienteInativo(c) ? 'inativo' : c.status] || 'status-ativo'}">${GLR.clienteInativo(c) ? 'Inativo' : (GLR.statusLabel[c.status] || c.status)}</span></td>
         <td>${fat !== null && fat > 0 ? GLR.formatCurrency(fat) : '<span style="color:var(--text-muted);">—</span>'}</td>
         <td>
           ${cresc !== null
@@ -95,9 +95,10 @@ Router.register('clientes', (params, el) => {
     }).join('');
   }
 
+  const nAtivos = GLR.clientes.filter(c => GLR.clienteNosTotais(c)).length;
   el.innerHTML = `<div class="page">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
-      <div style="font-size:13px;color:var(--text-muted);">${GLR.clientes.length} cliente${GLR.clientes.length !== 1 ? 's' : ''} na carteira</div>
+      <div style="font-size:13px;color:var(--text-muted);">${nAtivos} ativo(s) · ${GLR.clientes.length - nAtivos} inativo(s)</div>
       <button class="btn btn-primary" onclick="openModalNovoCliente()">
         <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
         Novo Cliente
@@ -118,8 +119,8 @@ Router.register('clientes', (params, el) => {
       </select>
       <select class="filter-select" id="filter-totais" aria-label="Participação nos totais" onchange="filterClientes()">
         <option value="">Todos os clientes</option>
-        <option value="incluidos" ${filtroTotais === 'incluidos' ? 'selected' : ''}>Nos totais</option>
-        <option value="excluidos" ${filtroTotais === 'excluidos' ? 'selected' : ''}>Fora dos totais</option>
+        <option value="incluidos" ${filtroTotais === 'incluidos' ? 'selected' : ''}>Ativos</option>
+        <option value="excluidos" ${filtroTotais === 'excluidos' ? 'selected' : ''}>Inativos</option>
       </select>
       <button class="btn btn-ghost btn-sm" onclick="clearFiltersClientes()">Limpar filtros</button>
     </div>
@@ -151,10 +152,10 @@ Router.register('clientes', (params, el) => {
   };
 
   window.clearFiltersClientes = () => {
-    filtroGestor = ''; filtroStatus = ''; filtroTotais = '';
+    filtroGestor = ''; filtroStatus = ''; filtroTotais = 'incluidos';
     document.getElementById('filter-gestor').value = '';
     document.getElementById('filter-status').value = '';
-    document.getElementById('filter-totais').value = '';
+    document.getElementById('filter-totais').value = filtroTotais;
     document.getElementById('clientes-tbody').innerHTML = renderClientes();
   };
 
@@ -267,15 +268,13 @@ function setupClienteHandlers() {
         <div class="form-group">
           <label class="form-label">Status</label>
           <select class="form-select" id="c-status">
-            <option value="ativo" ${(!c || c.status==='ativo')?'selected':''}>Ativo</option>
-            <option value="crescimento" ${c?.status==='crescimento'?'selected':''}>Em Crescimento</option>
-            <option value="queda" ${c?.status==='queda'?'selected':''}>Em Queda</option>
-            <option value="risco" ${c?.status==='risco'?'selected':''}>Em Risco</option>
+            <option value="ativo" ${(!c || (!GLR.clienteInativo(c) && c.status==='ativo'))?'selected':''}>Ativo</option>
+            <option value="crescimento" ${c?.status==='crescimento' && !GLR.clienteInativo(c)?'selected':''}>Em Crescimento</option>
+            <option value="queda" ${c?.status==='queda' && !GLR.clienteInativo(c)?'selected':''}>Em Queda</option>
+            <option value="risco" ${c?.status==='risco' && !GLR.clienteInativo(c)?'selected':''}>Em Risco</option>
+            <option value="inativo" ${GLR.clienteInativo(c) ? 'selected' : ''}>Inativo</option>
           </select>
-        </div>
-        <div class="form-group" style="grid-column:1/-1">
-          <label class="form-label"><input id="c-incluir-totais" type="checkbox" aria-describedby="c-incluir-totais-ajuda" ${c?.incluirNosTotais === false ? '' : 'checked'}> Incluir nos totais da carteira</label>
-          <small id="c-incluir-totais-ajuda" style="color:var(--text-secondary)">Ao desmarcar, o faturamento e a projeção do cliente ficam fora dos totais gerais. As contas continuam conectadas e os dados individuais e as comissões são preservados.</small>
+          <small style="color:var(--text-secondary)">Inativos ficam fora dos totais, inclusive de comissões. As contas continuam conectadas. Para fechar o mês, abra o Financeiro do cliente.</small>
         </div>
         <div class="form-group">
           <label class="form-label">Meta Mensal (R$)</label>
@@ -327,6 +326,7 @@ function setupClienteHandlers() {
 
     const existente = id ? GLR.clientes.find(c => c.id === id) : null;
 
+    const status = document.getElementById('c-status').value;
     const cliente = {
       ...existente,
       id: id || GLR.nextId(GLR.clientes),
@@ -335,8 +335,8 @@ function setupClienteHandlers() {
       categoria:    document.getElementById('c-categoria').value.trim(),
       gestorId,
       ...window._cliComLer(),
-      status:       document.getElementById('c-status').value,
-      incluirNosTotais: document.getElementById('c-incluir-totais').checked,
+      status,
+      incluirNosTotais: status !== 'inativo', // retrocompatibilidade com versões anteriores
       metaMensal:   parseFloat(document.getElementById('c-meta-mensal').value) || 0,
       adsIdeal:     document.getElementById('c-ads-ideal').value !== '' ? parseFloat(document.getElementById('c-ads-ideal').value)/100 : 0.04,
       // Preserva dados existentes ou inicia zerado
@@ -356,7 +356,7 @@ function setupClienteHandlers() {
 
     salvarClientes();
     document.querySelector('.modal-overlay')?.remove();
-    Router.navigate('clientes');
+    Router.navigate('clientes', { totais: status === 'inativo' ? 'excluidos' : 'incluidos' });
   };
 
   window.removerCliente = async (id) => {
@@ -655,7 +655,7 @@ Router.register('cliente-perfil', (params, el) => {
         <div style="flex:1;min-width:200px;">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px;">
             <h2 style="font-size:20px;font-weight:700;">${ci.nome}</h2>
-            <span class="badge ${GLR.statusColor[ci.status] || 'status-ativo'}" id="perfil-status-badge">${GLR.statusLabel[ci.status] || ci.status}</span>
+            <span class="badge ${GLR.statusColor[GLR.clienteInativo(ci) ? 'inativo' : ci.status] || 'status-ativo'}" id="perfil-status-badge">${GLR.clienteInativo(ci) ? 'Inativo' : (GLR.statusLabel[ci.status] || ci.status)}</span>
             ${GLR.comissao.temComissao(ci) ? `<span style="font-size:12px;padding:3px 10px;border-radius:99px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.2);color:var(--green);font-weight:600;">${GLR.comissao.descricao(ci, true)}</span>` : ''}
           </div>
           <div style="font-size:13px;color:var(--text-muted);display:flex;gap:16px;flex-wrap:wrap;">
@@ -672,6 +672,10 @@ Router.register('cliente-perfil', (params, el) => {
         </div>
       </div>
     </div>
+    ${GLR.clienteInativo(ci) ? `<div class="card mb-16" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <span>Cliente inativo. Seus dados individuais continuam disponíveis, sem entrar nos totais da carteira.</span>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="window._perfilFechamento()">Abrir fechamento financeiro</button>
+    </div>` : ''}
 
     <div class="tabs perfil-abas" role="tablist" aria-label="Seções do cliente">
       ${ABAS.map(a => `<button type="button" role="tab" class="tab-btn" data-tab="${a.id}" onclick="switchTab('${a.id}')">${a.nome}</button>`).join('')}
@@ -688,6 +692,7 @@ Router.register('cliente-perfil', (params, el) => {
     lembrarNoEndereco(); renderTab();
   };
   window._perfilSub = id => { if (!subsDe(aba).some(x => x.id === id)) return; sub = id; lembrarNoEndereco(); renderTab(); };
+  window._perfilFechamento = () => { aba = 'financeiro'; sub = 'financeiro'; lembrarNoEndereco(); renderTab(); };
 
   // ── Salvar alíquota de imposto por conta ────────────────────
   // modo: 'unidade' (padrão), 'pedido' (1 por pedido) ou 'nao' (não gera); aceita o boolean antigo

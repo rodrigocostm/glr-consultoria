@@ -52,7 +52,7 @@ function computarClientesAPI() {
     const temAPI = !!d?.temConta;
     const faturamento = d ? d.projecao : (c.faturamento || 0);
     const crescimento = d?.compMesAnt != null ? parseFloat(d.compMesAnt.toFixed(1)) : (c.crescimento || 0);
-    const status = d ? _dashStatusDe(d.compMesAnt, d.pctMeta) : (c.status || 'ativo');
+    const status = GLR.clienteInativo(c) ? 'inativo' : (d ? _dashStatusDe(d.compMesAnt, d.pctMeta) : (c.status || 'ativo'));
     return { ...c, faturamento, crescimento, status, _temAPI: temAPI, _pctMeta: d?.pctMeta ?? null, _meta: d?.meta ?? 0, _fatM1: d?.fatM1 || 0 };
   });
 }
@@ -98,7 +98,8 @@ function _dashVendasDiaCache() {
   try {
     const c = JSON.parse(localStorage.getItem(_dashChaveVD(_dashFoco())) || 'null');
     const mesKey = `${new Date().getFullYear()}-${String(new Date().getMonth()+1).padStart(2,'0')}`;
-    return (c && c.mesKey === mesKey && (c.carteiraExclusoes || '[]') === (_dashFoco() ? '[]' : GLR.chaveClientesForaDosTotais())) ? c : null;
+    const exclusoes = _dashFoco() ? '[]' : GLR.chaveClientesForaDosTotais();
+    return (c && c.mesKey === mesKey && (c.carteiraExclusoes || '[]') === exclusoes && (exclusoes === '[]' || c.ativosV2 === true)) ? c : null;
   } catch(e) { return null; }
 }
 
@@ -154,18 +155,16 @@ async function _dashBuscarVendasPorDia() {
   const balde = (cli, dataStr, canal) => { const B = baldes[cli.id] = baldes[cli.id] || { cli, b: {}, n: 0 }; const k = `${dataStr}|${canal}`; return (B.b[k] = B.b[k] || { n: 0, var: 0 }); };
   const addPedido = (dataStr, unidades, ctxCom, valorPedido, mkt) => {
     const canal = NOME_CANAL[mkt] || mkt || 'Outro';
-    if (ctxCom.contaFaturamento) {
-      if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
-      porDia[dataStr].pedidos += 1;
-      porDia[dataStr].faturamento += valorPedido || 0;
-      if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
-      porCanal[canal].pedidos += 1;
-      porCanal[canal].faturamento += valorPedido || 0;
-    }
+    if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
+    porDia[dataStr].pedidos += 1;
+    porDia[dataStr].faturamento += valorPedido || 0;
+    if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
+    porCanal[canal].pedidos += 1;
+    porCanal[canal].faturamento += valorPedido || 0;
     if (ctxCom?.com) { const x = balde(ctxCom.cli, dataStr, canal); x.n += 1; x.var += GLR.comissao.dePedido(ctxCom.cli, valorPedido, unidades); baldes[ctxCom.cli.id].n += 1; }
   };
 
-  const clientesComConta = GLR.clientes.filter(c => (vinculos[String(c.id)]||[]).length > 0 && (!foco || String(c.id) === foco));
+  const clientesComConta = GLR.clientes.filter(c => (vinculos[String(c.id)]||[]).length > 0 && GLR.clienteNosTotais(c, foco));
   let doneN = 0;
 
   // Base sincronizada (Shopee/ML): resumo diário pronto — instantâneo, mesma
@@ -177,15 +176,13 @@ async function _dashBuscarVendasPorDia() {
 
   await _mapLimit(clientesComConta, 3, async (c) => {
     const contas = vinculos[String(c.id)] || [];
-    const contaFaturamento = GLR.clienteNosTotais(c, foco);
     await _mapLimit(contas, 3, async (conta) => {
-      const ctxCom = { cli: c, contaFaturamento, com: GLR.contaGeraComissao(conta) && GLR.comissao.temComissao(c) };
-      if (!ctxCom.contaFaturamento && !ctxCom.com) return;
+      const ctxCom = { cli: c, com: GLR.contaGeraComissao(conta) && GLR.comissao.temComissao(c) };
       const mkt = (conta.marketplace||'').toLowerCase();
       const infoBase = base && BaseDados.mktDe(mkt) ? base[BaseDados.chave(mkt, conta.param_to_use?.shopId || conta.param_to_use?.meliUserId || conta.external_id)] : null;
       if (infoBase && BaseDados.cobre(infoBase, primeiroDia)) {
         lojasBase++;
-        if (contaFaturamento && BaseDados.cobre(infoBase, iniAnt)) {
+        if (BaseDados.cobre(infoBase, iniAnt)) {
           const x = cmpCanal[NOME_CANAL[mkt] || mkt] = cmpCanal[NOME_CANAL[mkt] || mkt] || { atual: 0, ant: 0, lojas: 0 };
           x.atual += BaseDados.somar(infoBase, primeiroDia, dataTo).faturamento || 0;
           x.ant += BaseDados.somar(infoBase, iniAnt, fimAnt).faturamento || 0;
@@ -196,14 +193,12 @@ async function _dashBuscarVendasPorDia() {
           const [, mm, dd] = dia.split('-');
           const dataStr = `${dd}/${mm}`;
           const canal = NOME_CANAL[mkt] || mkt;
-          if (contaFaturamento) {
-            if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
-            porDia[dataStr].pedidos += v.pedidos;
-            porDia[dataStr].faturamento += v.faturamento || 0;
-            if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
-            porCanal[canal].pedidos += v.pedidos;
-            porCanal[canal].faturamento += v.faturamento || 0;
-          }
+          if (!porDia[dataStr]) porDia[dataStr] = { pedidos: 0, comissao: 0, faturamento: 0 };
+          porDia[dataStr].pedidos += v.pedidos;
+          porDia[dataStr].faturamento += v.faturamento || 0;
+          if (!porCanal[canal]) porCanal[canal] = { pedidos: 0, comissao: 0, faturamento: 0 };
+          porCanal[canal].pedidos += v.pedidos;
+          porCanal[canal].faturamento += v.faturamento || 0;
           if (ctxCom.com) {
             const x = balde(c, dataStr, canal); x.n += v.pedidos; baldes[c.id].n += v.pedidos;
             const mdl = GLR.comissao.modelo(c);
@@ -343,7 +338,7 @@ async function _dashBuscarVendasPorDia() {
   const atualizadoEm = Date.now();
   const mesKey = `${ano}-${pad(mesN)}`;
   localStorage.setItem(_dashChaveVD(foco), JSON.stringify({
-    mesKey, carteiraExclusoes, atualizadoEm, lojasBase, lojasAPI, periodoAnt: { de: iniAnt, ate: fimAnt },
+    mesKey, carteiraExclusoes, ativosV2: true, atualizadoEm, lojasBase, lojasAPI, periodoAnt: { de: iniAnt, ate: fimAnt },
     dias: dias.map(d => ({ data: d, pedidos: porDia[d].pedidos, comissao: porDia[d].comissao, comissaoVariavel: porDia[d].comissaoVariavel || 0, fixoMensalRateado: porDia[d].fixoMensalRateado || 0, faturamento: porDia[d].faturamento })),
     canais: Object.keys(porCanal).map(nome => ({ nome, pedidos: porCanal[nome].pedidos, comissao: porCanal[nome].comissao, faturamento: porCanal[nome].faturamento, cmp: cmpCanal[nome] || null })),
   }));

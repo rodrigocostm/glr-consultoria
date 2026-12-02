@@ -34,7 +34,6 @@ window.GLRDashClientes = (function () {
     const out = [];
     for (const c of (GLR.clientes || [])) {
       if (!GLR.clienteNosTotais(c, foco)) continue;
-      if (/inativ|cancel|encerr/i.test(String(c.status || ''))) continue;
       const r = { mtd: 0, adsMtd: 0, temAds: false, m1: 0, temM1: false, serie: {}, cob: 0, ritmo: 0, contas: [] };
       for (const ct of (vinc[String(c.id)] || [])) {
         const mkt = BaseDados.mktDe(ct.marketplace), id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
@@ -97,16 +96,19 @@ window.GLRDashClientes = (function () {
     const vs = comM1.length ? (comM1.reduce((s, x) => s + x.proj, 0) / comM1.reduce((s, x) => s + x.m1, 0) - 1) * 100 : null;
     k.innerHTML = kpiCard('Projeção do mês', GLR.formatCurrency(tot), [vs != null ? `${vs >= 0 ? '+' : ''}${vs.toFixed(1).replace('.', ',')}% vs mês anterior` : '', pm != null ? `${Math.round(pm)}% da meta (${comMeta.length} com meta)` : ''].filter(Boolean).join(' · '), vs == null || vs >= 0, '', '🏆', '', false, vs == null ? 'neutro' : '');
   }
-  let receitaEm = 0, receitaDados = null;
+  let receitaEm = 0, receitaDados = null, receitaCarteira = null;
   async function receitaTopo() {
     const k = document.getElementById('dash-kpi-receita'); if (!k || typeof kpiCard !== 'function') return;
     if (GLR.ctx?.cliente()) return; // a receita projetada da carteira não vale para um cliente só: fica a comissão real dele
     const pinta = j => { const rc = j?.receita; if (!rc || rc.projetada == null) return; k.innerHTML = kpiCard('Receita GLR', GLR.formatCurrency(rc.base || 0), `projeção ${GLR.formatCurrency(rc.projetada)} · base até ${rc.dias || 0} dia(s) encerrado(s)${rc.defasados?.length ? ` · ${rc.defasados.length} cliente(s) com dado mais antigo (${rc.defasados.map(x => x.cliente).slice(0, 3).join(", ")})` : ""}${rc.parcial ? " · cobertura parcial" : ""} · ${Math.round(rc.projetada / 2000)}% dos R$ 200 mil`, true, '', '💰', '', false, 'neutro'); };
-    if (receitaDados && Date.now() - receitaEm < 120000) return pinta(receitaDados);
+    const chave = GLR.chaveClientesForaDosTotais();
+    if (receitaDados && receitaCarteira === chave && Date.now() - receitaEm < 120000) return pinta(receitaDados);
     try {
       const mes = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
       const r = await window.glrApiFetch(`/api/adviser?mes=${mes}`); if (!r.ok) return;
-      receitaDados = await r.json(); receitaEm = Date.now(); pinta(receitaDados);
+      const dados = await r.json();
+      if (GLR.chaveClientesForaDosTotais() !== chave) return;
+      receitaDados = dados; receitaEm = Date.now(); receitaCarteira = chave; pinta(dados);
     } catch (e) {}
   }
 

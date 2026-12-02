@@ -7,9 +7,29 @@ const GLR = {};
 GLR.clientes     = [];
 // Preferência da carteira, independente do status, dos vínculos e da sincronização.
 // Um cliente fora dos totais sempre pode ser consultado no seu próprio contexto.
+GLR.clienteInativo = cliente => cliente?.incluirNosTotais === false || /inativ|cancel|encerr/i.test(String(cliente?.status || ''));
 GLR.clienteNosTotais = (cliente, foco = '') => foco
   ? String(cliente.id) === String(foco)
-  : cliente.incluirNosTotais !== false;
+  : !GLR.clienteInativo(cliente);
+// Um ID de loja pode se repetir em marketplaces diferentes. Aceita o ID
+// externo e os aliases usados pela base, sempre dentro da plataforma certa.
+GLR.contasClientesInativos = vinculos => {
+  const keys = new Set(), ids = new Set(GLR.clientes.filter(GLR.clienteInativo).map(c => String(c.id)));
+  for (const [clienteId, contas] of Object.entries(vinculos || {})) {
+    if (!ids.has(clienteId)) continue;
+    for (const conta of contas || []) {
+      const p = conta.param_to_use || {};
+      for (const id of [conta.external_id, conta.contaId, p.shopId, p.meliUserId, p.amazon_account_id, p.magalu_account_id, p.shein_supplier_id]) {
+        if (id != null && id !== '') keys.add(GLR.chaveContaRelatorio(conta.marketplace, id));
+      }
+    }
+  }
+  return keys;
+};
+GLR.chaveContaRelatorio = (marketplace, id) => {
+  const m = String(marketplace || '').toLowerCase().replace(/[\s_-]/g, '');
+  return `${['meli','mercadolivre','ml'].includes(m) ? 'ml' : ['tiktok','tiktokshop'].includes(m) ? 'tiktok' : m}:${id}`;
+};
 GLR.chaveClientesForaDosTotais = () => JSON.stringify(GLR.clientes
   .filter(c => !GLR.clienteNosTotais(c)).map(c => String(c.id)).sort());
 GLR.gestores     = [];
@@ -37,12 +57,13 @@ GLR.formatCurrency = (v) => {
 GLR.formatCurrencyFull = (v) =>
   `R$ ${(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-GLR.statusLabel = { crescimento: 'Crescimento', ativo: 'Ativo', queda: 'Queda', risco: 'Risco' };
+GLR.statusLabel = { crescimento: 'Crescimento', ativo: 'Ativo', queda: 'Queda', risco: 'Risco', inativo: 'Inativo' };
 GLR.statusColor  = {
   crescimento: 'status-crescimento',
   ativo:       'status-ativo',
   queda:       'status-queda',
   risco:       'status-risco',
+  inativo:     'status-queda',
 };
 
 GLR.prioridadeColor = {

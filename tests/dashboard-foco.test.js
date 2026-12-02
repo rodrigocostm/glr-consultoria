@@ -51,7 +51,7 @@ test('com cliente em foco soma só as contas dele, num cache separado', async ()
   assert.equal(total(ctx._dashVendasDiaCache()), 900);
 });
 
-test('excluir cliente invalida cache e retira faturamento, não comissão; reativar restaura o total', async () => {
+test('excluir cliente invalida cache e retira faturamento e comissão da carteira; reativar restaura o total', async () => {
   const { ctx } = montar('');
   const GLR = ctx.GLR;
   GLR.contaGeraComissao = () => true;
@@ -64,7 +64,12 @@ test('excluir cliente invalida cache e retira faturamento, não comissão; reati
   assert.equal(ctx._dashVendasDiaCache(), null);
   await ctx._dashBuscarVendasPorDia();
   assert.equal(total(ctx._dashVendasDiaCache()), 100);
-  assert.equal(comissao(ctx._dashVendasDiaCache()), 8);
+  assert.equal(comissao(ctx._dashVendasDiaCache()), 4);
+  GLR.ctx.cliente = () => '2';
+  await ctx._dashBuscarVendasPorDia();
+  assert.equal(total(ctx._dashVendasDiaCache()), 900);
+  assert.equal(comissao(ctx._dashVendasDiaCache()), 4);
+  GLR.ctx.cliente = () => '';
   GLR.clientes[1].incluirNosTotais = true;
   assert.equal(ctx._dashVendasDiaCache(), null);
   await ctx._dashBuscarVendasPorDia();

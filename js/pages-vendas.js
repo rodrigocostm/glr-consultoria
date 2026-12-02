@@ -130,7 +130,9 @@ Router.register('vendas', async (params, el) => {
       : filtroEmpresas.size > 0
         ? contas.filter(c => contaEmpresas(c).some(e => filtroEmpresas.has(e)))
         : contas;
-    const valores = await _mapLimit(contasParaBuscar, 4, conta => {
+    const fora = contasForaDoAgregado();
+    const doEscopo = contasParaBuscar.filter(c => !fora?.has(GLR.chaveContaRelatorio(c.marketplace, c.external_id)));
+    const valores = await _mapLimit(doEscopo, 4, conta => {
       const k = `${conta.marketplace}:${conta.external_id}|${dataFrom}|${dataTo}`;
       const hit = _adsCache.get(k);
       if (hit && Date.now() - hit.em < ADS_TTL_MS) return hit.p;
@@ -248,19 +250,33 @@ Router.register('vendas', async (params, el) => {
   const statusPedido = p => (p._st = p._st || window.GLRStatusPedido.classificar(p));
   function isCanceladoVendas(p) { return !statusPedido(p).valido; }
 
-  const passaFiltrosConta = p => (filtroPlat === 'todas' || p.plataforma === filtroPlat) && (filtroContasSel.size === 0 || filtroContasSel.has(p.contaId));
+  function contasForaDoAgregado() {
+    const individual = filtroEmpresas.size === 1 ||
+      (filtroContasSel.size === 1 && filtroEmpresas.size === 0);
+    if (window._portalConfig || individual) return null;
+    let vinculos = {}; try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
+    return GLR.contasClientesInativos(vinculos);
+  }
+  function recortePedidos() {
+    const fora = contasForaDoAgregado();
+    return p => (filtroPlat === 'todas' || p.plataforma === filtroPlat)
+      && (filtroContasSel.size === 0 || filtroContasSel.has(p.contaId))
+      && (!fora?.size || ![p.contaId, p.shopId, p.meliUserId].some(id => id != null && fora.has(GLR.chaveContaRelatorio(p.plataforma, id))));
+  }
 
   // Pedidos que entram nas somas (KPIs, dashboard, comissão, totais do dia)
   function pedidosFiltrados() {
     if (_semSelecao) return []; // seleção vazia: nada na tela até marcar uma conta
-    return pedidos.filter(p => !isCanceladoVendas(p) && passaFiltrosConta(p));
+    const passa = recortePedidos();
+    return pedidos.filter(p => !isCanceladoVendas(p) && passa(p));
   }
 
   // Pedidos mostrados na lista da aba Pedidos (o filtro de status só muda a lista, nunca as somas)
   function pedidosDaLista() {
     if (_semSelecao) return [];
+    const passa = recortePedidos();
     return pedidos.filter(p => {
-      if (!passaFiltrosConta(p)) return false;
+      if (!passa(p)) return false;
       const g = statusPedido(p).grupo;
       return filtroStatus === 'todos' || (filtroStatus === 'validos' ? g === 'valido' : g === filtroStatus);
     });
@@ -1882,7 +1898,7 @@ Router.register('vendas', async (params, el) => {
   function renderFiltroStatus() {
     const el = document.getElementById('vendas-filtro-status');
     if (!el) return;
-    const base = _semSelecao ? [] : pedidos.filter(passaFiltrosConta);
+    const base = _semSelecao ? [] : pedidos.filter(recortePedidos());
     const n = { todos: base.length, valido: 0, cancelado: 0, reembolsado: 0, aberto: 0 };
     for (const p of base) n[statusPedido(p).grupo]++;
     const op = [['validos', 'Válidos (somados)', n.valido], ['cancelado', 'Cancelados', n.cancelado], ['reembolsado', 'Reembolsados/devolvidos', n.reembolsado], ['aberto', 'Em aberto', n.aberto], ['todos', 'Todos', n.todos]];

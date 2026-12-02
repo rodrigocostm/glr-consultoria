@@ -1443,7 +1443,6 @@ Router.register('projecao', (params, el) => {
     const comProj = new Set(projs.map(p => String(p.chave)));
     const out = [];
     for (const c of (GLR.clientes || [])) {
-      if (/inativ|cancel|encerr/i.test(String(c.status || ''))) continue;
       const contas = vinc[String(c.id)] || [];
       if (!contas.length && !comProj.has(String(c.id))) continue;
       const g = (GLR.gestores || []).find(x => String(x.id) === String(c.gestorId));
@@ -1488,7 +1487,7 @@ Router.register('projecao', (params, el) => {
     }
     const ls = filtradas();
     const tot = ls.reduce((s, l) => ({ fat: s.fat + (l.fat || 0), proj: s.proj + (l.proj || 0), meta: s.meta + (l.meta || 0) }), { fat: 0, proj: 0, meta: 0 });
-    el.querySelector('#pj-resumo').innerHTML = st.totais === 'excluidos' ? `<span><b>${ls.length}</b> cliente(s) fora dos totais</span>` : `<span><b>${ls.length}</b> cliente(s)</span><span>Faturado <b>${R0(tot.fat)}</b></span><span>Projeção <b>${R0(tot.proj)}</b></span>${tot.meta ? `<span>Meta <b>${R0(tot.meta)}</b> · <b style="color:${corMeta(tot.proj / tot.meta * 100)}">${pct(tot.proj / tot.meta * 100)}</b></span>` : ''}`;
+    el.querySelector('#pj-resumo').innerHTML = st.totais === 'excluidos' ? `<span><b>${ls.length}</b> cliente(s) inativo(s) · sem total</span>` : `<span><b>${ls.length}</b> cliente(s)</span><span>Faturado <b>${R0(tot.fat)}</b></span><span>Projeção <b>${R0(tot.proj)}</b></span>${tot.meta ? `<span>Meta <b>${R0(tot.meta)}</b> · <b style="color:${corMeta(tot.proj / tot.meta * 100)}">${pct(tot.proj / tot.meta * 100)}</b></span>` : ''}`;
     root.innerHTML = ls.length ? ls.map(l => `<section class="pj-item${st.aberto === l.id ? ' aberto' : ''}" id="pj-${esc(l.id)}">
         <button type="button" class="pj-linha" aria-expanded="${st.aberto === l.id}" onclick="window._pjAbrir('${esc(l.id)}')">
           <span class="pj-seta" aria-hidden="true">${st.aberto === l.id ? '▾' : '▸'}</span>
@@ -1513,7 +1512,7 @@ Router.register('projecao', (params, el) => {
     <div class="pj-filtros">
       <label class="pj-busca"><span>Cliente</span><input id="pj-busca" class="form-input" placeholder="Digite o nome do cliente…" oninput="window._pjBusca(this.value)" autocomplete="off"></label>
       <label><span>Gestor</span><select id="pj-gestor" class="form-input" onchange="window._pjGestor(this.value)"><option value="todos">Todos</option>${gestores.map(g => `<option value="${esc(g.id)}" ${st.gestor === String(g.id) ? 'selected' : ''}>${esc(g.nome)}</option>`).join('')}<option value="sem" ${st.gestor === 'sem' ? 'selected' : ''}>Sem gestor</option></select></label>
-      <label><span>Carteira</span><select id="pj-totais" class="form-input" onchange="window._pjTotais(this.value)"><option value="incluidos">Nos totais</option><option value="excluidos">Fora dos totais</option></select></label>
+      <label><span>Carteira</span><select id="pj-totais" class="form-input" onchange="window._pjTotais(this.value)"><option value="incluidos">Ativos</option><option value="excluidos">Inativos</option></select></label>
       <div class="pj-resumo" id="pj-resumo"></div>
     </div>
     <div id="pj-lista"></div>

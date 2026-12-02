@@ -5,7 +5,7 @@
 // cliente fica em "faltantes" (desconhecido, nunca zero).
 // Projeção mensal = base do próprio mês / dias encerrados × dias do mês.
 // Aplica a comissão ao volume projetado por cliente, sem extrapolar o fixo mensal.
-const {comissao}=require('../js/data');
+const {comissao,clienteNosTotais}=require('../js/data');
 const n=v=>parseFloat(v)||0;
 const mkt=v=>{v=String(v||'').toLowerCase().replace(/\s/g,'');return /meli|mercado|^ml$/.test(v)?'ml':/tiktok/.test(v)?'tiktok':v};
 const contaDe=ct=>String(ct?.param_to_use?.shopId||ct?.param_to_use?.meliUserId||ct?.param_to_use?.amazon_account_id||ct?.param_to_use?.magalu_account_id||ct?.param_to_use?.shein_supplier_id||ct?.external_id||'');
@@ -23,7 +23,8 @@ function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=
  const detalhes=[],faltantes=[];
  // porPedido: conta marcada "por pedido" (glr_comissao_contas = 'pedido') conta pedidos, não unidades
  const somar=(dias,de,ate,porPedido)=>{let fat=0,vendas=0;for(const[d,v]of Object.entries(dias||{}))if(d>=de&&d<=ate){fat+=n(v.faturamento);vendas+=porPedido?n(v.pedidos):n(v.unidades||v.pedidos);}return{fat,vendas}};
- for(const c of clientes){
+ const ativos=clientes.filter(c=>clienteNosTotais(c));
+ for(const c of ativos){
   const vinculadas=vinculos[String(c.id)]||[];
   const idsCt=ct=>[ct?.external_id,ct?.param_to_use?.shopId,ct?.param_to_use?.meliUserId,ct?.param_to_use?.magalu_account_id,ct?.id];
   const gera=ct=>!idsCt(ct).some(id=>id!=null&&excecoes[String(id)]===false);
@@ -66,7 +67,7 @@ function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=
   }
   faltantes.push(c.nome);
  }
- const soma=k=>detalhes.length?detalhes.reduce((s,d)=>s+d[k],0):null;
+ const soma=k=>detalhes.length||!ativos.length?detalhes.reduce((s,d)=>s+d[k],0):null;
  // dias da base automática (vale para quase todos); cliente com dado mais antigo (projeção salva) não puxa o total
  const diasBase=detalhes.filter(d=>d.fonte==='base').map(d=>d.dias);
  const dias=diasBase.length?Math.max(...diasBase):(detalhes.length?Math.min(...detalhes.map(d=>d.dias)):null);
