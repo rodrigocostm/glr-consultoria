@@ -1429,7 +1429,7 @@ Router.register('projecao', (params, el) => {
   const pct = v => v == null || !isFinite(v) ? '—' : `${Math.round(v)}%`;
   const lerJ = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch (e) { return d; } };
   const sel = lerJ('glr_pj_lista', {});
-  const st = { busca: '', gestor: sel.gestor || 'todos', aberto: null, base: null, carregando: true };
+  const st = { busca: '', gestor: sel.gestor || 'todos', totais: 'incluidos', aberto: null, base: null, carregando: true };
   const hoje = new Date(Date.now() - 3 * 3600e3), hojeIso = hoje.toISOString().slice(0, 10);
   const ontemD = new Date(hoje); ontemD.setUTCDate(ontemD.getUTCDate() - 1);
   const ontem = ontemD.toISOString().slice(0, 10), mesIni = ontem.slice(0, 8) + '01';
@@ -1460,14 +1460,14 @@ Router.register('projecao', (params, el) => {
       }
       const meta = parseFloat(metas[c.id] ?? metas[String(c.id)]) || parseFloat(c.metaMensal) || 0;
       const proj = temBase && dd > 0 ? fat / dd * diasMes : null;
-      out.push({ id: String(c.id), nome: c.nome, gestorId: g ? String(g.id) : 'sem', gestor: g?.nome || 'Sem gestor', contas: contas.length, temBase, fat, proj, ant, meta,
+      out.push({ id: String(c.id), nome: c.nome, nosTotais: GLR.clienteNosTotais(c), gestorId: g ? String(g.id) : 'sem', gestor: g?.nome || 'Sem gestor', contas: contas.length, temBase, fat, proj, ant, meta,
         pMeta: proj != null && meta > 0 ? proj / meta * 100 : null, vsAnt: proj != null && ant > 0 ? (proj / ant - 1) * 100 : null });
     }
     return out;
   }
   function filtradas() {
     const q = st.busca.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-    return linhas().filter(l => (st.gestor === 'todos' || l.gestorId === st.gestor) && (!q || l.nome.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(q)))
+    return linhas().filter(l => (l.nosTotais === (st.totais === 'incluidos')) && (st.gestor === 'todos' || l.gestorId === st.gestor) && (!q || l.nome.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(q)))
       .sort((a, b) => (b.proj || 0) - (a.proj || 0));
   }
   const corMeta = v => v == null ? 'var(--text-muted)' : v >= 100 ? 'var(--green)' : v >= 85 ? 'var(--yellow)' : 'var(--red)';
@@ -1488,7 +1488,7 @@ Router.register('projecao', (params, el) => {
     }
     const ls = filtradas();
     const tot = ls.reduce((s, l) => ({ fat: s.fat + (l.fat || 0), proj: s.proj + (l.proj || 0), meta: s.meta + (l.meta || 0) }), { fat: 0, proj: 0, meta: 0 });
-    el.querySelector('#pj-resumo').innerHTML = `<span><b>${ls.length}</b> cliente(s)</span><span>Faturado <b>${R0(tot.fat)}</b></span><span>Projeção <b>${R0(tot.proj)}</b></span>${tot.meta ? `<span>Meta <b>${R0(tot.meta)}</b> · <b style="color:${corMeta(tot.proj / tot.meta * 100)}">${pct(tot.proj / tot.meta * 100)}</b></span>` : ''}`;
+    el.querySelector('#pj-resumo').innerHTML = st.totais === 'excluidos' ? `<span><b>${ls.length}</b> cliente(s) fora dos totais</span>` : `<span><b>${ls.length}</b> cliente(s)</span><span>Faturado <b>${R0(tot.fat)}</b></span><span>Projeção <b>${R0(tot.proj)}</b></span>${tot.meta ? `<span>Meta <b>${R0(tot.meta)}</b> · <b style="color:${corMeta(tot.proj / tot.meta * 100)}">${pct(tot.proj / tot.meta * 100)}</b></span>` : ''}`;
     root.innerHTML = ls.length ? ls.map(l => `<section class="pj-item${st.aberto === l.id ? ' aberto' : ''}" id="pj-${esc(l.id)}">
         <button type="button" class="pj-linha" aria-expanded="${st.aberto === l.id}" onclick="window._pjAbrir('${esc(l.id)}')">
           <span class="pj-seta" aria-hidden="true">${st.aberto === l.id ? '▾' : '▸'}</span>
@@ -1506,12 +1506,14 @@ Router.register('projecao', (params, el) => {
   window._pjFechar = () => { st.aberto = null; render(); };
   window._pjBusca = v => { st.busca = v; st.aberto = null; render(); };
   window._pjGestor = v => { st.gestor = v; st.aberto = null; try { localStorage.setItem('glr_pj_lista', JSON.stringify({ gestor: v })); } catch (e) {} render(); };
+  window._pjTotais = v => { st.totais = v; st.aberto = null; render(); };
   const gestores = (GLR.gestores || []).slice().sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
   el.innerHTML = `<div class="page pj">
     <div class="pj-head"><div><h1>Projeção de Crescimento</h1><p>Todas as projeções de ${MESES[+ontem.slice(5, 7) - 1]}, até ${ontem.split('-').reverse().slice(0, 2).join('/')} (dia ${dd} de ${diasMes}). Clique num cliente para abrir só a projeção dele (os outros clientes saem da tela). Escolher o cliente na barra de cima também abre direto a dele.</p></div></div>
     <div class="pj-filtros">
       <label class="pj-busca"><span>Cliente</span><input id="pj-busca" class="form-input" placeholder="Digite o nome do cliente…" oninput="window._pjBusca(this.value)" autocomplete="off"></label>
       <label><span>Gestor</span><select id="pj-gestor" class="form-input" onchange="window._pjGestor(this.value)"><option value="todos">Todos</option>${gestores.map(g => `<option value="${esc(g.id)}" ${st.gestor === String(g.id) ? 'selected' : ''}>${esc(g.nome)}</option>`).join('')}<option value="sem" ${st.gestor === 'sem' ? 'selected' : ''}>Sem gestor</option></select></label>
+      <label><span>Carteira</span><select id="pj-totais" class="form-input" onchange="window._pjTotais(this.value)"><option value="incluidos">Nos totais</option><option value="excluidos">Fora dos totais</option></select></label>
       <div class="pj-resumo" id="pj-resumo"></div>
     </div>
     <div id="pj-lista"></div>

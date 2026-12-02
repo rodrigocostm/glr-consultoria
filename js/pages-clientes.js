@@ -23,6 +23,7 @@ function iniciaisGestor(gestorId) {
 Router.register('clientes', (params, el) => {
   let filtroGestor = params.gestor || '';
   let filtroStatus = params.status || '';
+  let filtroTotais = params.totais || '';
 
   if (!GLR.clientes.length) {
     el.innerHTML = `<div class="page">
@@ -55,6 +56,7 @@ Router.register('clientes', (params, el) => {
     let lista = GLR.clientes.map(c => mapaAPI[c.id] || c);
     if (filtroGestor) lista = lista.filter(c => c.gestorId === parseInt(filtroGestor));
     if (filtroStatus) lista = lista.filter(c => c.status === filtroStatus);
+    if (filtroTotais) lista = lista.filter(c => GLR.clienteNosTotais(c) === (filtroTotais === 'incluidos'));
 
     if (!lista.length) return `<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--text-muted);">Nenhum cliente encontrado com os filtros aplicados.</td></tr>`;
 
@@ -69,7 +71,7 @@ Router.register('clientes', (params, el) => {
             <div style="width:36px;height:36px;border-radius:var(--radius-sm);background:linear-gradient(135deg,var(--accent),var(--purple));display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:white;flex-shrink:0;">${c.nome.charAt(0)}</div>
             <div>
               <div style="font-size:14px;font-weight:600;color:var(--text-primary);">${c.nome}</div>
-              <div style="font-size:11.5px;color:var(--text-muted);">${c.categoria || ''}</div>
+              <div style="font-size:11.5px;color:var(--text-muted);">${c.categoria || ''}${GLR.clienteNosTotais(c) ? '' : ' · Fora dos totais'}</div>
             </div>
           </div>
         </td>
@@ -114,6 +116,11 @@ Router.register('clientes', (params, el) => {
         <option value="queda">Em Queda</option>
         <option value="risco">Em Risco</option>
       </select>
+      <select class="filter-select" id="filter-totais" aria-label="Participação nos totais" onchange="filterClientes()">
+        <option value="">Todos os clientes</option>
+        <option value="incluidos" ${filtroTotais === 'incluidos' ? 'selected' : ''}>Nos totais</option>
+        <option value="excluidos" ${filtroTotais === 'excluidos' ? 'selected' : ''}>Fora dos totais</option>
+      </select>
       <button class="btn btn-ghost btn-sm" onclick="clearFiltersClientes()">Limpar filtros</button>
     </div>
 
@@ -139,13 +146,15 @@ Router.register('clientes', (params, el) => {
   window.filterClientes = () => {
     filtroGestor = document.getElementById('filter-gestor').value;
     filtroStatus = document.getElementById('filter-status').value;
+    filtroTotais = document.getElementById('filter-totais').value;
     document.getElementById('clientes-tbody').innerHTML = renderClientes();
   };
 
   window.clearFiltersClientes = () => {
-    filtroGestor = ''; filtroStatus = '';
+    filtroGestor = ''; filtroStatus = ''; filtroTotais = '';
     document.getElementById('filter-gestor').value = '';
     document.getElementById('filter-status').value = '';
+    document.getElementById('filter-totais').value = '';
     document.getElementById('clientes-tbody').innerHTML = renderClientes();
   };
 
@@ -264,6 +273,10 @@ function setupClienteHandlers() {
             <option value="risco" ${c?.status==='risco'?'selected':''}>Em Risco</option>
           </select>
         </div>
+        <div class="form-group" style="grid-column:1/-1">
+          <label class="form-label"><input id="c-incluir-totais" type="checkbox" aria-describedby="c-incluir-totais-ajuda" ${c?.incluirNosTotais === false ? '' : 'checked'}> Incluir nos totais da carteira</label>
+          <small id="c-incluir-totais-ajuda" style="color:var(--text-secondary)">Ao desmarcar, o faturamento e a projeção do cliente ficam fora dos totais gerais. As contas continuam conectadas e os dados individuais e as comissões são preservados.</small>
+        </div>
         <div class="form-group">
           <label class="form-label">Meta Mensal (R$)</label>
           <input class="form-input" id="c-meta-mensal" type="number" step="0.01" min="0"
@@ -315,6 +328,7 @@ function setupClienteHandlers() {
     const existente = id ? GLR.clientes.find(c => c.id === id) : null;
 
     const cliente = {
+      ...existente,
       id: id || GLR.nextId(GLR.clientes),
       nome,
       responsavel:  document.getElementById('c-responsavel').value.trim(),
@@ -322,6 +336,7 @@ function setupClienteHandlers() {
       gestorId,
       ...window._cliComLer(),
       status:       document.getElementById('c-status').value,
+      incluirNosTotais: document.getElementById('c-incluir-totais').checked,
       metaMensal:   parseFloat(document.getElementById('c-meta-mensal').value) || 0,
       adsIdeal:     document.getElementById('c-ads-ideal').value !== '' ? parseFloat(document.getElementById('c-ads-ideal').value)/100 : 0.04,
       // Preserva dados existentes ou inicia zerado
