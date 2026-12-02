@@ -631,11 +631,11 @@ Router.register('produtos', (params, el) => {
       + (!lista.length && !pendentes && !erros.length ? aviso('O marketplace não devolveu variações para este anúncio.') : '');
   }
   // Shopee: modelos de cada anúncio com variação (shopee_get_models). Sem dado = sem lista, nunca custo zero.
-  async function carregarVariacoesShopee(r) {
-    const vivos = st.porChave || new Map();
-    const alvos = (r.anuncios || []).map(a => vivos.get(chaveAnuncio(a))).filter(a => a && a.mkt === 'shopee' && a.temVariacao && !a.variacoes);
+  const alvosVariacao = r => { const vivos = st.porChave || new Map(); return (r.anuncios || []).map(a => vivos.get(chaveAnuncio(a))).filter(a => a && a.mkt === 'shopee' && a.temVariacao && !a.variacoes && !a.varErro); };
+  async function carregarVariacoesShopee(r, silencioso) {
+    const alvos = alvosVariacao(r);
     if (!alvos.length) return;
-    st.carregandoVar = r.id; render();
+    if (!silencioso) { st.carregandoVar = r.id; render(); }
     for (const a of alvos) {
       try {
         const resp = await tentar(() => MarketplaceAPI.call('shopee_get_models', { shopId: a.conta, item_id: Number(a.id) }));
@@ -649,9 +649,22 @@ Router.register('produtos', (params, el) => {
         if (!a.variacoes.length) a.varErro = `A Shopee não devolveu as variações do anúncio ${a.id}`;
       } catch (e) { a.varErro = `Não consegui ler as variações do anúncio ${a.id} (${e.message})`; }
     }
-    st.carregandoVar = null;
+    if (!silencioso) st.carregandoVar = null;
     try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
-    render();
+    if (!silencioso) render();
+  }
+  // Produto com custo por variação: sem a lista de variações da Shopee a tela não sabe se TODAS têm custo e
+  // devolvia o produto para "sem custo" depois de recarregar (D&V, 01/12/2026). Lê sozinha as variações
+  // desses produtos (um anúncio por vez) e redesenha uma vez no fim.
+  async function conferirVariacoesComCusto() {
+    if (portal || st.conferindoVar || st.carregando) return;
+    const rows = (st.rows || []).filter(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length);
+    if (!rows.length) return;
+    st.conferindoVar = true;
+    const cliente = st.cliente;
+    try { for (const r of rows) { if (st.cliente !== cliente) return; await carregarVariacoesShopee(r, true); } }
+    finally { st.conferindoVar = false; }
+    if (st.cliente === cliente) render();
   }
 
   // ── NCM (nota fiscal): por anúncio, em glr_ncm_catalogo — equipe grava aqui; portal pelo servidor ──
@@ -743,6 +756,7 @@ Router.register('produtos', (params, el) => {
       ${pags > 1 ? `<div class="pr-pag"><button ${st.pagina === 0 ? 'disabled' : ''} onclick="window._prPagina(-1)">‹</button><span>${st.pagina + 1} de ${pags}</span><button ${st.pagina >= pags - 1 ? 'disabled' : ''} onclick="window._prPagina(1)">›</button></div>` : ''}
       </div>
       ${renderModal()}`;
+    if (!st.conferindoVar) setTimeout(conferirVariacoesComCusto, 0); // confere as variações dos produtos com custo por variação
   }
 
   // ── Ações ──
