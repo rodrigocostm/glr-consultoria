@@ -27,6 +27,11 @@
   const RESULTADO_COR = { executado: 'var(--green)', erro: 'var(--red)', so_alerta: 'var(--yellow)' };
 
   function renderPage(params, el) {
+    // Embutida no Perfil do Cliente: só as contas Shopee daquele cliente; trocar de
+    // conta aqui não mexe no cliente da barra de cima.
+    const cliFixo = params?.embed && params?.clienteId != null ? String(params.clienteId) : null;
+    const doCliFixo = id => !cliFixo || GLR.ctx?.clienteDaConta('shopee', id) === cliFixo;
+    const focoCli = () => cliFixo || GLR.ctx?.cliente?.() || '';
     const state = {
       shpDiario: {}, // ADS da Shopee por dia (Resumo de ADS)
       vendasItemShp: {}, // venda total do mês/período por anúncio (orgânico + ADS) — TACOS do produto
@@ -93,9 +98,9 @@
           _sb.from('glr_agente_log').select('*').order('criado_em', { ascending: false }).limit(250),
           _sb.from('glr_agente_relatorios').select('*').order('data', { ascending: false }).limit(60),
         ]);
-        state.contasShopee = (contas || []).filter(c => (c.marketplace || '').toLowerCase() === 'shopee');
+        state.contasShopee = (contas || []).filter(c => (c.marketplace || '').toLowerCase() === 'shopee' && doCliFixo(c.param_to_use?.shopId || c.external_id));
         // Só contas da Shopee — o Mercado Livre tem aba própria (pages-agente-ml.js)
-        state.contas = (cfgResp.data || []).filter(c => !c.marketplace || String(c.marketplace).toLowerCase() === 'shopee');
+        state.contas = (cfgResp.data || []).filter(c => (!c.marketplace || String(c.marketplace).toLowerCase() === 'shopee') && doCliFixo(c.conta_id));
         state.logs = logsResp.data || [];
         // alertas pendentes de TODAS as lojas (os 250 mais recentes só cobriam as últimas horas)
         try {
@@ -105,8 +110,8 @@
         } catch (e) {}
         state.relatorios = relResp.data || [];
         // Cliente em foco (seletor da barra de cima) → abre direto a conta Shopee dele
-        if (state.contaAbertaId == null && GLR.ctx?.cliente()) {
-          const doCli = state.contas.find(x => GLR.ctx.clienteDaConta('shopee', x.conta_id) === GLR.ctx.cliente());
+        if (state.contaAbertaId == null && focoCli()) {
+          const doCli = state.contas.find(x => GLR.ctx.clienteDaConta('shopee', x.conta_id) === focoCli());
           if (doCli) state.contaAbertaId = doCli.conta_id;
         }
         // Só 1 conta configurada (ou nenhuma) → abre direto no detalhe, sem
@@ -1379,7 +1384,7 @@
           <select class="form-select" id="ag-conta">
             <option value="">— Selecione —</option>
             ${(() => { // cliente em foco (barra de cima): só as contas Shopee dele
-              const foco = GLR.ctx?.cliente?.(), doCli = foco ? state.contasShopee.filter(c => GLR.ctx.clienteDaConta('shopee', c.param_to_use?.shopId || c.external_id) === foco) : [];
+              const foco = focoCli(), doCli = foco ? state.contasShopee.filter(c => GLR.ctx.clienteDaConta('shopee', c.param_to_use?.shopId || c.external_id) === foco) : [];
               return doCli.length ? doCli : state.contasShopee; })().map(c => {
               const id = c.param_to_use?.shopId || c.external_id;
               const jaConfigurada = jaConfiguradas.has(id) && id !== cfg.conta_id;
@@ -2821,7 +2826,7 @@
       buscarDadosAoVivo(state.contaAbertaId, state.negocioPeriodo);
     };
     window._agAbrirConta = (id) => {
-      if (id && id !== '__novo__') GLR.ctx?.definirPorConta('shopee', id);
+      if (id && id !== '__novo__' && !cliFixo) GLR.ctx?.definirPorConta('shopee', id);
       state.contaAbertaId = id; state.chatMessages = []; render();
       if (id && id !== '__novo__') { carregarLogsConta(id); buscarNegocio(id); buscarDadosAoVivo(id); abcCarregarDoCache(id); render(); }
     };
@@ -2900,7 +2905,7 @@
             dados: { config_anterior: cfg }, resultado: 'executado', origem: 'analista',
           });
         } catch (e) { console.warn('[Agente] log da exclusão:', e.message); }
-        if (state.contaAbertaId === cfg.conta_id) { state.contaAbertaId = null; GLR.ctx?.definir('', true); }
+        if (state.contaAbertaId === cfg.conta_id) { state.contaAbertaId = null; if (!cliFixo) GLR.ctx?.definir('', true); }
       } catch (e) {
         GLR.avisar('Não consegui excluir a conta do agente: ' + (e.message || e), 'erro');
       } finally {
@@ -2954,7 +2959,7 @@
       GLR.avisar(`Sugestão criada: "${rotulo} — ${nome}". Aprove (ou rejeite) na faixa "Precisa de você" lá em cima.`, 'sucesso');
     };
     window._agAnalisarABC = () => abcAtualizar(state.contaAbertaId);
-    window._agVoltarPortfolio = () => { state.contaAbertaId = null; GLR.ctx?.definir('', true); render(); };
+    window._agVoltarPortfolio = () => { state.contaAbertaId = null; if (!cliFixo) GLR.ctx?.definir('', true); render(); };
     window._agExecutarAcaoManual = executarAcaoManual;
     window._agRodarAgora = rodarAgenteAgora;
     window._agAprovarAlerta = aprovarAlerta;

@@ -25,6 +25,10 @@ Router.register('agente-ml', (params, el) => {
   const janela = per => per === 'hoje' ? { de: hojeIso, ate: hojeIso } : per === 'mes' || !(parseInt(per, 10) > 0) ? { de: mesIni, ate: hojeIso } : { de: isoDiasAtras(parseInt(per, 10) - 1), ate: hojeIso };
   const noPeriodo = per => per === 'mes' ? 'no mês' : per === 'hoje' ? 'hoje' : `nos últimos ${per} dias`;
 
+  // Embutida no Perfil do Cliente: só as contas ML daquele cliente; trocar de conta
+  // aqui não mexe no cliente da barra de cima nem na conta lembrada da tela ADS.
+  const cliFixo = params?.embed && params?.clienteId != null ? String(params.clienteId) : null;
+  const doCliFixo = id => !cliFixo || GLR.ctx?.clienteDaConta('ml', id) === cliFixo;
   const state = {
     planos: {}, mapas: {}, planosErro: false, grupoEscala: 'todos',
     periodo: 'mes', carregando: true, contasML: [], configs: [], logs: [], base: null,
@@ -64,15 +68,15 @@ Router.register('agente-ml', (params, el) => {
       // Automação Adman (tabela glr_ads_autonomo; se ainda não existir, o cartão avisa)
       try { const {data}=await _sb.auth.getSession();const resp=await fetch('/api/ml-agent-status',{headers:{Authorization:'Bearer '+data?.session?.access_token},cache:'no-store'});if(!resp.ok)throw Error('Modo da automação indisponível');const a=await resp.json();state.adman=a.contas||[]; } catch (e) { state.adman = null; }
       admanStatus();
-      state.contasML = (contas || []).filter(c => ['meli', 'ml', 'mercadolivre'].includes(String(c.marketplace || '').toLowerCase()));
+      state.contasML = (contas || []).filter(c => ['meli', 'ml', 'mercadolivre'].includes(String(c.marketplace || '').toLowerCase()) && doCliFixo(idConta(c)));
       state.planosErro = !!planos.error;
       if (!planos.error) state.planos = Object.fromEntries((planos.data || []).filter(x=>x.chave.startsWith('glr_ml_crescimento_')).map(x=>[x.chave.slice('glr_ml_crescimento_'.length),x.dados]));
       state.mapas = Object.fromEntries((mapas.data || []).map(x=>[String(x.conta_id),x.cursor]));
-      state.configs = cfg.data || [];
+      state.configs = (cfg.data || []).filter(c => doCliFixo(c.conta_id));
       state.logs = logs.data || [];
       try { state.base = window.BaseDados ? await BaseDados.carregar() : null; } catch (e) { state.base = null; }
       if (state.aberta && !cfgDe(state.aberta) && !especial(state.aberta)) state.aberta = null;
-      const foco = GLR.ctx?.cliente(); // cliente em foco (barra de cima) → conta ML dele
+      const foco = cliFixo || GLR.ctx?.cliente(); // cliente do perfil (ou o da barra de cima) → conta ML dele
       if (foco && GLR.ctx.clienteDaConta('ml', state.aberta) !== foco) { const doCli = state.configs.find(x => GLR.ctx.clienteDaConta('ml', x.conta_id) === foco); if (doCli) state.aberta = String(doCli.conta_id); }
       if (!state.aberta && state.configs.length === 1) state.aberta = String(state.configs[0].conta_id);
     } catch (e) { console.warn('[Agente ML]', e); }
@@ -1055,8 +1059,10 @@ Router.register('agente-ml', (params, el) => {
   window._amlChatFoco=()=>{if(state.aba!=='geral'){state.aba='geral';render();}const chat=document.getElementById('aml-agent-chat');chat?.scrollIntoView({behavior:'smooth',block:'start'});chat?.querySelector('textarea')?.focus();};
   window._amlAbrir = id => {
     state.aberta = id || null; state.editando = false;
-    if (!id) GLR.ctx?.definir('', true); else if (!especial(id)) GLR.ctx?.definirPorConta('ml', id);
-    try { if (id && !especial(id)) localStorage.setItem('glr_aml_conta', id); else localStorage.removeItem('glr_aml_conta'); } catch (e) {}
+    if (!cliFixo) {
+      if (!id) GLR.ctx?.definir('', true); else if (!especial(id)) GLR.ctx?.definirPorConta('ml', id);
+      try { if (id && !especial(id)) localStorage.setItem('glr_aml_conta', id); else localStorage.removeItem('glr_aml_conta'); } catch (e) {}
+    }
     render();
     if (id && !especial(id)) carregarCampanhas(id);
   };
