@@ -16,7 +16,8 @@ function calcularPedido(p,ctx={}){
  if(itens.length&&itens.every(i=>unit(i)!=null))custo=itens.reduce((s,i)=>s+unit(i)*(n(i.qtd)>0?n(i.qtd):1),0);
  // Chave legada de conjunto usada pela página Vendas.
  else {const key=itens.length>1?`${itens[0].nome} (+${itens.length-1})`:null;if(key&&n(cat[key])>0)custo=n(cat[key])*qtd;}
- const tx=p.taxas||{},liquido=n(p.liquido),recarga=n(tx.detalhes?.ads_escrow_top_up_fee_or_technical_support_fee)||0;
+ // TikTok com repasse só estimado: a tela Vendas trata como taxa pendente (a estimativa desconta frete previsto) — aqui também.
+ const tx=p.taxas||{},liquido=p.marketplace==='tiktok'&&tx.estimado?null:n(p.liquido),recarga=n(tx.detalhes?.ads_escrow_top_up_fee_or_technical_support_fee)||0;
  // ML: o líquido (net_received_amount) já vem com o frete do vendedor descontado; o frete é só informativo.
  const frete=p.marketplace==='ml'?(n(p.frete)||0):0;
  // Imposto já retido no repasse não é deduzido uma segunda vez.
