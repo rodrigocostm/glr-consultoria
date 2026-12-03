@@ -1,0 +1,102 @@
+/* Portal do cliente: reorganiza o conteúdo sem alterar as telas da equipe. */
+@media (max-width: 1100px) {
+  body.modo-portal #main { min-width: 0; margin-left: 0; }
+  body.modo-portal #sidebar-toggle { display: flex !important; }
+  body.modo-portal #header {
+    padding-inline: max(10px, env(safe-area-inset-left, 0px)) max(10px, env(safe-area-inset-right, 0px));
+    gap: 6px;
+  }
+  body.modo-portal #header .icon-btn {
+    flex: 0 0 44px;
+    width: 44px;
+    height: 44px;
+  }
+  body.modo-portal .header-actions { gap: 2px; flex-shrink: 0; }
+  body.modo-portal #page-crumb,
+  body.modo-portal #page-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.modo-portal #sidebar { width: 272px; transform: translateX(-100%); max-width: calc(100vw - 48px); overscroll-behavior: contain; }
+  body.modo-portal #sidebar.open { transform: none; box-shadow: var(--shadow); }
+  body.modo-portal #sidebar:not(.open) { visibility: hidden; }
+  body.modo-portal #portal-nav .nav-item { min-height: 44px; white-space: normal; }
+  body.modo-portal #page-content {
+    min-width: 0;
+    padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px));
+    padding-bottom: max(32px, calc(16px + env(safe-area-inset-bottom, 0px)));
+  }
+  body.modo-portal #page-content :is(.card, .px-card, .table-wrapper, .px-tab-w, .px-graf, #vendas-lista) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  body.modo-portal #page-content table { display: block; max-width: 100%; overflow-x: auto; }
+  body.modo-portal #page-content :is(table, .table-wrapper, .px-tab-w, .px-graf) {
+    overscroll-behavior-inline: contain;
+  }
+}
+
+@media (max-width: 600px) {
+  body.modo-portal #vendas-filtros {
+    display: grid !important;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  body.modo-portal #vendas-filtros > :is(#custom-range, #filtro-empresa, #filtro-conta) { grid-column: 1 / -1; }
+  body.modo-portal #vendas-filtros > div:empty { display: none; }
+  body.modo-portal #vendas-filtros :is(.form-input, .dcb-toggle),
+  body.modo-portal #vendas-filtros .dcb-panel { width: 100% !important; min-width: 0; }
+  body.modo-portal #vendas-filtros :is(.form-input, .dcb-toggle),
+  body.modo-portal #page-content :is(#fin-sel-conta, #fin-sel-mes, #pf-de, #pf-ate) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  body.modo-portal #custom-range input { flex: 1 1 0; }
+  body.modo-portal #page-content :is(.kpi-grid, .px-kpis) {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  }
+  body.modo-portal #page-content .px-grid { grid-template-columns: minmax(0, 1fr); }
+  body.modo-portal #page-content :is(.kpi-val, .kpi-value) { overflow-wrap: anywhere; }
+  body.modo-portal .vd-pedido-detalhe { flex-direction: column; overflow-wrap: anywhere; }
+  body.modo-portal .vd-pedido-itens { border-right: 0 !important; }
+  body.modo-portal .vd-pedido-valores { width: 100% !important; border-top: 1px solid var(--border); }
+  body.modo-portal .vd-pedido-detalhe > div { padding-inline: 12px !important; }
+}
+
+@media (max-width: 360px) {
+  body.modo-portal #header { flex-wrap: wrap; height: auto; min-height: 52px; }
+  body.modo-portal #header .header-titulos { flex: 1 1 calc(100% - 55px); }
+  body.modo-portal #header .header-actions { width: 100%; justify-content: flex-end; padding-bottom: 3px; }
+  body.modo-portal #vendas-filtros { grid-template-columns: minmax(0, 1fr); }
+  body.modo-portal #custom-range { flex-direction: column; align-items: stretch !important; }
+}
+
+@media (max-width: 1100px) {
+  body.modo-portal .vd-pedidos-colunas { display: none !important; }
+  body.modo-portal .vd-pedidos-resumo { flex-wrap: wrap; }
+  body.modo-portal .vd-pedido-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 12px;
+    align-items: start !important;
+  }
+  body.modo-portal .vd-pedido-produto,
+  body.modo-portal .vd-pedido-row > .btn-exp { grid-column: 1 / -1; }
+  body.modo-portal .vd-pedido-meta { flex-wrap: wrap; overflow-wrap: anywhere; }
+  body.modo-portal .vd-pedido-row > [data-rotulo] {
+    text-align: left !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  body.modo-portal .vd-pedido-row > [data-rotulo]::before {
+    content: attr(data-rotulo);
+    display: block;
+    margin-block-end: 3px;
+    font-size: var(--fs-1);
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  body.modo-portal .vd-pedido-row > .btn-exp {
+    display: inline-flex !important;
+    justify-content: center;
+    min-height: 44px;
+    width: 100%;
+  }
+  body.modo-portal .vd-pedido-row input { max-width: 100%; }
+}

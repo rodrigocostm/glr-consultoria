@@ -856,6 +856,7 @@ window._initPortalCliente = async function(cfg) {
   // A chave do Tiops fica só no servidor. As telas chamam /api/mcp com a sessão.
   // Portal sem botões de carregar: as telas buscam sozinhas (ao abrir e ao mudar filtro)
   document.body.classList.add('modo-portal');
+  _portalConfigurarMenuResponsivo();
   if (!document.getElementById('portal-sem-botoes')) {
     const st = document.createElement('style'); st.id = 'portal-sem-botoes';
     st.textContent = 'body.modo-portal #btn-buscar, body.modo-portal #fin-btn-atualizar, body.modo-portal #fin-btn-reprocessar, body.modo-portal #op-manual-wrap, body.modo-portal .pm-config .btn, body.modo-portal #conc-btn-buscar, body.modo-portal #fin-sel-empresa, body.modo-portal #vendas-abas, body.modo-portal #vendas-config-custo { display: none !important; }';
@@ -925,6 +926,55 @@ function _iniciarAutoRefreshPortal() {
     // Atualiza UI silenciosamente sem navegar (apenas re-renderiza a página atual)
     if (typeof Router !== 'undefined' && Router.resolve) Router.resolve();
   }, 60 * 1000); // 1 minuto
+}
+
+// O drawer reaproveita os controles do app, mas administra foco só no portal.
+function _portalConfigurarMenuResponsivo() {
+  const sidebar = document.getElementById('sidebar');
+  const toggle = document.getElementById('sidebar-toggle');
+  if (!sidebar || !toggle || toggle.dataset.portalMenu === '1') return;
+  toggle.dataset.portalMenu = '1';
+  const mobile = window.matchMedia('(max-width: 1100px)');
+  const portal = () => document.body.classList.contains('modo-portal');
+  const sync = () => {
+    if (!portal()) {
+      sidebar.inert = false;
+      toggle.removeAttribute('aria-controls');
+      toggle.removeAttribute('aria-expanded');
+      return;
+    }
+    const open = mobile.matches && sidebar.classList.contains('open');
+    sidebar.inert = mobile.matches && !open;
+    toggle.setAttribute('aria-controls', 'sidebar');
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  const close = () => {
+    sidebar.classList.remove('open');
+    toggle.focus();
+  };
+  new MutationObserver(sync).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+  mobile.addEventListener('change', sync);
+  toggle.addEventListener('click', () => {
+    if (!portal() || !mobile.matches) return;
+    sync();
+    if (sidebar.classList.contains('open')) {
+      (sidebar.querySelector('#portal-nav .nav-item.active') || sidebar.querySelector('#portal-nav .nav-item'))?.focus();
+    }
+  });
+  sidebar.addEventListener('click', event => {
+    if (portal() && mobile.matches && event.target.closest('#portal-nav .nav-item')) close();
+  });
+  document.getElementById('sidebar-backdrop')?.addEventListener('click', () => {
+    if (portal() && mobile.matches) toggle.focus();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && portal() && mobile.matches && sidebar.classList.contains('open')) {
+      event.preventDefault();
+      close();
+    }
+  });
+  sync();
 }
 
 function _configurarSidebarCliente(cfg) {
