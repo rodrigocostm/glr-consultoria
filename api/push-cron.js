@@ -13,7 +13,7 @@ module.exports=async(req,res)=>{
   const agora=new Date(),desde=new Date(agora-48*3600e3).toISOString();
   const [subs,staff,pedidos,logs,ads,leitores]=await Promise.all([
    db('push_subscriptions?select=*'),db('glr_staff?ativo=eq.true&select=user_id'),
-   listar('glr_pedidos?situacao=eq.valido&criado_em=gte.'+desde+'&select=marketplace,conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto&order=criado_em.desc,marketplace,conta_id,pedido_id'),
+   listar('glr_pedidos?situacao=eq.valido&criado_em=gte.'+desde+'&select=marketplace,conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,itens&order=criado_em.desc,marketplace,conta_id,pedido_id'),
    listar('glr_agente_log?tipo=eq.alerta&resultado=eq.so_alerta&criado_em=gte.'+desde+'&select=id,conta_id,titulo,explicacao,dados,criado_em&order=criado_em.desc,id'),listar('glr_ads_diario?data=gte.'+new Date(agora-9*86400e3).toISOString().slice(0,10)+'&select=marketplace,conta_id,data,gasto&order=data,marketplace,conta_id'),db('glr_notification_readers?select=user_id,criado_em')]);
   const ativos=new Set(staff.map(s=>String(s.user_id)));
   let avisosPlaybook=[];try{const pb=require('./_playbook');avisosPlaybook=pb.eventos(await pb.registros(),agora);}catch(e){console.warn('[playbook]',e.message);}
