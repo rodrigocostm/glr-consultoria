@@ -1,6 +1,7 @@
 const {db}=require('./_push-db');
 const ACOES={read:'lida_em',unread:'lida_em',done:'tratada_em',reopen:'tratada_em'};
 module.exports=async(req,res)=>{
+ res.setHeader?.('Cache-Control','private, no-store');
  if(!['GET','POST'].includes(req.method))return res.status(405).json({error:'Método inválido'});
  const identity=await require('./_auth').requireEquipeOuPortal(req,res);if(!identity)return;const uid=identity.user.id,perfil=identity.role==='portal'?'portal':'consultoria',contas=(identity.portal?.contaIds||[]).map(String);
  const base='glr_notifications?user_id=eq.'+uid+'&perfil=eq.'+perfil+(perfil==='portal'?'&contas=cd.'+encodeURIComponent(JSON.stringify(contas))+'&contas=neq.%5B%5D':'');
