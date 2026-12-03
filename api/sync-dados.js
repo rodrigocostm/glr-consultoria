@@ -13,6 +13,7 @@
 // pago (UNPAID) não entra — Vendas também não conta.
 // ============================================================
 const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
+const { conferirFreteCompartilhado, compradorNaOrdem } = require('./_ml-frete');
 const { waitUntil } = require('@vercel/functions');
 const { AGENDA_AGENTE, agoraBRT } = require('./_agenda-agente');
 const consumo = require('./_consumo');
@@ -360,6 +361,7 @@ function mapearPedidoML(contaId, o) {
     qtd: parseInt(i.quantity) || 1, preco: r2(i.unit_price), tarifa_venda: r2(i.sale_fee),
     ...(i.item?.variation_id ? { variacao_id: String(i.item.variation_id), variacao: (i.item.variation_attributes || []).map(a => a.value_name).filter(Boolean).join(' / ') } : {}), // custo por variação
   }));
+  const freteComprador = compradorNaOrdem(o);
   return {
     marketplace: 'ml', conta_id: String(contaId), pedido_id: String(o.id),
     criado_em: new Date(o.date_created).toISOString(), atualizado_mkt: o.last_updated ? new Date(o.last_updated).toISOString() : null,
@@ -371,6 +373,7 @@ function mapearPedidoML(contaId, o) {
     // Pedido pago com mais de um pagamento (saldo do Mercado Pago + cartão): o recebimento é a SOMA
     // dos pagamentos aprovados. Só o 1º virava "líquido" e o resto aparecia como frete (falso prejuízo).
     taxas: { tarifa_venda: r2(itens.reduce((s, i) => s + i.tarifa_venda * i.qtd, 0)), pack_id: o.pack_id || null, payment_id: o.payments?.[0]?.id || null,
+      ...(freteComprador > 0 && o.shipping?.id ? { ml_frete_comprador: freteComprador, ml_envio_id: String(o.shipping.id) } : {}),
       ...(pagamentosAprovadosML(o).length > 1 ? { payment_ids: pagamentosAprovadosML(o) } : {}), ...(reembolsado > 0 ? { reembolsado } : {}) },
     itens, sincronizado_em: new Date().toISOString(),
   };
@@ -387,9 +390,18 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
     if (linhas.length) {
       // Devolução/reembolso vem das reclamações (marcarDevolucoesML) e o pedido segue
       // "paid" no ML — não deixa a releitura do pedido desfazer a marcação.
-      const dev = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.devolvido&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id`).catch(() => []);
-      const devSet = new Set(dev.map(x => x.pedido_id));
-      for (const l of linhas) if (devSet.has(l.pedido_id) && l.situacao === 'valido') l.situacao = 'devolvido';
+      const anteriores = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,valor_bruto,taxas`);
+      const porId = new Map(anteriores.map(x => [x.pedido_id, x]));
+      for (const l of linhas) {
+        const anterior = porId.get(l.pedido_id);
+        if (anterior?.situacao === 'devolvido' && l.situacao === 'valido') l.situacao = 'devolvido';
+        const tx = anterior?.taxas;
+        if (l.situacao === 'valido' && tx && tx.payment_id === l.taxas.payment_id &&
+            r2(anterior.valor_bruto) === l.valor_bruto) {
+          if (tx.pag_ok === true) l.taxas.pag_ok = true;
+          if (tx.ml_frete_conciliado) l.taxas.ml_frete_conciliado = tx.ml_frete_conciliado;
+        }
+      }
     }
     linhas.forEach(l => tocar('ml', contaId, l.criado_em));
     if (linhas.length) await sbUpsert('glr_pedidos', [...new Map(linhas.map(l => [l.pedido_id, l])).values()], 'marketplace,conta_id,pedido_id');
@@ -576,7 +588,7 @@ async function corrigirLiquidoML(contaId, t, cursor) {
 async function corrigirPagamentosMultiplosML(apiKey, contaId, t, prazo) {
   const alvo = [];
   for (let off = 0; off < 20000 && alvo.length < 40; off += 1000) {
-    const pg = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&liquido=not.is.null&criado_em=gte.${desdeTaxas(t)}&taxas->>pag_ok=is.null&order=criado_em.desc&limit=1000&offset=${off}&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,liquido,frete,taxas`);
+    const pg = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&liquido=not.is.null&criado_em=gte.${desdeTaxas(t)}&taxas->>pag_ok=is.null&taxas->>ml_frete_conciliado=is.null&order=criado_em.desc&limit=1000&offset=${off}&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,liquido,frete,taxas`);
     alvo.push(...pg.filter(p => (parseFloat(p.frete) || 0) > (parseFloat(p.valor_bruto) || 0) * 0.4));
     if (pg.length < 1000) break;
   }
@@ -606,6 +618,7 @@ async function corrigirPagamentosMultiplosML(apiKey, contaId, t, prazo) {
 async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
   await corrigirLiquidoML(contaId, t, cursor).catch(e => console.warn('[sync-dados] corrigir líquido ML', contaId, e.message));
   await corrigirPagamentosMultiplosML(apiKey, contaId, t, prazo).catch(e => console.warn('[sync-dados] pagamentos múltiplos ML', contaId, e.message));
+  let consultasFrete = 0; // evita sobrecarregar a integração por conta e rodada
   const pend = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&status_original=eq.paid&liquido=is.null&criado_em=gte.${desdeTaxas(t)}&order=criado_em.desc&limit=80&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,taxas`);
   const linhas = [];
   let falhas = 0;
@@ -615,7 +628,17 @@ async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
     if (!ids.length) continue;
     try {
       const net = await netPagamentosML(apiKey, contaId, ids);
-      if (net != null && net > 0) linhas.push({ marketplace: 'ml', conta_id: p.conta_id, pedido_id: p.pedido_id, criado_em: p.criado_em, situacao: p.situacao, valor_bruto: p.valor_bruto, liquido: liquidoML(net, p.valor_bruto, p.taxas?.tarifa_venda), frete: r2(Math.max(0, p.valor_bruto - net - (parseFloat(p.taxas?.tarifa_venda) || 0))) });
+      if (net == null || net <= 0) continue;
+      const conferido = await conferirFreteCompartilhado(p, net, path => {
+        if (consultasFrete >= 24 || Date.now() > prazo) throw new Error('Orçamento de leitura de frete esgotado');
+        consultasFrete++;
+        return mcpCall(apiKey, 'raw', { method: 'GET', path, meliUserId: contaId });
+      }).catch(() => null);
+      linhas.push({ marketplace: 'ml', conta_id: p.conta_id, pedido_id: p.pedido_id, criado_em: p.criado_em, situacao: p.situacao, valor_bruto: p.valor_bruto,
+        liquido: conferido?.liquido ?? liquidoML(net, p.valor_bruto, p.taxas?.tarifa_venda),
+        frete: conferido?.frete ?? r2(Math.max(0, p.valor_bruto - net - (parseFloat(p.taxas?.tarifa_venda) || 0))),
+        taxas: conferido ? { ...p.taxas, ml_frete_conciliado: conferido.comprovacao } : (p.taxas || {}),
+      });
     } catch (e) { falhas++; }
   }
   if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('ml', contaId, l.criado_em)); }
@@ -1747,6 +1770,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, brutoShopee, mapearPedidoTikTok };
+module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, brutoShopee, mapearPedidoTikTok };
 
 
