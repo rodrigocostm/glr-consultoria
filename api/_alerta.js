@@ -7,15 +7,16 @@
 // Sem VAPID configurada não envia nada (e não quebra quem chamou).
 // Arquivo com "_" na frente: não vira rota na Vercel.
 // ============================================================
-const { vapid } = require('./_push-db');
+const { vapid, assinaturasEquipe } = require('./_push-db');
 
-async function avisar(sbSelect, titulo, corpo, tag, url) {
+// Só a equipe GLR recebe: o texto cita clientes e lojas de toda a carteira.
+async function avisar(sbSelect, titulo, corpo, tag, url, listar = assinaturasEquipe) {
   let webpush;
   try { webpush = vapid(); } catch { return 0; }
-  const subs = await sbSelect('push_subscriptions', 'select=endpoint,p256dh,auth').catch(() => []);
-  const payload = JSON.stringify({ title: titulo, body: corpo, url: url || '/index.html', tag: tag || 'sistema' });
+  const subs = await listar().catch(() => []);
   let n = 0;
   for (const s of subs) {
+    const payload = JSON.stringify({ recipient: s.user_id, title: titulo, body: corpo, url: url || '/index.html', tag: tag || 'sistema' });
     try { await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload); n++; } catch (e) { /* aparelho que saiu: o push-cron limpa */ }
   }
   return n;

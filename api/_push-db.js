@@ -7,11 +7,14 @@ async function config(chave){return (await db('glr_storage?chave=eq.'+encodeURIC
 // Pausa operacional: não registrar envios, sem cortar a central ou o histórico.
 const pushPausado = () => true;
 function vapid(){if(pushPausado())throw Error('Notificações push pausadas temporariamente');if(!process.env.VAPID_PUBLIC_KEY||!process.env.VAPID_PRIVATE_KEY)throw Error('Envio push ainda não configurado no servidor');const w=require('web-push');w.setVapidDetails('mailto:contato@consultoriaglr.com.br',process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);return w;}
+// Avisos internos (sistema, preços, clientes) vão só para aparelhos da equipe ativa.
+// Aparelhos do portal do cliente nunca entram aqui.
+async function assinaturasEquipe(){const [subs,staff]=await Promise.all([db('push_subscriptions?select=endpoint,p256dh,auth,user_id'),db('glr_staff?ativo=eq.true&select=user_id')]);const ok=new Set((staff||[]).map(s=>String(s.user_id)));return (subs||[]).filter(s=>s.user_id&&ok.has(String(s.user_id)));}
 async function usuarioPerfil(id,portais=[],staff=new Set()) {
  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
  const r=await fetch('https://rrodqlejqyaoomutriiw.supabase.co/auth/v1/admin/users/'+encodeURIComponent(id),{headers:{apikey:key,Authorization:'Bearer '+key},signal:AbortSignal.timeout(10000)});
  if(!r.ok)return null;const u=await r.json();
  return require('./_push-audience').perfilUsuario(u,portais,staff);
 }
-module.exports={db,listar,config,vapid,pushPausado,usuarioPerfil};
+module.exports={db,listar,config,vapid,pushPausado,usuarioPerfil,assinaturasEquipe};
 

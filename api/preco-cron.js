@@ -7,7 +7,7 @@
 // cap deliberado pra manter o cron rápido/barato; não escaneia catálogos
 // inteiros. Se precisar de mais cobertura, dá pra paginar depois.
 
-const { vapid } = require('./_push-db');
+const { vapid, assinaturasEquipe } = require('./_push-db');
 
 const SUPABASE_URL = 'https://rrodqlejqyaoomutriiw.supabase.co';
 const sbHeaders = (extra = {}) => {
@@ -138,23 +138,21 @@ module.exports = async function handler(req, res) {
     if (!mudancas.length) return res.status(200).json({ ok: true, mudancas: 0 });
     if (!pushDisponivel) return res.status(200).json({ ok: true, mudancas: mudancas.length, aviso: 'Push indisponível — mudanças salvas no histórico, sem envio de notificação.' });
 
-    const subsResp = await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?select=*`, {
-      headers: sbHeaders(),
-    });
-    const subs = await subsResp.json();
+    // Rastreamento de preços é da equipe: aparelhos do portal do cliente não recebem.
+    const subs = await assinaturasEquipe();
 
     const exemplos = mudancas.slice(0, 3).map(m => `${m.nome}: ${R$(m.de)} → ${R$(m.para)}`).join('\n');
-    const payload = JSON.stringify({
+    const conteudo = {
       title: `💲 ${mudancas.length} preço(s) mudou(aram) hoje`,
       body: exemplos + (mudancas.length > 3 ? `\n+ ${mudancas.length - 3} outro(s)` : ''),
       url: '/index.html#rastreamento',
       tag: 'preco',
-    });
+    };
 
     let enviados = 0;
     for (const s of subs) {
       try {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify({ recipient: s.user_id, ...conteudo }));
         enviados++;
       } catch(e) {
         if (e.statusCode === 410 || e.statusCode === 404) {
