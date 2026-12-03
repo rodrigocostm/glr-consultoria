@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teste grátis do agente de Ads Shopee com IA · GLR Consultoria</title>
+<meta name="description" content="Teste grátis do agente de Ads da GLR para quem fatura pelo menos R$ 30 mil por mês na Shopee e investe em ads.">
+<meta name="theme-color" content="#0B1F3B">
+<meta name="robots" content="noindex,nofollow">
+<!--
+  RASCUNHO — NÃO PUBLICAR até o Rodrigo mandar tirar a faixa amarela e o noindex.
+  Pendências: docs/pendencias-teste-agente-ads.md
+  O formulário envia a candidatura para a aba Leads (POST /api/leads). Não pede senha.
+  Sem depoimentos, sem cases, sem escassez, sem promessa de ROAS/faturamento/lucro.
+  Cores e logo reaproveitados da página do aulão (navy #0B1F3B, azul #0E6BFF, ciano #19C2FF).
+-->
+<style>
+:root{
+  --navy:#0B1F3B; --navy-deep:#071426; --blue:#0E6BFF; --blue-hover:#075ADC; --cyan:#19C2FF;
+  --ice:#EAF4FF; --gray:#E9ECF1; --white:#fff; --text:#0B1F3B; --text-2:#425B77; --muted:#5C7088;
+  --success:#16A34A; --danger:#EF4444;
+  --grad:linear-gradient(125deg,#0B1F3B 0%,#0E6BFF 100%);
+  --radius:16px; --shadow:0 20px 64px rgba(11,31,59,.14); --shadow-sm:0 5px 22px rgba(11,31,59,.06);
+  --font:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none !important}
+html{scroll-behavior:smooth}
+body{font-family:var(--font);color:var(--text);background:#fff;line-height:1.6;font-size:16px;-webkit-font-smoothing:antialiased}
+img{max-width:100%;display:block}
+a{color:inherit}
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.narrow{max-width:820px}
+section{padding:60px 0}
+h1,h2,h3{line-height:1.15;letter-spacing:-.02em}
+h2{font-size:clamp(27px,4vw,40px);margin-bottom:16px}
+h3{font-size:19px;margin-bottom:8px}
+.lead{font-size:18px;color:var(--text-2)}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--blue);margin-bottom:14px}
+
+/* PLACEHOLDERS: amarelo bem visível, em qualquer fundo */
+.ph{background:#FFE14D;color:#4A3500;border:2px dashed #C98A00;border-radius:6px;padding:1px 7px;font-weight:800;font-size:.92em;line-height:1.9;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.confirmar{position:relative;border:2px dashed #E0A100;background:#FFF6CC;color:#4A3500;border-radius:12px;padding:18px 16px 14px;margin-top:24px;font-size:15px}
+.confirmar::before{content:"CONFIRMAR ANTES DE PUBLICAR";position:absolute;top:-11px;left:14px;background:#C98A00;color:#fff;font-size:10px;font-weight:800;letter-spacing:.08em;padding:2px 8px;border-radius:6px}
+.confirmar .ph{background:#FFD21F}
+.draft{background:#FFE14D;color:#4A3500;text-align:center;font-weight:800;font-size:13px;padding:8px 12px;position:relative;z-index:30;border-bottom:2px dashed #C98A00}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;background:var(--blue);color:#fff;text-decoration:none;font-weight:800;font-size:18px;padding:17px 30px;border-radius:12px;box-shadow:0 10px 30px rgba(14,107,255,.35);transition:transform .15s,background .15s;text-align:center}
+.btn:hover{background:var(--blue-hover);transform:translateY(-2px)}
+.micro{font-size:14px;color:var(--muted);margin-top:14px;display:flex;flex-wrap:wrap;gap:6px 16px}
+.micro>span::before{content:"✓ ";color:var(--success);font-weight:800}
+
+header.top{position:absolute;top:56px;left:0;right:0;z-index:5;padding:16px 0}
+header.top .wrap{display:flex;align-items:center;justify-content:space-between}
+header.top img{height:40px;width:auto}
+header.top a.mini{color:#fff;text-decoration:none;font-weight:700;font-size:15px;border:1px solid rgba(255,255,255,.35);padding:9px 16px;border-radius:10px}
+
+.hero{background:radial-gradient(1000px 500px at 85% 10%,rgba(25,194,255,.22),transparent 60%),var(--grad);color:#fff;padding:130px 0 64px;overflow:hidden}
+.hero .grid{display:grid;grid-template-columns:1fr;gap:40px;align-items:center}
+.hero .eyebrow{color:var(--cyan)}
+.hero h1{font-size:clamp(32px,5.4vw,56px);margin-bottom:18px}
+.hero h1 em{font-style:normal;background:linear-gradient(90deg,#19C2FF,#7ADBFF);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.sub{font-size:18px;color:#C4D6EA;margin-bottom:24px;max-width:600px}
+.bul{list-style:none;display:grid;gap:10px;margin-bottom:28px}
+.bul li{padding-left:30px;position:relative;font-weight:600}
+.bul li::before{content:"✓";position:absolute;left:0;top:2px;width:21px;height:21px;border-radius:50%;background:rgba(25,194,255,.2);color:var(--cyan);font-weight:900;font-size:12px;display:grid;place-items:center}
+.hero .micro{color:#BED0E4}
+.hero .micro>span::before{color:var(--cyan)}
+
+.calc{background:rgba(7,20,38,.55);border:1px solid rgba(166,201,237,.22);border-radius:20px;padding:22px;backdrop-filter:blur(8px);box-shadow:0 30px 80px rgba(0,0,0,.3)}
+.calc .tt{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--cyan);font-weight:700;margin-bottom:14px}
+.calc .row{display:flex;justify-content:space-between;gap:12px;padding:11px 0;border-bottom:1px solid rgba(166,201,237,.14);font-size:15px;color:#C4D6EA}
+.calc .row b{color:#fff;white-space:nowrap}
+.calc .res{margin-top:16px;background:rgba(25,194,255,.12);border:1px solid rgba(25,194,255,.35);border-radius:14px;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:12px;text-align:center}
+.calc .res small{display:block;font-size:11px;color:#92ABC5;text-transform:uppercase;letter-spacing:.06em}
+.calc .res strong{font-size:28px;color:#fff}
+.calc .note{font-size:12px;color:#C4D6EA;margin-top:12px;font-style:italic}
+
+.pain ul{list-style:none;display:grid;gap:12px;margin:26px 0}
+.pain li{display:flex;gap:14px;align-items:flex-start;background:#F7F9FC;border:1px solid var(--gray);border-radius:14px;padding:16px 18px}
+.pain li .x{flex:none;width:28px;height:28px;border-radius:50%;background:#FFF0F0;color:var(--danger);display:grid;place-items:center;font-weight:900}
+.callout{background:var(--ice);border-left:4px solid var(--blue);border-radius:12px;padding:20px 22px;font-size:18px}
+
+.idea{background:#F3F6FB}
+.formula{display:grid;grid-template-columns:1fr;gap:12px;margin:28px 0}
+.fstep{background:#fff;border:1px solid rgba(11,31,59,.08);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow-sm)}
+.fstep small{display:block;font-size:12px;font-weight:800;color:var(--blue);text-transform:uppercase;letter-spacing:.08em;margin-bottom:6px}
+.fstep p{color:var(--text-2);font-size:15.5px}
+.fstep b{color:var(--text)}
+.small{font-size:14px;color:var(--muted)}
+
+.how{background:var(--navy);color:#fff}
+.how h2{color:#fff}
+.how .lead{color:#BED0E4}
+.steps{display:grid;grid-template-columns:1fr;gap:16px;margin-top:30px}
+.step{background:#102744;border:1px solid rgba(166,201,237,.16);border-radius:var(--radius);padding:24px}
+.step .n{font-size:13px;font-weight:800;color:var(--cyan);letter-spacing:.08em;margin-bottom:10px}
+.step h3{color:#fff}
+.step p{color:#BED0E4;font-size:15.5px}
+.how .confirmar{background:#FFF6CC;color:#4A3500}
+
+.get .list{display:grid;grid-template-columns:1fr;gap:14px;margin-top:28px}
+.item{background:#fff;border:1px solid rgba(11,31,59,.08);border-radius:var(--radius);padding:22px;box-shadow:var(--shadow-sm)}
+.item h3{display:flex;gap:10px;align-items:center}
+.item h3 .i{flex:none;width:34px;height:34px;border-radius:10px;background:var(--grad);color:#fff;display:grid;place-items:center;font-size:15px}
+.item p{color:var(--text-2);font-size:15.5px}
+
+.fit{background:#F3F6FB}
+.fit .cols{display:grid;grid-template-columns:1fr;gap:20px;margin-top:28px}
+.card{background:#fff;border:1px solid rgba(11,31,59,.08);border-radius:var(--radius);padding:26px;box-shadow:var(--shadow-sm)}
+.card ul{list-style:none;display:grid;gap:12px;margin-top:14px}
+.card li{padding-left:32px;position:relative}
+.card.yes li::before{content:"✓";position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:#EAF8EF;color:var(--success);font-weight:900;font-size:13px;display:grid;place-items:center}
+.card.no li::before{content:"✕";position:absolute;left:0;top:1px;width:22px;height:22px;border-radius:50%;background:#FFF0F0;color:var(--danger);font-weight:900;font-size:12px;display:grid;place-items:center}
+.card.yes{border-top:4px solid var(--success)} .card.no{border-top:4px solid var(--danger)}
+
+.demo .frame{margin-top:26px;border:3px dashed #C98A00;background:#FFF6CC;border-radius:20px;min-height:260px;display:grid;place-items:center;text-align:center;padding:28px;color:#4A3500}
+.demo .frame b{display:block;font-size:20px;margin-bottom:8px}
+.demo .frame p{max-width:520px;margin:0 auto 8px;font-size:15px}
+
+.about{background:#F3F6FB}
+.about .grid{display:grid;grid-template-columns:1fr;gap:28px;align-items:center}
+.about p{color:var(--text-2);margin-bottom:14px}
+.avatar{border-radius:24px;background:var(--grad);display:grid;place-items:center;padding:36px;box-shadow:var(--shadow);max-width:340px}
+.avatar img{width:100%;max-width:220px;filter:brightness(0) invert(1);opacity:.95}
+
+.offer .box{margin-top:26px;background:linear-gradient(135deg,#EAF4FF,#fff);border:1px solid rgba(14,107,255,.18);border-radius:24px;padding:28px}
+.offer .price{font-size:clamp(34px,8vw,48px);font-weight:900;margin:6px 0 4px}
+.offer ul{list-style:none;display:grid;gap:10px;margin:18px 0 22px}
+.offer li{padding-left:28px;position:relative}
+.offer li::before{content:"✓";position:absolute;left:0;color:var(--success);font-weight:900}
+.offer .opt{margin-top:18px;font-size:14px;color:var(--muted)}
+
+.guar{background:#fff;border-radius:24px;padding:28px;box-shadow:var(--shadow-sm);border:1px solid rgba(11,31,59,.08)}
+.guar p{color:var(--text-2)}
+
+.faq details{border-bottom:1px solid var(--gray);padding:18px 0}
+.faq summary{cursor:pointer;font-weight:700;font-size:17px;list-style:none;display:flex;justify-content:space-between;gap:16px}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"+";font-size:26px;color:var(--blue);line-height:1;transition:transform .2s;flex:none}
+.faq details[open] summary::after{transform:rotate(45deg)}
+.faq details p{color:var(--text-2);margin-top:10px}
+
+.final{background:radial-gradient(800px 400px at 50% 0%,rgba(25,194,255,.25),transparent 60%),var(--grad);color:#fff;text-align:center}
+.final h2{color:#fff;max-width:820px;margin:0 auto 16px}
+.final p{color:#C4D6EA;font-size:18px;margin-bottom:28px}
+.final .micro{justify-content:center;color:#BED0E4}
+
+footer{background:var(--navy-deep);color:#92ABC5;padding:40px 0 110px;font-size:14px}
+footer .wrap{display:grid;gap:14px}
+footer img{height:38px;width:auto}
+footer a{color:#BED0E4}
+footer .disc{font-size:12.5px;color:#8DA3BC;max-width:820px}
+footer .ph{color:#4A3500}
+
+.sticky{transform:translateY(110%);transition:transform .25s;position:fixed;left:0;right:0;bottom:0;z-index:20;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);border-top:1px solid var(--gray);padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sticky .p{font-weight:900;font-size:17px;line-height:1.2}
+.sticky .btn{padding:13px 18px;font-size:15px;white-space:nowrap}
+.sticky.show{transform:none}
+.btn.block{width:100%}
+
+@media (min-width:700px){
+  body{font-size:17px}
+  section{padding:84px 0}
+  .formula{grid-template-columns:repeat(3,1fr)}
+  .steps{grid-template-columns:repeat(3,1fr)}
+  .get .list{grid-template-columns:1fr 1fr}
+  .fit .cols{grid-template-columns:1fr 1fr}
+  .btn{padding:18px 34px}
+  .offer .box{padding:44px}
+  .guar{padding:40px}
+}
+@media (min-width:700px){header.top{top:34px}}
+@media (min-width:960px){
+  .hero{padding:150px 0 96px}
+  .hero .grid{grid-template-columns:1.15fr .85fr;gap:56px}
+  .hero p.sub{font-size:20px}
+  .about .grid{grid-template-columns:.7fr 1.3fr;gap:44px}
+  .sticky{display:none}
+  footer{padding-bottom:44px}
+}
+@media (max-width:420px){
+  .btn{width:100%}
+  .sticky .btn{width:auto}
+}
+/* teste grátis */
+.req{background:#fff;border:2px solid var(--blue);border-radius:14px;padding:16px 18px;font-size:15.5px;color:var(--text);margin-top:20px}
+.req b{color:var(--blue)}
+.hero .req{background:rgba(255,255,255,.08);border-color:rgba(25,194,255,.55);color:#E6F0FA;margin:0 0 26px}
+.hero .req b{color:var(--cyan)}
+.test .box{margin-top:26px;background:linear-gradient(135deg,#EAF4FF,#fff);border:1px solid rgba(14,107,255,.18);border-radius:24px;padding:26px}
+form.lead-form{display:grid;gap:14px;margin-top:20px}
+.fld{display:grid;gap:6px}
+.fld label{font-weight:700;font-size:15px}
+.fld input{font:inherit;padding:14px 14px;border:1.5px solid #C9D6E6;border-radius:10px;background:#fff;color:var(--text);width:100%}
+.fld input:focus{outline:3px solid rgba(14,107,255,.25);border-color:var(--blue)}
+.fld .h{font-size:13px;color:var(--muted)}
+.formnote{margin-top:16px;font-size:14px}
+.calc .titulo{font-size:18px;line-height:1.3;color:#fff;font-weight:800;margin:0 0 14px;letter-spacing:-.01em;text-transform:none}
+.calc table{width:100%;border-collapse:collapse}
+.calc th,.calc td{padding:8px 0;border-bottom:1px solid rgba(166,201,237,.14);font-size:14px;font-weight:600;vertical-align:top}
+.calc th{text-align:left;color:#C4D6EA;padding-right:12px}
+.calc td{text-align:right;color:#fff;white-space:nowrap}
+.calc tr.sub th,.calc tr.sub td{color:#fff}
+.calc tr.lucro th,.calc tr.lucro td{border-bottom:0;padding-top:12px}
+.calc td span{display:block;margin-top:2px;font-size:11px;font-weight:600;color:#C4D6EA;white-space:normal}
+.calc .conta{margin-top:14px;background:rgba(25,194,255,.12);border:1px solid rgba(25,194,255,.35);border-radius:14px;padding:12px 14px;display:grid;gap:10px}
+.calc .conta small{display:block;font-size:11px;color:#C4D6EA;text-transform:uppercase;letter-spacing:.06em}
+.calc .conta strong{display:block;font-size:15px;line-height:1.35;color:#fff;font-weight:800}
+.msg{margin-top:14px;border-radius:12px;padding:14px 16px;font-size:15px}
+.msg.erro{background:#FFF0F0;color:#9F1239;border:1px solid #FECACA}
+.msg.ok{background:#ECFDF3;color:#14532D;border:1px solid #BBF7D0}
+.msg.ok h3{margin:0 0 6px;font-size:18px;color:#14532D}
+.senha-nota{font-size:14.5px;color:var(--text-2);margin-bottom:4px}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
+button.btn:disabled{opacity:.7;cursor:progress;transform:none}
+#lead-enviar{scroll-margin-bottom:96px}
+@media (min-width:700px){.test .box{padding:40px}}
+@media (max-width:420px){
+  .calc th,.calc td{font-size:13px}
+  .calc .conta strong{font-size:14px}
+}
+
+</style>
+</head>
+<body>
+
+<div class="draft">RASCUNHO · NÃO PUBLICAR: os trechos em amarelo dependem de dados reais a confirmar</div>
+
+<header class="top">
+  <div class="wrap">
+    <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4NTAgNTI1IiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUiPjx0aXRsZSBpZD0idGl0bGUiPkdMUiBDb25zdWx0b3JpYTwvdGl0bGU+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhcnJvdyIgeDE9IjAiIHkxPSIxIiB4Mj0iMSIgeTI9IjAiPjxzdG9wIHN0b3AtY29sb3I9IiMwRTZCRkYiLz48c3RvcCBvZmZzZXQ9Ii41NSIgc3RvcC1jb2xvcj0iIzAwQjVGMiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE5RTVGNyIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGZpbGw9IiNGRkZGRkYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTE3NiwxMyBMMjAxLDEzIEwyMTgsMTUgTDI1MiwyNCBMMjc0LDM1IEwyNzUsMzcgTDI4Myw0MSBMMjg2LDQ1IEwyODgsNDUgTDMwNCw2MSBMMzA5LDcwIEwzMDUsNzQgTDMwMyw3NCBMMjY1LDExMiBMMjQ5LDk1IEwyNDcsOTUgTDIzOCw4NyBMMjI0LDgwIEwyMDAsNzQgTDE3Myw3NCBMMTQ5LDgwIEwxMjcsOTIgTDExMSwxMDcgTDExMSwxMDkgTDEwMywxMTggTDkzLDE0MSBMODksMTYyIEw4OSwxODMgTDkzLDIwNSBMMTAzLDIyOSBMMTA1LDIzMCBMMTA2LDIzNCBMMTExLDIzOSBMMTExLDI0MSBMMTE0LDI0MyBMMTE0LDI0NSBMMTI3LDI1OCBMMTI5LDI1OCBMMTMxLDI2MSBMMTMzLDI2MSBMMTQwLDI2NyBMMTY0LDI3NyBMMTg1LDI4MCBMMjAzLDI3OSBMMjIxLDI3NCBMMjI5LDI3MCBMMjM3LDI2MyBMMjM5LDI2MyBMMjU0LDI0NiBMMjYyLDIyOCBMMjY1LDIwOSBMMTg1LDIwOSBMMTg1LDE1NSBMMzI1LDE1NSBMMzI2LDE4OSBMMzI1LDIwOCBMMzIxLDIzNCBMMzEyLDI2MSBMMzA0LDI3NiBMMjk4LDI4MyBMMjk4LDI4NSBMMjgwLDMwNCBMMjc4LDMwNCBMMjc0LDMwOSBMMjcyLDMwOSBMMjcwLDMxMiBMMjY1LDMxNCBMMjYzLDMxNyBMMjU3LDMxOSBMMjU2LDMyMSBMMjQ0LDMyNyBMMjI0LDMzNCBMMjAxLDMzOCBMMTY5LDMzOCBMMTM3LDMzMiBMMTIwLDMyNiBMMTAyLDMxNyBMMTAxLDMxNSBMOTcsMzE0IEw5MiwzMDkgTDg3LDMwNyBMNzgsMjk4IEw3NiwyOTggTDUzLDI3MiBMMzYsMjQxIEwyOCwyMTcgTDIzLDE4NSBMMjMsMTY1IEwyNSwxNDYgTDM0LDExMyBMNDYsODkgTDQ4LDg4IEw1Miw4MCBMNTUsNzggTDU1LDc2IEw1OCw3NCBMNTgsNzIgTDY1LDY2IEw2NSw2NCBMODgsNDQgTDEyMCwyNiBMMTQ5LDE3IFogTTM1MywxOSBMNDE2LDE5IEw0MTYsMjYwIEw1MTgsMjYxIEw1MDEsMjc3IEw0OTYsMjc5IEw0OTMsMjgzIEw0OTEsMjgzIEw0ODIsMjkxIEw0NzQsMjk1IEw0NzIsMjk4IEw0NjIsMzAzIEw0NTAsMzEyIEw0NDYsMzEzIEw0NDUsMzE1IEw0MzksMzE3IEw0MzgsMzE5IEw0MTUsMzMwIEwzNTMsMzMwIFogTTU0OSwxOSBMNzE5LDIwIEw3MzQsMjMgTDc1NiwzMiBMNzU3LDM0IEw3NjUsMzggTDc2Nyw0MSBMNzY5LDQxIEw3ODMsNTUgTDc4Myw1NyBMNzg4LDYyIEw3OTcsNzkgTDgwMyw5OSBMODA1LDEyOCBMODAxLDE1MiBMNzk2LDE2MyBMNzk2LDE2NiBMNzkxLDE3NiBMNzg0LDE4NCBMNzg0LDE4NiBMNzYzLDIwNSBMNzQ5LDIxMyBMNzQxLDIxNSBMNzQwLDIxNyBMNzQyLDIxOCBMNzQ2LDIyNiBMNzQ5LDIyOCBMNzUwLDIzMiBMNzUyLDIzMyBMNzU4LDI0NCBMNzYxLDI0NiBMNzYxLDI0OCBMNzYzLDI0OSBMNzYzLDI1MSBMNzY1LDI1MiBMNzY1LDI1NCBMNzY3LDI1NSBMNzY3LDI1NyBMNzY5LDI1OCBMNzY5LDI2MCBMNzcxLDI2MSBMNzcxLDI2MyBMNzczLDI2NCBMNzczLDI2NiBMNzc1LDI2NyBMNzc1LDI2OSBMNzc3LDI3MCBMNzc3LDI3MiBMNzc5LDI3MyBMNzc5LDI3NSBMNzgxLDI3NiBMNzgxLDI3OCBMNzgzLDI3OSBMNzgzLDI4MSBMNzg1LDI4MiBMNzg1LDI4NCBMNzg3LDI4NSBMNzg3LDI4NyBMNzg5LDI4OCBMNzg5LDI5MCBMNzkxLDI5MSBMNzkxLDI5MyBMNzkzLDI5NCBMNzkzLDI5NiBMNzk1LDI5NyBMNzk1LDI5OSBMNzk3LDMwMCBMNzk3LDMwMiBMNzk5LDMwMyBMNzk5LDMwNSBMODAxLDMwNiBMODAxLDMwOCBMODAzLDMwOSBMODAzLDMxMSBMODA1LDMxMiBMODA4LDMxOSBMODExLDMyMSBMODExLDMyMyBMODEzLDMyNCBMODE4LDMzMyBMNzQyLDMzMyBMNzM3LDMyNCBMNzM1LDMyMyBMNzM0LDMxOSBMNzI4LDMxMiBMNzI0LDMwMyBMNzIwLDI5OSBMNzE2LDI5MCBMNzEyLDI4NiBMNzExLDI4MiBMNzA5LDI4MSBMNzA0LDI3MSBMNzAwLDI2NyBMNjk2LDI1OCBMNjg5LDI0OSBMNzEwLDE3MyBMNzE4LDE2OSBMNzI5LDE1OCBMNzM5LDEzOCBMNzQwLDExNiBMNzM2LDEwMyBMNzMzLDEwMCBMNzMyLDk2IEw3MjksOTQgTDcyOSw5MiBMNzIwLDg0IEw3MTAsNzkgTDcwMiw3NyBMNjE2LDc3IEw2MTYsMTQ4IEw1NDgsMTczIFogTTM0LDQxNSBMNDcsNDE1IEw1NSw0MTggTDU3LDQyMSBMNjEsNDIzIEw1NSw0MzAgTDQ2LDQyNSBMMzUsNDI1IEwzMiw0MjYgTDI1LDQzNSBMMjYsNDQ3IEwzMyw0NTQgTDQ1LDQ1NSBMNTAsNDUzIEw1NCw0NDkgTDU3LDQ1MyBMNjEsNDU1IEw1OCw0NTkgTDQ4LDQ2NCBMMzIsNDY0IEwzMCw0NjIgTDI3LDQ2MiBMMTgsNDU0IEwxNSw0NDcgTDE0LDQzNiBMMTcsNDI3IEwyMyw0MjAgWiBNMTE1LDQxNSBMMTI4LDQxNSBMMTM0LDQxNyBMMTM5LDQyMiBMMTQxLDQyMiBMMTQ3LDQzMyBMMTQ3LDQ0NiBMMTQ0LDQ1MyBMMTM5LDQ1OSBMMTI5LDQ2NCBMMTE0LDQ2NCBMMTA1LDQ2MCBMMTAwLDQ1NSBMOTYsNDQ2IEw5Niw0MzMgTDk5LDQyNiBMMTA2LDQxOSBaIE0yODEsNDE1IEwyOTUsNDE1IEwzMDcsNDIwIEwzMDUsNDI0IEwzMDIsNDI2IEwzMDIsNDI4IEwyOTQsNDI0IEwyODMsNDI0IEwyNzksNDI4IEwyODAsNDMyIEwzMDIsNDM4IEwzMDcsNDQzIEwzMDcsNDU2IEwzMDMsNDYxIEwyOTksNDYzIEwyODAsNDY0IEwyNjgsNDU4IEwyNjgsNDU1IEwyNzEsNDUzIEwyNzIsNDUwIEwyNzksNDU0IEwyODgsNDU2IEwyOTQsNDU1IEwyOTgsNDUxIEwyOTcsNDQ3IEwyNzUsNDQxIEwyNzAsNDM2IEwyNzAsNDIzIEwyNzYsNDE3IFogTTU4Nyw0MTUgTDYwNCw0MTYgTDYxMCw0MTkgTDYxNiw0MjUgTDYxOSw0MzEgTDYxOSw0NDggTDYxNiw0NTQgTDYwNSw0NjMgTDU4Myw0NjMgTDU3Miw0NTQgTDU2OSw0NDggTDU2OCw0MzUgTDU3Miw0MjUgTDU3OCw0MTkgWiBNMTg0LDQxNiBMMTk1LDQxNiBMMTk2LDQxOSBMMjAxLDQyMyBMMjAxLDQyNSBMMjA1LDQyOCBMMjA1LDQzMCBMMjA5LDQzMyBMMjA5LDQzNSBMMjEzLDQzOCBMMjEzLDQ0MCBMMjE3LDQ0MyBMMjE4LDQ0NiBMMjIwLDQ0NiBMMjE5LDQxNiBMMjMwLDQxNiBMMjMwLDQ2MyBMMjIwLDQ2NCBMMjE0LDQ1NyBMMjE0LDQ1NSBMMjEwLDQ1MiBMMjEwLDQ1MCBMMjA2LDQ0NyBMMjA2LDQ0NSBMMjAyLDQ0MiBMMjAyLDQ0MCBMMTk3LDQzNiBMMTk2LDQzMyBMMTk1LDQ2MyBMMTg0LDQ2MyBaIE0zNDUsNDE2IEwzNTYsNDE2IEwzNTYsNDQ4IEwzNTgsNDUyIEwzNjMsNDU1IEwzNzEsNDU1IEwzNzcsNDUxIEwzNzksNDQ2IEwzNzksNDE2IEwzODksNDE2IEwzODksNDUwIEwzODMsNDYwIEwzNzUsNDY0IEwzNjYsNDY1IEwzNTksNDY0IEwzNTMsNDYxIEwzNDgsNDU2IEwzNDUsNDQ3IFogTTQyOSw0MTYgTDQ0MCw0MTYgTDQ0MCw0NTQgTDQ2NSw0NTQgTDQ2NSw0NjMgTDQyOSw0NjMgWiBNNDkzLDQxNiBMNTM1LDQxNiBMNTM1LDQyNSBMNTE5LDQyNSBMNTE5LDQ2MyBMNTA5LDQ2MyBMNTA5LDQyNSBMNDk0LDQyNSBaIE02NTcsNDE2IEw2ODYsNDE2IEw2OTQsNDIxIEw2OTcsNDI3IEw2OTcsNDM2IEw2OTQsNDQyIEw2ODgsNDQ1IEw2ODcsNDQ4IEw2OTgsNDYzIEw2ODcsNDY0IEw2NzYsNDQ4IEw2NjcsNDQ4IEw2NjcsNDY0IEw2NTcsNDYzIFogTTczNCw0MTYgTDc0NSw0MTYgTDc0NCw0NjQgTDczNCw0NjMgWiBNODAwLDQxNiBMODEzLDQxNyBMODEzLDQyMCBMODE3LDQyNiBMODE3LDQyOSBMODIxLDQzNSBMODIxLDQzOCBMODMzLDQ2MyBMODIyLDQ2MyBMODE4LDQ1MyBMNzk0LDQ1MyBMNzkxLDQ2MyBMNzc5LDQ2MyBMNzkzLDQzNCBMNzkzLDQzMSBMNzk5LDQyMSBaIE0xMjAsNDI0IEwxMTMsNDI2IEwxMDgsNDMxIEwxMDYsNDM2IEwxMDYsNDQ0IEwxMTEsNDUyIEwxMTcsNDU1IEwxMjUsNDU1IEwxMzAsNDUzIEwxMzUsNDQ4IEwxMzcsNDQzIEwxMzcsNDM2IEwxMzUsNDMxIEwxMzEsNDI3IFogTTU5Myw0MjQgTDU4OCw0MjUgTDU4Miw0MjkgTDU3OSw0MzUgTDU3OSw0NDUgTDU4NSw0NTMgTDU5MCw0NTUgTDU5OCw0NTUgTDYwMyw0NTMgTDYwNyw0NDkgTDYwOSw0NDUgTDYwOSw0MzQgTDYwNyw0MzAgTDYwMiw0MjYgWiBNNjY4LDQyNSBMNjY3LDQzOSBMNjgyLDQzOSBMNjg2LDQzNiBMNjg3LDQzMCBMNjg0LDQyNiBaIE04MDcsNDI3IEw4MDUsNDI4IEw3OTgsNDQ0IEw4MTQsNDQ0IEw4MDcsNDMwIFoiLz48cGF0aCBmaWxsPSJ1cmwoI2Fycm93KSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNjk5LDEzNSBMNzAyLDEzNSBMNjk5LDE0OCBMNjk3LDE1MSBMNjkxLDE3NyBMNjg1LDE5MyBMNjg1LDE5NyBMNjgzLDIwMCBMNjgzLDIwNCBMNjgxLDIwNyBMNjgxLDIxMSBMNjc5LDIxNCBMNjc5LDIxOCBMNjc3LDIyMSBMNjc3LDIyNSBMNjc1LDIyOCBMNjc1LDIzMiBMNjcwLDI0NSBMNjY0LDI2OSBMNjM5LDI0NSBMNjM5LDI0NyBMNjM3LDI0NyBMNjM3LDI0OSBMNjI1LDI2MSBMNjIzLDI2MSBMNjExLDI3NCBMNjA5LDI3NCBMNTk3LDI4NiBMNTk1LDI4NiBMNTg3LDI5NCBMNTg1LDI5NCBMNTcxLDMwNiBMNTYzLDMxMCBMNTYxLDMxMyBMNTU5LDMxMyBMNTQ2LDMyMyBMNTQyLDMyNCBMNTM2LDMyOSBMNTMwLDMzMSBMNTI5LDMzMyBMNTIzLDMzNSBMNTIyLDMzNyBMNTEyLDM0MSBMNTExLDM0MyBMNDk5LDM0OSBMNDk2LDM0OSBMNDg2LDM1NSBMNDgzLDM1NSBMNDgxLDM1NyBMNDc4LDM1NyBMNDc0LDM2MCBMNDYzLDM2MyBMNDU2LDM2NyBMNDQ2LDM2OSBMNDQ0LDM3MSBMNDQwLDM3MSBMNDMxLDM3NSBMNDI3LDM3NSBMNDI0LDM3NyBMNDA4LDM4MSBMMzYzLDM4OSBMMzI4LDM5MiBMMjY5LDM5MSBMMjY5LDM4OSBMMjg0LDM4OSBMMzEzLDM4NSBMMzYxLDM3MyBMMzczLDM2OSBMMzc1LDM2NyBMMzgxLDM2NiBMMzgzLDM2NCBMMzg5LDM2MyBMNDA5LDM1MyBMNDEyLDM1MyBMNDI4LDM0NSBMNDI5LDM0MyBMNDMyLDM0MyBMNDMzLDM0MSBMNDQzLDMzNyBMNDUxLDMzMSBMNDU3LDMyOSBMNDYxLDMyNSBMNDY1LDMyNCBMNDY2LDMyMiBMNDczLDMxOSBMNDc1LDMxNiBMNDg5LDMwOCBMNDkxLDMwNSBMNDkzLDMwNSBMNDk1LDMwMiBMNDk3LDMwMiBMNDk5LDI5OSBMNTAxLDI5OSBMNTAzLDI5NiBMNTA5LDI5MyBMNTE4LDI4NCBMNTIwLDI4NCBMNTIzLDI4MCBMNTI1LDI4MCBMNTI5LDI3NSBMNTMxLDI3NSBMNTQ4LDI1OCBMNTUwLDI1OCBMNTk4LDIwOSBMNTk4LDIwNyBMNTg3LDIwMSBMNTg1LDE5OCBMNTc3LDE5NCBMNTc1LDE5MSBMNTcxLDE5MCBMNTcwLDE4NyBMNTczLDE4NyBMNTg5LDE3OSBMNjAyLDE3NSBMNjA4LDE3MSBMNjExLDE3MSBMNjEzLDE2OSBMNjE2LDE2OSBMNjE4LDE2NyBMNjIxLDE2NyBMNjIzLDE2NSBMNjI2LDE2NSBMNjQ1LDE1NiBMNjYxLDE1MSBMNjYzLDE0OSBMNjY2LDE0OSBMNjY4LDE0NyBMNjg0LDE0MiBMNjg4LDEzOSBMNjkxLDEzOSBaIE0yMDgsNTAzIEw2NTEsNTAzIEw2ODIsNTA0IEw2ODIsNTE1IEwxNjUsNTE1IEwxNjUsNTA0IFoiLz48L3N2Zz4K" alt="GLR Consultoria">
+    <a class="mini" href="#teste">Quero o teste grátis</a>
+  </div>
+</header>
+
+<!-- 1. TOPO -->
+<section class="hero">
+  <div class="wrap grid">
+    <div>
+      <div class="eyebrow">Teste grátis · Agente de Ads com IA · Shopee</div>
+      <h1>Seu Shopee Ads com um <em>teto de ACOS</em>, calculado por um agente de IA.</h1>
+      <p class="sub">O agente de Ads da GLR cruza os seus anúncios com a sua margem, decide o que escalar, ajustar ou pausar e aplica direto na sua conta. Teste grátis, para quem já vende na Shopee.</p>
+      <ul class="bul">
+        <li>Teto de ACOS e ROAS mínimo por produto</li>
+        <li>Decisão com número, não com feeling</li>
+        <li>Método usado pela equipe GLR</li>
+        <li>Para quem fatura pelo menos R$ 30 mil por mês na Shopee e investe em ads</li>
+      </ul>
+      <div class="req"><b>Único requisito:</b> faturar pelo menos <b>R$ 30 mil por mês</b> na Shopee e <b>investir em ads</b>.</div>
+      <a class="btn" href="#teste">Quero testar o agente de Ads grátis</a>
+      <div class="micro"><span>Teste grátis</span><span>7 dias, uma loja</span><span>Acesso liberado após a implementação</span><span>A integração da conta é feita por nós</span></div>
+    </div>
+    <div class="calc" aria-labelledby="comp-titulo">
+      <h2 class="titulo" id="comp-titulo">Composição do lucro de uma venda real</h2>
+      <table>
+        <tbody>
+          <tr><th scope="row">Valor dos produtos</th><td>R$ 169,90</td></tr>
+          <tr><th scope="row">Frete pago pelo comprador</th><td>+R$ 34,80</td></tr>
+          <tr><th scope="row">Frete descontado pela Shopee</th><td>−R$ 34,80</td></tr>
+          <tr><th scope="row">Comissão Shopee</th><td>−R$ 21,41</td></tr>
+          <tr><th scope="row">Taxa de serviço</th><td>−R$ 22,38</td></tr>
+          <tr class="sub"><th scope="row">Líquido Shopee</th><td>R$ 126,11</td></tr>
+          <tr><th scope="row">Imposto (4% de R$ 169,90)</th><td>−R$ 6,80</td></tr>
+          <tr><th scope="row">Custo do produto</th><td>−R$ 85,00</td></tr>
+          <tr class="lucro"><th scope="row">Lucro do pedido</th><td>R$ 34,31<span>20,2% do preço de venda</span></td></tr>
+        </tbody>
+      </table>
+      <div class="conta">
+        <p><small>Teto de ACOS</small><strong>34,31 ÷ 169,90 = 20,2%</strong></p>
+        <p><small>ROAS mínimo</small><strong>169,90 ÷ 34,31 = 4,95</strong></p>
+      </div>
+      <p class="note">Venda de exemplo, sem nome de cliente, loja ou produto. O resultado de cada loja depende do produto, da margem e da concorrência.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 2. A DOR -->
+<section class="pain">
+  <div class="wrap narrow">
+    <div class="eyebrow">Você conhece esse cenário?</div>
+    <h2>O painel mostra vendas. O extrato conta outra história.</h2>
+    <p class="lead">Se você anuncia na Shopee, provavelmente já viveu pelo menos uma dessas:</p>
+    <ul>
+      <li><span class="x">!</span><div>O Shopee Ads mostra pedidos entrando, mas no fim do mês <strong>o dinheiro não aparece</strong> na conta.</div></li>
+      <li><span class="x">!</span><div>Você aumenta o lance para vender mais e <strong>o ACOS dispara</strong> sem saber se ainda está no lucro.</div></li>
+      <li><span class="x">!</span><div>A campanha automática <strong>gasta justamente nos produtos de margem mais baixa</strong>.</div></li>
+      <li><span class="x">!</span><div>Você não sabe responder uma pergunta simples: <strong>"quanto eu posso pagar por venda neste produto?"</strong></div></li>
+      <li><span class="x">!</span><div>Pausar, ajustar ou escalar vira <strong>decisão no feeling</strong>, e cada erro sai do seu caixa.</div></li>
+    </ul>
+    <div class="callout">O problema quase nunca é "anunciar mais". É anunciar <strong>sem um teto</strong>. Quando você sabe o limite de cada produto, o Ads deixa de ser aposta e vira ferramenta.</div>
+  </div>
+</section>
+
+<!-- 3. A IDEIA -->
+<section class="idea">
+  <div class="wrap">
+    <div class="eyebrow">A ideia central</div>
+    <h2>Um teto de ACOS para cada produto, a partir da sua margem</h2>
+    <p class="lead">Cada produto tem uma margem diferente, então cada um aguenta um nível diferente de gasto com anúncio. O agente aplica essa lógica produto a produto, em vez de olhar a loja inteira numa média só.</p>
+    <div class="formula">
+      <div class="fstep"><small>1 · Margem</small><p>Do preço de venda, tira custo, taxas e frete. O que sobra é a sua <b>margem de contribuição</b>. Esses dados (custo, taxas e frete de cada produto) são <b>inseridos manualmente</b>.</p></div>
+      <div class="fstep"><small>2 · Teto de ACOS</small><p>A margem dividida pelo preço é o <b>ACOS máximo</b>: quanto você pode gastar em anúncio por venda sem pagar para vender.</p></div>
+      <div class="fstep"><small>3 · ROAS mínimo</small><p>O inverso do teto de ACOS é o <b>ROAS mínimo</b>: abaixo dele, o anúncio daquele produto passa a custar mais do que deixa de margem.</p></div>
+    </div>
+    <p class="small">A comparação com uma venda real está no topo da página. O resultado de cada loja depende do produto, da margem e da concorrência.</p>
+  </div>
+</section>
+
+<!-- 4. COMO FUNCIONA -->
+<section class="how">
+  <div class="wrap">
+    <div class="eyebrow" style="color:var(--cyan)">Como funciona</div>
+    <h2>Três passos, sem achismo</h2>
+    <p class="lead">Nós fazemos a integração da sua conta, o agente lê os seus dados, faz a conta e aplica as otimizações no seu Shopee Ads.</p>
+    <div class="steps">
+      <div class="step"><div class="n">PASSO 1</div><h3>Nós fazemos a integração da sua conta</h3><p>A equipe da GLR integra a sua conta Shopee ao sistema, para o agente ter os dados da sua loja. Os dados de margem (custo, taxas e frete de cada produto) são inseridos manualmente.</p></div>
+      <div class="step"><div class="n">PASSO 2</div><h3>O agente lê e analisa</h3><p>Ele lê os dados da conta, cruza os seus anúncios com a sua margem e calcula o teto de ACOS e o ROAS mínimo de cada produto.</p></div>
+      <div class="step"><div class="n">PASSO 3</div><h3>O agente aplica sozinho, conforme a estratégia</h3><p>Com base na análise, o agente aplica na sua conta o que escalar, ajustar ou pausar em cada campanha, seguindo a estratégia definida.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5. O QUE VOCÊ RECEBE -->
+<section class="get">
+  <div class="wrap">
+    <div class="eyebrow">O que você recebe</div>
+    <h2>O que está incluso no teste grátis</h2>
+    <div class="list">
+      <div class="item"><h3><span class="i">1</span>Teste grátis do agente de Ads</h3><p>Sem custo para participar. Único requisito: faturar pelo menos R$ 30 mil por mês na Shopee e investir em ads.</p></div>
+      <div class="item"><h3><span class="i">2</span>Acesso pós-implementação</h3><p>O acesso é liberado depois da implementação, que é a integração da sua conta feita pela equipe GLR.</p></div>
+      <div class="item"><h3><span class="i">3</span>Análise por produto</h3><p>Teto de ACOS e ROAS mínimo de cada produto, a partir da sua margem.</p></div>
+      <div class="item"><h3><span class="i">4</span>Otimização aplicada na conta</h3><p>O agente lê a sua conta e aplica sozinho o que escalar, ajustar ou pausar em cada campanha, conforme a estratégia.</p></div>
+      <div class="item"><h3><span class="i">5</span>Duração e lojas</h3><p>O teste dura <b>7 dias</b> e vale para <b>uma loja</b> apenas.</p></div>
+      <div class="item"><h3><span class="i">6</span>Depois do teste e suporte</h3><p>Depois dos 7 dias, para continuar é preciso contratar o pacote de assessoria da GLR. Suporte: <span class="ph">[A CONFIRMAR: existe suporte? canal e prazo]</span>.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 6. PARA QUEM -->
+<section class="fit">
+  <div class="wrap">
+    <div class="eyebrow">Sem enrolação</div>
+    <h2>Para quem é, e para quem não é</h2>
+    <div class="req"><b>Único requisito para participar:</b> faturar pelo menos <b>R$ 30 mil por mês</b> na Shopee e <b>investir em ads</b>.</div>
+    <div class="cols">
+      <div class="card yes">
+        <h3>É para você se:</h3>
+        <ul>
+          <li>Já vende na Shopee e fatura <strong>pelo menos R$ 30 mil por mês</strong>.</li>
+          <li>Já <strong>investe em ads</strong> na Shopee.</li>
+          <li>É dono(a), sócio(a) ou responsável pelos anúncios da loja.</li>
+          <li>Quer decidir sobre Ads olhando a margem, e não só as vendas.</li>
+        </ul>
+      </div>
+      <div class="card no">
+        <h3>Não é para você se:</h3>
+        <ul>
+          <li>Ainda não vende na Shopee ou <strong>fatura menos de R$ 30 mil por mês</strong>.</li>
+          <li><strong>Não investe em ads</strong> na Shopee.</li>
+          <li>Procura fórmula mágica ou "segredo do algoritmo".</li>
+          <li>Quer alguém prometendo resultado garantido. O resultado depende do seu produto, da sua margem e da concorrência.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 7. DEMONSTRAÇÃO -->
+<section class="demo">
+  <div class="wrap narrow">
+    <div class="eyebrow">Veja por dentro</div>
+    <h2>O agente em ação</h2>
+    <div class="frame">
+      <div>
+        <b>[A CONFIRMAR: print ou vídeo curto do agente]</b>
+        <p>Espaço reservado para a demonstração. Usar somente dados anonimizados e autorizados por escrito, sem nome de cliente nem de loja.</p>
+        <p><span class="ph">[A CONFIRMAR: existe material de demonstração e pode ser usado?]</span></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 8. QUEM É A GLR -->
+<section class="about">
+  <div class="wrap grid">
+    <div class="avatar"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4NTAgNTI1IiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUiPjx0aXRsZSBpZD0idGl0bGUiPkdMUiBDb25zdWx0b3JpYTwvdGl0bGU+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhcnJvdyIgeDE9IjAiIHkxPSIxIiB4Mj0iMSIgeTI9IjAiPjxzdG9wIHN0b3AtY29sb3I9IiMwRTZCRkYiLz48c3RvcCBvZmZzZXQ9Ii41NSIgc3RvcC1jb2xvcj0iIzAwQjVGMiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE5RTVGNyIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGZpbGw9IiNGRkZGRkYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTE3NiwxMyBMMjAxLDEzIEwyMTgsMTUgTDI1MiwyNCBMMjc0LDM1IEwyNzUsMzcgTDI4Myw0MSBMMjg2LDQ1IEwyODgsNDUgTDMwNCw2MSBMMzA5LDcwIEwzMDUsNzQgTDMwMyw3NCBMMjY1LDExMiBMMjQ5LDk1IEwyNDcsOTUgTDIzOCw4NyBMMjI0LDgwIEwyMDAsNzQgTDE3Myw3NCBMMTQ5LDgwIEwxMjcsOTIgTDExMSwxMDcgTDExMSwxMDkgTDEwMywxMTggTDkzLDE0MSBMODksMTYyIEw4OSwxODMgTDkzLDIwNSBMMTAzLDIyOSBMMTA1LDIzMCBMMTA2LDIzNCBMMTExLDIzOSBMMTExLDI0MSBMMTE0LDI0MyBMMTE0LDI0NSBMMTI3LDI1OCBMMTI5LDI1OCBMMTMxLDI2MSBMMTMzLDI2MSBMMTQwLDI2NyBMMTY0LDI3NyBMMTg1LDI4MCBMMjAzLDI3OSBMMjIxLDI3NCBMMjI5LDI3MCBMMjM3LDI2MyBMMjM5LDI2MyBMMjU0LDI0NiBMMjYyLDIyOCBMMjY1LDIwOSBMMTg1LDIwOSBMMTg1LDE1NSBMMzI1LDE1NSBMMzI2LDE4OSBMMzI1LDIwOCBMMzIxLDIzNCBMMzEyLDI2MSBMMzA0LDI3NiBMMjk4LDI4MyBMMjk4LDI4NSBMMjgwLDMwNCBMMjc4LDMwNCBMMjc0LDMwOSBMMjcyLDMwOSBMMjcwLDMxMiBMMjY1LDMxNCBMMjYzLDMxNyBMMjU3LDMxOSBMMjU2LDMyMSBMMjQ0LDMyNyBMMjI0LDMzNCBMMjAxLDMzOCBMMTY5LDMzOCBMMTM3LDMzMiBMMTIwLDMyNiBMMTAyLDMxNyBMMTAxLDMxNSBMOTcsMzE0IEw5MiwzMDkgTDg3LDMwNyBMNzgsMjk4IEw3NiwyOTggTDUzLDI3MiBMMzYsMjQxIEwyOCwyMTcgTDIzLDE4NSBMMjMsMTY1IEwyNSwxNDYgTDM0LDExMyBMNDYsODkgTDQ4LDg4IEw1Miw4MCBMNTUsNzggTDU1LDc2IEw1OCw3NCBMNTgsNzIgTDY1LDY2IEw2NSw2NCBMODgsNDQgTDEyMCwyNiBMMTQ5LDE3IFogTTM1MywxOSBMNDE2LDE5IEw0MTYsMjYwIEw1MTgsMjYxIEw1MDEsMjc3IEw0OTYsMjc5IEw0OTMsMjgzIEw0OTEsMjgzIEw0ODIsMjkxIEw0NzQsMjk1IEw0NzIsMjk4IEw0NjIsMzAzIEw0NTAsMzEyIEw0NDYsMzEzIEw0NDUsMzE1IEw0MzksMzE3IEw0MzgsMzE5IEw0MTUsMzMwIEwzNTMsMzMwIFogTTU0OSwxOSBMNzE5LDIwIEw3MzQsMjMgTDc1NiwzMiBMNzU3LDM0IEw3NjUsMzggTDc2Nyw0MSBMNzY5LDQxIEw3ODMsNTUgTDc4Myw1NyBMNzg4LDYyIEw3OTcsNzkgTDgwMyw5OSBMODA1LDEyOCBMODAxLDE1MiBMNzk2LDE2MyBMNzk2LDE2NiBMNzkxLDE3NiBMNzg0LDE4NCBMNzg0LDE4NiBMNzYzLDIwNSBMNzQ5LDIxMyBMNzQxLDIxNSBMNzQwLDIxNyBMNzQyLDIxOCBMNzQ2LDIyNiBMNzQ5LDIyOCBMNzUwLDIzMiBMNzUyLDIzMyBMNzU4LDI0NCBMNzYxLDI0NiBMNzYxLDI0OCBMNzYzLDI0OSBMNzYzLDI1MSBMNzY1LDI1MiBMNzY1LDI1NCBMNzY3LDI1NSBMNzY3LDI1NyBMNzY5LDI1OCBMNzY5LDI2MCBMNzcxLDI2MSBMNzcxLDI2MyBMNzczLDI2NCBMNzczLDI2NiBMNzc1LDI2NyBMNzc1LDI2OSBMNzc3LDI3MCBMNzc3LDI3MiBMNzc5LDI3MyBMNzc5LDI3NSBMNzgxLDI3NiBMNzgxLDI3OCBMNzgzLDI3OSBMNzgzLDI4MSBMNzg1LDI4MiBMNzg1LDI4NCBMNzg3LDI4NSBMNzg3LDI4NyBMNzg5LDI4OCBMNzg5LDI5MCBMNzkxLDI5MSBMNzkxLDI5MyBMNzkzLDI5NCBMNzkzLDI5NiBMNzk1LDI5NyBMNzk1LDI5OSBMNzk3LDMwMCBMNzk3LDMwMiBMNzk5LDMwMyBMNzk5LDMwNSBMODAxLDMwNiBMODAxLDMwOCBMODAzLDMwOSBMODAzLDMxMSBMODA1LDMxMiBMODA4LDMxOSBMODExLDMyMSBMODExLDMyMyBMODEzLDMyNCBMODE4LDMzMyBMNzQyLDMzMyBMNzM3LDMyNCBMNzM1LDMyMyBMNzM0LDMxOSBMNzI4LDMxMiBMNzI0LDMwMyBMNzIwLDI5OSBMNzE2LDI5MCBMNzEyLDI4NiBMNzExLDI4MiBMNzA5LDI4MSBMNzA0LDI3MSBMNzAwLDI2NyBMNjk2LDI1OCBMNjg5LDI0OSBMNzEwLDE3MyBMNzE4LDE2OSBMNzI5LDE1OCBMNzM5LDEzOCBMNzQwLDExNiBMNzM2LDEwMyBMNzMzLDEwMCBMNzMyLDk2IEw3MjksOTQgTDcyOSw5MiBMNzIwLDg0IEw3MTAsNzkgTDcwMiw3NyBMNjE2LDc3IEw2MTYsMTQ4IEw1NDgsMTczIFogTTM0LDQxNSBMNDcsNDE1IEw1NSw0MTggTDU3LDQyMSBMNjEsNDIzIEw1NSw0MzAgTDQ2LDQyNSBMMzUsNDI1IEwzMiw0MjYgTDI1LDQzNSBMMjYsNDQ3IEwzMyw0NTQgTDQ1LDQ1NSBMNTAsNDUzIEw1NCw0NDkgTDU3LDQ1MyBMNjEsNDU1IEw1OCw0NTkgTDQ4LDQ2NCBMMzIsNDY0IEwzMCw0NjIgTDI3LDQ2MiBMMTgsNDU0IEwxNSw0NDcgTDE0LDQzNiBMMTcsNDI3IEwyMyw0MjAgWiBNMTE1LDQxNSBMMTI4LDQxNSBMMTM0LDQxNyBMMTM5LDQyMiBMMTQxLDQyMiBMMTQ3LDQzMyBMMTQ3LDQ0NiBMMTQ0LDQ1MyBMMTM5LDQ1OSBMMTI5LDQ2NCBMMTE0LDQ2NCBMMTA1LDQ2MCBMMTAwLDQ1NSBMOTYsNDQ2IEw5Niw0MzMgTDk5LDQyNiBMMTA2LDQxOSBaIE0yODEsNDE1IEwyOTUsNDE1IEwzMDcsNDIwIEwzMDUsNDI0IEwzMDIsNDI2IEwzMDIsNDI4IEwyOTQsNDI0IEwyODMsNDI0IEwyNzksNDI4IEwyODAsNDMyIEwzMDIsNDM4IEwzMDcsNDQzIEwzMDcsNDU2IEwzMDMsNDYxIEwyOTksNDYzIEwyODAsNDY0IEwyNjgsNDU4IEwyNjgsNDU1IEwyNzEsNDUzIEwyNzIsNDUwIEwyNzksNDU0IEwyODgsNDU2IEwyOTQsNDU1IEwyOTgsNDUxIEwyOTcsNDQ3IEwyNzUsNDQxIEwyNzAsNDM2IEwyNzAsNDIzIEwyNzYsNDE3IFogTTU4Nyw0MTUgTDYwNCw0MTYgTDYxMCw0MTkgTDYxNiw0MjUgTDYxOSw0MzEgTDYxOSw0NDggTDYxNiw0NTQgTDYwNSw0NjMgTDU4Myw0NjMgTDU3Miw0NTQgTDU2OSw0NDggTDU2OCw0MzUgTDU3Miw0MjUgTDU3OCw0MTkgWiBNMTg0LDQxNiBMMTk1LDQxNiBMMTk2LDQxOSBMMjAxLDQyMyBMMjAxLDQyNSBMMjA1LDQyOCBMMjA1LDQzMCBMMjA5LDQzMyBMMjA5LDQzNSBMMjEzLDQzOCBMMjEzLDQ0MCBMMjE3LDQ0MyBMMjE4LDQ0NiBMMjIwLDQ0NiBMMjE5LDQxNiBMMjMwLDQxNiBMMjMwLDQ2MyBMMjIwLDQ2NCBMMjE0LDQ1NyBMMjE0LDQ1NSBMMjEwLDQ1MiBMMjEwLDQ1MCBMMjA2LDQ0NyBMMjA2LDQ0NSBMMjAyLDQ0MiBMMjAyLDQ0MCBMMTk3LDQzNiBMMTk2LDQzMyBMMTk1LDQ2MyBMMTg0LDQ2MyBaIE0zNDUsNDE2IEwzNTYsNDE2IEwzNTYsNDQ4IEwzNTgsNDUyIEwzNjMsNDU1IEwzNzEsNDU1IEwzNzcsNDUxIEwzNzksNDQ2IEwzNzksNDE2IEwzODksNDE2IEwzODksNDUwIEwzODMsNDYwIEwzNzUsNDY0IEwzNjYsNDY1IEwzNTksNDY0IEwzNTMsNDYxIEwzNDgsNDU2IEwzNDUsNDQ3IFogTTQyOSw0MTYgTDQ0MCw0MTYgTDQ0MCw0NTQgTDQ2NSw0NTQgTDQ2NSw0NjMgTDQyOSw0NjMgWiBNNDkzLDQxNiBMNTM1LDQxNiBMNTM1LDQyNSBMNTE5LDQyNSBMNTE5LDQ2MyBMNTA5LDQ2MyBMNTA5LDQyNSBMNDk0LDQyNSBaIE02NTcsNDE2IEw2ODYsNDE2IEw2OTQsNDIxIEw2OTcsNDI3IEw2OTcsNDM2IEw2OTQsNDQyIEw2ODgsNDQ1IEw2ODcsNDQ4IEw2OTgsNDYzIEw2ODcsNDY0IEw2NzYsNDQ4IEw2NjcsNDQ4IEw2NjcsNDY0IEw2NTcsNDYzIFogTTczNCw0MTYgTDc0NSw0MTYgTDc0NCw0NjQgTDczNCw0NjMgWiBNODAwLDQxNiBMODEzLDQxNyBMODEzLDQyMCBMODE3LDQyNiBMODE3LDQyOSBMODIxLDQzNSBMODIxLDQzOCBMODMzLDQ2MyBMODIyLDQ2MyBMODE4LDQ1MyBMNzk0LDQ1MyBMNzkxLDQ2MyBMNzc5LDQ2MyBMNzkzLDQzNCBMNzkzLDQzMSBMNzk5LDQyMSBaIE0xMjAsNDI0IEwxMTMsNDI2IEwxMDgsNDMxIEwxMDYsNDM2IEwxMDYsNDQ0IEwxMTEsNDUyIEwxMTcsNDU1IEwxMjUsNDU1IEwxMzAsNDUzIEwxMzUsNDQ4IEwxMzcsNDQzIEwxMzcsNDM2IEwxMzUsNDMxIEwxMzEsNDI3IFogTTU5Myw0MjQgTDU4OCw0MjUgTDU4Miw0MjkgTDU3OSw0MzUgTDU3OSw0NDUgTDU4NSw0NTMgTDU5MCw0NTUgTDU5OCw0NTUgTDYwMyw0NTMgTDYwNyw0NDkgTDYwOSw0NDUgTDYwOSw0MzQgTDYwNyw0MzAgTDYwMiw0MjYgWiBNNjY4LDQyNSBMNjY3LDQzOSBMNjgyLDQzOSBMNjg2LDQzNiBMNjg3LDQzMCBMNjg0LDQyNiBaIE04MDcsNDI3IEw4MDUsNDI4IEw3OTgsNDQ0IEw4MTQsNDQ0IEw4MDcsNDMwIFoiLz48cGF0aCBmaWxsPSJ1cmwoI2Fycm93KSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNjk5LDEzNSBMNzAyLDEzNSBMNjk5LDE0OCBMNjk3LDE1MSBMNjkxLDE3NyBMNjg1LDE5MyBMNjg1LDE5NyBMNjgzLDIwMCBMNjgzLDIwNCBMNjgxLDIwNyBMNjgxLDIxMSBMNjc5LDIxNCBMNjc5LDIxOCBMNjc3LDIyMSBMNjc3LDIyNSBMNjc1LDIyOCBMNjc1LDIzMiBMNjcwLDI0NSBMNjY0LDI2OSBMNjM5LDI0NSBMNjM5LDI0NyBMNjM3LDI0NyBMNjM3LDI0OSBMNjI1LDI2MSBMNjIzLDI2MSBMNjExLDI3NCBMNjA5LDI3NCBMNTk3LDI4NiBMNTk1LDI4NiBMNTg3LDI5NCBMNTg1LDI5NCBMNTcxLDMwNiBMNTYzLDMxMCBMNTYxLDMxMyBMNTU5LDMxMyBMNTQ2LDMyMyBMNTQyLDMyNCBMNTM2LDMyOSBMNTMwLDMzMSBMNTI5LDMzMyBMNTIzLDMzNSBMNTIyLDMzNyBMNTEyLDM0MSBMNTExLDM0MyBMNDk5LDM0OSBMNDk2LDM0OSBMNDg2LDM1NSBMNDgzLDM1NSBMNDgxLDM1NyBMNDc4LDM1NyBMNDc0LDM2MCBMNDYzLDM2MyBMNDU2LDM2NyBMNDQ2LDM2OSBMNDQ0LDM3MSBMNDQwLDM3MSBMNDMxLDM3NSBMNDI3LDM3NSBMNDI0LDM3NyBMNDA4LDM4MSBMMzYzLDM4OSBMMzI4LDM5MiBMMjY5LDM5MSBMMjY5LDM4OSBMMjg0LDM4OSBMMzEzLDM4NSBMMzYxLDM3MyBMMzczLDM2OSBMMzc1LDM2NyBMMzgxLDM2NiBMMzgzLDM2NCBMMzg5LDM2MyBMNDA5LDM1MyBMNDEyLDM1MyBMNDI4LDM0NSBMNDI5LDM0MyBMNDMyLDM0MyBMNDMzLDM0MSBMNDQzLDMzNyBMNDUxLDMzMSBMNDU3LDMyOSBMNDYxLDMyNSBMNDY1LDMyNCBMNDY2LDMyMiBMNDczLDMxOSBMNDc1LDMxNiBMNDg5LDMwOCBMNDkxLDMwNSBMNDkzLDMwNSBMNDk1LDMwMiBMNDk3LDMwMiBMNDk5LDI5OSBMNTAxLDI5OSBMNTAzLDI5NiBMNTA5LDI5MyBMNTE4LDI4NCBMNTIwLDI4NCBMNTIzLDI4MCBMNTI1LDI4MCBMNTI5LDI3NSBMNTMxLDI3NSBMNTQ4LDI1OCBMNTUwLDI1OCBMNTk4LDIwOSBMNTk4LDIwNyBMNTg3LDIwMSBMNTg1LDE5OCBMNTc3LDE5NCBMNTc1LDE5MSBMNTcxLDE5MCBMNTcwLDE4NyBMNTczLDE4NyBMNTg5LDE3OSBMNjAyLDE3NSBMNjA4LDE3MSBMNjExLDE3MSBMNjEzLDE2OSBMNjE2LDE2OSBMNjE4LDE2NyBMNjIxLDE2NyBMNjIzLDE2NSBMNjI2LDE2NSBMNjQ1LDE1NiBMNjYxLDE1MSBMNjYzLDE0OSBMNjY2LDE0OSBMNjY4LDE0NyBMNjg0LDE0MiBMNjg4LDEzOSBMNjkxLDEzOSBaIE0yMDgsNTAzIEw2NTEsNTAzIEw2ODIsNTA0IEw2ODIsNTE1IEwxNjUsNTE1IEwxNjUsNTA0IFoiLz48L3N2Zz4K" alt="GLR Consultoria"></div>
+    <div>
+      <div class="eyebrow">Quem está por trás</div>
+      <h2>GLR Consultoria</h2>
+      <p>A GLR Consultoria acelera marcas dentro dos marketplaces e opera com um sistema próprio de gestão.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 9. TESTE GRÁTIS (formulário) -->
+<section class="test" id="teste">
+  <div class="wrap narrow">
+    <div class="eyebrow">Teste grátis</div>
+    <h2>Quero testar o agente de Ads grátis</h2>
+    <p class="lead">Preencha para se candidatar. A nossa equipe entra em contato para fazer a integração da sua conta. O teste dura 7 dias, para uma loja. Depois desse período, para continuar é preciso contratar o pacote de assessoria da GLR.</p>
+    <div class="req"><b>Único requisito:</b> faturar pelo menos <b>R$ 30 mil por mês</b> na Shopee e <b>investir em ads</b>.</div>
+    <div class="box">
+      <p class="senha-nota">Este formulário não pede a senha da loja. São só nome, WhatsApp, e-mail, link da loja na Shopee e faturamento mensal aproximado.</p>
+      <form class="lead-form" id="leadform" action="/api/leads" method="post" novalidate>
+        <div class="hp" aria-hidden="true">
+          <label for="lead-empresa2">Empresa</label>
+          <input id="lead-empresa2" name="empresa2" type="text" tabindex="-1" autocomplete="off">
+        </div>
+        <div class="fld"><label for="f-nome">Nome</label><input id="f-nome" name="nome" type="text" autocomplete="name" required maxlength="120" placeholder="Seu nome"></div>
+        <div class="fld"><label for="f-whats">WhatsApp</label><input id="f-whats" name="whatsapp" type="tel" autocomplete="tel" inputmode="tel" required placeholder="(11) 99999-9999"></div>
+        <div class="fld"><label for="f-email">E-mail</label><input id="f-email" name="email" type="email" autocomplete="email" required maxlength="160" placeholder="voce@email.com"></div>
+        <div class="fld"><label for="f-loja">Link da loja na Shopee</label><input id="f-loja" name="loja" type="url" required maxlength="400" placeholder="https://shopee.com.br/sua-loja"></div>
+        <div class="fld"><label for="f-fat">Faturamento mensal aproximado na Shopee</label><input id="f-fat" name="faturamento" type="text" inputmode="text" required maxlength="80" placeholder="R$"><span class="h">Precisa ser de pelo menos R$ 30 mil por mês, com investimento em ads.</span></div>
+        <button class="btn block" id="lead-enviar" type="submit" style="border:0;cursor:pointer">Quero testar grátis</button>
+      </form>
+      <p id="lead-erro" class="msg erro" hidden role="alert"></p>
+      <div id="lead-ok" class="msg ok" hidden>
+        <h3>Candidatura enviada</h3>
+        <p>Recebemos os seus dados. A equipe da GLR entra em contato para fazer a integração da sua conta. O teste dura 7 dias, para uma loja. Depois desse período, para continuar é preciso contratar o pacote de assessoria da GLR.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11. FAQ -->
+<section class="faq" style="padding-top:20px">
+  <div class="wrap narrow">
+    <div class="eyebrow">Dúvidas</div>
+    <h2>Perguntas frequentes</h2>
+    <details><summary>O teste é grátis mesmo?</summary><p>Sim. Participar do teste não tem custo. Ele dura 7 dias e vale para uma loja. Depois desse período, para continuar é preciso contratar o pacote de assessoria da GLR.</p></details>
+    <details><summary>Quanto tempo de acesso?</summary><p>O teste dura 7 dias, para uma única loja. O acesso começa depois da implementação, quando a equipe GLR integra a sua conta.</p></details>
+    <details><summary>O que acontece depois do teste?</summary><p>Depois dos 7 dias, para continuar usando o agente é preciso contratar o pacote de assessoria da GLR.</p></details>
+    <details><summary>Quem pode participar?</summary><p>O único requisito é faturar pelo menos R$ 30 mil por mês na Shopee e investir em ads. Quem fatura menos, ainda não vende ou não investe em ads não se encaixa agora.</p></details>
+    <details><summary>Isso é da Shopee?</summary><p>Não. É um produto da GLR Consultoria e não tem vínculo com a Shopee.</p></details>
+    <details><summary>Vocês garantem que vou vender mais ou lucrar mais?</summary><p>Não. O agente decide com a sua margem, mas o resultado depende do seu produto, da sua margem e da concorrência.</p></details>
+    <details><summary>A IA vai mexer nas minhas campanhas sozinha?</summary><p>Sim, aplica conforme a estratégia definida. Depois que a nossa equipe faz a integração da sua conta, o agente lê os seus dados e aplica as otimizações no seu Shopee Ads. <span class="ph">[A CONFIRMAR: como o cliente pausa o agente e se há limites de orçamento]</span></p></details>
+    <details><summary>Vocês precisam da minha senha da Shopee?</summary><p>Este formulário não pede senha. A integração da sua conta é feita pela equipe da GLR.</p></details>
+    <details><summary>Como a margem entra na conta?</summary><p>Custo, taxas e frete de cada produto são inseridos manualmente. A partir deles o agente calcula o teto de ACOS e o ROAS mínimo.</p></details>
+    <details><summary>Quando recebo o acesso?</summary><p>Depois da implementação, ou seja, da integração da sua conta feita pela equipe GLR. Suporte: <span class="ph">[A CONFIRMAR: canal e prazo, ou não há suporte]</span>.</p></details>
+    <details><summary>Funciona para Mercado Livre, TikTok Shop ou Amazon?</summary><p>O foco é a Shopee.</p></details>
+    <details><summary>Preciso entender de Ads?</summary><p>Ajuda saber o básico, mas a ideia é transformar a sua margem em um teto simples de entender.</p></details>
+  </div>
+</section>
+
+<!-- 12. CTA FINAL -->
+<section class="final">
+  <div class="wrap">
+    <h2>A próxima campanha que você subir pode ter um teto, ou continuar no feeling.</h2>
+    <p>Teste grátis para quem fatura pelo menos R$ 30 mil por mês na Shopee e investe em ads.</p>
+    <a class="btn" href="#teste">Quero testar o agente de Ads grátis</a>
+    <div class="micro"><span>Teste grátis por 7 dias</span><span>Uma loja</span><span>Depois, o pacote de assessoria da GLR</span><span>A integração da conta é feita por nós</span></div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4NTAgNTI1IiByb2xlPSJpbWciIGFyaWEtbGFiZWxsZWRieT0idGl0bGUiPjx0aXRsZSBpZD0idGl0bGUiPkdMUiBDb25zdWx0b3JpYTwvdGl0bGU+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJhcnJvdyIgeDE9IjAiIHkxPSIxIiB4Mj0iMSIgeTI9IjAiPjxzdG9wIHN0b3AtY29sb3I9IiMwRTZCRkYiLz48c3RvcCBvZmZzZXQ9Ii41NSIgc3RvcC1jb2xvcj0iIzAwQjVGMiIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iIzE5RTVGNyIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxwYXRoIGZpbGw9IiNGRkZGRkYiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTE3NiwxMyBMMjAxLDEzIEwyMTgsMTUgTDI1MiwyNCBMMjc0LDM1IEwyNzUsMzcgTDI4Myw0MSBMMjg2LDQ1IEwyODgsNDUgTDMwNCw2MSBMMzA5LDcwIEwzMDUsNzQgTDMwMyw3NCBMMjY1LDExMiBMMjQ5LDk1IEwyNDcsOTUgTDIzOCw4NyBMMjI0LDgwIEwyMDAsNzQgTDE3Myw3NCBMMTQ5LDgwIEwxMjcsOTIgTDExMSwxMDcgTDExMSwxMDkgTDEwMywxMTggTDkzLDE0MSBMODksMTYyIEw4OSwxODMgTDkzLDIwNSBMMTAzLDIyOSBMMTA1LDIzMCBMMTA2LDIzNCBMMTExLDIzOSBMMTExLDI0MSBMMTE0LDI0MyBMMTE0LDI0NSBMMTI3LDI1OCBMMTI5LDI1OCBMMTMxLDI2MSBMMTMzLDI2MSBMMTQwLDI2NyBMMTY0LDI3NyBMMTg1LDI4MCBMMjAzLDI3OSBMMjIxLDI3NCBMMjI5LDI3MCBMMjM3LDI2MyBMMjM5LDI2MyBMMjU0LDI0NiBMMjYyLDIyOCBMMjY1LDIwOSBMMTg1LDIwOSBMMTg1LDE1NSBMMzI1LDE1NSBMMzI2LDE4OSBMMzI1LDIwOCBMMzIxLDIzNCBMMzEyLDI2MSBMMzA0LDI3NiBMMjk4LDI4MyBMMjk4LDI4NSBMMjgwLDMwNCBMMjc4LDMwNCBMMjc0LDMwOSBMMjcyLDMwOSBMMjcwLDMxMiBMMjY1LDMxNCBMMjYzLDMxNyBMMjU3LDMxOSBMMjU2LDMyMSBMMjQ0LDMyNyBMMjI0LDMzNCBMMjAxLDMzOCBMMTY5LDMzOCBMMTM3LDMzMiBMMTIwLDMyNiBMMTAyLDMxNyBMMTAxLDMxNSBMOTcsMzE0IEw5MiwzMDkgTDg3LDMwNyBMNzgsMjk4IEw3NiwyOTggTDUzLDI3MiBMMzYsMjQxIEwyOCwyMTcgTDIzLDE4NSBMMjMsMTY1IEwyNSwxNDYgTDM0LDExMyBMNDYsODkgTDQ4LDg4IEw1Miw4MCBMNTUsNzggTDU1LDc2IEw1OCw3NCBMNTgsNzIgTDY1LDY2IEw2NSw2NCBMODgsNDQgTDEyMCwyNiBMMTQ5LDE3IFogTTM1MywxOSBMNDE2LDE5IEw0MTYsMjYwIEw1MTgsMjYxIEw1MDEsMjc3IEw0OTYsMjc5IEw0OTMsMjgzIEw0OTEsMjgzIEw0ODIsMjkxIEw0NzQsMjk1IEw0NzIsMjk4IEw0NjIsMzAzIEw0NTAsMzEyIEw0NDYsMzEzIEw0NDUsMzE1IEw0MzksMzE3IEw0MzgsMzE5IEw0MTUsMzMwIEwzNTMsMzMwIFogTTU0OSwxOSBMNzE5LDIwIEw3MzQsMjMgTDc1NiwzMiBMNzU3LDM0IEw3NjUsMzggTDc2Nyw0MSBMNzY5LDQxIEw3ODMsNTUgTDc4Myw1NyBMNzg4LDYyIEw3OTcsNzkgTDgwMyw5OSBMODA1LDEyOCBMODAxLDE1MiBMNzk2LDE2MyBMNzk2LDE2NiBMNzkxLDE3NiBMNzg0LDE4NCBMNzg0LDE4NiBMNzYzLDIwNSBMNzQ5LDIxMyBMNzQxLDIxNSBMNzQwLDIxNyBMNzQyLDIxOCBMNzQ2LDIyNiBMNzQ5LDIyOCBMNzUwLDIzMiBMNzUyLDIzMyBMNzU4LDI0NCBMNzYxLDI0NiBMNzYxLDI0OCBMNzYzLDI0OSBMNzYzLDI1MSBMNzY1LDI1MiBMNzY1LDI1NCBMNzY3LDI1NSBMNzY3LDI1NyBMNzY5LDI1OCBMNzY5LDI2MCBMNzcxLDI2MSBMNzcxLDI2MyBMNzczLDI2NCBMNzczLDI2NiBMNzc1LDI2NyBMNzc1LDI2OSBMNzc3LDI3MCBMNzc3LDI3MiBMNzc5LDI3MyBMNzc5LDI3NSBMNzgxLDI3NiBMNzgxLDI3OCBMNzgzLDI3OSBMNzgzLDI4MSBMNzg1LDI4MiBMNzg1LDI4NCBMNzg3LDI4NSBMNzg3LDI4NyBMNzg5LDI4OCBMNzg5LDI5MCBMNzkxLDI5MSBMNzkxLDI5MyBMNzkzLDI5NCBMNzkzLDI5NiBMNzk1LDI5NyBMNzk1LDI5OSBMNzk3LDMwMCBMNzk3LDMwMiBMNzk5LDMwMyBMNzk5LDMwNSBMODAxLDMwNiBMODAxLDMwOCBMODAzLDMwOSBMODAzLDMxMSBMODA1LDMxMiBMODA4LDMxOSBMODExLDMyMSBMODExLDMyMyBMODEzLDMyNCBMODE4LDMzMyBMNzQyLDMzMyBMNzM3LDMyNCBMNzM1LDMyMyBMNzM0LDMxOSBMNzI4LDMxMiBMNzI0LDMwMyBMNzIwLDI5OSBMNzE2LDI5MCBMNzEyLDI4NiBMNzExLDI4MiBMNzA5LDI4MSBMNzA0LDI3MSBMNzAwLDI2NyBMNjk2LDI1OCBMNjg5LDI0OSBMNzEwLDE3MyBMNzE4LDE2OSBMNzI5LDE1OCBMNzM5LDEzOCBMNzQwLDExNiBMNzM2LDEwMyBMNzMzLDEwMCBMNzMyLDk2IEw3MjksOTQgTDcyOSw5MiBMNzIwLDg0IEw3MTAsNzkgTDcwMiw3NyBMNjE2LDc3IEw2MTYsMTQ4IEw1NDgsMTczIFogTTM0LDQxNSBMNDcsNDE1IEw1NSw0MTggTDU3LDQyMSBMNjEsNDIzIEw1NSw0MzAgTDQ2LDQyNSBMMzUsNDI1IEwzMiw0MjYgTDI1LDQzNSBMMjYsNDQ3IEwzMyw0NTQgTDQ1LDQ1NSBMNTAsNDUzIEw1NCw0NDkgTDU3LDQ1MyBMNjEsNDU1IEw1OCw0NTkgTDQ4LDQ2NCBMMzIsNDY0IEwzMCw0NjIgTDI3LDQ2MiBMMTgsNDU0IEwxNSw0NDcgTDE0LDQzNiBMMTcsNDI3IEwyMyw0MjAgWiBNMTE1LDQxNSBMMTI4LDQxNSBMMTM0LDQxNyBMMTM5LDQyMiBMMTQxLDQyMiBMMTQ3LDQzMyBMMTQ3LDQ0NiBMMTQ0LDQ1MyBMMTM5LDQ1OSBMMTI5LDQ2NCBMMTE0LDQ2NCBMMTA1LDQ2MCBMMTAwLDQ1NSBMOTYsNDQ2IEw5Niw0MzMgTDk5LDQyNiBMMTA2LDQxOSBaIE0yODEsNDE1IEwyOTUsNDE1IEwzMDcsNDIwIEwzMDUsNDI0IEwzMDIsNDI2IEwzMDIsNDI4IEwyOTQsNDI0IEwyODMsNDI0IEwyNzksNDI4IEwyODAsNDMyIEwzMDIsNDM4IEwzMDcsNDQzIEwzMDcsNDU2IEwzMDMsNDYxIEwyOTksNDYzIEwyODAsNDY0IEwyNjgsNDU4IEwyNjgsNDU1IEwyNzEsNDUzIEwyNzIsNDUwIEwyNzksNDU0IEwyODgsNDU2IEwyOTQsNDU1IEwyOTgsNDUxIEwyOTcsNDQ3IEwyNzUsNDQxIEwyNzAsNDM2IEwyNzAsNDIzIEwyNzYsNDE3IFogTTU4Nyw0MTUgTDYwNCw0MTYgTDYxMCw0MTkgTDYxNiw0MjUgTDYxOSw0MzEgTDYxOSw0NDggTDYxNiw0NTQgTDYwNSw0NjMgTDU4Myw0NjMgTDU3Miw0NTQgTDU2OSw0NDggTDU2OCw0MzUgTDU3Miw0MjUgTDU3OCw0MTkgWiBNMTg0LDQxNiBMMTk1LDQxNiBMMTk2LDQxOSBMMjAxLDQyMyBMMjAxLDQyNSBMMjA1LDQyOCBMMjA1LDQzMCBMMjA5LDQzMyBMMjA5LDQzNSBMMjEzLDQzOCBMMjEzLDQ0MCBMMjE3LDQ0MyBMMjE4LDQ0NiBMMjIwLDQ0NiBMMjE5LDQxNiBMMjMwLDQxNiBMMjMwLDQ2MyBMMjIwLDQ2NCBMMjE0LDQ1NyBMMjE0LDQ1NSBMMjEwLDQ1MiBMMjEwLDQ1MCBMMjA2LDQ0NyBMMjA2LDQ0NSBMMjAyLDQ0MiBMMjAyLDQ0MCBMMTk3LDQzNiBMMTk2LDQzMyBMMTk1LDQ2MyBMMTg0LDQ2MyBaIE0zNDUsNDE2IEwzNTYsNDE2IEwzNTYsNDQ4IEwzNTgsNDUyIEwzNjMsNDU1IEwzNzEsNDU1IEwzNzcsNDUxIEwzNzksNDQ2IEwzNzksNDE2IEwzODksNDE2IEwzODksNDUwIEwzODMsNDYwIEwzNzUsNDY0IEwzNjYsNDY1IEwzNTksNDY0IEwzNTMsNDYxIEwzNDgsNDU2IEwzNDUsNDQ3IFogTTQyOSw0MTYgTDQ0MCw0MTYgTDQ0MCw0NTQgTDQ2NSw0NTQgTDQ2NSw0NjMgTDQyOSw0NjMgWiBNNDkzLDQxNiBMNTM1LDQxNiBMNTM1LDQyNSBMNTE5LDQyNSBMNTE5LDQ2MyBMNTA5LDQ2MyBMNTA5LDQyNSBMNDk0LDQyNSBaIE02NTcsNDE2IEw2ODYsNDE2IEw2OTQsNDIxIEw2OTcsNDI3IEw2OTcsNDM2IEw2OTQsNDQyIEw2ODgsNDQ1IEw2ODcsNDQ4IEw2OTgsNDYzIEw2ODcsNDY0IEw2NzYsNDQ4IEw2NjcsNDQ4IEw2NjcsNDY0IEw2NTcsNDYzIFogTTczNCw0MTYgTDc0NSw0MTYgTDc0NCw0NjQgTDczNCw0NjMgWiBNODAwLDQxNiBMODEzLDQxNyBMODEzLDQyMCBMODE3LDQyNiBMODE3LDQyOSBMODIxLDQzNSBMODIxLDQzOCBMODMzLDQ2MyBMODIyLDQ2MyBMODE4LDQ1MyBMNzk0LDQ1MyBMNzkxLDQ2MyBMNzc5LDQ2MyBMNzkzLDQzNCBMNzkzLDQzMSBMNzk5LDQyMSBaIE0xMjAsNDI0IEwxMTMsNDI2IEwxMDgsNDMxIEwxMDYsNDM2IEwxMDYsNDQ0IEwxMTEsNDUyIEwxMTcsNDU1IEwxMjUsNDU1IEwxMzAsNDUzIEwxMzUsNDQ4IEwxMzcsNDQzIEwxMzcsNDM2IEwxMzUsNDMxIEwxMzEsNDI3IFogTTU5Myw0MjQgTDU4OCw0MjUgTDU4Miw0MjkgTDU3OSw0MzUgTDU3OSw0NDUgTDU4NSw0NTMgTDU5MCw0NTUgTDU5OCw0NTUgTDYwMyw0NTMgTDYwNyw0NDkgTDYwOSw0NDUgTDYwOSw0MzQgTDYwNyw0MzAgTDYwMiw0MjYgWiBNNjY4LDQyNSBMNjY3LDQzOSBMNjgyLDQzOSBMNjg2LDQzNiBMNjg3LDQzMCBMNjg0LDQyNiBaIE04MDcsNDI3IEw4MDUsNDI4IEw3OTgsNDQ0IEw4MTQsNDQ0IEw4MDcsNDMwIFoiLz48cGF0aCBmaWxsPSJ1cmwoI2Fycm93KSIgZmlsbC1ydWxlPSJldmVub2RkIiBkPSJNNjk5LDEzNSBMNzAyLDEzNSBMNjk5LDE0OCBMNjk3LDE1MSBMNjkxLDE3NyBMNjg1LDE5MyBMNjg1LDE5NyBMNjgzLDIwMCBMNjgzLDIwNCBMNjgxLDIwNyBMNjgxLDIxMSBMNjc5LDIxNCBMNjc5LDIxOCBMNjc3LDIyMSBMNjc3LDIyNSBMNjc1LDIyOCBMNjc1LDIzMiBMNjcwLDI0NSBMNjY0LDI2OSBMNjM5LDI0NSBMNjM5LDI0NyBMNjM3LDI0NyBMNjM3LDI0OSBMNjI1LDI2MSBMNjIzLDI2MSBMNjExLDI3NCBMNjA5LDI3NCBMNTk3LDI4NiBMNTk1LDI4NiBMNTg3LDI5NCBMNTg1LDI5NCBMNTcxLDMwNiBMNTYzLDMxMCBMNTYxLDMxMyBMNTU5LDMxMyBMNTQ2LDMyMyBMNTQyLDMyNCBMNTM2LDMyOSBMNTMwLDMzMSBMNTI5LDMzMyBMNTIzLDMzNSBMNTIyLDMzNyBMNTEyLDM0MSBMNTExLDM0MyBMNDk5LDM0OSBMNDk2LDM0OSBMNDg2LDM1NSBMNDgzLDM1NSBMNDgxLDM1NyBMNDc4LDM1NyBMNDc0LDM2MCBMNDYzLDM2MyBMNDU2LDM2NyBMNDQ2LDM2OSBMNDQ0LDM3MSBMNDQwLDM3MSBMNDMxLDM3NSBMNDI3LDM3NSBMNDI0LDM3NyBMNDA4LDM4MSBMMzYzLDM4OSBMMzI4LDM5MiBMMjY5LDM5MSBMMjY5LDM4OSBMMjg0LDM4OSBMMzEzLDM4NSBMMzYxLDM3MyBMMzczLDM2OSBMMzc1LDM2NyBMMzgxLDM2NiBMMzgzLDM2NCBMMzg5LDM2MyBMNDA5LDM1MyBMNDEyLDM1MyBMNDI4LDM0NSBMNDI5LDM0MyBMNDMyLDM0MyBMNDMzLDM0MSBMNDQzLDMzNyBMNDUxLDMzMSBMNDU3LDMyOSBMNDYxLDMyNSBMNDY1LDMyNCBMNDY2LDMyMiBMNDczLDMxOSBMNDc1LDMxNiBMNDg5LDMwOCBMNDkxLDMwNSBMNDkzLDMwNSBMNDk1LDMwMiBMNDk3LDMwMiBMNDk5LDI5OSBMNTAxLDI5OSBMNTAzLDI5NiBMNTA5LDI5MyBMNTE4LDI4NCBMNTIwLDI4NCBMNTIzLDI4MCBMNTI1LDI4MCBMNTI5LDI3NSBMNTMxLDI3NSBMNTQ4LDI1OCBMNTUwLDI1OCBMNTk4LDIwOSBMNTk4LDIwNyBMNTg3LDIwMSBMNTg1LDE5OCBMNTc3LDE5NCBMNTc1LDE5MSBMNTcxLDE5MCBMNTcwLDE4NyBMNTczLDE4NyBMNTg5LDE3OSBMNjAyLDE3NSBMNjA4LDE3MSBMNjExLDE3MSBMNjEzLDE2OSBMNjE2LDE2OSBMNjE4LDE2NyBMNjIxLDE2NyBMNjIzLDE2NSBMNjI2LDE2NSBMNjQ1LDE1NiBMNjYxLDE1MSBMNjYzLDE0OSBMNjY2LDE0OSBMNjY4LDE0NyBMNjg0LDE0MiBMNjg4LDEzOSBMNjkxLDEzOSBaIE0yMDgsNTAzIEw2NTEsNTAzIEw2ODIsNTA0IEw2ODIsNTE1IEwxNjUsNTE1IEwxNjUsNTA0IFoiLz48L3N2Zz4K" alt="GLR Consultoria">
+    <div>GLR Consultoria · <a href="mailto:contato@consultoriaglr.com.br">contato@consultoriaglr.com.br</a> <span class="ph">[A CONFIRMAR: e-mail de contato correto?]</span> · CNPJ <span class="ph">[A CONFIRMAR: CNPJ da GLR]</span></div>
+    <div><a href="#"><span class="ph">[A CONFIRMAR: link dos Termos]</span></a> · <a href="#"><span class="ph">[A CONFIRMAR: link da Privacidade]</span></a></div>
+    <p class="disc">Este produto é independente da GLR Consultoria e não tem vínculo com a Shopee, nem é oferecido, patrocinado ou endossado por ela. Shopee é marca de seus respectivos titulares. Os resultados variam de acordo com cada operação e nenhum resultado financeiro é garantido.</p>
+  </div>
+</footer>
+
+<div class="sticky" id="sticky">
+  <div class="p">Teste grátis · 7 dias <small style="display:block;font-weight:600;font-size:12px;color:var(--muted)">Uma loja · 30 mil/mês em ads</small></div>
+  <a class="btn" href="#teste">Quero testar</a>
+</div>
+
+<script>
+(function(){var s=document.getElementById('sticky'),b=document.querySelector('.hero .btn');
+if(!('IntersectionObserver' in window)){s.classList.add('show');return;}
+new IntersectionObserver(function(e){s.classList.toggle('show',!e[0].isIntersecting);}).observe(b);})();
+(function(){
+  var form=document.getElementById('leadform');
+  var erro=document.getElementById('lead-erro');
+  var ok=document.getElementById('lead-ok');
+  var btn=document.getElementById('lead-enviar');
+  function mostrarErro(msg){ok.hidden=true;erro.hidden=false;erro.textContent=msg;}
+  function digitos(v){return String(v||'').replace(/\D/g,'');}
+  form.addEventListener('submit',async function(e){
+    e.preventDefault();
+    var nome=document.getElementById('f-nome').value.trim();
+    var whats=document.getElementById('f-whats').value.trim();
+    var email=document.getElementById('f-email').value.trim();
+    var loja=document.getElementById('f-loja').value.trim();
+    var fat=document.getElementById('f-fat').value.trim();
+    if(nome.length<2) return mostrarErro('Informe o nome com pelo menos 2 caracteres.');
+    var tel=digitos(whats);
+    if(tel.length<10||tel.length>13) return mostrarErro('Informe um WhatsApp com DDD. Exemplo: (11) 99999-9999.');
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return mostrarErro('Informe um e-mail válido.');
+    if(!/^https:\/\/([a-z0-9-]+\.)*shopee\.com(\.br)?\//i.test(loja)&&!/^https:\/\/shopee\.com(\.br)?(\/|$)/i.test(loja)) return mostrarErro('Informe o link da loja na Shopee, começando com https:// e no domínio shopee.com.br.');
+    if(!fat) return mostrarErro('Informe o faturamento mensal aproximado na Shopee.');
+    var params=new URLSearchParams(window.location.search);
+    var textoBtn=btn.textContent;
+    btn.disabled=true;btn.textContent='Enviando…';erro.hidden=true;
+    try{
+      var r=await fetch('/api/leads',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({
+        nome:nome,whatsapp:whats,email:email,loja:loja,faturamento:fat,
+        empresa2:document.getElementById('lead-empresa2').value,
+        utm_source:params.get('utm_source')||'',utm_campaign:params.get('utm_campaign')||''
+      })});
+      var data={};try{data=await r.json();}catch(err){data={};}
+      if(!r.ok){
+        var msg=typeof data.error==='string'?data.error.slice(0,200):'';
+        mostrarErro(msg||'Não foi possível enviar agora. Tente de novo em alguns minutos.');
+        btn.disabled=false;btn.textContent=textoBtn;return;
+      }
+      erro.hidden=true;form.hidden=true;ok.hidden=false;
+    }catch(err){
+      mostrarErro('Não foi possível enviar agora. Verifique a conexão e tente de novo.');
+      btn.disabled=false;btn.textContent=textoBtn;
+    }
+  });
+})();
+</script>
+</body>
+</html>

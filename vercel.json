@@ -95,6 +95,18 @@
           "value": "no-cache, must-revalidate"
         }
       ]
+    },
+    {
+      "source": "/teste-agente-ads",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
+      "source": "/teste-agente-ads.html",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
     }
   ],
   "rewrites": [
@@ -113,6 +125,10 @@
     {
       "source": "/blog/:slug",
       "destination": "/api/blog?slug=:slug"
+    },
+    {
+      "source": "/teste-agente-ads",
+      "destination": "/teste-agente-ads.html"
     }
   ]
 }
