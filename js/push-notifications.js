@@ -4,13 +4,60 @@
 
 const PushNotif = {
   VAPID_PUBLIC_KEY: '',
+  _usuario: '',
+  _versao: 0,
+  _cacheSessao: 'glr-push-session-v1',
+  _chaveSessao: '/__glr_push_session',
+
+  async _vincular(usuario) {
+    if (!window.caches) return;
+    const c = await window.caches.open(this._cacheSessao);
+    if (usuario) {
+      if (this._usuario !== usuario || localStorage.getItem('glr_push_dono') !== usuario) return;
+      await c.put(this._chaveSessao, new Response(usuario));
+    } else {
+      await c.delete(this._chaveSessao);
+    }
+  },
+
+  async sincronizarSessao(usuario) {
+    usuario = String(usuario || '');
+    if (!this.suportado()) return;
+    if (this._usuario !== usuario) this._versao++;
+    this._usuario = usuario;
+    const dono = localStorage.getItem('glr_push_dono');
+    if (!usuario || dono !== usuario) {
+      await this._limparDispositivo();
+      return;
+    }
+    await this._vincular(usuario);
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg) void reg.update?.().catch(() => {});
+  },
+
+  // Retira primeiro a autorização local de exibir push. O cancelamento no
+  // servidor é complementar e nunca decide se o navegador pode exibir algo.
+  async _limparDispositivo() {
+    localStorage.removeItem('glr_push_dono');
+    localStorage.setItem('glr_push_ativo', '0');
+    await this._vincular('').catch(() => {});
+    const reg = await navigator.serviceWorker?.getRegistration()?.catch(() => null);
+    if (!reg) return null;
+    void reg.update?.().catch(() => {});
+    const [sub] = await Promise.all([
+      reg.pushManager.getSubscription().catch(() => null),
+      reg.getNotifications?.().then(lista => lista.forEach(n => n.close())).catch(() => {}),
+    ]);
+    if (sub) await sub.unsubscribe().catch(() => {});
+    return sub?.endpoint || null;
+  },
 
   suportado() {
     return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
   },
 
   ativo() {
-    return this.suportado() && Notification.permission === 'granted' && localStorage.getItem('glr_push_ativo') === '1';
+    return this.suportado() && Notification.permission === 'granted' && !!this._usuario && localStorage.getItem('glr_push_dono') === this._usuario;
   },
 
   _urlBase64ToUint8Array(base64String) {
@@ -20,10 +67,14 @@ const PushNotif = {
     return Uint8Array.from([...rawData].map(c => c.charCodeAt(0)));
   },
 
-  async _headers() {
-    const {data}=await _sb.auth.getSession();
+  async _sessao() {
+    const { data } = await _sb.auth.getSession();
     if (!data?.session?.access_token) throw new Error('Entre novamente na sua conta para ativar notificações.');
-    return {'Content-Type':'application/json',Authorization:'Bearer '+data.session.access_token};
+    return data.session;
+  },
+  async _headers(sessao) {
+    const s = sessao || await this._sessao();
+    return {'Content-Type':'application/json',Authorization:'Bearer '+s.access_token};
   },
   async ativar() {
     if (!this.suportado()) {
@@ -37,7 +88,16 @@ const PushNotif = {
     }
 
     try {
-      const cfgResponse=await fetch('/api/push-subscribe',{headers:await this._headers()});
+      const sessao = await this._sessao();
+      const usuario = String(sessao.user?.id || '');
+      const versao = this._versao;
+      if (!usuario || this._usuario !== usuario || !window.caches) throw new Error('Não foi possível vincular o dispositivo à conta atual.');
+      const conferirSessao = async () => {
+        const atual = await this._sessao();
+        if (versao !== this._versao || this._usuario !== usuario || atual.user?.id !== usuario) throw new Error('A conta mudou durante a ativação.');
+      };
+      const headers = await this._headers(sessao);
+      const cfgResponse=await fetch('/api/push-subscribe',{headers});
       const cfg=await cfgResponse.json();
       if(!cfgResponse.ok || !cfg.pronto) throw new Error(cfg.error || 'Envio push ainda não configurado no servidor');
       this.VAPID_PUBLIC_KEY=cfg.publicKey;
@@ -57,14 +117,18 @@ const PushNotif = {
         });
       }
 
+      await conferirSessao();
       const r = await fetch('/api/push-subscribe', {
         method: 'POST',
-        headers: await this._headers(),
+        headers,
         body: JSON.stringify(sub),
       });
       if (!r.ok) { const erro=await r.json().catch(()=>({})); throw new Error(erro.error || 'Falha ao registrar no servidor ('+r.status+')'); }
 
+      await conferirSessao();
+      localStorage.setItem('glr_push_dono', usuario);
       localStorage.setItem('glr_push_ativo', '1');
+      await this._vincular(usuario);
       return true;
     } catch(e) {
       console.error('[Push] erro ao ativar:', e);
@@ -74,18 +138,14 @@ const PushNotif = {
   },
 
   async desativar() {
+    this._versao++;
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
-      const sub = await reg?.pushManager.getSubscription();
-      if (sub) {
-        await fetch('/api/push-unsubscribe', {
-          method: 'POST', headers: await this._headers(),
-          body: JSON.stringify({ endpoint: sub.endpoint }),
-        }).catch(()=>{});
-        await sub.unsubscribe();
-      }
+      const endpoint = await this._limparDispositivo();
+      if (endpoint) await fetch('/api/push-unsubscribe', {
+        method: 'POST', headers: await this._headers(),
+        body: JSON.stringify({ endpoint }), signal: AbortSignal.timeout(2000),
+      }).catch(() => {});
     } catch(e) { console.warn('[Push] erro ao desativar:', e); }
-    localStorage.setItem('glr_push_ativo', '0');
   },
 
   async _sub() { return (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription(); },

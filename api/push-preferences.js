@@ -11,7 +11,7 @@ module.exports=async(req,res)=>{
   if(req.method==='GET')return res.json({preferencias:preferencias(rows[0].preferencias,tipo)});
   if(req.body.testar){
    const [s]=await db(path+'&select=endpoint,p256dh,auth');
-   await vapid().sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({title:'GLR · Notificações funcionando',body:'Este é um teste do seu dispositivo. Avisos do seu perfil seguem suas preferências.',url:'/index.html',tag:'glr-teste'}),{TTL:300});
+   await vapid().sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:user.id,title:'GLR · Notificações funcionando',body:'Este é um teste do seu dispositivo. Avisos do seu perfil seguem suas preferências.',url:'/index.html',tag:'glr-teste'}),{TTL:300});
    return res.json({ok:true,enviado:true});
   }
   const p=preferencias(req.body.preferencias,tipo);await db(path,{method:'PATCH',body:JSON.stringify({preferencias:p})});return res.json({ok:true,preferencias:p});
