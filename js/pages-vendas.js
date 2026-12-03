@@ -3,10 +3,35 @@
 // ============================================================
 
 Router.register('vendas', async (params, el) => {
+  const portal = Boolean(window._portalConfig);
+  const clienteFoco = portal ? '' : String(GLR.ctx?.cliente?.() || '');
+  const clienteSelecionado = portal || (!!clienteFoco && (GLR.clientes || []).some(c => String(c.id) === clienteFoco));
+  if (!clienteSelecionado) {
+    el.innerHTML = `<div class="page"><section class="card" style="padding:36px 20px;text-align:center" aria-labelledby="vendas-sem-cliente">
+      <h2 id="vendas-sem-cliente">Selecione um cliente para ver as vendas</h2>
+      <p style="color:var(--text-muted)">Escolha um cliente no seletor Cliente no topo da tela.</p>
+    </section></div>`;
+    return;
+  }
+  let raiz;
+  const vigente = () => Boolean(raiz?.isConnected && el.contains(raiz) &&
+    (portal ? window._portalConfig : clienteFoco === String(GLR.ctx?.cliente?.() || '')));
+  function contasPermitidas(lista) {
+    const conectadas = lista.filter(c => !window.GLRContasInativas?.contaInativa(_inativasLocal(), c));
+    if (portal) return conectadas; // list_accounts já vem limitado pelo acesso do portal
+    let vinculos; try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) { return []; }
+    const chave = (c, id) => { const mkt = BaseDados.mktDe(c.marketplace); return mkt && id != null && id !== '' ? mkt + ':' + String(id) : ''; };
+    const ids = c => [chave(c, c.external_id), chave(c, idNaBase(c))].filter(Boolean);
+    const doCliente = vinculos?.[clienteFoco];
+    const escopo = new Set((Array.isArray(doCliente) ? doCliente : []).flatMap(ids));
+    return conectadas.filter(c => ids(c).some(k => escopo.has(k)));
+  }
+  const contaVisivel = p => portal || contas.some(c => String(c.external_id) === String(p.contaId) &&
+    BaseDados.mktDe(c.marketplace) === PLAT_MKT[p.plataforma]);
   const STORAGE_CUSTOS   = 'glr_vendas_custos';
   const STORAGE_CATALOGO = 'glr_vendas_custo_catalogo'; // { [produtoKey]: custoUnitario } — aplica a pedidos antigos E novos do mesmo produto
   const STORAGE_LINHAS  = 'glr_vendas_linhas';
-  const STORAGE_PEDIDOS = 'glr_vendas_cache'; // { pedidos, dataFrom, dataTo, at }
+  const STORAGE_PEDIDOS = portal ? 'glr_vendas_cache' : 'glr_vendas_cache_cliente'; // cache interno carimbado pelo cliente
   const pad     = n => String(n).padStart(2,'0');
   const hoje    = new Date();
   const ontem   = new Date(hoje); ontem.setDate(hoje.getDate()-1);
@@ -50,7 +75,7 @@ Router.register('vendas', async (params, el) => {
       const btn = document.getElementById('btn-buscar'); if (btn) { btn.disabled = false; btn.textContent = 'Atualizar'; }
     }
     const st = document.getElementById('vendas-status');
-    if (st) st.textContent = 'Nenhuma conta marcada. Marque uma ou mais contas para ver as vendas (ou clique em Atualizar para ver todas).';
+    if (st) st.textContent = 'Nenhuma conta marcada. Marque uma conta ou use Atualizar para ver todas deste cliente.';
     if (abaAtiva === 'dashboard' || abaAtiva === 'pedidos') renderLista(); // as outras abas leem a base sozinhas: ficam como estão
   }
 
@@ -61,8 +86,10 @@ Router.register('vendas', async (params, el) => {
     const rawCache = localStorage.getItem(STORAGE_PEDIDOS);
     if (rawCache) {
       const cc = JSON.parse(rawCache);
-      if (cc.dataFrom && cc.dataTo) { customFrom = cc.dataFrom; customTo = cc.dataTo; }
-      if (Array.isArray(cc.contasSel)) cc.contasSel.forEach(id => filtroContasSel.add(id));
+      if (portal || cc.clienteId === clienteFoco) {
+        if (cc.dataFrom && cc.dataTo) { customFrom = cc.dataFrom; customTo = cc.dataTo; }
+        if (Array.isArray(cc.contasSel)) cc.contasSel.forEach(id => filtroContasSel.add(id));
+      }
     }
   } catch(e) {}
 
@@ -124,7 +151,7 @@ Router.register('vendas', async (params, el) => {
     return { total, falhou };
   }
   async function _buscarAdsTotalVendas(dataFrom, dataTo) {
-    if (_semSelecao) return 0;
+    if (!vigente() || _semSelecao) return 0;
     const contasParaBuscar = filtroContasSel.size > 0
       ? contas.filter(c => filtroContasSel.has(c.external_id))
       : filtroEmpresas.size > 0
@@ -191,7 +218,7 @@ Router.register('vendas', async (params, el) => {
 
   function salvarCache(dataFrom, dataTo) {
     try {
-      localStorage.setItem(STORAGE_PEDIDOS, JSON.stringify({ pedidos, dataFrom, dataTo, contasSel: [...filtroContasSel], at: Date.now() }));
+      localStorage.setItem(STORAGE_PEDIDOS, JSON.stringify({ pedidos, dataFrom, dataTo, clienteId: clienteFoco, contasSel: [...filtroContasSel], at: Date.now() }));
     } catch(e) { console.warn('Cache pedidos: erro ao salvar', e); }
   }
 
@@ -201,7 +228,8 @@ Router.register('vendas', async (params, el) => {
       if (!raw) return false;
       const c = JSON.parse(raw);
       if (c.dataFrom !== dataFrom || c.dataTo !== dataTo) return false;
-      pedidos = c.pedidos || [];
+      if (!portal && c.clienteId !== clienteFoco) return false;
+      pedidos = (c.pedidos || []).filter(contaVisivel);
       return c.at || true;
     } catch(e) { return false; }
   }
@@ -259,7 +287,7 @@ Router.register('vendas', async (params, el) => {
   }
   function recortePedidos() {
     const fora = contasForaDoAgregado();
-    return p => (filtroPlat === 'todas' || p.plataforma === filtroPlat)
+    return p => contaVisivel(p) && (filtroPlat === 'todas' || p.plataforma === filtroPlat)
       && (filtroContasSel.size === 0 || filtroContasSel.has(p.contaId))
       && (!fora?.size || ![p.contaId, p.shopId, p.meliUserId].some(id => id != null && fora.has(GLR.chaveContaRelatorio(p.plataforma, id))));
   }
@@ -325,7 +353,7 @@ Router.register('vendas', async (params, el) => {
     return _indiceEmpresas().get(String(c.external_id)) || ['Sem vínculo'];
   }
 
-  window._vendasLimparContas = () => { if (!window._portalConfig) GLR.ctx?.definir('', true); filtroEmpresas = new Set(); filtroContasSel = new Set(); renderFiltroEmpresaConta(); _semSelecao = false; buscarPedidos({ silencioso: true, soBase: true }); }; // "ver todas": pedido explícito de todas as contas
+  window._vendasLimparContas = () => { if (!vigente()) return; filtroEmpresas = new Set(); filtroContasSel = new Set(contas.map(c => c.external_id)); renderFiltroEmpresaConta(); _filtroMudou(); };
   function renderFiltroEmpresaConta() {
     const wrapEmp  = document.getElementById('filtro-empresa');
     const wrapCont = document.getElementById('filtro-conta');
@@ -340,14 +368,13 @@ Router.register('vendas', async (params, el) => {
     const porEmp = new Map();
     for (const c of contas) { const m = _MKT_DCB[BaseDados.mktDe(c.marketplace)]?.sigla || '?'; for (const e of contaEmpresas(c)) { const n = porEmp.get(e) || {}; n[m] = (n[m] || 0) + 1; porEmp.set(e, n); } }
     const subEmp = new Map([...porEmp].map(([e, n]) => [e, Object.entries(n).map(([k, v]) => `${v} ${k}`).join(' · ')]));
-    _renderCheckboxDropdown(wrapEmp, {
+    if (portal) _renderCheckboxDropdown(wrapEmp, {
       label: 'Empresa', icon: '🏢',
       itens: empresas.map(e => ({ valor: e, label: e, sub: subEmp.get(e) || '' })),
       selecionados: filtroEmpresas,
       textoVazio: filtroContasSel.size ? (() => { const es = [...new Set(contas.filter(c => filtroContasSel.has(c.external_id)).flatMap(contaEmpresas))]; return es.length === 1 ? `🏢 ${es[0]}` : `🏢 ${es.length} empresas (pelas contas)`; })() : null,
       onChange: (novoSet) => {
         filtroEmpresas = novoSet;
-        if (!window._portalConfig) { const so = filtroEmpresas.size === 1 ? (GLR.clientes || []).find(c => c.nome === [...filtroEmpresas][0]) : null; GLR.ctx?.definir(so ? String(so.id) : '', true); } // barra de cima acompanha
         if (filtroEmpresas.size > 0) {
           const validas = contas.filter(c => contaEmpresas(c).some(e=>filtroEmpresas.has(e))).map(c=>c.external_id);
           // Marcar uma empresa já seleciona as contas dela — sem isso o usuário
@@ -365,7 +392,7 @@ Router.register('vendas', async (params, el) => {
       label: 'Conta', icon: '🏬',
       itens: contasFiltradas.map(c => ({ valor: c.external_id, label: contaNome(c), mkt: BaseDados.mktDe(c.marketplace), sub: contaEmpresas(c).join(', '), id: window.glrIdConta?.(c) || c.external_id })),
       selecionados: filtroContasSel, porPlataforma: true,
-      onChange: (novoSet) => { filtroContasSel = novoSet; if (!window._portalConfig) { const cs = [...new Set(contas.filter(c => novoSet.has(c.external_id)).map(c => GLR.ctx?.clienteDaConta(c.marketplace, c.external_id) || ''))]; if (cs.length === 1 && cs[0]) GLR.ctx?.definir(cs[0], true); else if (!novoSet.size) GLR.ctx?.definir('', true); } renderFiltroEmpresaConta(); _filtroMudou(); },
+      onChange: (novoSet) => { filtroContasSel = novoSet; renderFiltroEmpresaConta(); _filtroMudou(); },
     });
   }
 
@@ -461,6 +488,7 @@ Router.register('vendas', async (params, el) => {
 
   // ── Trocar aba ───────────────────────────────────────────────
   function setAba(aba) {
+    if (!vigente()) return;
     abaAtiva = aba;
     ['dashboard','pedidos','oportunidades','semanal','funil'].forEach(a => {
       const btn = document.getElementById(`tab-${a}`);
@@ -479,7 +507,7 @@ Router.register('vendas', async (params, el) => {
     if (filtros) filtros.style.display = aba === 'funil' ? 'none' : 'flex';
     if (aba === 'funil') {
       const sec = document.getElementById('sec-funil');
-      if (sec && !sec.dataset.montado && Router.routes?.funil) { sec.dataset.montado = '1'; Router.routes.funil({}, sec); }
+      if (sec && !sec.dataset.montado && Router.routes?.funil) { sec.dataset.montado = '1'; Router.routes.funil({ clienteId: clienteFoco }, sec); }
     }
   }
 
@@ -489,7 +517,7 @@ Router.register('vendas', async (params, el) => {
     const results = new Array(items.length);
     let idx = 0;
     async function worker() {
-      while (idx < items.length) {
+      while (vigente() && idx < items.length) {
         const i = idx++;
         try { results[i] = await fn(items[i], i); } catch(e) { results[i] = undefined; }
       }
@@ -560,8 +588,8 @@ Router.register('vendas', async (params, el) => {
 
   // ── Oportunidade de Produtos: itens ATIVOS com visitas no período mas
   // ZERO vendas — sinaliza produto com tráfego que não está convertendo ──
-  const STORAGE_OPORT    = 'glr_vendas_oportunidades';
-  const STORAGE_FORA_ADS = 'glr_vendas_fora_ads';
+  const STORAGE_OPORT    = portal ? 'glr_vendas_oportunidades' : 'glr_vendas_oportunidades_cliente';
+  const STORAGE_FORA_ADS = portal ? 'glr_vendas_fora_ads' : 'glr_vendas_fora_ads_cliente';
   let oportunidades = null; // null = nunca buscado; [] = buscado, nada encontrado
   let buscandoOportunidades = false;
   let foraDoAds = null; // produtos ativos sem nenhuma campanha de ADS
@@ -573,15 +601,15 @@ Router.register('vendas', async (params, el) => {
   // toda vez que a página é reaberta (não faz nenhuma chamada de API aqui).
   try {
     const co = JSON.parse(localStorage.getItem(STORAGE_OPORT)||'null');
-    if (co) { oportunidades = co.oportunidades; oportAtualizadoEm = co.at; }
+    if (co && (portal || co.clienteId === clienteFoco)) { oportunidades = co.oportunidades; oportAtualizadoEm = co.at; }
   } catch(e) {}
   try {
     const cf = JSON.parse(localStorage.getItem(STORAGE_FORA_ADS)||'null');
-    if (cf) { foraDoAds = cf.foraDoAds; foraAdsAtualizadoEm = cf.at; }
+    if (cf && (portal || cf.clienteId === clienteFoco)) { foraDoAds = cf.foraDoAds; foraAdsAtualizadoEm = cf.at; }
   } catch(e) {}
 
   async function buscarOportunidades() {
-    if (buscandoOportunidades) return;
+    if (!vigente() || buscandoOportunidades) return;
     if (filtroContasSel.size === 0 && filtroEmpresas.size === 0) {
       GLR.avisar('Selecione ao menos uma conta ou empresa no filtro antes de buscar oportunidades.', 'info');
       return;
@@ -612,6 +640,7 @@ Router.register('vendas', async (params, el) => {
           .flatMap(p => (p.itens||[]).map(i=>i.itemId)).filter(Boolean)
       );
       for (const conta of contasML) {
+        if (!vigente()) return;
         if (status) status.textContent = `Listando anúncios ativos: ${conta.nickname||conta.external_id}...`;
         const meliIdListagem = conta.param_to_use?.meliUserId || conta.external_id;
         const itemIds = await _mlListarIdsAtivos(meliIdListagem);
@@ -654,6 +683,7 @@ Router.register('vendas', async (params, el) => {
           .flatMap(p => (p.itens||[]).map(i=>i.itemId)).filter(Boolean)
       );
       for (const conta of contasShopee) {
+        if (!vigente()) return;
         if (status) status.textContent = `Listando anúncios ativos (Shopee): ${conta.nickname||conta.external_id}...`;
         let itemIds = [];
         let offset = 0;
@@ -717,7 +747,7 @@ Router.register('vendas', async (params, el) => {
       oportunidades = achados;
       oportAtualizadoEm = Date.now();
       if (status) status.textContent = '';
-      try { localStorage.setItem(STORAGE_OPORT, JSON.stringify({ oportunidades, at: oportAtualizadoEm })); } catch(e) {}
+      try { localStorage.setItem(STORAGE_OPORT, JSON.stringify({ oportunidades, at: oportAtualizadoEm, clienteId: clienteFoco })); } catch(e) {}
     } catch(e) {
       if (status) status.textContent = `⚠️ Erro: ${e.message}`;
     } finally {
@@ -732,7 +762,7 @@ Router.register('vendas', async (params, el) => {
   // pago que nunca foi testado. ML: checa item a item (ml_ads_get_ad, sem
   // endpoint em lote). Shopee: shopee_ads_recommended_items já vem pronto ──
   async function buscarForaDoAds() {
-    if (buscandoForaDoAds) return;
+    if (!vigente() || buscandoForaDoAds) return;
     if (filtroContasSel.size === 0 && filtroEmpresas.size === 0) {
       GLR.avisar('Selecione ao menos uma conta ou empresa no filtro antes de buscar.', 'info');
       return;
@@ -755,6 +785,7 @@ Router.register('vendas', async (params, el) => {
 
       // ── Mercado Livre: um item por vez (não existe lista em lote) ──
       for (const conta of contasML) {
+        if (!vigente()) return;
         if (status) status.textContent = `Listando anúncios ativos: ${conta.nickname||conta.external_id}...`;
         const meliId = conta.param_to_use?.meliUserId || conta.external_id;
         const itemIds = await _mlListarIdsAtivos(meliId);
@@ -796,6 +827,7 @@ Router.register('vendas', async (params, el) => {
       // ── Shopee: shopee_ads_recommended_items diz quem está fora, mas não traz
       // nome/preço/estoque — busca via shopee_get_items_batch depois de filtrar ──
       for (const conta of contasShopee) {
+        if (!vigente()) return;
         if (status) status.textContent = `Checando ADS (Shopee): ${conta.nickname||conta.external_id}...`;
         try {
           const rr = await MarketplaceAPI.call('shopee_ads_recommended_items', { shopId: conta.external_id });
@@ -872,7 +904,7 @@ Router.register('vendas', async (params, el) => {
       foraDoAds = achados;
       foraAdsAtualizadoEm = Date.now();
       if (status) status.textContent = '';
-      try { localStorage.setItem(STORAGE_FORA_ADS, JSON.stringify({ foraDoAds, at: foraAdsAtualizadoEm })); } catch(e) {}
+      try { localStorage.setItem(STORAGE_FORA_ADS, JSON.stringify({ foraDoAds, at: foraAdsAtualizadoEm, clienteId: clienteFoco })); } catch(e) {}
     } catch(e) {
       if (status) status.textContent = `⚠️ Erro: ${e.message}`;
     } finally {
@@ -977,7 +1009,7 @@ Router.register('vendas', async (params, el) => {
 
   function renderComparativoSemanal() {
     const sec = document.getElementById('sec-semanal');
-    if (!sec) return;
+    if (!vigente() || !sec) return;
     const chave = `${[...filtroContasSel].sort().join(',')}|${fmtDate(ontem)}|${contas.length}`;
     if (semanal.chave !== chave && !semanal.carregando) { carregarSemanal(chave); return; }
     if (semanal.carregando || !semanal.pedidos) {
@@ -1135,13 +1167,14 @@ Router.register('vendas', async (params, el) => {
   // (visitas sem venda, varredura pela API) continua logo abaixo.
   let opAuto = { carregando: false, em: 0, linhas: null, agentes: [], erro: null };
   async function carregarOportunidadesAuto(forcar) {
-    if (opAuto.carregando || (!forcar && opAuto.linhas && Date.now() - opAuto.em < 5 * 60000)) return;
+    if (!vigente() || (!portal && !contas.length) || opAuto.carregando || (!forcar && opAuto.linhas && Date.now() - opAuto.em < 5 * 60000)) return;
     opAuto.carregando = true;
     try {
-      const [st, lg] = await Promise.all([
-        _sb.from('glr_sync_estado').select('marketplace,conta_id,ultimo_sucesso,cursor').eq('recurso', 'oportunidades'),
-        _sb.from('glr_agente_log').select('id,conta_id,titulo,dados,criado_em').eq('tipo', 'alerta').eq('resultado', 'so_alerta').gte('criado_em', new Date(Date.now() - 14 * 86400000).toISOString()).order('criado_em', { ascending: false }).limit(300),
-      ]);
+      const estado = _sb.from('glr_sync_estado').select('marketplace,conta_id,ultimo_sucesso,cursor').eq('recurso', 'oportunidades');
+      const log = _sb.from('glr_agente_log').select('id,conta_id,titulo,dados,criado_em').eq('tipo', 'alerta').eq('resultado', 'so_alerta').gte('criado_em', new Date(Date.now() - 14 * 86400000).toISOString()).order('criado_em', { ascending: false }).limit(300);
+      const ids = [...new Set(contas.map(idNaBase))];
+      const [st, lg] = await Promise.all(portal ? [estado, log] : [estado.in('conta_id', ids), log.in('conta_id', ids)]);
+      if (!vigente()) return;
       if (st.error) throw st.error;
       opAuto.linhas = st.data || [];
       opAuto.agentes = (lg.data || []).filter(l => l.dados?.origem_analise === 'curva_abc_semanal' || ['adicionar_produto', 'abc_queda'].includes(l.dados?.acao));
@@ -1153,7 +1186,7 @@ Router.register('vendas', async (params, el) => {
 
   function renderOportunidadesAuto() {
     const box = document.getElementById('op-auto');
-    if (!box) return;
+    if (!vigente() || !box) return;
     if (!opAuto.linhas) { box.innerHTML = `<div class="card" style="padding:30px;text-align:center;color:var(--text-muted);">${opAuto.erro ? '⚠️ ' + opAuto.erro : '⏳ Carregando oportunidades…'}</div>`; return; }
     const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     // conta da base → conta da tela
@@ -1187,7 +1220,7 @@ Router.register('vendas', async (params, el) => {
     const multi = new Set(itens.map(i => i.conta.external_id)).size > 1;
     const rsTot = itens.reduce((s, i) => s + i.rs, 0);
     const nML = itens.filter(i => i.plat === 'Mercado Livre').length, nSh = itens.length - nML;
-    const ag = opAuto.agentes.filter(l => { const c = contas.find(c => idNaBase(c) === String(l.conta_id)); return !c || dentroFiltro(c); });
+    const ag = opAuto.agentes.filter(l => { const c = contas.find(c => idNaBase(c) === String(l.conta_id)); return (portal && !c) || dentroFiltro(c); });
     const link = it => it.plat === 'Shopee' ? `https://shopee.com.br/product/${idNaBase(it.conta)}/${it.item_id}` : `https://produto.mercadolivre.com.br/${String(it.item_id).replace(/^MLB/, 'MLB-')}`;
     const acao = it => it.plat === 'Mercado Livre' ? 'Colocar numa campanha de Product Ads'
       : it.gmvLoja ? 'Só no GMV Max da Loja — vale campanha individual' : 'Sem ADS — criar campanha individual (ou ligar o GMV Max da Loja)';
@@ -1242,6 +1275,7 @@ Router.register('vendas', async (params, el) => {
   }
 
   function renderOportunidades() {
+    if (!vigente()) return;
     const sec = document.getElementById('sec-oportunidades');
     if (!sec) return;
     if (!document.getElementById('op-auto')) {
@@ -1748,10 +1782,7 @@ Router.register('vendas', async (params, el) => {
     });
 
     // Renderizar comparativo de marketplace
-    renderMarketplaceComparison().catch(e => {
-      console.error('Erro ao renderizar marketplace:', e);
-      renderMarketplaceComparison(); // Tentar novamente sem await
-    });
+    renderMarketplaceComparison().catch(e => { if (vigente()) console.error('Erro ao renderizar marketplace:', e); });
   }
 
   // Cor só nos cards que realmente carregam um sinal (lucro/margem) — o resto
@@ -1787,6 +1818,7 @@ Router.register('vendas', async (params, el) => {
   }
 
   async function renderMarketplaceComparison() {
+    if (!vigente()) return;
     const lista = pedidosFiltrados();
     const ml = lista.filter(p => p.plataforma === 'Mercado Livre');
     const shopee = lista.filter(p => p.plataforma === 'Shopee');
@@ -1799,20 +1831,14 @@ Router.register('vendas', async (params, el) => {
     // Puxar visitas reais da API
     let mlVisitas = 0, shopeeVisitas = 0;
     try {
-      // Puxar contas
-      const contas = await MarketplaceAPI.listAccounts();
-
-      // ML
-      const mlConta = contas.find(c => c.tipo === 'Mercado Livre' || c.tipo === 'ML');
-      if (mlConta && mlConta.user_id) {
-        mlVisitas = await MarketplaceAPI.mlVisitas(mlConta.user_id, customFrom, customTo);
-      }
-
-      // Shopee
-      const shopeeConta = contas.find(c => c.tipo === 'Shopee');
-      if (shopeeConta && shopeeConta.shop_id) {
+      const selecionadas = contas.filter(c => !filtroContasSel.size || filtroContasSel.has(c.external_id));
+      const mlConta = selecionadas.find(c => BaseDados.mktDe(c.marketplace) === 'ml');
+      const shopeeConta = selecionadas.find(c => BaseDados.mktDe(c.marketplace) === 'shopee');
+      if (mlConta) mlVisitas = await MarketplaceAPI.mlVisitas(idNaBase(mlConta), customFrom, customTo);
+      if (!vigente()) return;
+      if (shopeeConta) {
         const dias = Math.ceil((new Date(customTo) - new Date(customFrom)) / (1000*60*60*24));
-        shopeeVisitas = await MarketplaceAPI.shopeeVisitas(shopeeConta.shop_id, dias);
+        shopeeVisitas = await MarketplaceAPI.shopeeVisitas(idNaBase(shopeeConta), dias);
       }
     } catch(e) {
       console.warn('Erro ao puxar visitas:', e.message);
@@ -1820,6 +1846,7 @@ Router.register('vendas', async (params, el) => {
       mlVisitas = mlFat > 0 ? Math.round(mlVendas / 0.03) : 0;
       shopeeVisitas = shopeeFat > 0 ? Math.round(shopeeVendas / 0.03) : 0;
     }
+    if (!vigente()) return;
     const totalVisitas = mlVisitas + shopeeVisitas;
     const totalVendas = mlVendas + shopeeVendas;
     const totalFat = mlFat + shopeeFat;
@@ -1884,13 +1911,14 @@ Router.register('vendas', async (params, el) => {
 
   // ── Render lista ─────────────────────────────────────────────
   function renderLista() {
+    if (!vigente()) return;
     custos=JSON.parse(localStorage.getItem(STORAGE_CUSTOS)||'{}');
     catalogoCusto=JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}');
     aliquotas=JSON.parse(localStorage.getItem('glr_aliquotas')||'{}');
     produtosCusto=JSON.parse(localStorage.getItem('glr_produtos')||'[]');
     if (abaAtiva === 'dashboard') renderDashboard();
     else if (abaAtiva === 'semanal') renderComparativoSemanal();
-    else if (abaAtiva === 'oportunidades') renderOportunidadesAuto();
+    else if (abaAtiva === 'oportunidades') renderOportunidades();
     else renderPedidos();
   }
 
@@ -2294,7 +2322,7 @@ Router.register('vendas', async (params, el) => {
     const carregando = alvo.filter(c => !BaseDados.cobre(base[BaseDados.chave(BaseDados.mktDe(c.marketplace), idNaBase(c))], dataFrom));
     const plat = filtroPlat === 'todas' ? '' : ` de ${filtroPlat}`;
     const partes = [];
-    if (fora) partes.push(`<span title="Estão fora da seleção de contas (filtro 🏬)." style="cursor:pointer;text-decoration:underline dotted" onclick="window._vendasLimparContas && window._vendasLimparContas()">⚠️ ${fora} conta(s)${plat} fora da seleção — ver todas</span>`);
+    if (fora) partes.push(`<span title="Estão fora da seleção de contas (filtro 🏬)." style="cursor:pointer;text-decoration:underline dotted" onclick="window._vendasLimparContas && window._vendasLimparContas()">⚠️ ${fora} conta(s)${plat} fora da seleção — ver todas do cliente</span>`);
     if (carregando.length) partes.push(`<span title="${carregando.map(contaNome).join(', ').replace(/"/g, '&quot;')}">⏳ ${carregando.length} conta(s)${plat} ainda carregando o histórico</span>`);
     return partes.length ? ` &nbsp;<span style="font-size:var(--fs-1);color:var(--yellow);">${partes.join(' · ')}</span>` : '';
   }
@@ -2306,15 +2334,17 @@ Router.register('vendas', async (params, el) => {
   // pedidos/51 MB por clique, e o clique seguinte esperava essa leitura inteira).
   const BASE_TTL_MS = 10 * 60 * 1000;
   const _baseCache = window._vdBaseCache = window._vdBaseCache || new Map(); // mkt:conta|de|até → { em, pedidos }
-  const _baseEmVoo = window._vdBaseEmVoo = window._vdBaseEmVoo || new Map(); // mesma chave → Promise (duas buscas seguidas reaproveitam a mesma leitura)
+  const _baseEmVoo = new Map(); // mesma chave → Promise (duas buscas seguidas reaproveitam a mesma leitura)
   async function _lerContaDaBase(mkt, idBase, externalId, ini, fim) {
     const lista = [];
     for (let off = 0; off < 200000; off += 1000) {
+      if (!vigente()) throw new Error('Escopo de Vendas alterado');
       const { data, error } = await _sb.from('glr_pedidos')
         .select('conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,valor_itens,frete,liquido,taxas,itens')
         .eq('marketplace', mkt).eq('conta_id', idBase).gte('criado_em', ini).lt('criado_em', fim)
         .order('criado_em').order('pedido_id').range(off, off + 999);
       if (error) throw error;
+      if (!vigente()) throw new Error('Escopo de Vendas alterado');
       for (const r of (data || [])) lista.push(pedidoDaBaseVendas(mkt, r, externalId));
       if (!data || data.length < 1000) break;
     }
@@ -2323,7 +2353,7 @@ Router.register('vendas', async (params, el) => {
   // ainda(conta): a conta continua pedida? (o filtro pode ter mudado no meio da leitura)
   async function carregarBaseVendas(contasAlvo, dataFrom, dataTo, { forcar = false, ainda = () => true } = {}) {
     const out = { cobertas: new Set(), pedidos: [] };
-    if (!window.BaseDados || typeof _sb === 'undefined') return out;
+    if (!vigente() || !contasAlvo.length || !window.BaseDados || typeof _sb === 'undefined') return out;
     const base = await BaseDados.carregar();
     const ok = contasAlvo.filter(c => { const m = BaseDados.mktDe(c.marketplace); return m && BaseDados.cobre(base[BaseDados.chave(m, idNaBase(c))], dataFrom); });
     if (!ok.length) return out;
@@ -2367,7 +2397,7 @@ Router.register('vendas', async (params, el) => {
   // (as mais vendidas primeiro) e guarda — na próxima abertura já aparecem na hora.
   let _buscandoImagens = false;
   async function completarImagens() {
-    if (_buscandoImagens) return;
+    if (!vigente() || _buscandoImagens) return;
     const falta = new Map(); // chave → { mkt, conta, id, fat }
     for (const p of pedidos) {
       if (!p._base || (p.plataforma !== 'Shopee' && p.plataforma !== 'Mercado Livre')) continue; // Amazon/TikTok: imagem já vem (ou não existe) na base
@@ -2412,20 +2442,18 @@ Router.register('vendas', async (params, el) => {
   }
 
   async function buscarPedidos(opts = {}) {
+    if (!vigente()) return;
     const statusEl = document.getElementById('vendas-status');
     const btnEl    = document.getElementById('btn-buscar');
-    // Trava: não busca nada até o usuário escolher pelo menos uma conta.
-    // Buscar "todas as contas" de uma vez empilha chamada em cima de chamada
-    // e já causou bug de dados — melhor forçar a escolha explícita.
-    // Sem conta escolhida = todas as contas que já estão na base (leitura rápida).
-    // A busca pela API, conta a conta, continua exigindo escolha explícita.
+    // O escopo da equipe já foi limitado ao cliente selecionado. Sem filtro
+    // adicional de conta, a base lê apenas as lojas desse cliente.
     // Busca completa (API conta a conta) em andamento, ou uma nova completa pedida
     // enquanto outra leitura roda: espera e roda de novo ao terminar, com o filtro novo.
     // Leitura só da base (clique no filtro): não espera — a mais nova vale e a antiga
     // é descartada sem desenhar (o que ela já leu fica guardado e é reaproveitado).
     if (_semSelecao && opts.soBase) return; // seleção vazia: só busca quando marcar uma conta (ou Atualizar)
     if (_buscaCompleta || (_buscandoPedidos && !opts.soBase)) { _recarregarDepois = opts; return; }
-    if (!opts.soBase) _semSelecao = false; // Atualizar sem conta marcada = ver todas
+    if (!opts.soBase) _semSelecao = false; // Atualizar sem conta marcada = só o cliente atual
     const ger = ++_geracao;
     _buscandoPedidos = true;
     if (!opts.soBase) _buscaCompleta = true;
@@ -2435,12 +2463,19 @@ Router.register('vendas', async (params, el) => {
     try {
       if (!contas.length) {
         const r = await MarketplaceAPI.call('list_accounts');
-        contas  = (r.data?.accounts||[]).filter(c => !window.GLRContasInativas?.contaInativa(_inativasLocal(), c)); // loja inativa fora das listas e somas
+        if (!vigente()) return;
+        contas = contasPermitidas(r.data?.accounts || []);
         renderFiltroEmpresaConta();
+      }
+      if (!portal && !contas.length) {
+        opAuto.linhas = [];
+        if (statusEl) statusEl.textContent = 'Este cliente não tem contas conectadas para consultar.';
+        renderLista();
+        return;
       }
       const { dataFrom, dataTo } = _periodoParaDatas();
 
-      // 1º a base (Shopee/ML) — contas sem seleção = todas
+      // 1º a base (Shopee/ML) — sem filtro de conta, só as lojas do cliente atual
       const alvoBase = filtroContasSel.size ? contas.filter(c => filtroContasSel.has(c.external_id)) : contas;
       let viaBase = { cobertas: new Set(), pedidos: [] };
       const doPeriodo = () => { const d = _periodoParaDatas(); return d.dataFrom === dataFrom && d.dataTo === dataTo; };
@@ -2451,15 +2486,15 @@ Router.register('vendas', async (params, el) => {
         });
       }
       catch (e) { console.warn('[Vendas] base indisponível, seguindo pela API:', e.message); }
-      if (ger !== _geracao) return; // o filtro mudou enquanto lia: a leitura nova é que desenha
+      if (!vigente() || ger !== _geracao) return; // o filtro mudou enquanto lia: a leitura nova é que desenha
       // Pedidos de contas fora da base (Amazon/Magalu, vindos da API/cache) são mantidos
-      const deFora = pedidos.filter(p => !p._base && !viaBase.cobertas.has(p.contaId));
+      const deFora = pedidos.filter(p => !p._base && contaVisivel(p) && !viaBase.cobertas.has(p.contaId));
       pedidos = viaBase.pedidos;
 
       // Respeita filtro de conta/empresa selecionado — só busca na API o que está no filtro e não veio da base
       // soBase (abertura da tela / base atualizou): não dispara a API — mantém o que já havia das contas de fora
       if (opts.soBase) pedidos.push(...deFora);
-      const contasParaBuscar = opts.soBase ? [] : contas.filter(c => filtroContasSel.has(c.external_id) && !viaBase.cobertas.has(c.external_id));
+      const contasParaBuscar = opts.soBase ? [] : alvoBase.filter(c => (!portal || filtroContasSel.has(c.external_id)) && !viaBase.cobertas.has(c.external_id));
       if (contasParaBuscar.length) { pedidos.sort((a,b)=>b.dataTs-a.dataTs); renderLista(); } // mostra a base já, enquanto o resto vem
 
       _diagMostrar('contas_para_buscar', 'lista', {
@@ -2469,12 +2504,14 @@ Router.register('vendas', async (params, el) => {
       });
 
       for (const conta of contasParaBuscar) {
+        if (!vigente() || ger !== _geracao) return;
         // ── Mercado Livre ──
         if (['meli','ml','mercadolivre'].includes(conta.marketplace)) {
           if (statusEl) statusEl.textContent='Buscando Mercado Livre...';
           const orders = await MarketplaceAPI.mlOrders(
             conta.param_to_use?.meliUserId||conta.external_id, dataFrom, dataTo
           );
+          if (!vigente()) return;
           const mlPedidos = [];
           for (const o of orders) {
             // Exclui cancelados/inválidos do faturamento
@@ -2601,6 +2638,7 @@ Router.register('vendas', async (params, el) => {
           const uniq=[];
           const detMap={};
           for (let i=0;i<sns.length;i+=50) {
+            if (!vigente()) return;
             const lote=sns.slice(i,i+50).map(o=>o.sn);
             try {
               const rd=await MarketplaceAPI.call('shopee_get_order_detail',{shopId,order_sn_list:lote});
@@ -2660,6 +2698,7 @@ Router.register('vendas', async (params, el) => {
             };
           };
           for (let i=0;i<uniq.length;i+=50) {
+            if (!vigente()) return;
             const lote = uniq.slice(i,i+50);
             const sns  = lote.map(o=>o.id);
             try {
@@ -2715,7 +2754,7 @@ Router.register('vendas', async (params, el) => {
             let cursor = `${dataFrom}T00:00:00Z`;
             const limiteAteMs = new Date(`${dataTo}T23:59:59Z`).getTime();
             let paginas = 0;
-            while (paginas < 30) {
+            while (paginas < 30 && vigente()) {
               paginas++;
               const r = await MarketplaceAPI.call('amazon_list_orders', {
                 amazon_account_id: amazonAccountId,
@@ -2905,6 +2944,7 @@ Router.register('vendas', async (params, el) => {
         }
       }
 
+      if (!vigente() || ger !== _geracao) return;
       pedidos.sort((a,b)=>b.dataTs-a.dataTs);
       if (pedidos.length <= 3000) salvarCache(dataFrom, dataTo); // volume grande vem da base em segundos — não vale lotar o navegador
       _backfillCatalogoCusto();
@@ -3053,7 +3093,7 @@ Router.register('vendas', async (params, el) => {
   }
 
   // ── HTML ─────────────────────────────────────────────────────
-  el.innerHTML = `<div class="page">
+  el.innerHTML = `<div class="page" data-vendas-raiz>
     <!-- Cabeçalho + Filtros -->
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:var(--space-4);flex-wrap:wrap;gap:var(--space-3);">
       <div>
@@ -3076,7 +3116,7 @@ Router.register('vendas', async (params, el) => {
           <span style="color:var(--text-secondary);">até</span>
           <input type="date" id="inp-date-to" class="form-input" value="${customTo}" style="width:140px;padding:7px 10px;">
         </div>
-        <div id="filtro-empresa"></div>
+        <div id="filtro-empresa" ${portal ? '' : 'hidden'}></div>
         <div id="filtro-conta"></div>
         <select id="sel-plat" class="form-input" style="width:150px;">
           <option value="todas">Todas plataformas</option>
@@ -3177,6 +3217,7 @@ Router.register('vendas', async (params, el) => {
     @media (max-width:640px){.vg-area{height:220px;}}
   </style>`;
 
+  raiz = el.querySelector('[data-vendas-raiz]');
   document.getElementById('sel-periodo').addEventListener('change', e => {
     filtroPeriodo=e.target.value;
     document.getElementById('custom-range').style.display=filtroPeriodo==='custom'?'flex':'none';
@@ -3205,21 +3246,17 @@ Router.register('vendas', async (params, el) => {
     // Busca contas sempre para popular empresa/conta — independente de cache de pedidos
     try {
       const r = await MarketplaceAPI.call('list_accounts');
-      contas = (r.data?.accounts || []).filter(c => !window.GLRContasInativas?.contaInativa(_inativasLocal(), c));
-      // Cliente em foco (barra de cima): abre filtrada nas contas dele
-      const nomeFoco = !window._portalConfig && GLR.ctx?.nome?.();
-      if (nomeFoco) {
-        const doCli = contas.filter(c => contaEmpresas(c).includes(nomeFoco)), ids = new Set(doCli.map(c => String(c.external_id)));
-        // a seleção lembrada (cache) só fica se já for toda do cliente em foco
-        const jaDele = filtroContasSel.size > 0 && [...filtroContasSel].every(id => ids.has(String(id)));
-        if (doCli.length && !jaDele) { filtroEmpresas = new Set([nomeFoco]); filtroContasSel = new Set(doCli.map(c => c.external_id)); pedidos = []; window._vdSemCache = true; }
+      if (!vigente()) return;
+      contas = contasPermitidas(r.data?.accounts || []);
+      if (!portal) {
+        filtroContasSel = new Set(contas.filter(c => filtroContasSel.has(c.external_id)).map(c => c.external_id));
       }
       renderFiltroEmpresaConta();
     } catch(e) { console.warn('[Vendas] Falha ao carregar contas:', e.message); }
 
+    if (!vigente()) return;
     const { dataFrom, dataTo } = _periodoParaDatas();
-    const at = window._vdSemCache ? false : carregarCache(dataFrom, dataTo); // cache era de outra seleção de contas
-    window._vdSemCache = false;
+    const at = carregarCache(dataFrom, dataTo);
     const statusEl = document.getElementById('vendas-status');
     if (at) {
       // Cache é local, não chama a API — pode mostrar direto
@@ -3237,7 +3274,7 @@ Router.register('vendas', async (params, el) => {
 
   // Base sincronizou (a cada 15 min) → atualiza a tela sozinha, sem clique
   const _vendasAoAtualizarBase = () => {
-    if (!document.getElementById('vendas-lista')) { window.removeEventListener('glr-base-atualizada', _vendasAoAtualizarBase); return; }
+    if (!vigente()) { window.removeEventListener('glr-base-atualizada', _vendasAoAtualizarBase); return; }
     semanal.chave = null; // curva semanal relê a base na próxima vez que for exibida
     _baseCache.clear(); // pedidos guardados ficaram velhos
     buscarPedidos({ silencioso: true, soBase: true });

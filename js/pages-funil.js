@@ -15,6 +15,10 @@
 Router.register('funil', (params, el) => {
   // mora dentro da tela Vendas (aba "Funil de vendas"); quem abre a rota direto vai para lá
   if (el.id !== 'sec-funil') { Router.navigate('vendas', { aba: 'funil' }); return; }
+  const clienteAtual = () => String(GLR.ctx?.cliente?.() || '');
+  const clienteFoco = String(params?.clienteId || clienteAtual());
+  if (!clienteFoco || clienteFoco !== clienteAtual()) return;
+  const ativo = () => el.isConnected && clienteAtual() === clienteFoco;
   const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const N = v => v == null ? '—' : Math.round(v).toLocaleString('pt-BR');
   const R$ = v => 'R$ ' + (v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -26,7 +30,7 @@ Router.register('funil', (params, el) => {
   const MKT = { ml: 'Mercado Livre', shopee: 'Shopee' };
 
   const salvo = lerJSON('glr_funil_sel', {});
-  const st = { dia: salvo.dia && salvo.dia < isoBRT(0) && salvo.dia >= isoBRT(27) ? salvo.dia : isoBRT(1), mkt: salvo.mkt || 'todos', cliente: (typeof GLR !== 'undefined' && GLR.ctx?.cliente()) || salvo.cliente || '', conta: salvo.conta || '', dados: null, carregando: true, erro: null };
+  const st = { dia: salvo.dia && salvo.dia < isoBRT(0) && salvo.dia >= isoBRT(27) ? salvo.dia : isoBRT(1), mkt: salvo.mkt || 'todos', cliente: clienteFoco, conta: salvo.cliente === clienteFoco ? (salvo.conta || '') : '', dados: null, carregando: true, erro: null };
   window._fnSt = st;
   const guardar = () => { try { localStorage.setItem('glr_funil_sel', JSON.stringify({ dia: st.dia, mkt: st.mkt, cliente: st.cliente, conta: st.conta })); } catch (e) {} };
 
@@ -35,6 +39,7 @@ Router.register('funil', (params, el) => {
     const vinc = lerJSON('glr_mc_vinculos', {}), clientes = new Map((GLR.clientes || []).map(c => [String(c.id), c]));
     const m = new Map();
     for (const [cid, arr] of Object.entries(vinc)) {
+      if (String(cid) !== clienteFoco) continue;
       const cli = clientes.get(String(cid)); if (!cli) continue;
       for (const ct of arr || []) {
         const mkt = BaseDados.mktDe(ct.marketplace); if (mkt !== 'ml' && mkt !== 'shopee') continue;
@@ -46,18 +51,24 @@ Router.register('funil', (params, el) => {
   }
 
   async function carregar() {
+    if (!ativo()) return;
     st.carregando = true; render();
     const d0 = st.dia, d1 = menos1(d0);
+    const escopo = carteira();
+    const ids = [...new Set([...escopo.values()].map(c => c.id))];
+    if (!ids.length) { st.dados = { d0, d1, ads: [], vendas: [], visitas: [] }; st.carregando = false; render(); return; }
     try {
       // vendas: resumo diário por loja (vw_vendas_dia agrega a tabela inteira e estoura o tempo do banco)
       const [ads, base, fun] = await Promise.all([
-        _sb.from('glr_ads_diario').select('marketplace,conta_id,data,impressoes,cliques,pedidos_ads,gmv_ads,gasto').in('data', [d0, d1]),
+        _sb.from('glr_ads_diario').select('marketplace,conta_id,data,impressoes,cliques,pedidos_ads,gmv_ads,gasto').in('data', [d0, d1]).in('conta_id', ids),
         BaseDados.carregar(),
-        _sb.from('glr_sync_estado').select('marketplace,conta_id,conta:cursor->conta').eq('recurso', 'funil').eq('marketplace', 'ml'),
+        _sb.from('glr_sync_estado').select('marketplace,conta_id,conta:cursor->conta').eq('recurso', 'funil').eq('marketplace', 'ml').in('conta_id', ids),
       ]);
+      if (!ativo()) return;
       const erro = ads.error || fun.error; if (erro) throw erro;
       const vendas = [];
       for (const [k, info] of Object.entries(base || {})) {
+        if (!escopo.has(k)) continue;
         const [marketplace, conta_id] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
         for (const dia of [d0, d1]) { const v = info.dias?.[dia]; if (v) vendas.push({ marketplace, conta_id, dia, pedidos_validos: +v.pedidos || 0, faturamento_valido: +v.faturamento || 0 }); }
       }
@@ -89,21 +100,18 @@ Router.register('funil', (params, el) => {
   };
 
   function render() {
-    if (window._fnSt !== st) return;
+    if (!ativo() || window._fnSt !== st) return;
     const root = document.getElementById('fn-root'); if (!root) return;
     const todas = carteira();
-    const clientes = [...new Map([...todas.values()].map(c => [String(c.cli.id), c.cli])).values()].sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
     const doCli = [...todas.entries()].filter(([, c]) => (!st.cliente || String(c.cli.id) === st.cliente) && (st.mkt === 'todos' || c.mkt === st.mkt));
     if (st.conta && !doCli.some(([k]) => k === st.conta)) st.conta = '';
     const sel = new Set(st.conta ? [st.conta] : doCli.map(([k]) => k));
     const filtros = `<div class="fn-filtros">
-      <label>Cliente <select id="fn-cli" class="form-control" onchange="window._fnSet('cliente', this.value)"><option value="">Toda a carteira</option>${clientes.map(c => `<option value="${h(c.id)}" ${String(c.id) === st.cliente ? 'selected' : ''}>${h(c.nome)}</option>`).join('')}</select></label>
+      <span>Cliente: <strong>${h((GLR.clientes || []).find(c => String(c.id) === clienteFoco)?.nome || '')}</strong></span>
       <label>Plataforma <select id="fn-mkt" class="form-control" onchange="window._fnSet('mkt', this.value)">${[['todos', 'ML e Shopee'], ['ml', 'Mercado Livre'], ['shopee', 'Shopee']].map(([k, t]) => `<option value="${k}" ${st.mkt === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
       ${st.cliente && doCli.length > 1 ? `<label>Conta <select id="fn-conta" class="form-control" onchange="window._fnSet('conta', this.value)"><option value="">Todas do cliente</option>${doCli.map(([k, c]) => `<option value="${h(k)}" ${k === st.conta ? 'selected' : ''}>${h(c.nome)} · ${MKT[c.mkt]}</option>`).join('')}</select></label>` : ''}
       <label>Dia <input id="fn-dia" type="date" class="form-control" value="${st.dia}" min="${isoBRT(27)}" max="${isoBRT(1)}" onchange="window._fnSet('dia', this.value)"></label>
     </div>`;
-    // cliente em foco (barra de cima): o seletor de cliente vira o nome dele (roda depois que a tela é desenhada)
-    if (typeof GLR !== 'undefined' && GLR.ctx?.cliente?.() === st.cliente) queueMicrotask(() => GLR.ctx.ajustarSeletor?.(root.querySelector('#fn-cli'), { cliente: true, semTodas: true, disparar: false }));
     if (st.carregando && !st.dados) { root.innerHTML = filtros + '<div class="card fn-vazio">Carregando o funil…</div>'; return; }
     if (st.erro) { root.innerHTML = filtros + `<div class="card fn-vazio glr-estado-card">${GLR.estado('erro', { erro: st.erro })}</div>`; return; }
     if (!sel.size) { root.innerHTML = filtros + '<div class="card fn-vazio">Nenhuma conta do Mercado Livre ou da Shopee vinculada a este filtro.</div>'; return; }
@@ -143,8 +151,8 @@ Router.register('funil', (params, el) => {
   }
 
   window._fnSet = (k, v) => {
+    if (!ativo() || k === 'cliente') return;
     st[k] = v;
-    if (k === 'cliente') { st.conta = ''; if (GLR.ctx) GLR.ctx.definir(v, true); }
     guardar();
     if (k === 'dia') carregar(); else render();
   };
