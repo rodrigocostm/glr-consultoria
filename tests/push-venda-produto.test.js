@@ -7,3 +7,10 @@ test('venda na central do portal mostra o nome do produto, só para a conta do c
  assert.equal(montar('u',{tipo:'portal',contas:['2'],metasPermitidas:false},[e],'2026-12-01T00:00:00Z').length,0);
  assert.equal(eventoPedido({marketplace:'shopee',conta_id:'1',pedido_id:'8',criado_em:'x',valor_bruto:10}).titulo,'Nova venda');
 });
+test('push de venda do portal mostra o produto do próprio cliente',()=>{
+ const {avisoVendaPortal}=require('../api/push-cron');
+ const um=avisoVendaPortal([{titulo:'Rack Aura',texto:'R$ 199,90 · 1 unidade · Shopee',valor:199.9}]);
+ assert.equal(um.title,'Nova venda');assert.equal(um.body,'Rack Aura\nR$ 199,90 · 1 unidade · Shopee');
+ const varios=avisoVendaPortal([{titulo:'A',valor:10},{titulo:'B',valor:20}]);
+ assert.match(varios.title,/^2 novas vendas · R\$ 30,00$/);assert.equal(varios.body,'A\nB');
+});

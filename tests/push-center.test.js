@@ -10,7 +10,7 @@ test('rotina agrupa vendas, ignora histórico anterior à inscrição e deduplic
  let enviados=0;const claims=new Set(),agora=new Date(),inscrito=new Date(agora-10000).toISOString();
  dbModule.inicioRetomada=()=>0;
  dbModule.usuarioPerfil=async()=>({tipo:'portal',contas:['a']});
- dbModule.vapid=()=>({sendNotification:async(_,payload)=>{enviados++;const d=JSON.parse(payload);assert.equal(d.tag,'glr-vendas');assert.equal(d.recipient,'u');assert.equal(d.title,'GLR Consultoria');assert.equal(d.body,'Você tem novas vendas. Abra a GLR para ver os detalhes.');}});
+ dbModule.vapid=()=>({sendNotification:async(_,payload)=>{enviados++;const d=JSON.parse(payload);assert.equal(d.tag,'glr-vendas');assert.equal(d.recipient,'u');assert.equal(d.title,'2 novas vendas · R$ 200,00');assert.equal(d.body,'Venda\nVenda');}});
  dbModule.config=async k=>k==='glr_clientes'?[]:{};
  const p=(id,em)=>({marketplace:'shopee',conta_id:'a',pedido_id:id,criado_em:em,situacao:'valido',status_original:'READY_TO_SHIP',valor_bruto:100});
  dbModule.db=async(path,opt)=>{

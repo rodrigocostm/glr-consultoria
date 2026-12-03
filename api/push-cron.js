@@ -5,6 +5,12 @@ const {db,listar,config,vapid,usuarioPerfil,inicioRetomada}=require('./_push-db'
 const inbox=require('./_notification-center');
 const novosAvisos=require('./_push-events');
 const core=require('./_push-core');const audience=require('./_push-audience');
+// Venda do próprio cliente no portal: o push mostra o produto (eventos já filtrados pelas contas dele).
+function avisoVendaPortal(eventos){const n=eventos.length;if(!n)return null;const e=eventos[0];
+ const nome=x=>x.titulo&&x.titulo!=='Nova venda'?String(x.titulo).slice(0,90):'';
+ if(n===1)return {title:'Nova venda',body:[nome(e),e.texto].filter(Boolean).join('\n')};
+ const total=eventos.reduce((s,x)=>s+(+x.valor||0),0);
+ return {title:`${n} novas vendas · ${core.dinheiro(total)}`,body:eventos.slice(0,3).map(x=>nome(x).slice(0,60)||'Venda').join('\n')+(n>3?`\n+ ${n-3} outra(s)`:'')};}
 const textoPortal={vendas:'Você tem novas vendas.',saldo:'Há um aviso de saldo de Ads.',metas:'Há um aviso sobre suas metas.',projecao:'Há um aviso sobre sua projeção.'};
 module.exports=async(req,res)=>{
  if(!require('./_auth').cronAuthorized(req))return res.status(401).json({error:'unauthorized'});
@@ -74,7 +80,8 @@ module.exports=async(req,res)=>{
     if(!claims?.length)continue;
     // O push, inclusive em versões antigas do app, não leva dados de clientes
     // para a tela bloqueada. O detalhe continua disponível na central logada.
-    try{await webpush.sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:s.user_id,title:'GLR Consultoria',body:perfil.tipo==='portal'?textoPortal[categoria]+' Abra a GLR para ver os detalhes.':'Você tem novos avisos. Abra a GLR para ver os detalhes.',url:perfil.tipo==='portal'?'/index.html#notificacoes':'/index.html#decisoes?aba=notificacoes',tag:'glr-'+categoria}),{TTL:3600});enviados++;}
+    const venda=perfil.tipo==='portal'&&categoria==='vendas'?avisoVendaPortal(grupo.filter(e=>claims.some(c=>c.evento===e.chave))):null;
+    try{await webpush.sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:s.user_id,title:venda?.title||'GLR Consultoria',body:venda?venda.body:perfil.tipo==='portal'?textoPortal[categoria]+' Abra a GLR para ver os detalhes.':'Você tem novos avisos. Abra a GLR para ver os detalhes.',url:perfil.tipo==='portal'?'/index.html#notificacoes':'/index.html#decisoes?aba=notificacoes',tag:'glr-'+categoria}),{TTL:3600});enviados++;}
     catch(e){falhas++;if([404,410].includes(e.statusCode)){await db('push_subscriptions?endpoint=eq.'+encodeURIComponent(s.endpoint),{method:'DELETE'});break;}else for(const c of claims)await db('push_deliveries?endpoint=eq.'+encodeURIComponent(s.endpoint)+'&evento=eq.'+encodeURIComponent(c.evento),{method:'DELETE'});}
    }
   }
@@ -87,3 +94,4 @@ module.exports=async(req,res)=>{
 
 
 
+module.exports.avisoVendaPortal=avisoVendaPortal;

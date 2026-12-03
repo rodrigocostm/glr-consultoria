@@ -50,7 +50,8 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
  const aviso=envios.find(x=>x.endpoint==='sz').payload;
  assert.equal(aviso.recipient,'sz');
  assert.equal(aviso.tag,'glr-vendas');
- assert.match(aviso.body,/novas vendas/);
+ assert.equal(aviso.title,'Nova venda');
+ assert.match(aviso.body,/Mercado Livre/);
  assert.ok(!JSON.stringify(aviso).includes('venda:ml:a:nova'));
 });
 test('preferências do portal não reativam outras categorias e respeitam filtro por conta',()=>{
