@@ -5,6 +5,7 @@ const {db,listar,config,vapid,usuarioPerfil}=require('./_push-db');
 const inbox=require('./_notification-center');
 const novosAvisos=require('./_push-events');
 const core=require('./_push-core');const audience=require('./_push-audience');
+const textoPortal={vendas:'Você tem novas vendas.',saldo:'Há um aviso de saldo de Ads.',metas:'Há um aviso sobre suas metas.',projecao:'Há um aviso sobre sua projeção.'};
 module.exports=async(req,res)=>{
  if(!require('./_auth').cronAuthorized(req))return res.status(401).json({error:'unauthorized'});
  try{
@@ -16,8 +17,7 @@ module.exports=async(req,res)=>{
    listar('glr_agente_log?tipo=eq.alerta&resultado=eq.so_alerta&criado_em=gte.'+desde+'&select=id,conta_id,titulo,explicacao,dados,criado_em&order=criado_em.desc,id'),listar('glr_ads_diario?data=gte.'+new Date(agora-9*86400e3).toISOString().slice(0,10)+'&select=marketplace,conta_id,data,gasto&order=data,marketplace,conta_id'),db('glr_notification_readers?select=user_id,criado_em')]);
   const ativos=new Set(staff.map(s=>String(s.user_id)));
   let avisosPlaybook=[];try{const pb=require('./_playbook');avisosPlaybook=pb.eventos(await pb.registros(),agora);}catch(e){console.warn('[playbook]',e.message);}
-  const vendas=pedidos.filter(core.vendaValida).map(core.eventoPedido);
-  const eventos=[...vendas,...logs.map(core.eventoAgente)];
+  const eventos=[...pedidos.filter(core.vendaValida).map(core.eventoPedido),...logs.map(core.eventoAgente)];
   // Situação diária da meta por cliente, somente contas com resumos atualizados.
   const dia=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(agora);
   const [metas,vinc,clientes,resumos,historicos,portais]=await Promise.all([config('glr_metas'),config('glr_mc_vinculos'),config('glr_clientes'),db('glr_sync_estado?recurso=eq.resumo&select=conta_id,marketplace,cursor,ultimo_sucesso'),db('glr_sync_estado?recurso=eq.pedidos&select=conta_id,marketplace,cursor'),config('glr_portal_configs')]);
@@ -53,7 +53,7 @@ module.exports=async(req,res)=>{
    const resumo=audience.resumoVendometro(pedidos,ads,resumoContas,agora,coberto);
    const especificos=audience.oscilacoes(ads,contas,agora);
    const resumoDia=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:resumoContas});
-   const listaPerfil=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&resumoContas.size?[resumo]:[]),...monitor.eventos,...(resumoDia?[resumoDia]:[])]:vendas;
+   const listaPerfil=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&resumoContas.size?[resumo]:[]),...monitor.eventos,...(resumoDia?[resumoDia]:[])]:null;
    // Histórico é completo para o perfil; filtros e silêncio do push não ocultam avisos da central.
    const todas=audience.carteira(vinc,clientes);
    if(perfil.tipo==='portal')for(const [k,c]of todas)if(!perfil.contas.includes(c.id))todas.delete(k);
@@ -64,7 +64,7 @@ module.exports=async(req,res)=>{
    const inicioHistorico=leitores.find(l=>l.user_id===s.user_id)?.criado_em || s.criado_em;
    await inbox.registrar(s.user_id,perfil,listaInbox,inicioHistorico);
    if(!s.endpoint||!webpush)continue;
-   const candidatos=listaPerfil.filter(e=>(!silencio||e.categoria==='resumo_diario')&&Date.parse(e.em)>=Date.parse(s.criado_em)&&audience.autorizadoPush(perfil,p,e));
+   const candidatos=(listaPerfil||listaInbox).filter(e=>(!silencio||e.categoria==='resumo_diario')&&Date.parse(e.em)>=Date.parse(s.criado_em)&&audience.autorizadoPush(perfil,p,e));
    for(const categoria of ['vendas','saldo','metas','vendometro','oscilacao','resumo_diario','gestores','projecao','curva_a','prejuizo','playbook']){
     const grupo=candidatos.filter(e=>e.categoria===categoria);if(!grupo.length)continue;
     // Inserção atômica: apenas eventos ainda não enviados entram no resumo.
@@ -72,7 +72,7 @@ module.exports=async(req,res)=>{
     if(!claims?.length)continue;
     // O push, inclusive em versões antigas do app, não leva dados de clientes
     // para a tela bloqueada. O detalhe continua disponível na central logada.
-    try{await webpush.sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:s.user_id,title:'GLR Consultoria',body:perfil.tipo==='portal'?'Você tem novas vendas. Abra a GLR para ver os detalhes.':'Você tem novos avisos. Abra a GLR para ver os detalhes.',url:perfil.tipo==='portal'?'/index.html#notificacoes':'/index.html#decisoes?aba=notificacoes',tag:'glr-'+categoria}),{TTL:3600});enviados++;}
+    try{await webpush.sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:s.user_id,title:'GLR Consultoria',body:perfil.tipo==='portal'?textoPortal[categoria]+' Abra a GLR para ver os detalhes.':'Você tem novos avisos. Abra a GLR para ver os detalhes.',url:perfil.tipo==='portal'?'/index.html#notificacoes':'/index.html#decisoes?aba=notificacoes',tag:'glr-'+categoria}),{TTL:3600});enviados++;}
     catch(e){falhas++;if([404,410].includes(e.statusCode)){await db('push_subscriptions?endpoint=eq.'+encodeURIComponent(s.endpoint),{method:'DELETE'});break;}else for(const c of claims)await db('push_deliveries?endpoint=eq.'+encodeURIComponent(s.endpoint)+'&evento=eq.'+encodeURIComponent(c.evento),{method:'DELETE'});}
    }
   }

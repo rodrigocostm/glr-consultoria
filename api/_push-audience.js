@@ -8,13 +8,17 @@ function perfilUsuario(u,portais,staff){
 }
 function preferencias(p,tipo){const base=core.preferencias(p);return {...base,vendometro:p?.vendometro!==false,oscilacao:p?.oscilacao!==false,resumo_diario:p?.resumo_diario!==false,gestores:p?.gestores!==false,projecao:p?.projecao!==false,playbook:p?.playbook!==false,curva_a:p?.curva_a!==false,prejuizo:p?.prejuizo!==false,...(tipo==='consultoria'?{vendas:false,metas:false,agentes:false}:{vendometro:false,agentes:false,gestores:false})};}
 function autorizado(perfil,p,e){if(!perfil)return false;if(perfil.tipo==='portal'&&['metas','projecao'].includes(e.categoria)&&!perfil.metasPermitidas)return false;if(!(perfil.tipo==='consultoria'?['vendometro','saldo','oscilacao','resumo_diario','gestores','projecao','curva_a','prejuizo','playbook']:['vendas','saldo','metas','resumo_diario','projecao','curva_a']).includes(e.categoria))return false;if(perfil.tipo==='portal'&&(!e.contas?.length||!e.contas.every(id=>perfil.contas.includes(String(id)))))return false;return !!p[e.categoria]&&(!p.contas.length||e.contas.every(id=>p.contas.includes(String(id))));}
+const TIPOS_PUSH_PORTAL=Object.freeze({vendas:'venda:',saldo:'agente:',metas:'meta:',projecao:'projecao:'});
 function preferenciasPush(p,tipo){
  const base=preferencias(p,tipo);
- if(tipo==='portal')for(const k of Object.keys(base))if(!['vendas','contas','silencio','inicio','fim'].includes(k))base[k]=false;
+ if(tipo==='portal')for(const k of Object.keys(base))if(!Object.hasOwn(TIPOS_PUSH_PORTAL,k)&&!['contas','silencio','inicio','fim'].includes(k))base[k]=false;
  return base;
 }
 function autorizadoPush(perfil,p,e){
- if(perfil?.tipo==='portal'&&(e.categoria!=='vendas'||!e.chave?.startsWith('venda:')||e.contas?.length!==1))return false;
+ if(perfil?.tipo==='portal'){
+  if(!Object.hasOwn(TIPOS_PUSH_PORTAL,e.categoria)||!e.chave?.startsWith(TIPOS_PUSH_PORTAL[e.categoria]))return false;
+  if(['vendas','saldo'].includes(e.categoria)&&e.contas?.length!==1)return false;
+ }
  return autorizado(perfil,p,e);
 }
 function carteira(vinc,clientes,selecionadas=[]){const ativos=new Set((clientes||[]).map(c=>String(c.id)));const mapa=new Map();for(const [cli,lista]of Object.entries(vinc||{})){if(!ativos.has(cli))continue;for(const c of lista||[]){const id=String(c.param_to_use?.shopId||c.param_to_use?.meliUserId||c.contaId||c.external_id);if(selecionadas.length&&!selecionadas.includes(id))continue;mapa.set(mkt(c.marketplace)+':'+id,{id,mkt:mkt(c.marketplace),nome:c.tags?.[0]?.name||c.nickname||id});}}return mapa;}

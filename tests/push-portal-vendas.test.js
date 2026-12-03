@@ -9,7 +9,7 @@ const carregar=(path,deps)=>{
  vm.runInNewContext(readFileSync(require.resolve(path),'utf8'),{module:m,require:k=>deps[k],Date,Intl,console});
  return m.exports;
 };
-test('cron só envia vendas novas válidas da conta de cada portal, sem alterar central nem equipe',async()=>{
+test('cron envia só categorias autorizadas e isola as contas de cada portal',async()=>{
  const agora=new Date(), em=new Date(+agora-60000).toISOString();
  const velho=new Date(+agora-3*3600000).toISOString();
  const inicio=new Date(+agora-2*3600000).toISOString();
@@ -33,14 +33,14 @@ test('cron só envia vendas novas válidas da conta de cada portal, sem alterar 
  const cron=carregar('../api/push-cron.js',{
   '../js/data':{clienteNosTotais:()=>true},'./_auth':{cronAuthorized:()=>true},'./_push-db':push,
   './_notification-center':{registrar:async(id,_,eventos)=>central.push([id,eventos])},
-  './_push-events':{gerarEventos:()=>({alterados:[],eventos:[{categoria:'projecao',chave:'projecao:a',contas:['a'],em}]}),resumoAnterior:()=>({categoria:'resumo_diario',chave:'dia',contas:['a'],em})},
+  './_push-events':{gerarEventos:()=>({alterados:[],eventos:[{categoria:'projecao',chave:'projecao:a',contas:['a'],em},{categoria:'projecao',chave:'projecao:misturada',contas:['a','b'],em},{categoria:'projecao',chave:'projecao:b',contas:['b'],em},{categoria:'curva_a',chave:'curvaA:a',contas:['a'],em}]}),resumoAnterior:()=>({categoria:'resumo_diario',chave:'dia',contas:['a'],em})},
   './_push-core':require('../api/_push-core'),'./_push-audience':audience,
   './_playbook':{registros:async()=>[],eventos:()=>[]},
   './_vendas-prejuizo':{carregar:async()=>({grupos:[],cache:{em:+agora}})},
  });
  const res={json:x=>x,status:()=>res};
  assert.equal((await cron({},res)).ok,true);
- assert.deepEqual(claims.filter(x=>x.endpoint==='sz').map(x=>x.evento),['venda:ml:a:nova']);
+ assert.deepEqual(claims.filter(x=>x.endpoint==='sz').map(x=>x.evento),['venda:ml:a:nova','agente:1','projecao:a']);
  assert.deepEqual(claims.filter(x=>x.endpoint==='outro').map(x=>x.evento),['venda:ml:b:outra']);
  assert.ok(claims.some(x=>x.endpoint==='equipe'&&x.evento==='agente:1'));
  assert.ok(central.find(([id])=>id==='sz')[1].some(e=>e.categoria==='saldo'));
@@ -51,10 +51,17 @@ test('cron só envia vendas novas válidas da conta de cada portal, sem alterar 
  assert.ok(!JSON.stringify(aviso).includes('venda:ml:a:nova'));
 });
 test('preferências do portal não reativam outras categorias e respeitam filtro por conta',()=>{
- const perfil={tipo:'portal',contas:['a','b']};
+ const perfil={tipo:'portal',contas:['a','b'],metasPermitidas:true};
  const p=audience.preferenciasPush({contas:['a'],saldo:true,resumo_diario:true},'portal');
- assert.equal(p.saldo,false);
+ assert.equal(p.saldo,true);
  assert.equal(p.resumo_diario,false);
+ const meta={categoria:'metas',chave:'meta:cliente:dia',contas:['a']};
+ assert.equal(audience.autorizadoPush(perfil,p,meta),true);
+ assert.equal(audience.autorizadoPush({...perfil,metasPermitidas:false},p,meta),false);
+ assert.equal(audience.autorizadoPush(perfil,{...p,metas:false},meta),false);
+ assert.equal(audience.autorizadoPush(perfil,p,{...meta,chave:'agente:1'}),false);
+ assert.equal(audience.autorizadoPush(perfil,p,{...meta,contas:['a','b']}),false);
+ assert.equal(audience.autorizadoPush(perfil,{...p,resumo_diario:true},{...meta,categoria:'resumo_diario',chave:'dia'}),false);
  assert.equal(audience.autorizadoPush(perfil,p,{categoria:'vendas',chave:'venda:ml:b:1',contas:['b']}),false);
  assert.equal(audience.autorizadoPush(perfil,p,{categoria:'vendas',chave:'venda:ml:a:1',contas:[]}),false);
  assert.equal(audience.autorizadoPush(perfil,p,{categoria:'vendas',chave:'venda:ml:a:1',contas:['a']}),true);
@@ -67,5 +74,5 @@ test('portal não pode enviar push de teste mesmo fora da pausa',async()=>{
  const res={status:n=>{res.code=n;return res;},json:x=>x};
  const result=await handler({method:'POST',body:{endpoint:'https://push.example',testar:true}},res);
  assert.equal(res.code,403);
- assert.match(result.error,/exclusivo para vendas/);
+ assert.match(result.error,/não envia notificações de teste/);
 });

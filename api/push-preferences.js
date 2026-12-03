@@ -10,7 +10,7 @@ module.exports=async(req,res)=>{
   if(!rows?.length)return res.status(404).json({error:'Ative as notificações neste dispositivo primeiro'});
   if(req.method==='GET')return res.json({preferencias:preferencias(rows[0].preferencias,tipo)});
   if(req.body.testar){
-   if(tipo==='portal')return res.status(403).json({error:'O push do portal é exclusivo para vendas novas.'});
+   if(tipo==='portal')return res.status(403).json({error:'O portal não envia notificações de teste.'});
    if(pushPausado())return res.status(503).json({error:'Notificações push pausadas temporariamente.'});
    const [s]=await db(path+'&select=endpoint,p256dh,auth');
    await vapid().sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:user.id,title:'GLR · Notificações funcionando',body:'Este é um teste do seu dispositivo. Avisos do seu perfil seguem suas preferências.',url:'/index.html',tag:'glr-teste'}),{TTL:300});
