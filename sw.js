@@ -1,7 +1,7 @@
 // Mostra notificações só para o usuário vinculado neste navegador.
 const GLR_PUSH_CACHE = 'glr-push-session-v1';
 const GLR_PUSH_SESSION = '/__glr_push_session';
-const ROTAS_PUSH = new Set(['/index.html#notificacoes', '/index.html#decisoes?aba=notificacoes', '/index.html']);
+const ROTAS_PUSH = new Set(['/index.html#notificacoes', '/index.html#decisoes?aba=notificacoes', '/index.html#rastreamento', '/index.html']);
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));

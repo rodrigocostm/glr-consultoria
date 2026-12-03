@@ -7,7 +7,8 @@
 // cap deliberado pra manter o cron rápido/barato; não escaneia catálogos
 // inteiros. Se precisar de mais cobertura, dá pra paginar depois.
 
-const { vapid } = require('./_push-db');
+const { pushPausado } = require('./_push-db');
+const { enviarAvisoEquipe } = require('./_push-equipe');
 
 const SUPABASE_URL = 'https://rrodqlejqyaoomutriiw.supabase.co';
 const sbHeaders = (extra = {}) => {
@@ -53,13 +54,7 @@ module.exports = async function handler(req, res) {
   const isVercelCron = require('./_auth').cronAuthorized(req);
   if (!isVercelCron) return res.status(401).json({ error: 'unauthorized' });
 
-  // VAPID só é necessário pra ENVIAR a notificação — sem ele, o escaneamento e o
-  // histórico continuam funcionando normalmente, só o aviso por push que não sai
-  // (antes isso derrubava a função inteira antes mesmo de escanear qualquer preço).
-  let webpush;
-  try { webpush = vapid(); } catch {}
-  const pushDisponivel = Boolean(webpush);
-
+  // A leitura e o histórico independem das notificações.
   try {
     const apiKey = process.env.MCP_API_KEY;
     if (!apiKey) return res.status(200).json({ ok: true, skip: 'MCP_API_KEY não configurada no servidor' });
@@ -136,35 +131,8 @@ module.exports = async function handler(req, res) {
     await sbSet('glr_track_precos_log', logArr.slice(0, 500));
 
     if (!mudancas.length) return res.status(200).json({ ok: true, mudancas: 0 });
-    if (!pushDisponivel) return res.status(200).json({ ok: true, mudancas: mudancas.length, aviso: 'Push indisponível — mudanças salvas no histórico, sem envio de notificação.' });
-
-    const subsResp = await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?select=*`, {
-      headers: sbHeaders(),
-    });
-    const subs = await subsResp.json();
-
-    const exemplos = mudancas.slice(0, 3).map(m => `${m.nome}: ${R$(m.de)} → ${R$(m.para)}`).join('\n');
-    const payload = JSON.stringify({
-      title: `💲 ${mudancas.length} preço(s) mudou(aram) hoje`,
-      body: exemplos + (mudancas.length > 3 ? `\n+ ${mudancas.length - 3} outro(s)` : ''),
-      url: '/index.html#rastreamento',
-      tag: 'preco',
-    });
-
-    let enviados = 0;
-    for (const s of subs) {
-      try {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload);
-        enviados++;
-      } catch(e) {
-        if (e.statusCode === 410 || e.statusCode === 404) {
-          await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(s.endpoint)}`, {
-            method: 'DELETE', headers: sbHeaders(),
-          }).catch(()=>{});
-        }
-      }
-    }
-
+    if (pushPausado()) return res.status(200).json({ ok: true, mudancas: mudancas.length, enviados: 0 });
+    const enviados = await enviarAvisoEquipe({tag:'precos',url:'/index.html#rastreamento'});
     return res.status(200).json({ ok: true, mudancas: mudancas.length, dispositivos: subs.length, enviados });
   } catch(e) {
     return res.status(500).json({ error: e.message });
