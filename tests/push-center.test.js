@@ -9,7 +9,7 @@ test('rotina agrupa vendas, ignora histórico anterior à inscrição e deduplic
  const dbModule=require('../api/_push-db');const auth=require('../api/_auth');const old=auth.cronAuthorized;auth.cronAuthorized=()=>true;
  let enviados=0;const claims=new Set(),agora=new Date(),inscrito=new Date(agora-10000).toISOString();
  dbModule.usuarioPerfil=async()=>({tipo:'portal',contas:['a']});
- dbModule.vapid=()=>({sendNotification:async(_,payload)=>{enviados++;const d=JSON.parse(payload);assert.equal(d.tag,'glr-vendas');assert.equal(d.recipient,'u');assert.equal(d.title,'GLR Consultoria');assert.equal(d.body,'Você tem novos avisos. Abra a GLR para ver os detalhes.');}});
+ dbModule.vapid=()=>({sendNotification:async(_,payload)=>{enviados++;const d=JSON.parse(payload);assert.equal(d.tag,'glr-vendas');assert.equal(d.recipient,'u');assert.equal(d.title,'GLR Consultoria');assert.equal(d.body,'Você tem novas vendas. Abra a GLR para ver os detalhes.');}});
  dbModule.config=async k=>k==='glr_clientes'?[]:{};
  const p=(id,em)=>({marketplace:'shopee',conta_id:'a',pedido_id:id,criado_em:em,situacao:'valido',status_original:'READY_TO_SHIP',valor_bruto:100});
  dbModule.db=async(path,opt)=>{
