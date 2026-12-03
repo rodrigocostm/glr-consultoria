@@ -69,11 +69,9 @@ module.exports=async(req,res)=>{
     // Inserção atômica: apenas eventos ainda não enviados entram no resumo.
     const claims=await db('push_deliveries?on_conflict=endpoint,evento',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(grupo.map(e=>({endpoint:s.endpoint,evento:e.chave})))});
     if(!claims?.length)continue;
-    const novos=new Set(claims.map(c=>c.evento)),lista=grupo.filter(e=>novos.has(e.chave));
-    const titulo={playbook:'Revisões do playbook',vendas:'Novas vendas',saldo:'Saldo de Ads',metas:'Metas dos clientes',agentes:'Alertas dos agentes',vendometro:'Resultado do Vendômetro',oscilacao:'Oscilação de gasto em Ads',resumo_diario:'Resumo do dia anterior',gestores:'Meta diária do gestor',projecao:'Cliente com projeção em queda',curva_a:'Produto curva A sem estoque',prejuizo:'Vendas com prejuízo'}[categoria];
-    const valor=lista.reduce((n,e)=>n+(e.valor||0),0);
-    const texto=categoria==='vendas'?`${lista.length} pedido(s) pago(s) · ${core.dinheiro(valor)}\n${[...new Set(lista.map(e=>e.plataforma))].join(', ')}. Sem estimativa de lucro.`:lista.slice(0,2).map(e=>e.titulo+': '+e.texto).join('\n')+(lista.length>2?`\nMais ${lista.length-2} alertas no sistema.`:'');
-    try{await webpush.sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({title:'GLR · '+titulo,body:texto,url:perfil.tipo==='portal'?'/index.html#notificacoes':'/index.html#decisoes?aba=notificacoes',tag:'glr-'+categoria}),{TTL:3600});enviados++;}
+    // O push, inclusive em versões antigas do app, não leva dados de clientes
+    // para a tela bloqueada. O detalhe continua disponível na central logada.
+    try{await webpush.sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:s.user_id,title:'GLR Consultoria',body:'Você tem novos avisos. Abra a GLR para ver os detalhes.',url:perfil.tipo==='portal'?'/index.html#notificacoes':'/index.html#decisoes?aba=notificacoes',tag:'glr-'+categoria}),{TTL:3600});enviados++;}
     catch(e){falhas++;if([404,410].includes(e.statusCode)){await db('push_subscriptions?endpoint=eq.'+encodeURIComponent(s.endpoint),{method:'DELETE'});break;}else for(const c of claims)await db('push_deliveries?endpoint=eq.'+encodeURIComponent(s.endpoint)+'&evento=eq.'+encodeURIComponent(c.evento),{method:'DELETE'});}
    }
   }

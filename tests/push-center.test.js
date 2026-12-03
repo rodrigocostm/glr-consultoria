@@ -9,7 +9,7 @@ test('rotina agrupa vendas, ignora histórico anterior à inscrição e deduplic
  const dbModule=require('../api/_push-db');const auth=require('../api/_auth');const old=auth.cronAuthorized;auth.cronAuthorized=()=>true;
  let enviados=0;const claims=new Set(),agora=new Date(),inscrito=new Date(agora-10000).toISOString();
  dbModule.usuarioPerfil=async()=>({tipo:'portal',contas:['a']});
- dbModule.vapid=()=>({sendNotification:async(_,payload)=>{enviados++;const d=JSON.parse(payload);assert.match(d.body,/2 pedido/);assert.ok(!d.body.includes('Margem:'));}});
+ dbModule.vapid=()=>({sendNotification:async(_,payload)=>{enviados++;const d=JSON.parse(payload);assert.equal(d.tag,'glr-vendas');assert.equal(d.recipient,'u');assert.equal(d.title,'GLR Consultoria');assert.equal(d.body,'Você tem novos avisos. Abra a GLR para ver os detalhes.');}});
  dbModule.config=async k=>k==='glr_clientes'?[]:{};
  const p=(id,em)=>({marketplace:'shopee',conta_id:'a',pedido_id:id,criado_em:em,situacao:'valido',status_original:'READY_TO_SHIP',valor_bruto:100});
  dbModule.db=async(path,opt)=>{
@@ -23,7 +23,7 @@ test('rotina agrupa vendas, ignora histórico anterior à inscrição e deduplic
  };
  dbModule.listar=dbModule.db;
  delete require.cache[require.resolve('../api/push-cron')];const handler=require('../api/push-cron');
- const r=()=>({status(c){this.code=c;return this;},json(b){this.body=b;}});const a=r();await handler({},a);assert.equal(a.body.enviados,1);const b=r();await handler({},b);assert.equal(b.body.enviados,0);assert.equal(enviados,1);auth.cronAuthorized=old;
+ const r=()=>({status(c){this.code=c;return this;},json(b){this.body=b;}});const a=r();await handler({},a);assert.equal(a.body.enviados,1);const b=r();await handler({},b);assert.equal(b.body.enviados,0);assert.equal(enviados,1);assert.equal(claims.size,2);auth.cronAuthorized=old;
 });
 
 
@@ -31,7 +31,7 @@ test('resumo da meia-noite é enviado mesmo no silêncio noturno',async()=>{
  const RealDate=Date,agora=new RealDate('2026-11-23T03:00:00Z');global.Date=class extends RealDate{constructor(...args){super(...(args.length?args:[+agora]));}static now(){return +agora;}};
  const auth=require('../api/_auth'),old=auth.cronAuthorized;auth.cronAuthorized=()=>true;const m=require('../api/_push-db');let envios=0;
  m.usuarioPerfil=async()=>({tipo:'consultoria',contas:null});m.config=async k=>k==='glr_clientes'?[{id:1,nome:'Cliente'}]:k==='glr_gestores'?[]:k==='glr_mc_vinculos'?{1:[{marketplace:'ml',external_id:'a'}]}:{};
- m.vapid=()=>({sendNotification:async(_,payload)=>{const p=JSON.parse(payload);assert.match(p.title,/Resumo do dia anterior/);assert.match(p.body,/200,00/);envios++;}});
+ m.vapid=()=>({sendNotification:async(_,payload)=>{const p=JSON.parse(payload);assert.equal(p.tag,'glr-resumo_diario');assert.equal(p.recipient,'u');assert.doesNotMatch(p.body,/200,00/);envios++;}});
  m.db=async(path,opt)=>{
   if(path==='push_subscriptions?select=*')return [{endpoint:'e',user_id:'u',criado_em:'2026-11-21T12:00:00Z',preferencias:{silencio:true}}];
   if(path.startsWith('glr_staff'))return [{user_id:'u'}];

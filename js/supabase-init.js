@@ -441,7 +441,7 @@ window.fazerLogin = async function() {
   if (btn) { btn.textContent = 'Entrando...'; btn.disabled = true; btn.style.opacity = '0.7'; }
 
   try {
-  const { error } = await _comPrazo(_sb.auth.signInWithPassword({ email, password: senha }));
+  const { data, error } = await _comPrazo(_sb.auth.signInWithPassword({ email, password: senha }));
 
   if (error) {
     // mostra o motivo de verdade: "e-mail não confirmado" aparecia como senha errada
@@ -456,6 +456,7 @@ window.fazerLogin = async function() {
   // Verifica tipo ANTES de expor qualquer conteúdo
   const portalCfg = await _detectarPortalCliente(email);
   if (portalCfg?.bloqueado) return; // acesso do portal desativado: já saiu e mostrou o aviso
+  await _sincronizarPushDaSessao(data?.session);
 
   document.getElementById('glr-login-overlay')?.remove();
 
@@ -524,15 +525,29 @@ window.salvarNovaSenha = async function() {
   const { error } = await _sb.auth.updateUser({ password: a });
   if (error) { mostrarNovaSenha('Não consegui salvar: ' + error.message); return; }
   document.getElementById('glr-nova-senha')?.remove();
-  await _sb.auth.signOut();
+  await _sairDaSessaoGLR();
   mostrarLogin('Senha alterada. Entre com a nova senha.');
 };
-_sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') mostrarNovaSenha(); });
+async function _sincronizarPushDaSessao(sessao) {
+  if (typeof PushNotif === 'undefined') return;
+  try { await _comPrazo(PushNotif.sincronizarSessao(sessao?.user?.id), 2500); } catch (e) {}
+}
+async function _sairDaSessaoGLR() {
+  if (typeof PushNotif !== 'undefined') {
+    try { await _comPrazo(PushNotif.desativar(), 3500); } catch (e) {}
+  }
+  return _sb.auth.signOut();
+}
+_sb.auth.onAuthStateChange(ev => {
+  if (ev === 'PASSWORD_RECOVERY') mostrarNovaSenha();
+  // Também limpa o dispositivo quando a sessão é encerrada em outra aba.
+  if (ev === 'SIGNED_OUT') void _sincronizarPushDaSessao(null);
+});
 
 // ── Fazer Logout ──────────────────────────────────────────────
 window.fazerLogout = async function() {
   window._portalConfig = null;
-  await _sb.auth.signOut();
+  await _sairDaSessaoGLR();
   GLR_KEYS.forEach(k => localStorage.removeItem(k));
   mostrarLogin();
 };
@@ -587,6 +602,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const { data: { session } } = await _comPrazo(_sb.auth.getSession(), 12000);
 
     if (!session) {
+      await _sincronizarPushDaSessao(null);
       // Sem sessão: só mostra o login direto se veio da própria landing (?login=1) —
       // senão manda pra landing.html, que é a ÚNICA versão da página de vendas agora.
       // Antes existia uma cópia inteira da landing embutida aqui (mostrarVendas()),
@@ -605,6 +621,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Verifica tipo ANTES de sincronizar qualquer dado admin
     const portalCfg = await _detectarPortalCliente(userEmail);
     if (portalCfg?.bloqueado) { _ocultarLoadingInicial(); return; }
+    await _sincronizarPushDaSessao(session);
 
     if (portalCfg) {
       window._glrAcessoPronto = true;
@@ -644,7 +661,7 @@ async function _detectarPortalCliente(email) {
   if (error) throw new Error(GLR_CONEXAO_INDISPONIVEL);
   if (!error && access?.role === 'staff') return null;
   if (!error && access?.role === 'portal' && access.portal) return access.portal;
-  await _sb.auth.signOut();
+  await _sairDaSessaoGLR();
   GLR_KEYS.forEach(k => localStorage.removeItem(k));
   mostrarLogin(error ? 'Não foi possível verificar suas permissões. Tente novamente.' : 'Acesso não autorizado ou desativado. Fale com a GLR Consultoria.');
   return { bloqueado: true };
