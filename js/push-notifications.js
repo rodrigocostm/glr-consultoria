@@ -99,6 +99,7 @@ const PushNotif = {
       const headers = await this._headers(sessao);
       const cfgResponse=await fetch('/api/push-subscribe',{headers});
       const cfg=await cfgResponse.json();
+      if (cfg.pausado) throw new Error('Notificações push pausadas temporariamente.');
       if(!cfgResponse.ok || !cfg.pronto) throw new Error(cfg.error || 'Envio push ainda não configurado no servidor');
       this.VAPID_PUBLIC_KEY=cfg.publicKey;
       const reg = await navigator.serviceWorker.register('/sw.js');
@@ -169,6 +170,13 @@ const PushNotif = {
     document.body.append(d);d.showModal();
     const status=d.querySelector('#push-status'),statusMsg=t=>status.textContent=t;
     d.querySelector('#push-close').onclick=()=>d.close();
+    if (perfil.pausado) {
+      statusMsg('Notificações push pausadas temporariamente. Os avisos continuam na central.');
+      d.querySelector('#push-save').disabled = true;
+      d.querySelector('#push-test').disabled = true;
+      d.querySelector('#push-off').onclick = () => this.desativar();
+      return;
+    }
     let pronto=false;
     try {
       const contas=await MarketplaceAPI.listAccounts();const select=d.querySelector('#push-contas');

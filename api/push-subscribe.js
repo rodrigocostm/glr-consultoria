@@ -9,7 +9,7 @@ module.exports = async function handler(req, res) {
   if (!['GET','POST'].includes(req.method)) return res.status(405).json({ error: 'Method not allowed' });
 
   const identity = await require('./_auth').requireEquipeOuPortal(req,res); if (!identity) return; const user=identity.user;
-  if(req.method==='GET') return res.json({perfil:identity.role==='portal'?'portal':'consultoria',contasPermitidas:identity.portal?.contaIds||null,publicKey:process.env.VAPID_PUBLIC_KEY || null,pronto:!!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)});
+  if(req.method==='GET') { const pausado=require('./_push-db').pushPausado(); return res.json({perfil:identity.role==='portal'?'portal':'consultoria',contasPermitidas:identity.portal?.contaIds||null,publicKey:process.env.VAPID_PUBLIC_KEY || null,pausado,pronto:!pausado&&!!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY)}); }
   const sub = req.body || {};
   const endpoint = sub.endpoint;
   const p256dh = sub.keys?.p256dh;

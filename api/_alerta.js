@@ -7,12 +7,11 @@
 // Sem VAPID configurada não envia nada (e não quebra quem chamou).
 // Arquivo com "_" na frente: não vira rota na Vercel.
 // ============================================================
-const webpush = require('web-push');
+const { vapid } = require('./_push-db');
 
 async function avisar(sbSelect, titulo, corpo, tag, url) {
-  const pub = process.env.VAPID_PUBLIC_KEY, priv = process.env.VAPID_PRIVATE_KEY;
-  if (!pub || !priv) return 0;
-  webpush.setVapidDetails('mailto:contatoconsultoriaglr@gmail.com', pub, priv);
+  let webpush;
+  try { webpush = vapid(); } catch { return 0; }
   const subs = await sbSelect('push_subscriptions', 'select=endpoint,p256dh,auth').catch(() => []);
   const payload = JSON.stringify({ title: titulo, body: corpo, url: url || '/index.html', tag: tag || 'sistema' });
   let n = 0;
