@@ -143,3 +143,9 @@ body:is(.glr-landing,.glr-blog,.glr-shopee,.glr-calculadora) {font-family:var(--
 /* Logo com seta: proporção original preservada em todas as aplicações. */
 .glr-calculadora .logo-row img {width:124px;}
 .glr-shopee .logo-row img {width:150px!important;}
+
+.glr-auth-privacy {color:inherit;text-decoration:underline;text-underline-offset:.18em;}
+.glr-sidebar-privacy {display:flex;align-items:center;gap:8px;padding:6px;border-radius:6px;color:var(--text-muted);font-size:12px;text-decoration:none;}
+.glr-sidebar-privacy:hover {background:var(--bg-subtle);color:var(--text-primary);text-decoration:underline;}
+.glr-sidebar-privacy svg {flex:none;}
+@media(min-width:769px){body.sidebar-mini .glr-sidebar-privacy{justify-content:center;}}
