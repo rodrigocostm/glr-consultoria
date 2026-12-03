@@ -14,6 +14,7 @@
 // ============================================================
 const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
 const { conferirFreteCompartilhado, compradorNaOrdem } = require('./_ml-frete');
+const { validarLote, auditarPedido } = require('./_ml-releitura-frete');
 const { waitUntil } = require('@vercel/functions');
 const { AGENDA_AGENTE, agoraBRT } = require('./_agenda-agente');
 const consumo = require('./_consumo');
@@ -92,7 +93,7 @@ async function mcpCall(apiKey, action, params) {
     catch (e) { if (t >= 2 || !/plano cobre|contas conectadas/i.test(String(e?.message || ''))) throw e; await new Promise(r => setTimeout(r, 1500 * (t + 1))); }
   }
 }
-async function mcpCall1(apiKey, action, params) {
+async function mcpCall1(apiKey, action, params, signal) {
   // Cota do plano estourou nesta rodada: não gasta mais chamada até a próxima
   if (consumo.limiteAtingido()) throw new Error('Limite diário do plano atingido (Tiops) — aguardando renovação às 21h');
   consumo.contar(action);
@@ -100,6 +101,7 @@ async function mcpCall1(apiKey, action, params) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
     body: JSON.stringify({ action, params: params || {} }),
+    ...(signal ? { signal } : {}),
   });
   const json = await r.json();
   if (!r.ok || (json.status && json.status !== 200) || (json.error && String(json.error).trim())) {
@@ -1716,6 +1718,29 @@ module.exports = async function handler(req, res) {
   if (!token || !esperado || token !== esperado) return res.status(401).json({ error: 'não autorizado' });
 
   const { modo = 'incremental', conta = null } = req.body || {};
+  if (modo === 'auditar_frete_ml') {
+    // Somente leitura. O modo usa o token do sincronizador já validado acima,
+    // não dispara agentes, não atualiza pedidos e não devolve a resposta bruta.
+    const pedidos = req.body?.pedidos;
+    if (!validarLote(conta, pedidos)) return res.status(400).json({ error: 'Conta ou lote inválido' });
+    try {
+      const rows = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${conta}&situacao=eq.valido&pedido_id=in.(${pedidos.join(',')})&select=pedido_id,conta_id,valor_bruto,liquido,frete,taxas`);
+      const porId = new Map(rows.map(p => [String(p.pedido_id), p]));
+      const resultados = [];
+      for (let i = 0; i < pedidos.length; i += 3) {
+        const lote = await Promise.all(pedidos.slice(i, i + 3).map(pedido_id => {
+          const pedido = porId.get(pedido_id);
+          return pedido ? auditarPedido(pedido, path => mcpCall1(apiKey, 'raw', { method: 'GET', path, meliUserId: conta }, AbortSignal.timeout(8000)))
+            : { pedido_id, status: 'fora_da_base' };
+        }));
+        resultados.push(...lote);
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      return res.status(200).json({ ok: true, modo, resultados });
+    } catch (e) {
+      return res.status(503).json({ error: 'Não foi possível conferir o lote.' });
+    }
+  }
   if (modo === 'saude') {
     const forcar = !!(req.body || {}).forcar;
     if ((req.body || {}).esperar) return res.status(200).json({ ok: true, modo, ...(await saudeAPI(apiKey, { forcar })) });
