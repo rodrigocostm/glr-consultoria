@@ -8,6 +8,15 @@ function perfilUsuario(u,portais,staff){
 }
 function preferencias(p,tipo){const base=core.preferencias(p);return {...base,vendometro:p?.vendometro!==false,oscilacao:p?.oscilacao!==false,resumo_diario:p?.resumo_diario!==false,gestores:p?.gestores!==false,projecao:p?.projecao!==false,playbook:p?.playbook!==false,curva_a:p?.curva_a!==false,prejuizo:p?.prejuizo!==false,...(tipo==='consultoria'?{vendas:false,metas:false,agentes:false}:{vendometro:false,agentes:false,gestores:false})};}
 function autorizado(perfil,p,e){if(!perfil)return false;if(perfil.tipo==='portal'&&['metas','projecao'].includes(e.categoria)&&!perfil.metasPermitidas)return false;if(!(perfil.tipo==='consultoria'?['vendometro','saldo','oscilacao','resumo_diario','gestores','projecao','curva_a','prejuizo','playbook']:['vendas','saldo','metas','resumo_diario','projecao','curva_a']).includes(e.categoria))return false;if(perfil.tipo==='portal'&&(!e.contas?.length||!e.contas.every(id=>perfil.contas.includes(String(id)))))return false;return !!p[e.categoria]&&(!p.contas.length||e.contas.every(id=>p.contas.includes(String(id))));}
+function preferenciasPush(p,tipo){
+ const base=preferencias(p,tipo);
+ if(tipo==='portal')for(const k of Object.keys(base))if(!['vendas','contas','silencio','inicio','fim'].includes(k))base[k]=false;
+ return base;
+}
+function autorizadoPush(perfil,p,e){
+ if(perfil?.tipo==='portal'&&(e.categoria!=='vendas'||!e.chave?.startsWith('venda:')||e.contas?.length!==1))return false;
+ return autorizado(perfil,p,e);
+}
 function carteira(vinc,clientes,selecionadas=[]){const ativos=new Set((clientes||[]).map(c=>String(c.id)));const mapa=new Map();for(const [cli,lista]of Object.entries(vinc||{})){if(!ativos.has(cli))continue;for(const c of lista||[]){const id=String(c.param_to_use?.shopId||c.param_to_use?.meliUserId||c.contaId||c.external_id);if(selecionadas.length&&!selecionadas.includes(id))continue;mapa.set(mkt(c.marketplace)+':'+id,{id,mkt:mkt(c.marketplace),nome:c.tags?.[0]?.name||c.nickname||id});}}return mapa;}
 function resumoVendometro(pedidos,ads,contas,agora,cobertura=false){
  const dia=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(agora);
@@ -24,6 +33,6 @@ function oscilacoes(ads,contas,agora){
  out.push({chave:'oscilacao:'+k+':'+data(1),categoria:'oscilacao',contas:[c.id],em:new Date(inicio).toISOString(),titulo:c.nome,texto:`ADS ontem: ${core.dinheiro(ontem)}; média dos 7 dias anteriores: ${core.dinheiro(media)}. ${media>0?`${delta>=0?'+':''}${(delta/media*100).toFixed(0)}%`:'Sem gasto na referência'}. Revisar orçamento e campanhas.`,url:'/index.html#vendometro'});
  }return out;
 }
-module.exports={perfilUsuario,preferencias,autorizado,carteira,resumoVendometro,oscilacoes};
+module.exports={perfilUsuario,preferencias,autorizado,preferenciasPush,autorizadoPush,carteira,resumoVendometro,oscilacoes};
 
 
