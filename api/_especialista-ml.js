@@ -36,6 +36,16 @@ Você recebe as RECOMENDAÇÕES CANDIDATAS (já calculadas por regra, com númer
 - Escrever a "estrategia" da conta: 2 a 4 frases curtas com o que está travando o crescimento e a direção das próximas 2 semanas, usando os dados das campanhas (parcela de impressões, perdas por orçamento/classificação, ACOS × limite, TACOS × teto).
 Dentro dos textos, nunca use aspas duplas (para citar produto ou campanha use aspas simples). Responda APENAS um JSON válido: {"escolhidas":[{"id":"<id da candidata>","prioridade":1,"porque":"..."}],"estrategia":"...","esperar":["<o que NÃO fazer agora e por quê, 1 frase cada, no máximo 3>"]}`;
 
+// Custo (03/12/2026): o especialista é ~80% do gasto com a API. Antes, ~40% das
+// respostas batiam no limite de tokens (o raciocínio do modelo consumia o espaço),
+// o JSON vinha cortado e o código pedia de novo e ainda caía no revisar — 2 a 3
+// chamadas por conta. Agora: esforço "medium" (pensa menos, mesma qualidade para
+// escolher entre candidatas já calculadas), limite maior para terminar na 1ª vez,
+// e as instruções fixas ficam no cache (as ~60 contas rodam juntas às 07:30).
+const MODELO = 'claude-sonnet-5-5';
+const sistemaComCache = texto => [{ type: 'text', text: texto, cache_control: { type: 'ephemeral' } }];
+const PEDIDO = { model: MODELO, output_config: { effort: 'medium' } };
+
 async function revisar({ Anthropic, anthropicKey, conta, candidatos }) {
   const porRegra = () => ({ escolhidas: [...candidatos].sort((a, b) => (b.dados?.prioridade || 0) - (a.dados?.prioridade || 0)).slice(0, 8).map((c, i) => ({ id: c.id, prioridade: i + 1, porque: null })), estrategia: null, esperar: [], fonte: 'regra' });
   if (!anthropicKey || !Anthropic) return { ...porRegra(), erro: 'sem chave da API ou cliente da Anthropic' };
@@ -46,18 +56,20 @@ async function revisar({ Anthropic, anthropicKey, conta, candidatos }) {
   try {
     const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'especialista-ml');
     const r = await client.messages.create({
-      model: 'claude-sonnet-5-5', max_tokens: 3000,
-      system: `${SISTEMA}\n\n${GUIA}`,
+      ...PEDIDO, max_tokens: 6000,
+      system: sistemaComCache(`${SISTEMA}\n\n${GUIA}`),
       messages: [{ role: 'user', content: JSON.stringify(entrada) }],
     });
     const txt = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
     const ler = t => JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
     let j;
     try { j = ler(txt); } catch (e1) {
+      // resposta cortada no limite: pedir de novo daria o mesmo corte (só gastaria)
+      if (r.stop_reason === 'max_tokens') throw new Error('resposta cortada no limite de tokens');
       // JSON quebrado (ex.: aspas dentro de um texto): pede a mesma resposta de novo, corrigida
       const r2 = await client.messages.create({
-        model: 'claude-sonnet-5-5', max_tokens: 3000,
-        system: `${SISTEMA}\n\n${GUIA}`,
+        ...PEDIDO, max_tokens: 6000,
+        system: sistemaComCache(`${SISTEMA}\n\n${GUIA}`),
         messages: [{ role: 'user', content: JSON.stringify(entrada) }, { role: 'assistant', content: txt }, { role: 'user', content: `Esse JSON é inválido (${String(e1.message).slice(0, 120)}). Responda de novo SÓ o JSON válido, com o mesmo conteúdo e sem aspas duplas dentro dos textos.` }],
       });
       j = ler((r2.content || []).filter(b => b.type === 'text').map(b => b.text).join(''));
@@ -178,14 +190,16 @@ async function planejar({ Anthropic, anthropicKey, hoje, dossie, candidatos, tra
     candidatas: candidatos.map(c => ({ id: c.id, titulo: c.titulo, explicacao: String(c.explicacao || '').slice(0, 500), acao: c.dados?.acao, campaign_id: c.dados?.campaign_id ?? null, item_ids: c.dados?.item_ids || null, de: c.dados?.de ?? null, para: c.dados?.para ?? null, impacto_semana_rs: c.dados?.impacto ?? null, tipo_impacto: c.dados?.impacto_tipo || null, grupo: c.dados?.crescimento?.grupo || null })),
   };
   const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'especialista-ml');
-  const pedir = msgs => client.messages.create({ model: 'claude-sonnet-5-5', max_tokens: 8000, system: `${SISTEMA_PLANO}\n\n${GUIA}`, messages: msgs });
+  const pedir = msgs => client.messages.create({ ...PEDIDO, max_tokens: 16000, system: sistemaComCache(`${SISTEMA_PLANO}\n\n${GUIA}`), messages: msgs });
   const texto = r => (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
   const ler = t => JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
   try {
     const msgs = [{ role: 'user', content: JSON.stringify(entrada) }];
-    const t1 = texto(await pedir(msgs));
+    const r1 = await pedir(msgs), t1 = texto(r1);
     let j;
     try { j = ler(t1); } catch (e1) {
+      // resposta cortada no limite: pedir de novo daria o mesmo corte (só gastaria)
+      if (r1.stop_reason === 'max_tokens') return { erro: 'resposta cortada no limite de tokens' };
       j = ler(texto(await pedir([...msgs, { role: 'assistant', content: t1 }, { role: 'user', content: `Esse JSON é inválido (${String(e1.message).slice(0, 120)}). Responda de novo SÓ o JSON válido, com o mesmo conteúdo e sem aspas duplas dentro dos textos.` }])));
     }
     if (!Array.isArray(j?.planos)) return { erro: 'resposta fora do formato' };
