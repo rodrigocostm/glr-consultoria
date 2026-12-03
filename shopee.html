@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" href="/favicon.ico?v=20261115-arrow" sizes="48x48"><link rel="icon" href="/img/favicon.svg?v=20261115-arrow" type="image/svg+xml"><link rel="apple-touch-icon" href="/img/brand/glr-monogram-180.png">
-<title>GLR Consultoria — Gestão para sua loja na Shopee</title>
-<meta name="description" content="Quer vender mais na Shopee sem fazer tudo sozinho? Fale com a gente.">
+<title>GLR Consultoria — Gestão da sua loja nos marketplaces</title>
+<meta name="description" content="Quer vender mais no Mercado Livre, Shopee, Amazon, TikTok Shop e outros marketplaces sem fazer tudo sozinho? Fale com a gente.">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -67,6 +67,10 @@
   }
   .lead-opt:hover { border-color: var(--orange); }
   .lead-opt.selected { border-color: var(--orange); background: var(--orange-soft); color: var(--orange); font-weight: 800; }
+  .lead-dica { font-size: 12.5px; color: var(--text-mute); margin: -8px 0 12px; }
+  .lead-step .btn { margin-top: 14px; }
+  .lead-outro { margin-top: 12px; }
+  .lead-outro .btn { margin-top: 0; }
   .lead-progress { display: flex; gap: 5px; margin-bottom: 20px; }
   .lead-progress div { height: 4px; flex: 1; border-radius: 99px; background: var(--border); }
   .lead-progress div.done { background: var(--orange); }
@@ -114,27 +118,60 @@
 
 <div class="wrap">
   <div class="hero">
-    <div class="badge">🟠 Especialistas em Shopee</div>
-    <h1>Sua loja na Shopee <span class="hl">vendendo mais</span>, sem você fazer tudo sozinho</h1>
+    <div class="badge">Mercado Livre · Shopee · Amazon · TikTok Shop</div>
+    <h1>Sua loja nos marketplaces <span class="hl">vendendo mais</span>, sem você fazer tudo sozinho</h1>
     <p>Preenche rapidinho e nosso time te chama no WhatsApp.<br><strong>Pague somente se vender.</strong></p>
   </div>
 
   <div class="lead-box">
-    <div class="lead-progress"><div id="lp-1" class="done"></div><div id="lp-2"></div><div id="lp-3"></div><div id="lp-4"></div></div>
+    <div class="lead-progress"><div id="lp-1" class="done"></div><div id="lp-2"></div><div id="lp-3"></div><div id="lp-4"></div><div id="lp-5"></div></div>
 
     <div class="lead-step active" data-step="1">
       <h3>Qual o nicho da sua loja?</h3>
       <div class="lead-opts">
-        <div class="lead-opt" data-field="nicho" data-value="Moda">Moda</div>
-        <div class="lead-opt" data-field="nicho" data-value="Eletrônicos">Eletrônicos</div>
-        <div class="lead-opt" data-field="nicho" data-value="Casa e Decoração">Casa e Decoração</div>
-        <div class="lead-opt" data-field="nicho" data-value="Beleza">Beleza</div>
+        <div class="lead-opt" data-field="nicho" data-value="Moda e acessórios">Moda e acessórios</div>
+        <div class="lead-opt" data-field="nicho" data-value="Calçados">Calçados</div>
+        <div class="lead-opt" data-field="nicho" data-value="Casa e decoração">Casa e decoração</div>
+        <div class="lead-opt" data-field="nicho" data-value="Móveis">Móveis</div>
+        <div class="lead-opt" data-field="nicho" data-value="Eletrônicos e celulares">Eletrônicos e celulares</div>
+        <div class="lead-opt" data-field="nicho" data-value="Eletrodomésticos">Eletrodomésticos</div>
+        <div class="lead-opt" data-field="nicho" data-value="Beleza e perfumaria">Beleza e perfumaria</div>
+        <div class="lead-opt" data-field="nicho" data-value="Saúde e suplementos">Saúde e suplementos</div>
+        <div class="lead-opt" data-field="nicho" data-value="Infantil e brinquedos">Infantil e brinquedos</div>
+        <div class="lead-opt" data-field="nicho" data-value="Pet">Pet</div>
+        <div class="lead-opt" data-field="nicho" data-value="Esporte e fitness">Esporte e fitness</div>
+        <div class="lead-opt" data-field="nicho" data-value="Ferramentas e construção">Ferramentas e construção</div>
+        <div class="lead-opt" data-field="nicho" data-value="Automotivo">Automotivo</div>
+        <div class="lead-opt" data-field="nicho" data-value="Papelaria e festas">Papelaria e festas</div>
+        <div class="lead-opt" data-field="nicho" data-value="Alimentos e bebidas">Alimentos e bebidas</div>
+        <div class="lead-opt" data-field="nicho" data-value="Outro" data-outro="1">Outro</div>
+      </div>
+      <div class="lead-outro" id="nicho-outro" hidden>
+        <input type="text" id="lead-nicho-outro" class="lead-input" placeholder="Qual? (ex.: artesanato, informática)" maxlength="60">
+        <button class="btn" type="button" data-avancar="1">Continuar</button>
       </div>
     </div>
 
     <div class="lead-step" data-step="2">
-      <h3>Qual seu faturamento mensal na Shopee hoje?</h3>
+      <h3>Onde você vende hoje?</h3>
+      <p class="lead-dica">Pode marcar mais de um.</p>
       <div class="lead-opts">
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="Shopee">Shopee</div>
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="Mercado Livre">Mercado Livre</div>
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="Amazon">Amazon</div>
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="TikTok Shop">TikTok Shop</div>
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="Magalu">Magalu</div>
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="Shein">Shein</div>
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="Loja própria / site">Loja própria / site</div>
+        <div class="lead-opt" data-field="canais" data-multi="1" data-value="Ainda não vendo online">Ainda não vendo online</div>
+      </div>
+      <button class="btn" type="button" data-avancar="2" data-exige="canais" disabled>Continuar</button>
+    </div>
+
+    <div class="lead-step" data-step="3">
+      <h3>Quanto sua loja fatura por mês, somando todos os canais?</h3>
+      <div class="lead-opts">
+        <div class="lead-opt" data-field="faturamento" data-value="Ainda não vendo">Ainda não vendo</div>
         <div class="lead-opt" data-field="faturamento" data-value="Até R$ 20 mil">Até R$ 20 mil</div>
         <div class="lead-opt" data-field="faturamento" data-value="R$ 20 mil a R$ 100 mil">R$ 20 mil a R$ 100 mil</div>
         <div class="lead-opt" data-field="faturamento" data-value="R$ 100 mil a R$ 500 mil">R$ 100 mil a R$ 500 mil</div>
@@ -142,17 +179,25 @@
       </div>
     </div>
 
-    <div class="lead-step" data-step="3">
-      <h3>Qual sua maior dificuldade hoje?</h3>
+    <div class="lead-step" data-step="4">
+      <h3>Onde você mais precisa de ajuda?</h3>
+      <p class="lead-dica">Pode marcar mais de um.</p>
       <div class="lead-opts">
-        <div class="lead-opt" data-field="dificuldade" data-value="ADS / Anúncios">ADS / Anúncios</div>
-        <div class="lead-opt" data-field="dificuldade" data-value="Financeiro / Margem">Financeiro / Margem</div>
-        <div class="lead-opt" data-field="dificuldade" data-value="Falta de tempo">Falta de tempo</div>
-        <div class="lead-opt" data-field="dificuldade" data-value="Não sei por onde começar">Não sei por onde começar</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="ADS / Anúncios patrocinados">ADS / Anúncios patrocinados</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Poucas visitas e vendas">Poucas visitas e vendas</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Fotos, títulos e anúncios">Fotos, títulos e anúncios</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Preço e margem">Preço e margem</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Financeiro / lucro real">Financeiro / lucro real</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Estoque e envio">Estoque e envio</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Reputação e avaliações">Reputação e avaliações</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Falta de tempo ou equipe">Falta de tempo ou equipe</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Expandir para outros canais">Expandir para outros canais</div>
+        <div class="lead-opt" data-field="dificuldade" data-multi="1" data-value="Não sei por onde começar">Não sei por onde começar</div>
       </div>
+      <button class="btn" type="button" data-avancar="4" data-exige="dificuldade" disabled>Continuar</button>
     </div>
 
-    <div class="lead-step" data-step="4">
+    <div class="lead-step" data-step="5">
       <h3>Seu nome e WhatsApp</h3>
       <input type="text" id="lead-nome" class="lead-input" placeholder="Seu nome" autocomplete="name">
       <input type="tel" id="lead-telefone" class="lead-input" placeholder="WhatsApp (com DDD)" autocomplete="tel" inputmode="tel">
@@ -189,22 +234,41 @@
 
   const respostas = {};
   let stepAtual = 1;
-  const TOTAL_STEPS = 4;
+  const TOTAL_STEPS = 5;
   function irParaStep(n) {
     document.querySelectorAll('.lead-step').forEach(s => s.classList.remove('active'));
     document.querySelector(`.lead-step[data-step="${n}"]`).classList.add('active');
     document.querySelectorAll('.lead-progress > div').forEach((d, i) => d.classList.toggle('done', i < n));
     stepAtual = n;
   }
+  const outroBox = document.getElementById('nicho-outro');
+  const inpOutro = document.getElementById('lead-nicho-outro');
   document.querySelectorAll('.lead-opt').forEach(opt => {
     opt.addEventListener('click', () => {
       const field = opt.dataset.field;
+      if (opt.dataset.multi) {
+        opt.classList.toggle('selected');
+        respostas[field] = [...document.querySelectorAll(`.lead-opt[data-field="${field}"].selected`)].map(o => o.dataset.value);
+        const btn = document.querySelector(`[data-exige="${field}"]`);
+        if (btn) btn.disabled = !respostas[field].length;
+        return;
+      }
       document.querySelectorAll(`.lead-opt[data-field="${field}"]`).forEach(o => o.classList.remove('selected'));
       opt.classList.add('selected');
       respostas[field] = opt.dataset.value;
+      if (field === 'nicho') {
+        outroBox.hidden = !opt.dataset.outro;
+        if (opt.dataset.outro) { inpOutro.focus(); return; }
+      }
       if (stepAtual < TOTAL_STEPS) setTimeout(() => irParaStep(stepAtual + 1), 220);
     });
   });
+  document.querySelectorAll('[data-avancar]').forEach(btn => btn.addEventListener('click', () => {
+    if (btn.dataset.avancar === '1') respostas.nicho = inpOutro.value.trim() ? 'Outro: ' + inpOutro.value.trim() : 'Outro';
+    irParaStep(Number(btn.dataset.avancar) + 1);
+  }));
+  inpOutro.addEventListener('keydown', e => { if (e.key === 'Enter') document.querySelector('[data-avancar="1"]').click(); });
+  const lista = v => Array.isArray(v) ? v.join(', ') : (v || '');
 
   const inpNome = document.getElementById('lead-nome');
   const inpTel  = document.getElementById('lead-telefone');
@@ -238,10 +302,10 @@
       try {
         await _leadsSb.from('glr_leads').insert({
           nome, telefone,
-          marketplace: 'Shopee',
+          marketplace: lista(respostas.canais) || null,
           nicho: respostas.nicho || null,
           faturamento: respostas.faturamento || null,
-          dificuldade: respostas.dificuldade || null,
+          dificuldade: lista(respostas.dificuldade) || null,
           utm_source: utmSource || null,
           utm_campaign: utmCampaign || null,
         });
@@ -250,11 +314,12 @@
       }
     }
 
-    const msg = `Olá! Sou ${nome}, vim pela campanha da Shopee e quero saber mais.\n\n` +
+    const msg = `Olá! Sou ${nome}, vim pelo site e quero saber mais sobre a gestão da minha loja.\n\n` +
       `WhatsApp: ${telefone}\n` +
       `Nicho: ${respostas.nicho || '—'}\n` +
-      `Faturamento mensal (Shopee): ${respostas.faturamento || '—'}\n` +
-      `Maior dificuldade: ${respostas.dificuldade || '—'}` +
+      `Onde vendo hoje: ${lista(respostas.canais) || '—'}\n` +
+      `Faturamento mensal: ${respostas.faturamento || '—'}\n` +
+      `Preciso de ajuda com: ${lista(respostas.dificuldade) || '—'}` +
       (utmSource ? `\n(origem: ${utmSource}${utmCampaign ? ' / ' + utmCampaign : ''})` : '');
     const link = waLink(msg);
     document.getElementById('lead-ok-link').href = link;
