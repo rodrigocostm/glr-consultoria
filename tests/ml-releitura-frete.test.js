@@ -15,6 +15,8 @@ test('auditoria confirma o crédito omitido só quando a base tem o líquido inc
  assert.equal(r.status,'erro_confirmado');
  assert.equal(r.repasse_conciliado,206);
  assert.equal(r.frete_vendedor,21.5);
+ assert.equal((await auditarPedido(base,leitor({'/orders/11':{...fonte['/orders/11'],shipping_cost:null}}))).status,'erro_confirmado');
+ assert.equal((await auditarPedido({...base,frete:99},leitor())).status,'repasse_base_divergente');
  assert.equal((await auditarPedido({...base,liquido:206},leitor())).status,'ja_corrigido');
  assert.equal((await auditarPedido({...base,liquido:206},leitor({'/collections/6':{net_received_amount:206}}))).status,'frete_correto');
 });

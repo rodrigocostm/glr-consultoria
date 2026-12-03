@@ -1,4 +1,4 @@
-const { conciliarFreteCompartilhado, compradorNaOrdem } = require('./_ml-frete');
+const { conciliarFreteCompartilhado } = require('./_ml-frete');
 const id = v => /^\d{1,20}$/.test(String(v ?? ''));
 const cent = v => v != null && String(v).trim() !== '' && Number.isFinite(Number(v)) ? Math.round(Number(v)*100) : null;
 const dados = r => r?.data ?? r;
@@ -35,7 +35,9 @@ async function auditarPedido(p, consultar) {
     if (!(comprador >= 0) || comprador === null || !(vendedor >= 0) || vendedor === null) return fim('custos_nao_validados');
     const valores = { frete_comprador: comprador/100, frete_vendedor: vendedor/100 };
     if (comprador === 0) return fim('sem_frete_comprador',valores);
-    if (cent(compradorNaOrdem(ordem)) !== comprador) return fim('comprador_nao_corroborado',valores);
+    // O endpoint de custos é a fonte da parcela paga pelo comprador; a ordem
+    // pode omitir o campo nos packs. A checagem independente é com /collections
+    // e, para detectar divergência, com a composição já salva na GLR.
     const ids = [...new Set((ordem.payments || []).filter(x => x?.status === 'approved' && id(x.id)).map(x => String(x.id)))];
     if (!ids.length || ids.length > 4) return fim('pagamentos_nao_validados',valores);
     etapa = 'pagamentos';
@@ -47,8 +49,8 @@ async function auditarPedido(p, consultar) {
       repasse += liq;
     }
     const c = conciliarFreteCompartilhado({ liquido: repasse/100, valor: p.valor_bruto, tarifa: p.taxas?.tarifa_venda,
-      compradorInformado: compradorNaOrdem(ordem), custos, vendedorId: p.conta_id });
-    if (c) return fim(cent(p.liquido) === cent(c.liquido) ? 'ja_corrigido' : (cent(p.liquido) === repasse ? 'erro_confirmado' : 'repasse_base_divergente'),
+      compradorInformado: comprador/100, custos, vendedorId: p.conta_id });
+    if (c) return fim(cent(p.liquido) === cent(c.liquido) ? 'ja_corrigido' : (cent(p.liquido) === repasse && cent(p.frete) === comprador + vendedor ? 'erro_confirmado' : 'repasse_base_divergente'),
       { ...valores, repasse_origem: repasse/100, repasse_conciliado: c.liquido });
     const tarifa = cent(p.taxas?.tarifa_venda), bruto = cent(p.valor_bruto);
     if (tarifa !== null && bruto - tarifa - repasse === vendedor && repasse === cent(p.liquido)) return fim('frete_correto', { ...valores, repasse_origem: repasse/100 });
