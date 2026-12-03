@@ -11,7 +11,7 @@ async function enviarAvisoEquipe({ tag = 'sistema', url } = {}, deps = push) {
     [staffRows, portais, subs] = await Promise.all([
       deps.db('glr_staff?ativo=eq.true&select=user_id'),
       deps.config('glr_portal_configs'),
-      deps.db('push_subscriptions?select=user_id,endpoint,p256dh,auth'),
+      deps.db('push_subscriptions?select=user_id,endpoint,p256dh,auth,criado_em'),
     ]);
   } catch { return 0; }
   if (![staffRows, portais, subs].every(Array.isArray)) return 0;
@@ -20,7 +20,7 @@ async function enviarAvisoEquipe({ tag = 'sistema', url } = {}, deps = push) {
   let enviados = 0;
   for (const s of subs) {
     const id = String(s.user_id || '');
-    if (!equipe.has(id) || !s.endpoint || !s.p256dh || !s.auth) continue;
+    if (!(Date.parse(s.criado_em)>=push.inicioRetomada()) || !equipe.has(id) || !s.endpoint || !s.p256dh || !s.auth) continue;
     if (!perfis.has(id)) perfis.set(id, await deps.usuarioPerfil(id, portais, equipe).catch(() => null));
     if (perfis.get(id)?.tipo !== 'consultoria') continue;
     const payload = JSON.stringify({

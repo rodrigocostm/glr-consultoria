@@ -16,6 +16,7 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
  const perfis={sz:{tipo:'portal',contas:['a'],metasPermitidas:true},outro:{tipo:'portal',contas:['b']},equipe:{tipo:'consultoria'}};
  const claims=[],envios=[],central=[];
  const subs=Object.keys(perfis).map(user_id=>({user_id,endpoint:user_id,criado_em:inicio,preferencias:{silencio:false,saldo:true,projecao:true}}));
+ subs.push({user_id:'sz',endpoint:'antigo',criado_em:velho,preferencias:{silencio:false}});
  const pedido=(conta_id,pedido_id,criado_em=em,status_original='PAID')=>({marketplace:'ml',conta_id,pedido_id,criado_em,status_original,situacao:'valido'});
  const push={
   db:async(path,opts)=>{
@@ -27,6 +28,7 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
   },
   listar:async path=>path.startsWith('glr_pedidos?')?[pedido('a','nova'),pedido('b','outra'),pedido('a','antiga',velho),pedido('a','cancelada',em,'CANCELLED')]:path.startsWith('glr_agente_log?')?[{id:1,conta_id:'a',criado_em:em,dados:{acao:'saldo_ads'}}]:path.startsWith('push_event_state?')?[{chave:'cache_curva',dados:{itens:[],em:+agora}}]:[],
   config:async()=>[],
+  inicioRetomada:()=>+agora-2.5*3600000,
   usuarioPerfil:async id=>perfis[id],
   vapid:()=>({sendNotification:async(s,p)=>envios.push({endpoint:s.endpoint,payload:JSON.parse(p)})}),
  };
@@ -42,6 +44,7 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
  assert.equal((await cron({},res)).ok,true);
  assert.deepEqual(claims.filter(x=>x.endpoint==='sz').map(x=>x.evento),['venda:ml:a:nova','agente:1','projecao:a']);
  assert.deepEqual(claims.filter(x=>x.endpoint==='outro').map(x=>x.evento),['venda:ml:b:outra']);
+ assert.ok(!claims.some(x=>x.endpoint==='antigo'));
  assert.ok(claims.some(x=>x.endpoint==='equipe'&&x.evento==='agente:1'));
  assert.ok(central.find(([id])=>id==='sz')[1].some(e=>e.categoria==='saldo'));
  const aviso=envios.find(x=>x.endpoint==='sz').payload;
@@ -75,4 +78,24 @@ test('portal não pode enviar push de teste mesmo fora da pausa',async()=>{
  const result=await handler({method:'POST',body:{endpoint:'https://push.example',testar:true}},res);
  assert.equal(res.code,403);
  assert.match(result.error,/não envia notificações de teste/);
+});
+
+test('teste da equipe envia somente ao dispositivo autenticado e recém vinculado',async()=>{
+ const pedidos=[],envios=[];
+ let criado_em='2026-12-02T20:00:00Z';
+ const handler=carregar('../api/push-preferences.js',{
+  './_push-audience':audience,'./_auth':{requireEquipeOuPortal:async()=>({role:'staff',user:{id:'dono'}})},
+  './_push-db':{db:async path=>{pedidos.push(path);return [{endpoint:'https://push.example/meu',p256dh:'p',auth:'a',criado_em}];},
+   inicioRetomada:()=>Date.parse('2026-12-03T19:22:00Z'),pushPausado:()=>false,
+   vapid:()=>({sendNotification:async(s,p)=>envios.push([s.endpoint,JSON.parse(p).recipient])})},
+ });
+ const res={status:n=>{res.code=n;return res;},json:x=>x};
+ const req={method:'POST',body:{endpoint:'https://push.example/meu',testar:true,user_id:'outro'}};
+ await handler(req,res);
+ assert.equal(res.code,409);
+ assert.equal(envios.length,0);
+ criado_em='2026-12-03T20:00:00Z';
+ assert.equal((await handler(req,res)).enviado,true);
+ assert.deepEqual(envios,[['https://push.example/meu','dono']]);
+ assert.ok(pedidos.every(path=>path.startsWith('push_subscriptions?user_id=eq.dono&endpoint=eq.')));
 });

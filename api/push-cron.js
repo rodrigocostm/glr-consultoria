@@ -1,7 +1,7 @@
 const {clienteNosTotais}=require('../js/data');
 // Fonte única: pedidos pagos sincronizados e alertas já calculados pelos agentes.
 // Não consulta marketplaces nem estima lucro. Resumos por dispositivo e categoria.
-const {db,listar,config,vapid,usuarioPerfil}=require('./_push-db');
+const {db,listar,config,vapid,usuarioPerfil,inicioRetomada}=require('./_push-db');
 const inbox=require('./_notification-center');
 const novosAvisos=require('./_push-events');
 const core=require('./_push-core');const audience=require('./_push-audience');
@@ -40,6 +40,7 @@ module.exports=async(req,res)=>{
   const monitor=novosAvisos.gerarEventos({agora,clientes,gestores:gestores||[],vinc,metas,pedidos,ads,resumos,historicos,sinais,curva,prejuizos,estado});
   if(monitor.alterados.length)await db('push_event_state?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(monitor.alterados)});
   const clientesAtivos=(Array.isArray(clientes)?clientes:[]).filter(c=>clienteNosTotais(c));
+  const retomada=inicioRetomada();
   let enviados=0,falhas=0;const autorizados=new Map();
   const destinos=[...subs,...leitores.filter(l=>!subs.some(s=>s.user_id===l.user_id)).map(l=>({...l,preferencias:{},endpoint:null}))];
   for(const s of destinos){
@@ -63,8 +64,9 @@ module.exports=async(req,res)=>{
    const listaInbox=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...audience.oscilacoes(ads,todas,agora),...(resumoInbox&&resumoTodas.size?[resumoInbox]:[]),...monitor.eventos,...(diaInbox?[diaInbox]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...(diaInbox?[diaInbox]:[])];
    const inicioHistorico=leitores.find(l=>l.user_id===s.user_id)?.criado_em || s.criado_em;
    await inbox.registrar(s.user_id,perfil,listaInbox,inicioHistorico);
-   if(!s.endpoint||!webpush)continue;
-   const candidatos=(listaPerfil||listaInbox).filter(e=>(!silencio||e.categoria==='resumo_diario')&&Date.parse(e.em)>=Date.parse(s.criado_em)&&audience.autorizadoPush(perfil,p,e));
+   const inscricao=Date.parse(s.criado_em);
+   if(!s.endpoint||!webpush||!(inscricao>=retomada))continue;
+   const candidatos=(listaPerfil||listaInbox).filter(e=>(!silencio||e.categoria==='resumo_diario')&&Date.parse(e.em)>=inscricao&&audience.autorizadoPush(perfil,p,e));
    for(const categoria of ['vendas','saldo','metas','vendometro','oscilacao','resumo_diario','gestores','projecao','curva_a','prejuizo','playbook']){
     const grupo=candidatos.filter(e=>e.categoria===categoria);if(!grupo.length)continue;
     // Inserção atômica: apenas eventos ainda não enviados entram no resumo.
