@@ -19,7 +19,8 @@ function calcularPedido(p,ctx={}){
  // TikTok com repasse só estimado: a tela Vendas trata como taxa pendente (a estimativa desconta frete previsto) — aqui também.
  const tx=p.taxas||{},liquido=p.marketplace==='tiktok'&&tx.estimado?null:n(p.liquido),recarga=n(tx.detalhes?.ads_escrow_top_up_fee_or_technical_support_fee)||0;
  // ML: o líquido (net_received_amount) já vem com o frete do vendedor descontado; o frete é só informativo.
- const frete=p.marketplace==='ml'?(n(p.frete)||0):0;
+ const frete=p.marketplace==='ml'?n(p.frete):null;
+ const freteComprador=p.marketplace==='ml'?n(tx.ml_frete_conciliado?.frete_comprador):null;
  // Imposto já retido no repasse não é deduzido uma segunda vez.
  const impostoRetido=(n(tx.imposto)||0)>0;
  const aliquota=n(manual.imposto)||n(ctx.aliquotas?.[p.conta_id])||0;
@@ -28,7 +29,7 @@ function calcularPedido(p,ctx={}){
  const extras=(Array.isArray(ctx.linhas)?ctx.linhas:[]).reduce((s,l)=>s+(l.tipo==='pct'?receita*(n(l.valor)||0)/100:(n(l.valor)||0)),0);
  const resultado=custo==null||liquido==null?null:r(liquido+recarga-custo-imposto-outros-extras);
  const status=custo==null?'sem_custo':liquido==null?'taxas_pendentes':resultado<0?'prejuizo':'sem_prejuizo';
- return {marketplace:p.marketplace,conta_id:String(p.conta_id),pedido_id:String(p.pedido_id),criado_em:p.criado_em,produto,itens:itens.map(i=>({id:String(i.item_id||i.nome||''),nome:i.nome||i.item_id,qtd:n(i.qtd)||1})),qtd,receita:r(receita),liquido,custo:custo==null?null:r(custo),frete:r(frete),recarga:r(recarga),imposto:r(imposto),impostoRetido,outros:r(outros),extras:r(extras),resultado,margem:resultado==null?null:r(resultado/receita*100),estimado:!!tx.estimado,status};
+ return {marketplace:p.marketplace,conta_id:String(p.conta_id),pedido_id:String(p.pedido_id),criado_em:p.criado_em,produto,itens:itens.map(i=>({id:String(i.item_id||i.nome||''),nome:i.nome||i.item_id,qtd:n(i.qtd)||1})),qtd,receita:r(receita),liquido,custo:custo==null?null:r(custo),frete:frete==null?(p.marketplace==='ml'?null:0):r(frete),freteComprador,recarga:r(recarga),imposto:r(imposto),impostoRetido,outros:r(outros),extras:r(extras),resultado,margem:resultado==null?null:r(resultado/receita*100),estimado:!!tx.estimado,status};
 }
 function agrupar(rows){
  const grupos=new Map();

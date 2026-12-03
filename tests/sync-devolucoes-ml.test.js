@@ -47,10 +47,50 @@ test('releitura do pedido no ML mantém o devolvido', async () => {
   const gravados = [];
   global.fetch = async (url, init = {}) => {
     if (url.includes('mcp.tiops.com.br')) return ok({ paging: { total: 1 }, results: [{ id: 111, date_created: '2026-10-20T12:00:00Z', status: 'paid', total_amount: 50, payments: [{ id: 1 }], order_items: [] }] });
-    if (url.includes('situacao=eq.devolvido')) return ok([{ pedido_id: '111' }]);
+    if (url.includes('pedido_id=in.(111)')) return ok([{ pedido_id: '111', situacao: 'devolvido' }]);
     if (init.method === 'POST') { gravados.push(...JSON.parse(init.body)); return ok(null); }
     return ok([]);
   };
   await S.gravarPedidosML('mock', '1', '2026-10-20', '2026-10-20', Date.now() + 60000);
   assert.equal(gravados[0].situacao, 'devolvido');
+});
+
+test('releitura mantém a conciliação do frete e não recria falso prejuízo', async () => {
+  const gravados = [], frete = { fonte: 'extrato_mercado_livre', frete_comprador: 90, frete_vendedor: 40 };
+  global.fetch = async (url, init = {}) => {
+    if (url.includes('mcp.tiops.com.br')) return ok({ results: [{ id: 222, date_created: '2026-10-20T12:00:00Z', status: 'paid', total_amount: 250, payments: [{ id: 1 }], order_items: [] }] });
+    if (init.method === 'POST') { gravados.push(...JSON.parse(init.body)); return ok(null); }
+    if (url.includes('pedido_id=in.(222)')) return ok([{ pedido_id: '222', situacao: 'valido', valor_bruto: '250.00', taxas: { payment_id: 1, ml_frete_conciliado: frete, pag_ok: true } }]);
+    return ok([]);
+  };
+  await S.gravarPedidosML('mock', '1', '2026-10-20', '2026-10-20', Date.now() + 60000);
+  assert.deepEqual(gravados[0].taxas.ml_frete_conciliado, frete);
+  assert.equal(gravados[0].taxas.pag_ok, true);
+  assert.equal('liquido' in gravados[0], false);
+});
+
+test('sincronização do ML usa a composição confirmada só para o pedido conciliado', async () => {
+  const gravados = [];
+  const pedido = { pedido_id: '12', conta_id: '123', criado_em: '2026-10-20T12:00:00Z', situacao: 'valido', valor_bruto: 250,
+    taxas: { payment_id: 6, pack_id: 333, ml_envio_id: '456', ml_frete_comprador: 78.5, tarifa_venda: 22.5 } };
+  global.fetch = async (url, init = {}) => {
+    if (url.includes('mcp.tiops.com.br')) {
+      const { params: {path, meliUserId} } = JSON.parse(init.body);
+      assert.equal(meliUserId, '123');
+      const dados = {
+        '/collections/6': {net_received_amount: 127.5}, '/collections/7': {net_received_amount: 201},
+        '/packs/333': {orders: [{id: 12}]}, '/shipments/456/costs': {receiver: {cost: 78.5}, senders: [{user_id: 123, cost: 21.5}]},
+      };
+      assert.ok(dados[path]);
+      return ok({data: dados[path]});
+    }
+    if (init.method === 'POST') { gravados.push(...JSON.parse(init.body)); return ok(null); }
+    if (url.includes('liquido=is.null')) return ok([pedido, {...pedido, pedido_id: '15', taxas: {payment_id: 7, tarifa_venda: 20}}]);
+    return ok([]);
+  };
+  const total = await S.enriquecerTaxasML('mock', '123', Math.floor(Date.now()/1000), Date.now()+60000, {ml_liq_v2: true});
+  assert.equal(total, 2);
+  assert.deepEqual(gravados.map(x => [x.liquido,x.frete]), [[206,21.5],[201,29]]);
+  assert.equal(gravados[0].taxas.ml_frete_conciliado.frete_comprador, 78.5);
+  assert.equal(gravados[1].taxas.ml_frete_conciliado, undefined);
 });

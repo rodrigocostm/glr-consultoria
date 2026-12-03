@@ -5,3 +5,12 @@ test('aba mostra perdas e detalhes, escapa nomes e abre conta da decisão',async
 test('custo pendente aparece separado e trocar gestor limpa seleção da conta',async()=>{const {el,calls}=await tela();el.onclick({target:{closest:()=>({dataset:{status:'sem_custo'}})}});assert.ok(el.innerHTML.includes('Mesa'));assert.ok(!el.innerHTML.includes('Rack &lt;script&gt;'));el.onchange({target:{dataset:{filter:'gestor'},value:'2'}});await new Promise(setImmediate);const q=new URL(calls.at(-1)[0],'http://test').searchParams;assert.equal(q.get('gestor'),'2');assert.equal(q.has('conta'),false);assert.ok(!el.innerHTML.includes('Loja &lt;A&gt; · ml</option>'));});
 test('erro não aparece como ausência de prejuízo',async()=>{const {el}=await tela(async()=>({ok:false,json:async()=>({error:'Apuração indisponível'})}));assert.ok(el.innerHTML.includes('role="alert"'));assert.ok(!el.innerHTML.includes('Nenhum prejuízo identificado'));});
 test('nova API exige equipe antes de consultar dados e valida datas/filtros',async()=>{const code=fs.readFileSync(require.resolve('../api/vendas-prejuizo.js'),'utf8');let permitir=false,leituras=0;const ctx={module:{exports:{}},require:p=>p==='./_auth'?{requireStaff:async(req,res)=>{if(!permitir){res.status(403).json({error:'restrito'});return null;}return {id:'s'};}}:{carregar:async()=>{leituras++;return {...fixture};}},console,Date};vm.runInNewContext(code,ctx);const response=()=>({status(c){this.code=c;return this;},json(d){this.body=d;return this;},setHeader(){}});const denied=response();await ctx.module.exports({method:'GET'},denied);assert.equal(denied.code,403);assert.equal(leituras,0);permitir=true;for(const query of [{inicio:'2026-02-31',fim:'2026-03-02'},{inicio:'2026-01-01',fim:'2026-11-24'},{conta:'ml:a&outro=1'}]){const r=response();await ctx.module.exports({method:'GET',query},r);assert.equal(r.code,400);}assert.equal(leituras,0);});
+test('pedido conciliado aparece em Sem prejuízo com os dois fretes separados, sem nova dedução',async()=>{
+ const pedido={...fixture.rows[0],status:'sem_prejuizo',liquido:206,frete:21.50,freteComprador:78.50,resultado:36,margem:14.4};
+ const {el}=await tela(async()=>({ok:true,json:async()=>({...fixture,rows:[pedido]})}));
+ assert.ok(!el.innerHTML.includes('Rack'));
+ el.onclick({target:{closest:()=>({dataset:{status:'sem_prejuizo'}})}});
+ assert.match(el.innerHTML,/Frete do vendedor \(já no repasse\): R\$\s*21,50/);
+ assert.match(el.innerHTML,/Frete pago pelo comprador: R\$\s*78,50/);
+ assert.doesNotMatch(el.innerHTML,/Frete descontado à parte/);
+});
