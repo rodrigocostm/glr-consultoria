@@ -40,7 +40,7 @@ Router.register('produtos', (params, el) => {
 
   // Dashboard pediu para abrir um cliente no filtro "sem custo com venda" (ou conferir todos)
   let _abrir = null; try { _abrir = JSON.parse(sessionStorage.getItem('glr_prod_abrir') || 'null'); sessionStorage.removeItem('glr_prod_abrir'); } catch (e) {}
-  if (!portal && _abrir?.cliente) { st.cliente = String(_abrir.cliente); st.filtro = _abrir.filtro || 'todos'; try { localStorage.setItem('glr_prod_cliente', st.cliente); } catch (e) {} }
+  if (!portal && _abrir?.cliente) { st.cliente = String(_abrir.cliente); st.filtro = _abrir.filtro || 'todos'; if (_abrir.busca) { st.busca = String(_abrir.busca); st.abrirVar = !!_abrir.abrirVar; } try { localStorage.setItem('glr_prod_cliente', st.cliente); } catch (e) {} }
 
   // ── Dados ──
   const todos = () => lerJSON('glr_produtos', []);
@@ -788,6 +788,15 @@ Router.register('produtos', (params, el) => {
     const chaveConta = a => `${a.mkt}:${a.conta}`;
     if (st.conta && !st.contas.some(c => `${c.mkt}:${c.id}` === st.conta)) st.conta = '';
     const lista = st.rows.filter(F[st.filtro] || F.todos).filter(r => !st.conta || r.anuncios.some(a => chaveConta(a) === st.conta)).filter(r => !q || `${r.sku} ${r.nome} ${r.anuncios.map(a => a.id + ' ' + a.sku).join(' ')}`.toLowerCase().includes(q));
+    // Veio de "Vendas com prejuízo" pelo nome do produto: abre as variações da linha encontrada (custo errado pode estar nelas)
+    if (st.abrirVar && !st.carregando && st.vendas90) {
+      st.abrirVar = false;
+      if (lista.length && lista.length <= 3) for (const r of lista) {
+        if (!variacoesDaLinha(r).lista.length && !alvosVariacao(r).length) continue;
+        st.abertos.add(r.id);
+        if (alvosVariacao(r).length) setTimeout(() => carregarVariacoesShopee(r), 0);
+      }
+    }
     if (st.filtro === 'comvenda') lista.sort((a, b) => vendidosDaLinha(b) - vendidosDaLinha(a));
     const pags = Math.max(1, Math.ceil(lista.length / POR_PAGINA)); st.pagina = Math.min(st.pagina, pags - 1);
     const pagina = lista.slice(st.pagina * POR_PAGINA, (st.pagina + 1) * POR_PAGINA);
