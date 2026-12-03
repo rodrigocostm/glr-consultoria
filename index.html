@@ -36,6 +36,7 @@
   <link rel="stylesheet" href="css/segundo-cerebro.css?v=1">
   <link rel="stylesheet" href="css/office-scene.css?v=1">
   <link rel="stylesheet" href="/css/brand.css?v=20261203-privacidade">
+  <link rel="stylesheet" href="css/portal-mobile.css?v=1">
   <meta name="theme-color" content="#0B1F3B">
 </head>
 <body class="glr-app">
@@ -541,7 +542,7 @@
 <script src="js/pages-integracoes.js?v=20261126-tiops-av2-grid"></script>
 <script src="js/product-cost-resolver.js?v=1"></script>
 <script src="js/margem-lucro.js?v=20261125-costs"></script>
-<script src="js/pages-vendas.js?v=20261203-cliente-obrigatorio"></script>
+<script src="js/pages-vendas.js?v=20261203-cliente-obrigatorio-detalhe-mobile"></script>
 <script src="js/pages-analytics.js?v=14-av2-grid-st2-inativos2"></script>
 <script src="js/pages-diagnostico.js?v=20261126-tiops-av2-grid"></script>
 <script src="js/pages-conciliacao.js?v=11-ctx2-ctx5b-grid-st2"></script>
@@ -615,7 +616,7 @@
 <script src="js/pages-chat.js?v=3-av2-painel"></script>
 <script src="js/plano-oportunidades.js?v=1"></script>
 <script src="js/pages-plano.js?v=24-metames"></script>
-<script src="js/pages-portal.js?v=20261126-custos-cliente-grid-topo1"></script>
+<script src="js/pages-portal.js?v=20261203-portal-menu-mobile"></script>
 <script src="js/pages-portal-extra.js?v=3-ia1-pj2-st2"></script>
 <script src="js/pages-atendimento-ia.js?v=1-av2-est"></script>
 <script src="js/pages-portal-admin.js?v=7-mod1-pj1-av2"></script>
@@ -636,7 +637,7 @@
   // ---- Responsive ----
   function handleResponsive() {
     const toggle = document.getElementById('sidebar-toggle');
-    if (window.innerWidth <= 900) {
+    if (window.innerWidth <= (document.body.classList.contains('modo-portal') ? 1100 : 900)) {
       toggle.style.display = 'flex';
     } else {
       toggle.style.display = 'none';

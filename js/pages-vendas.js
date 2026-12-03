@@ -1959,14 +1959,14 @@ Router.register('vendas', async (params, el) => {
       const t = calcTotais(validos); // total do dia: só pedidos válidos
       return `
       <div style="margin-bottom:14px;">
-        <div style="display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-4);background:var(--bg-card-hover);border-radius:8px 8px 0 0;border-bottom:1px solid var(--border);">
+        <div class="vd-pedidos-resumo" style="display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-4);background:var(--bg-card-hover);border-radius:8px 8px 0 0;border-bottom:1px solid var(--border);">
           <span style="font-size:var(--fs-3);font-weight:700;color:var(--text-primary);">${data}</span>
           <span style="font-size:var(--fs-1);color:var(--text-muted);">${peds.length} pedidos${validos.length !== peds.length ? ` · ${validos.length} válidos somados` : ''}</span>
           <span style="margin-left:auto;font-size:var(--fs-2);color:var(--blue);font-weight:600;">${R$(t.fat)}</span>
           ${t.liq!=null?`<span style="font-size:var(--fs-2);color:var(--purple);">Líq. ${R$(t.liq)}</span>`:''}
           <span style="font-size:var(--fs-2);font-weight:700;color:${corMargem(t.margem)};">Lucro ${R$(t.lucro)} · ${pct(t.margem)}</span>
         </div>
-        <div style="display:grid;--cols:2fr 50px 105px 105px 90px 90px 90px 90px 80px;padding:6px 16px;background:var(--bg-card-hover);border-bottom:1px solid var(--border);">
+        <div class="vd-pedidos-colunas" style="display:grid;--cols:2fr 50px 105px 105px 90px 90px 90px 90px 80px;padding:6px 16px;background:var(--bg-card-hover);border-bottom:1px solid var(--border);">
           ${['ITEM','QTD','TOTAL','LÍQ. MP','CUSTO PROD.','IMPOSTO','OUTROS','LUCRO','MARGEM'].map((h,i)=>
             `<div style="font-size:var(--fs-1);color:var(--text-muted);font-weight:600;text-align:${i<=1?'left':'right'};white-space:nowrap;">${h}</div>`).join('')}
         </div>
@@ -1980,6 +1980,7 @@ Router.register('vendas', async (params, el) => {
         e.stopPropagation();
         expandido = expandido===btn.dataset.id ? null : btn.dataset.id;
         renderPedidos();
+        Array.from(cont.querySelectorAll('.btn-exp')).find(b => b.dataset.id === btn.dataset.id)?.focus();
       });
     });
     cont.querySelectorAll('.inp-custo').forEach(inp => {
@@ -2016,11 +2017,11 @@ Router.register('vendas', async (params, el) => {
     // Imposto: badge diferente se veio da API real ou da alíquota da conta
     const aliqConta = parseFloat(aliquotas[p.contaId] || 0);
     const impCell = (impVeioDeAPI || l.impPct>0 || Object.prototype.hasOwnProperty.call(aliquotas,p.contaId) || c.imposto!=null)
-      ? `<div style="text-align:right;">
+      ? `<div data-rotulo="Imposto" style="text-align:right;">
            <span style="font-size:var(--fs-2);color:var(--yellow);font-weight:600;">${R$(l.impVal)}</span><br>
            <span style="font-size:var(--fs-1);color:var(--text-muted);">${impVeioDeAPI ? 'retido no repasse' : l.impPct+'% '+(c.imposto!=null?'pedido':'conta')}</span>
          </div>`
-      : `<div style="text-align:right;" onclick="event.stopPropagation()">
+      : `<div data-rotulo="Imposto" style="text-align:right;" onclick="event.stopPropagation()">
            <div style="display:flex;align-items:center;justify-content:flex-end;gap:2px;">
              <input type="number" min="0" max="100" step="0.1" placeholder="${aliqConta||'0'}" value="${c.imposto||''}" data-id="${p.id}" data-campo="imposto" class="inp-custo"
                style="width:50px;background:var(--bg-input);border:1px solid var(--border);border-radius:5px;padding:4px 6px;color:var(--text-primary);font-size:var(--fs-2);text-align:right;">
@@ -2030,21 +2031,21 @@ Router.register('vendas', async (params, el) => {
          </div>`;
 
     const liqCell = l.liquido != null
-      ? `<div style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--purple);">${R$(l.liquido)}<br><span style="font-size:var(--fs-1);color:var(--text-muted);font-weight:400;" title="${p.taxas?.estimado ? 'Valor que a Shopee informa que vai pagar; confirmado quando o pedido for concluído' : ''}">${p.taxas?.estimado ? 'estimado' : 'após taxas'}</span></div>`
-      : p.taxasPendente ? `<div style="text-align:right;font-size:var(--fs-1);color:var(--yellow);" title="O marketplace ainda não informou as taxas deste pedido — a sincronização busca nos próximos minutos">aguardando<br>taxa</div>`
-      : `<div style="text-align:right;font-size:var(--fs-2);color:var(--text-secondary);">—</div>`;
+      ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--purple);">${R$(l.liquido)}<br><span style="font-size:var(--fs-1);color:var(--text-muted);font-weight:400;" title="${p.taxas?.estimado ? 'Valor que a Shopee informa que vai pagar; confirmado quando o pedido for concluído' : ''}">${p.taxas?.estimado ? 'estimado' : 'após taxas'}</span></div>`
+      : p.taxasPendente ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-1);color:var(--yellow);" title="O marketplace ainda não informou as taxas deste pedido — a sincronização busca nos próximos minutos">aguardando<br>taxa</div>`
+      : `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-2);color:var(--text-secondary);">—</div>`;
 
     return `
     <div style="border-bottom:1px solid var(--border);">
-      <div class="row-click" data-id="${p.id}" style="display:grid;--cols:2fr 50px 105px 105px 90px 90px 90px 90px 80px;padding:10px 16px;align-items:center;cursor:pointer;transition:background .15s;"
+      <div class="row-click vd-pedido-row" data-id="${p.id}" style="display:grid;--cols:2fr 50px 105px 105px 90px 90px 90px 90px 80px;padding:10px 16px;align-items:center;cursor:pointer;transition:background .15s;"
            onmouseover="this.style.background='var(--bg-card-hover)'" onmouseout="this.style.background=''">
 
         <!-- Item -->
-        <div style="display:flex;align-items:center;gap:10px;min-width:0;">
+        <div class="vd-pedido-produto" style="display:flex;align-items:center;gap:10px;min-width:0;">
           ${img}
           <div style="min-width:0;">
             <div style="font-size:var(--fs-2);font-weight:600;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px;" title="${(p.produto||'').replace(/"/g,'&quot;')}">${p.produto||'—'}</div>
-            <div style="font-size:var(--fs-1);color:var(--text-muted);margin-top:2px;display:flex;gap:6px;align-items:center;">
+            <div class="vd-pedido-meta" style="font-size:var(--fs-1);color:var(--text-muted);margin-top:2px;display:flex;gap:6px;align-items:center;">
               <span style="color:${cor};font-weight:600;">${p.plataforma}</span>
               <span>${p.id}</span>
               ${seloStatus(p)}
@@ -2055,16 +2056,16 @@ Router.register('vendas', async (params, el) => {
         </div>
 
         <!-- Qtd -->
-        <div style="text-align:center;font-size:var(--fs-3);color:var(--text-secondary);">${p.qtd||1}</div>
+        <div data-rotulo="Quantidade" style="text-align:center;font-size:var(--fs-3);color:var(--text-secondary);">${p.qtd||1}</div>
 
         <!-- Total bruto -->
-        <div style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--blue);">${R$(l.receita)}</div>
+        <div data-rotulo="Total bruto" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--blue);">${R$(l.receita)}</div>
 
         <!-- Líquido MP -->
         ${liqCell}
 
         <!-- Custo efetivo usado na composição do pedido -->
-        <div style="text-align:right;" onclick="event.stopPropagation()">
+        <div data-rotulo="Custo do produto" style="text-align:right;" onclick="event.stopPropagation()">
           ${l.custoCompleto ? `<strong>${R$(l.custo)}</strong>` : `<a href="#" onclick="event.stopPropagation();Router.navigate('produtos');return false;" title="O custo do produto é cadastrado na tela Produtos" style="font-size:var(--fs-1);color:var(--yellow);text-decoration:underline dotted;">Custo pendente · cadastrar em Produtos</a>`}
         </div>
 
@@ -2072,18 +2073,18 @@ Router.register('vendas', async (params, el) => {
         ${impCell}
 
         <!-- Custo extra opcional -->
-        <div style="text-align:right;" onclick="event.stopPropagation()"><details><summary style="font-size:var(--fs-1);color:var(--text-muted)">${c.outros>0?R$(c.outros):'+ Extra'}</summary>
+        <div data-rotulo="Outros custos" style="text-align:right;" onclick="event.stopPropagation()"><details><summary style="font-size:var(--fs-1);color:var(--text-muted)">${c.outros>0?R$(c.outros):'+ Extra'}</summary>
           <input aria-label="Custo extra opcional" type="number" min="0" step="0.01" placeholder="0,00" value="${c.outros||''}" data-id="${p.id}" data-campo="outros" class="inp-custo" style="width:80px;">
         </details></div>
 
         <!-- Lucro -->
-        <div style="text-align:right;font-size:var(--fs-3);font-weight:700;color:${corMargem(l.margem)};">${isCancelled ? '<span style="font-size:var(--fs-1);color:var(--text-muted)" title="Pedido fora das somas">Fora da soma</span>' : resultadoPendente ? '<span style="font-size:var(--fs-1);color:var(--text-muted)">'+(!l.custoCompleto?'Custo pendente':'Taxas pendentes')+'</span>' : R$(l.lucro)}</div>
+        <div data-rotulo="Lucro" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:${corMargem(l.margem)};">${isCancelled ? '<span style="font-size:var(--fs-1);color:var(--text-muted)" title="Pedido fora das somas">Fora da soma</span>' : resultadoPendente ? '<span style="font-size:var(--fs-1);color:var(--text-muted)">'+(!l.custoCompleto?'Custo pendente':'Taxas pendentes')+'</span>' : R$(l.lucro)}</div>
 
         <!-- Margem -->
-        <div style="text-align:right;">
+        <div data-rotulo="Margem" style="text-align:right;">
           <span style="background:color-mix(in srgb,${corMargem(l.margem)} 13%,transparent);color:${corMargem(l.margem)};padding:3px 8px;border-radius:20px;font-size:var(--fs-1);font-weight:700;">${resultadoPendente||isCancelled?'—':pct(l.margem)}</span>
-          <button class="btn-exp" data-id="${p.id}" style="display:none;"></button>
         </div>
+        <button type="button" class="btn btn-exp" data-id="${p.id}" aria-expanded="${exp}" style="display:none;">${exp ? 'Fechar detalhes' : 'Ver detalhes do pedido'}</button>
       </div>
 
       ${exp ? renderDetalhe(p, l) : ''}
@@ -2214,9 +2215,9 @@ Router.register('vendas', async (params, el) => {
       linhasBreakdown.push({ label:'✅ Lucro final (após GLR)', v: final, cor: corMargem(l.receita>0 ? final/l.receita*100 : 0), sinal: final>=0?'+':'-', bold:true });
     }
     return `
-    <div style="display:flex;background:var(--bg-card-hover);border-top:1px solid var(--border);">
+    <div class="vd-pedido-detalhe" style="display:flex;background:var(--bg-card-hover);border-top:1px solid var(--border);">
       <!-- Info + itens -->
-      <div style="flex:1;padding:var(--space-4) var(--space-5);border-right:1px solid var(--border);min-width:0;">
+      <div class="vd-pedido-itens" style="flex:1;padding:var(--space-4) var(--space-5);border-right:1px solid var(--border);min-width:0;">
         <div style="font-size:var(--fs-1);color:var(--text-muted);font-weight:700;text-transform:none;margin-bottom:10px;">Detalhes do Pedido</div>
         <div style="display:flex;gap:var(--space-5);flex-wrap:wrap;margin-bottom:14px;">
           <div><div style="font-size:var(--fs-1);color:var(--text-muted);">ID</div><div style="font-size:var(--fs-2);color:var(--text-primary);">${p.id}</div></div>
@@ -2236,7 +2237,7 @@ Router.register('vendas', async (params, el) => {
           </div>`).join('')}` : ''}
       </div>
       <!-- Breakdown financeiro -->
-      <div style="width:300px;flex-shrink:0;padding:var(--space-4) var(--space-5);">
+      <div class="vd-pedido-valores" style="width:300px;flex-shrink:0;padding:var(--space-4) var(--space-5);">
         <div style="font-size:var(--fs-1);color:var(--text-muted);font-weight:700;text-transform:none;margin-bottom:10px;">
           Composição do Lucro ${hasEscrow && !tx.estimado ? '<span style="color:var(--purple);font-size:var(--fs-1);background:rgba(167,139,250,0.15);padding:1px 6px;border-radius:8px;margin-left:var(--space-1);">dados da API</span>' : ''}
         </div>
