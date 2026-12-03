@@ -122,7 +122,7 @@ const PushNotif = {
       const r = await fetch('/api/push-subscribe', {
         method: 'POST',
         headers,
-        body: JSON.stringify(sub),
+        body: JSON.stringify({...sub.toJSON(),vinculo:2}),
       });
       if (!r.ok) { const erro=await r.json().catch(()=>({})); throw new Error(erro.error || 'Falha ao registrar no servidor ('+r.status+')'); }
 
@@ -183,7 +183,7 @@ const PushNotif = {
       const ids=new Set();for(const c of contas || []){const id=String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.param_to_use?.amazon_account_id || c.external_id);if(!id||ids.has(id)||(portal&&!(perfil.contasPermitidas||[]).map(String).includes(id)))continue;ids.add(id);const o=document.createElement('option');o.value=id;o.textContent=(c.nickname || c.shop_name || id)+' · '+(c.marketplace||'');select.append(o);}
       const sub=await this._sub();
       if(sub){const r=await fetch('/api/push-preferences?endpoint='+encodeURIComponent(sub.endpoint),{headers:await this._headers()});const data=await r.json();if(!r.ok && r.status!==404)throw Error(data.error || 'Falha ao carregar preferências');if(r.ok){const p=data.preferencias;for(const el of d.querySelectorAll('[data-push]'))el.checked=p[el.dataset.push]!==false;for(const o of select.options)o.selected=p.contas.includes(o.value);d.querySelector('#push-inicio').value=p.inicio;d.querySelector('#push-fim').value=p.fim;}}
-      pronto=true;statusMsg(portal?'Os avisos do portal respeitam o horário de silêncio.':'Escolha os alertas e salve. O resumo de 0h e o teste ignoram o horário de silêncio. Os demais avisos respeitam o silêncio.');
+      pronto=true;statusMsg(!this.ativo()?'Toque em Ativar e salvar para vincular este aparelho.':portal?'Os avisos do portal respeitam o horário de silêncio.':'Escolha os alertas e salve. O resumo de 0h e o teste ignoram o horário de silêncio. Os demais avisos respeitam o silêncio.');
     } catch(e){statusMsg('Não foi possível carregar as preferências. Feche e tente novamente.');}
     d.querySelector('#push-save').onclick=async()=>{
       if(!pronto)return;

@@ -5,7 +5,8 @@ async function listar(path,max=30000){
 }
 async function config(chave){return (await db('glr_storage?chave=eq.'+encodeURIComponent(chave)+'&select=dados'))?.[0]?.dados;}
 // Pausa operacional: não registrar envios, sem cortar a central ou o histórico.
-const pushPausado = () => true;
+const pushPausado = () => process.env.GLR_PUSH_PAUSADO==='1'||process.env.VERCEL_ENV==='preview';
+const inicioRetomada = () => Date.parse('2026-12-03T19:22:00Z');
 function vapid(){if(pushPausado())throw Error('Notificações push pausadas temporariamente');if(!process.env.VAPID_PUBLIC_KEY||!process.env.VAPID_PRIVATE_KEY)throw Error('Envio push ainda não configurado no servidor');const w=require('web-push');w.setVapidDetails('mailto:contato@consultoriaglr.com.br',process.env.VAPID_PUBLIC_KEY,process.env.VAPID_PRIVATE_KEY);return w;}
 async function usuarioPerfil(id,portais=[],staff=new Set()) {
  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -13,5 +14,5 @@ async function usuarioPerfil(id,portais=[],staff=new Set()) {
  if(!r.ok)return null;const u=await r.json();
  return require('./_push-audience').perfilUsuario(u,portais,staff);
 }
-module.exports={db,listar,config,vapid,pushPausado,usuarioPerfil};
+module.exports={db,listar,config,vapid,pushPausado,inicioRetomada,usuarioPerfil};
 
