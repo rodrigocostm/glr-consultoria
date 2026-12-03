@@ -22,7 +22,8 @@ module.exports = async function handler(req, res) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
+        model: 'claude-haiku-5-5', // 10× mais barato que o Haiku 4.5
+        output_config: { effort: 'low' },
         max_tokens: 4096,
         system: (system || 'Você é um especialista em ADS para marketplaces (Mercado Livre e Shopee). Responda de forma objetiva e prática em português.') + conhecimento,
         messages,
@@ -36,7 +37,8 @@ module.exports = async function handler(req, res) {
 
     const data = await response.json();
     require('./_ia-uso').registrar('chat', data.model, data.usage);
-    return res.status(200).json({ content: data.content?.[0]?.text || '' });
+    // o Haiku 5.5 pode mandar um bloco de raciocínio antes do texto: junta só os textos
+    return res.status(200).json({ content: (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n') });
   } catch (e) {
     return res.status(500).json({ error: e.message });
   }

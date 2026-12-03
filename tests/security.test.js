@@ -23,7 +23,7 @@ function mockRole(role) {
     if (url.endsWith('/rpc/glr_acesso')) return { ok: true, json: async () => role };
     if (url.includes('/rest/v1/glr_conhecimento?')) return { ok: true, json: async () => [] };
     if (url.includes('/rest/v1/glr_sync_estado')) return { ok: true, json: async () => (init?.method === 'POST' ? null : []) };
-    if (url === 'https://api.anthropic.com/v1/messages') return { ok: true, json: async () => ({ content: [{ text: 'ok' }] }) };
+    if (url === 'https://api.anthropic.com/v1/messages') return { ok: true, json: async () => ({ content: [{ type: 'text', text: 'ok' }] }) };
     if (url === 'https://mcp.tiops.com.br') return { ok: true, status: 200, json: async () => ({ data: { accounts: [{external_id:'own'}, {external_id:'other'}] } }) };
     throw new Error('Unexpected external request: ' + url);
   };

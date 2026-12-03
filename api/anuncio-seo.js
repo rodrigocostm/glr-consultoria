@@ -19,7 +19,7 @@ const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk;
 const market = require('./_tiops-market');
 
-const MODELO = 'claude-opus-5-5';
+const MODELO = 'claude-sonnet-5-5'; // 03/12/2026: era Opus 5.5 (2× o preço); Sonnet 5.5 escreve título/descrição com a pesquisa real
 const MODELO_RAPIDO = 'claude-sonnet-5-5'; // termos e ficha: respostas curtas
 const corta = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 // corta no limite sem quebrar palavra
@@ -64,12 +64,12 @@ module.exports = async function handler(req, res) {
 
     // termos para achar categoria quando o nome não acha nada
     if (b.acao === 'termos') {
-      const r = await client.messages.create({ model: MODELO_RAPIDO, max_tokens: 300, system: 'Devolva APENAS JSON {"termos":["...","...","..."]}: 3 frases curtas (2 a 4 palavras) com o TIPO do produto para achar a categoria num marketplace brasileiro — nunca nome comercial ou marca. Do mais específico ao mais genérico.', messages: [{ role: 'user', content: `Produto: ${corta(b.titulo, 200)}\n${corta(b.descricao, 400)}` }] });
+      const r = await client.messages.create({ model: MODELO_RAPIDO, max_tokens: 1500, output_config: { effort: 'low' }, system: 'Devolva APENAS JSON {"termos":["...","...","..."]}: 3 frases curtas (2 a 4 palavras) com o TIPO do produto para achar a categoria num marketplace brasileiro — nunca nome comercial ou marca. Do mais específico ao mais genérico.', messages: [{ role: 'user', content: `Produto: ${corta(b.titulo, 200)}\n${corta(b.descricao, 400)}` }] });
       return res.status(200).json({ termos: (jsonDe(texto(r)).termos || []).map(x => corta(x, 60)).slice(0, 3) });
     }
     // ficha técnica: preenche só o que dá para afirmar
     if (b.acao === 'ficha') {
-      const r = await client.messages.create({ model: MODELO_RAPIDO, max_tokens: 2000,
+      const r = await client.messages.create({ model: MODELO_RAPIDO, max_tokens: 4000, output_config: { effort: 'low' },
         system: 'Você preenche a ficha técnica de um anúncio de marketplace. Devolva APENAS JSON {"valores": {"<id>": "<valor>"}}. Para campos com opções, use EXATAMENTE o texto de uma das opções. Para número, responda o número com a unidade, ex.: "80 cm" ou "12 kg" (use uma das unidades listadas). Preencha SOMENTE o que dá para afirmar com certeza a partir dos dados do produto; o que não dá, deixe fora do JSON. Nunca invente.',
         messages: [{ role: 'user', content: `PRODUTO\nTítulo: ${corta(b.titulo, 200)}\nMarca: ${corta(b.marca, 60) || '—'}\nDescrição: ${corta(b.descricao, 1500)}\nEmbalagem: ${corta(b.embalagem, 80)}\n\nCAMPOS (id | nome | regras)\n${String(b.campos || '').slice(0, 12000)}` }] });
       const v = jsonDe(texto(r)).valores || {};
@@ -80,7 +80,7 @@ module.exports = async function handler(req, res) {
     // 1) sem título: a IA diz o que é o produto pela foto
     if (!termo && img) {
       const r = await client.messages.create({
-        model: MODELO, max_tokens: 200,
+        model: MODELO, max_tokens: 1500, output_config: { effort: 'low' },
         messages: [{ role: 'user', content: [img, { type: 'text', text: 'Que produto é este? Responda APENAS com o nome genérico que um comprador digitaria na busca de um marketplace brasileiro (3 a 6 palavras, minúsculas, sem marca). Ex.: "escultura sagrada família resina".' }] }],
       });
       termo = corta(r.content.filter(x => x.type === 'text').map(x => x.text).join(' ').replace(/["'.]/g, ''), 80);
@@ -136,7 +136,7 @@ Responda APENAS com JSON: {"palavra_principal":"...","palavras_chave":["..."],"t
       maisVendidos.length ? `Nomes dos mais vendidos da categoria: ${maisVendidos.join(' | ')}` : 'Mais vendidos: sem dados',
     ].filter(x => x !== '').join('\n');
     const r = await client.messages.create({
-      model: MODELO, max_tokens: 4000, system,
+      model: MODELO, max_tokens: 8000, output_config: { effort: 'medium' }, system,
       messages: [{ role: 'user', content: [...(img ? [img] : []), { type: 'text', text: dadosTxt }] }],
     });
     const out = jsonDe(r.content.filter(x => x.type === 'text').map(x => x.text).join('\n'));
