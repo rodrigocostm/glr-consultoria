@@ -422,7 +422,7 @@ function mostrarLogin(erroMsg) {
         <input id="glr-senha" type="password" placeholder="Sua senha" autocomplete="current-password" onkeydown="if(event.key==='Enter') window.fazerLogin()"></div>
       <div class="glr-auth-recovery"><a href="#" onclick="event.preventDefault();window.esqueciSenha()">Esqueci minha senha</a></div>
       <button id="glr-login-btn" onclick="window.fazerLogin()">Entrar</button>
-      <p class="glr-auth-foot">Gestão. Lucro. Resultado.</p>
+      <p class="glr-auth-foot"><a class="glr-auth-privacy" href="/politica-de-privacidade">Política de Privacidade</a></p>
     </section>`;
   // Error text is data, not markup (also covers password recovery messages).
   if (erroMsg) overlay.querySelector('.glr-auth-error').textContent = String(erroMsg);

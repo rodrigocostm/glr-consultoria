@@ -1,0 +1,27 @@
+:root{color-scheme:light;--marinho:#0b1f3b;--texto:#30435d;--link:#0754b8;--borda:#dce6f1;--fundo:#f3f7fc;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;line-height:1.65;color:var(--texto);background:var(--fundo)}
+*,*::before,*::after{box-sizing:border-box}
+body{margin:0}
+.largura{width:min(52rem,calc(100% - 2rem));margin-inline:auto}
+.topo{background:#fff;border-bottom:1px solid var(--borda)}
+.barra{display:flex;align-items:center;justify-content:space-between;gap:1rem;min-height:4.5rem}
+.barra img{display:block;max-width:100%;height:auto}
+a{color:var(--link);text-underline-offset:.18em;overflow-wrap:anywhere}
+a:focus-visible{outline:2px solid var(--link);outline-offset:4px;border-radius:3px}
+.entrar{border:1px solid var(--borda);border-radius:.7rem;padding:.45rem .8rem;text-decoration:none;font-size:.9rem;font-weight:700;text-align:center}
+.entrar:hover,nav a:hover{background:#e7f0fc}
+.intro{padding:clamp(2rem,6vw,4.25rem) 0 1.25rem}
+.intro p:not(.etiqueta){max-width:40rem;font-size:1.125rem;margin:.9rem 0}
+.etiqueta{color:var(--link);font-size:.8rem;font-weight:750;letter-spacing:.065em;text-transform:uppercase;margin:0 0 .65rem}
+h1,h2,strong{color:var(--marinho)}
+h1{font-size:clamp(2.15rem,6vw,3.7rem);line-height:1.08;letter-spacing:-.035em;margin:0}
+h2{font-size:clamp(1.2rem,3vw,1.52rem);line-height:1.25;margin:0 0 .9rem}
+small,.rodape{font-size:.875rem}
+nav{display:flex;flex-wrap:wrap;gap:.45rem;margin-bottom:1.35rem}
+nav a{border:1px solid var(--borda);background:#fff;border-radius:.6rem;padding:.35rem .65rem;font-size:.875rem;font-weight:650}
+section{background:#fff;border:1px solid var(--borda);border-radius:1rem;padding:clamp(1rem,4vw,2rem);margin:0 0 1rem;scroll-margin-top:1rem}
+section p,section ul{margin:.8rem 0}
+section :last-child{margin-bottom:0}
+section ul{padding-inline-start:1.35rem}
+li+li{margin-top:.55rem}
+.rodape{padding:1rem 0 2rem}
+@media print{body,section{background:white}.topo,nav,.rodape{display:none}.largura{width:100%}.intro{padding-top:0}section{border:0;padding:.5rem 0}}
