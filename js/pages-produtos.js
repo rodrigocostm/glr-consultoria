@@ -169,6 +169,36 @@ Router.register('produtos', (params, el) => {
     return out;
   }
   let geracao = 0;
+  const chaveVendaPortal = a => JSON.stringify([String(a.mkt),String(a.conta),String(a.id)]);
+  async function carregarVendasPortal() {
+    if(!portal || st.carregandoVendasPortal || st.vendas90 || window._portalConfig!==cfgPortal)return;
+    st.carregandoVendasPortal=true;
+    st.erroVendasPortal='';
+    render();
+    try {
+      const {data,error}=await _sb.rpc('glr_portal_produtos_vendidos');
+      if(window._portalConfig!==cfgPortal || !el.isConnected)return;
+      if(error || !Array.isArray(data))throw new Error('Não foi possível consultar as vendas. Toque no filtro para tentar novamente.');
+      const lojas = new Map(st.contas.map(c=>[c.mkt+':'+String(c.id),c.nome]));
+      const vendas = new Map();
+      const itens = [];
+      for(const r of data){
+        const conta=String(r.conta_id??''), mkt=String(r.marketplace??''), id=String(r.id??''), qtd=Number(r.unidades);
+        if(!contasPortal.has(conta)||!Object.hasOwn(camposCusto,mkt)||!id||!(qtd>0))continue;
+        const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,vendidos90:qtd};
+        vendas.set(chaveVendaPortal(produto),qtd);
+        itens.push(produto);
+      }
+      st.itensVendidosPortal=itens;
+      st.vendas90=vendas;
+    } catch(e) {
+      if(window._portalConfig===cfgPortal) st.erroVendasPortal=e.message;
+    } finally {
+      st.carregandoVendasPortal=false;
+      if(window._portalConfig===cfgPortal&&el.isConnected)render();
+    }
+  }
+
   // Produto que VENDEU nos últimos 90 dias mas não tem mais anúncio ativo (pausado, excluído ou com outro
   // título): sem ele aqui não dava para lançar o custo, e o Financeiro contava a venda com custo zero.
   async function somarVendidosSemAnuncio(minha) {
@@ -342,7 +372,8 @@ Router.register('produtos', (params, el) => {
     const cat = lerJSON('glr_vendas_custo_catalogo', {});
     const custoDoAnuncio = a => { for (const k of [custoChave(a),...chavesCatalogo(a)]) { const v = num(cat[k]); if (v > 0) return v; } return 0; };
     const prods = doCliente();
-    const assoc = new Set(prods.flatMap(p => (p.anuncios || []).map(chaveAnuncio)));
+    const chaveAgrupamento = portal ? chaveVendaPortal : chaveAnuncio;
+    const assoc = new Set(prods.flatMap(p => (p.anuncios || []).map(chaveAgrupamento)));
     const rows = prods.map(p => {
       const proprio = custoTotal(p) > 0;
       const cats = (p.anuncios || []).map(custoDoAnuncio).filter(v => v > 0);
@@ -351,12 +382,17 @@ Router.register('produtos', (params, el) => {
       return { id: String(p.id), sku: p.sku, nome: p.nome, imagem: p.imagem, anuncios: p.anuncios || [], custosVariacao: { ...(p.custosVariacao || {}) },
         // portal não tem a coluna Custo extra: mostra o custo total (produto + extra), o que entra na margem
         custo: portal && (p.anuncios||[]).some(a=>Object.hasOwn(cat,custoChave(a))) ? (p.anuncios||[]).map(a=>num(cat[custoChave(a)])).find(v=>v>0) || 0 : proprio ? num(p.custo) + (portal ? num(p.custoExtra) : 0) : (cats[0] || 0), custoExtra: proprio && !portal ? num(p.custoExtra) : 0,
-        origem: proprio ? 'produto' : (cats.length ? 'anuncio' : ''), diverge, custosAnuncios: [...new Set(cats)] };
+        origem: proprio ? 'produto' : (cats.length ? 'anuncio' : ''), diverge, custosAnuncios: [...new Set(cats)], custoBasePortal: portal && proprio, custosPorLoja: portal ? new Map((p.anuncios||[]).map(a=>[chaveVendaPortal(a),custoDoAnuncio(a)])) : null };
     });
     const grupos = new Map();
-    for (const a of st.anuncios) {
-      if (assoc.has(chaveAnuncio(a))) continue;
-      const k = normSku(a.sku) ? (porConta() ? contaDe(a) + '|' : '') + 'sku:' + normSku(a.sku) : 'an:' + chaveAnuncio(a);
+    const fonte = [...st.anuncios];
+    if(portal && st.filtro==='comvenda'){
+      const presentes = new Set([...fonte,...prods.flatMap(p=>p.anuncios||[])].map(chaveVendaPortal));
+      for(const a of (st.itensVendidosPortal||[]))if(!presentes.has(chaveVendaPortal(a)))fonte.push(a);
+    }
+    for (const a of fonte) {
+      if (assoc.has(chaveAgrupamento(a))) continue;
+      const k = portal ? 'an:'+chaveVendaPortal(a) : normSku(a.sku) ? (porConta() ? contaDe(a) + '|' : '') + 'sku:' + normSku(a.sku) : 'an:' + chaveAnuncio(a);
       if (!grupos.has(k)) grupos.set(k, []);
       grupos.get(k).push(a);
     }
@@ -364,7 +400,7 @@ Router.register('produtos', (params, el) => {
       const base = ans.find(a => a.imagem) || ans[0];
       const cats = ans.map(custoDoAnuncio).filter(v => v > 0);
       rows.push({ id: 'v:' + k, virtual: true, sku: normSku(ans[0].sku) ? String(ans[0].sku).trim() : '', nome: base.nome, imagem: base.imagem, anuncios: ans, custosVariacao: {},
-        custo: cats[0] || 0, custoExtra: 0, origem: cats.length ? 'anuncio' : '', diverge: new Set(cats).size > 1 });
+        custo: cats[0] || 0, custoExtra: 0, origem: cats.length ? 'anuncio' : '', diverge: new Set(cats).size > 1, custosPorLoja: portal ? new Map(ans.map(a=>[chaveVendaPortal(a),custoDoAnuncio(a)])) : null });
     }
     return rows.sort((a, b) => (a.sku ? 0 : 1) - (b.sku ? 0 : 1) || String(a.sku || a.nome).localeCompare(String(b.sku || b.nome), 'pt-BR', { numeric: true }));
   }
@@ -567,7 +603,12 @@ Router.register('produtos', (params, el) => {
   }
 
   // unidades vendidas em 90 dias pelos anúncios da linha (pelo id; Shopee também pelo título)
-  function vendidosDaLinha(r) {
+  function vendidosDaLinha(r, apenasSemCusto=false) {
+    if(portal){
+      if(apenasSemCusto&&(r.custoBasePortal||(!r.custo&&temCusto(r))))return 0;
+      const chaves=new Set((r.anuncios||[]).map(chaveVendaPortal));
+      return [...chaves].reduce((s,k)=>s+(apenasSemCusto && r.custosPorLoja?.get(k)>0 ? 0 : (st.vendas90?.get(k)||0)),0);
+    }
     const V = st.vendas90; if (!V) return 0;
     let n = 0; const vistos = new Set();
     for (const a of r.anuncios || []) {
@@ -579,14 +620,14 @@ Router.register('produtos', (params, el) => {
     return n;
   }
   const F = { todos: () => true, semcusto: r => !temCusto(r), comcusto: temCusto, semanuncio: r => !r.anuncios.length,
-    comvenda: r => !temCusto(r) && vendidosDaLinha(r) > 0, semvenda: r => !temCusto(r) && !vendidosDaLinha(r) };
+    comvenda: r => portal ? vendidosDaLinha(r,true)>0 : !temCusto(r) && vendidosDaLinha(r)>0, semvenda: r => !temCusto(r) && !vendidosDaLinha(r) };
   function renderChips() {
     const rows = st.rows;
     const chip = (k, t, n) => `<button class="pr-chip ${st.filtro === k ? 'on' : ''}" onclick="window._prFiltro('${k}')">${t} <b>${n}</b></button>`;
     const semAn = rows.filter(F.semanuncio).length;
     const nCV = st.vendas90 ? rows.filter(F.comvenda).length : null;
     return chip('todos', 'Todos', rows.length)
-      + (st.vendas90 ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda <b>${nCV}</b></button>` : '')
+      + (st.vendas90 || portal ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda ${nCV===null?'':`<b>${nCV}</b>`}</button>` : '')
       + chip('semcusto', 'Sem custo', rows.filter(F.semcusto).length) + chip('comcusto', 'Com custo', rows.filter(F.comcusto).length) + (semAn ? chip('semanuncio', 'Sem anúncio', semAn) : '');
   }
   function celulaCusto(r, campo, i) {
@@ -802,7 +843,7 @@ Router.register('produtos', (params, el) => {
         if (alvosVariacao(r).length) setTimeout(() => carregarVariacoesShopee(r), 0);
       }
     }
-    if (st.filtro === 'comvenda') lista.sort((a, b) => vendidosDaLinha(b) - vendidosDaLinha(a));
+    if (st.filtro === 'comvenda') lista.sort((a, b) => vendidosDaLinha(b,portal) - vendidosDaLinha(a,portal));
     const pags = Math.max(1, Math.ceil(lista.length / POR_PAGINA)); st.pagina = Math.min(st.pagina, pags - 1);
     const pagina = lista.slice(st.pagina * POR_PAGINA, (st.pagina + 1) * POR_PAGINA);
     const carregandoVazio = st.carregando && !st.anuncios.length;
@@ -821,6 +862,7 @@ Router.register('produtos', (params, el) => {
       </div>
       <div class="pr-info">
         <span id="pr-chips" style="display:contents">${renderChips()}</span>
+        ${portal&&st.filtro==='comvenda'?st.carregandoVendasPortal?'<span class="pr-mut" role="status">Conferindo vendas dos últimos 90 dias…</span>':st.erroVendasPortal?`<span class="pr-mut" role="alert">${h(st.erroVendasPortal)}</span>`:'<span class="pr-mut">Últimos 90 dias</span>':''}
         ${multiConta && !portal ? `<label class="pr-mut" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer" title="Para cliente com empresas diferentes em cada conta: o mesmo SKU tem custo diferente em cada conta"><input type="checkbox" ${porConta() ? 'checked' : ''} onchange="window._prPorConta(this.checked)"> Custo separado por conta</label>` : ''}
         ${multiConta ? `<select class="pr-sel" style="padding:5px 10px;font-size:12px" onchange="window._prConta(this.value)"><option value="">Todas as contas</option>${(sfx => st.contas.map(c => `<option value="${c.mkt}:${h(c.id)}" ${st.conta === `${c.mkt}:${c.id}` ? 'selected' : ''}>${MKT[c.mkt].sigla} · ${h(c.nome)}${h(sfx(c))}</option>`).join(''))(window.glrSufixoIdRepetido ? glrSufixoIdRepetido(st.contas, c => `${c.mkt}:${c.nome}`, c => c.id) : () => '')}</select>` : ''}
         <span class="pr-mut">${st.contas.length || st.carregando ? `${st.anuncios.length} anúncios em ${st.contas.length} conta(s)` : (portal ? 'nenhuma conta encontrada' : '⚠️ nenhuma conta vinculada a este cliente (vincule na Projeção)')}
@@ -831,19 +873,20 @@ Router.register('produtos', (params, el) => {
         <tbody>${pagina.map((r, i) => {
           // Cliente com várias contas: o selo diz de qual conta é cada anúncio
           const por = new Map(); r.anuncios.forEach(a => { const k = multiConta ? chaveConta(a) : a.mkt; if (!por.has(k)) por.set(k, { a, n: 0 }); por.get(k).n++; });
+          const qtdSemCusto = portal ? vendidosDaLinha(r,true) : !temCusto(r) ? vendidosDaLinha(r) : 0;
           const nota = r.diverge ? `<div class="pr-nota" style="color:var(--yellow)" title="Custo nos anúncios: ${(r.custosAnuncios || []).map(R$).join(' / ')}">⚠ custo diferente em algum anúncio</div>`
             : r.virtual && r.origem === 'anuncio' && !portal ? '<div class="pr-nota">custo já lançado em Vendas</div>' : '';
           return `<tr>
             <td class="pr-sku">${h(r.sku || '—')}${r.virtual && !r.sku ? '<div class="pr-nota">anúncio sem SKU</div>' : ''}</td>
             <td>${r.imagem ? `<img class="pr-img" src="${h(r.imagem)}" alt="" loading="lazy">` : '<span class="pr-img"></span>'}</td>
-            <td class="pr-tit">${h(r.nome)}${!temCusto(r) && !(r.anuncios || []).every(a => a.semAnuncio) && vendidosDaLinha(r) ? `<div class="pr-com-venda">sem custo · vendeu ${vendidosDaLinha(r)} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
+            <td class="pr-tit">${h(r.nome)}${qtdSemCusto && !(r.anuncios || []).every(a => a.semAnuncio) ? `<div class="pr-com-venda">sem custo · vendeu ${qtdSemCusto} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
             <td class="pr-n">${celulaCusto(r, 'custo', i)}${nota}</td>
             ${portal ? '' : `<td class="pr-n">${celulaCusto(r, 'custoExtra', i)}</td>`}
             <td>${celulaNcm(r, i)}</td>
             <td class="pr-mkts">${por.size ? [...por.values()].map(({ a, n }) => `<span class="pr-mkt" style="--c:${MKT[a.mkt].cor}" title="${MKT[a.mkt].nome}${multiConta ? ' · ' + h(a.contaNome || a.conta) : ''}">${MKT[a.mkt].sigla}${multiConta ? ` · ${h(a.contaNome || a.conta)}` : ''} ${n}</span>`).join('') : '<span class="pr-mut">nenhum</span>'}</td>
             ${portal ? '' : `<td class="pr-acoes"><button title="Associar anúncios" onclick="window._prAssociar(${st.rows.indexOf(r)})">🔗</button><button title="Editar" onclick="window._prEditar(${st.rows.indexOf(r)})">✎</button>${r.virtual ? '' : `<button title="Excluir" onclick="window._prExcluir(${st.rows.indexOf(r)})">🗑</button>`}</td>`}
           </tr>${linhasVariacoes(r, st.rows.indexOf(r), multiConta)}`;
-        }).join('') || `<tr><td colspan="7" class="pr-mut" style="padding:28px;text-align:center">${carregandoVazio ? '⏳ Carregando os produtos das contas…' : st.rows.length ? 'Nada neste filtro.' : 'Nenhum anúncio ativo encontrado nas contas do cliente.'}</td></tr>`}</tbody></table>
+        }).join('') || `<tr><td colspan="7" class="pr-mut" style="padding:28px;text-align:center">${carregandoVazio ? '⏳ Carregando os produtos das contas…' : (portal&&st.filtro==='comvenda' ? (st.carregandoVendasPortal?'Conferindo vendas…':st.erroVendasPortal?'Consulta indisponível.':'Nenhum produto sem custo com venda encontrado.') : st.rows.length ? 'Nada neste filtro.' : 'Nenhum anúncio ativo encontrado nas contas do cliente.')}</td></tr>`}</tbody></table>
       </div>
       ${pags > 1 ? `<div class="pr-pag"><button ${st.pagina === 0 ? 'disabled' : ''} onclick="window._prPagina(-1)">‹</button><span>${st.pagina + 1} de ${pags}</span><button ${st.pagina >= pags - 1 ? 'disabled' : ''} onclick="window._prPagina(1)">›</button></div>` : ''}
       </div>
@@ -855,9 +898,9 @@ Router.register('produtos', (params, el) => {
   window._prCliente = v => { if (!portal && v) GLR.ctx?.definir(String(v), true); st.cliente = v; st.anuncios = []; st.contas = []; st.pagina = 0; st.filtro = 'todos'; st.conta = ''; try { localStorage.setItem('glr_prod_cliente', v); } catch (e) {} render(); carregarAnuncios(false); };
   window._prBusca = v => { st.busca = v; st.pagina = 0; clearTimeout(window._prT); window._prT = setTimeout(() => { render(); const b = document.querySelector('.pr-topo .pr-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }, 200); };
   window._prConta = v => { st.conta = v; st.pagina = 0; render(); };
-  window._prFiltro = f => { st.filtro = f; st.pagina = 0; render(); };
+  window._prFiltro = f => { st.filtro = f; st.pagina = 0; render(); if(portal&&f==='comvenda')void carregarVendasPortal(); };
   window._prPagina = d => { st.pagina += d; render(); };
-  window._prRecarregar = () => carregarAnuncios(true);
+  window._prRecarregar = async () => { await carregarAnuncios(true); if(portal&&st.filtro==='comvenda'){st.vendas90=null;void carregarVendasPortal();} };
   window._prExportar = exportarCsv;
   window._prImportar = importarPlanilha;
   window._prImpAba = a => { st.modal.aba = a; render(); };
@@ -915,20 +958,24 @@ Router.register('produtos', (params, el) => {
     for (const a of r.anuncios) { const k = `${a.mkt}:${a.conta}`; if (!porConta.has(k)) porConta.set(k, { a, itens: [] }); porConta.get(k).itens.push({ id: a.id, valor }); }
     inp.disabled = true; inp.classList.remove('ok', 'erro');
     let salvas=0;
+    const chavesSalvas={};
     try {
       for (const { a, itens } of porConta.values()) {
         if(window._portalConfig!==cfgPortal)return;
         const resp = await MarketplaceAPI.call('glr_portal_salvar_custo', { [camposCusto[a.mkt]]: a.conta, itens });
         if(!resp?.ok)throw new Error(resp?.error||'Gravação não confirmada');
+        Object.assign(chavesSalvas,resp.chaves||{});
         salvas++;
       }
       if(window._portalConfig!==cfgPortal)return;
       await _portalSincronizarCustos();
       if(window._portalConfig!==cfgPortal)return;
+      localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({...lerJSON('glr_vendas_custo_catalogo',{}),...chavesSalvas}));
       r.custo = valor; r.custoExtra = 0; r.diverge = false;
       inp.value = dec(valor); inp.classList.add('ok');
       inp.classList.toggle('vazio', !temCusto(r));
       const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
+      if(st.filtro==='comvenda')render();
       GLR.avisar('Custo salvo.','sucesso');
     } catch (e) {
       if(window._portalConfig!==cfgPortal)return;
