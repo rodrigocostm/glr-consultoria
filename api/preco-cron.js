@@ -132,8 +132,11 @@ module.exports = async function handler(req, res) {
 
     if (!mudancas.length) return res.status(200).json({ ok: true, mudancas: 0 });
     if (pushPausado()) return res.status(200).json({ ok: true, mudancas: mudancas.length, enviados: 0 });
-    const enviados = await enviarAvisoEquipe({tag:'precos',url:'/index.html#rastreamento'});
-    return res.status(200).json({ ok: true, mudancas: mudancas.length, dispositivos: subs.length, enviados });
+    const total = mudancas.length;
+    const texto = mudancas.slice(0,8).map(m => (m.nome||'Anúncio')+' · '+m.conta+': '+R$(m.de)+' → '+R$(m.para)).join('\n')
+      + (total>8?'\nMais '+(total-8)+' alterações em Rastreamento.':'');
+    const enviados = await enviarAvisoEquipe({tag:'precos',url:'/index.html#rastreamento',titulo:total===1?'1 preço alterado':total+' preços alterados',texto});
+    return res.status(200).json({ ok: true, mudancas: mudancas.length, enviados });
   } catch(e) {
     return res.status(500).json({ error: e.message });
   }
