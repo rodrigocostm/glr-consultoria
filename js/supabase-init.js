@@ -557,14 +557,12 @@ async function _sairDaSessaoGLR() {
 _sb.auth.onAuthStateChange(ev => {
   if (ev === 'PASSWORD_RECOVERY') mostrarNovaSenha();
   // Também limpa o dispositivo quando a sessão é encerrada em outra aba.
-  if (ev === 'SIGNED_OUT') {
-    if(window._portalConfig){
-      window._portalConfig = null;
-      window._glrAcessoPronto = false;
-      _limparDadosPortal();
-      mostrarLogin();
-    }
-    void _sincronizarPushDaSessao(null);
+  if (ev === 'SIGNED_OUT') void _sincronizarPushDaSessao(null);
+  if (ev === 'SIGNED_OUT' && window._portalConfig) {
+    window._portalConfig = null;
+    window._glrAcessoPronto = false;
+    _limparDadosPortal();
+    mostrarLogin();
   }
 });
 
