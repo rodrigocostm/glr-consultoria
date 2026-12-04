@@ -33,7 +33,7 @@ test('resumo da meia-noite é enviado mesmo no silêncio noturno',async()=>{
  const auth=require('../api/_auth'),old=auth.cronAuthorized;auth.cronAuthorized=()=>true;const m=require('../api/_push-db');let envios=0;
  m.inicioRetomada=()=>0;
  m.usuarioPerfil=async()=>({tipo:'consultoria',contas:null});m.config=async k=>k==='glr_clientes'?[{id:1,nome:'Cliente'}]:k==='glr_gestores'?[]:k==='glr_mc_vinculos'?{1:[{marketplace:'ml',external_id:'a'}]}:{};
- m.vapid=()=>({sendNotification:async(_,payload)=>{const p=JSON.parse(payload);assert.equal(p.tag,'glr-resumo_diario');assert.equal(p.recipient,'u');assert.doesNotMatch(p.body,/200,00/);envios++;}});
+ m.vapid=()=>({sendNotification:async(_,payload)=>{const p=JSON.parse(payload);assert.equal(p.tag,'glr-resumo_diario');assert.equal(p.recipient,'u');assert.match(p.body,/200,00/);envios++;}});
  m.db=async(path,opt)=>{
   if(path==='push_subscriptions?select=*')return [{endpoint:'e',user_id:'u',criado_em:'2026-11-21T12:00:00Z',preferencias:{silencio:true}}];
   if(path.startsWith('glr_staff'))return [{user_id:'u'}];

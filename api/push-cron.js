@@ -79,9 +79,11 @@ module.exports=async(req,res)=>{
     // Inserção atômica: apenas eventos ainda não enviados entram no resumo.
     const claims=await db('push_deliveries?on_conflict=endpoint,evento',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(grupo.map(e=>({endpoint:s.endpoint,evento:e.chave})))});
     if(!claims?.length)continue;
-    // A prévia da equipe identifica a categoria, sem dados de lojas na tela bloqueada.
-    const venda=perfil.tipo==='portal'&&categoria==='vendas'?avisoVendaPortal(grupo.filter(e=>claims.some(c=>c.evento===e.chave))):null;
-    const aviso=perfil.tipo==='consultoria'?previaEquipe(categoria,claims.length):venda||{title:'GLR Consultoria',body:textoPortal[categoria]+' Abra a GLR para ver os detalhes.'};
+    // Prévia só dos eventos autorizados e reservados para este aparelho.
+    const chaves=new Set(claims.map(c=>c.evento));
+    const reservados=grupo.filter(e=>chaves.has(e.chave));
+    const venda=perfil.tipo==='portal'&&categoria==='vendas'?avisoVendaPortal(reservados):null;
+    const aviso=perfil.tipo==='consultoria'?previaEquipe(categoria,reservados):venda||{title:'GLR Consultoria',body:textoPortal[categoria]+' Abra a GLR para ver os detalhes.'};
     try{await webpush.sendNotification({endpoint:s.endpoint,keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify({recipient:s.user_id,...aviso,url:perfil.tipo==='portal'?'/index.html#notificacoes':'/index.html#decisoes?aba=notificacoes',tag:'glr-'+categoria}),{TTL:3600});enviados++;}
     catch(e){falhas++;if([404,410].includes(e.statusCode)){await db('push_subscriptions?endpoint=eq.'+encodeURIComponent(s.endpoint),{method:'DELETE'});break;}else for(const c of claims)await db('push_deliveries?endpoint=eq.'+encodeURIComponent(s.endpoint)+'&evento=eq.'+encodeURIComponent(c.evento),{method:'DELETE'});}
    }
