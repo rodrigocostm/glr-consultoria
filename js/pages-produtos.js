@@ -648,12 +648,31 @@ Router.register('produtos', (params, el) => {
       + (st.vendas90 || portal ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda ${nCV===null?'':`<b>${nCV}</b>`}</button>` : '')
       + chip('semcusto', 'Sem custo', rows.filter(F.semcusto).length) + chip('comcusto', 'Com custo', rows.filter(F.comcusto).length) + (semAn ? chip('semanuncio', 'Sem anúncio', semAn) : '');
   }
+  const rascunhosCusto = new Map(), custosEnviando = new Set();
+  const chaveRascunho = (id, variacao) => JSON.stringify([id,variacao||'']);
+  function valorCustoDigitado(texto){
+    const t=String(texto??'').trim();
+    if(!/^(?:\d+(?:[,.]\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)$/.test(t))return 0;
+    const v=num(t);
+    return Number.isFinite(v)&&v>=0.01&&v<=1e6?v:0;
+  }
+  function campoConfirmarCusto(r,variacao,valor,placeholder){
+    const v=variacao?.chave||'', k=chaveRascunho(r.id,v);
+    const rascunho=rascunhosCusto.get(k), salvando=custosEnviando.has(k);
+    return `<div class="pr-confirma-custo" data-produto="${h(r.id)}" data-variacao="${h(v)}">
+      <input class="pr-in ${valor>0?'':'vazio'}" inputmode="decimal" aria-label="${v?'Custo da variação':'Preço de custo'}"
+        placeholder="${h(placeholder)}" value="${h(rascunho??dec(valor))}" ${salvando?'disabled':''} oninput="window._prRascunhoCusto(this)" onkeydown="if(event.key==='Enter')event.preventDefault()">
+      <button type="button" class="btn btn-secondary btn-sm" ${salvando||!valorCustoDigitado(rascunho)?'disabled':''}
+        onclick="window._prConfirmarCusto(this)">${salvando?'Salvando…':'Confirmar custo'}</button>
+    </div>`;
+  }
   function celulaCusto(r, campo, i) {
     const v = r[campo];
     if(portal && !podeEditarCustoPortal(r))return `<span>${v?R$(v):'—'}</span><div class="pr-nota">Vincule um anúncio para editar</div>`;
     const temVar = campo === 'custo' && !(num(r.custo) > 0) && Object.values(r.custosVariacao || {}).some(x => num(x) > 0);
     const soVar = temVar && temCusto(r); // todas as variações com custo: o pai não precisa
     const faltam = temVar && !soVar ? (() => { const { lista } = variacoesDaLinha(r); return lista.filter(v => !(num(r.custosVariacao?.[v.chave]) > 0)).length; })() : 0;
+    if(portal)return campoConfirmarCusto(r,null,v,soVar?'por variação':faltam?`faltam ${faltam} var.`:'sem custo');
     return `<input class="pr-in ${campo === 'custo' && !temCusto(r) ? 'vazio' : ''}" id="pr-${campo}-${i}" inputmode="decimal" placeholder="${campo === 'custo' ? (soVar ? 'por variação' : faltam ? `faltam ${faltam} var.` : 'sem custo') : '0,00'}" title="${soVar ? 'O custo está nas variações — não precisa preencher o do produto' : faltam ? `${faltam} variação(ões) sem custo: preencha nelas ou coloque o custo do produto (vale para as que faltam)` : ''}" value="${dec(v)}"
       onchange="window._prCusto(${st.rows.indexOf(r)},'${campo}',this)" onkeydown="if(event.key==='Enter')this.blur()">`;
   }
@@ -716,8 +735,8 @@ Router.register('produtos', (params, el) => {
       return `<tr class="pr-var">
         <td class="pr-sku">${h(v.sku || '—')}</td><td></td>
         <td class="pr-tit"><span class="pr-mut">↳</span> ${h(v.nome || 'Variação sem nome')}${qtd?` <span class="pr-mut">· vendeu ${qtd} un.</span>`:''}<div class="pr-nota">${MKT[v.a.mkt].sigla} ${h(v.a.id)} · var. ${h(v.id)}${multiConta ? ' · ' + h(v.a.contaNome || v.a.conta) : ''}</div></td>
-        <td class="pr-n"><input class="pr-in" inputmode="decimal" placeholder="${base > 0 ? '= produto' : 'sem custo'}" value="${dec(c)}"
-          title="${portal?'Custo unitário desta variação':'Vazio = usa o custo do produto'}" onchange="window._prVarCusto(${idx},${pos},this)" onkeydown="if(event.key==='Enter')this.blur()">
+        <td class="pr-n">${portal?campoConfirmarCusto(r,v,c,base>0?'usa custo do produto':'sem custo'):`<input class="pr-in" inputmode="decimal" placeholder="${base > 0 ? '= produto' : 'sem custo'}" value="${dec(c)}"
+          title="Vazio = usa o custo do produto" onchange="window._prVarCusto(${idx},${pos},this)" onkeydown="if(event.key==='Enter')this.blur()">`}
           <div class="pr-nota" id="pr-vn-${h(v.chave.replace('#', '-'))}">${c > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : ''}</div></td>
         <td></td><td></td>${portal?'':'<td></td><td></td>'}</tr>`;
     }).join('');
@@ -958,7 +977,7 @@ Router.register('produtos', (params, el) => {
   // Custo direto na tabela: salva sem redesenhar (o cursor segue para o próximo campo)
   window._prCusto = (id, campo, inp) => {
     const valor = inp.value;
-    if (portal) return salvarCustoPortal(st.rows[id], inp);
+    if (portal) return; // Portal grava somente pelo botão explícito.
     const r = linha(id); if (!r) return;
     const { p, ant } = produtoDaLinha(r);
     if (!ant || !(custoTotal(ant) > 0)) { p.custo = r.custo; p.custoExtra = r.custoExtra; } // parte do custo já lançado no anúncio
@@ -983,7 +1002,7 @@ Router.register('produtos', (params, el) => {
   window._prVarCusto = (idx, pos, inp) => {
     const r = linha(idx); if (!r) return;
     const variacao=variacoesDaLinha(r).lista[pos]; if(!variacao)return;
-    if(portal)return salvarVariacaoPortal(r,variacao,inp);
+    if(portal)return; // Portal grava somente pelo botão explícito.
     const chave=variacao.chave;
     const { p, ant } = produtoDaLinha(r);
     if (!ant || !(custoTotal(ant) > 0)) { p.custo = r.custo; p.custoExtra = r.custoExtra; } // parte do custo já lançado no anúncio
@@ -998,63 +1017,77 @@ Router.register('produtos', (params, el) => {
     if (nota) nota.textContent = v > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : '';
     const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
   };
-  async function salvarVariacaoPortal(r,v,inp){
-    const a=v.a, valor=num(inp.value), anterior=custoVariacaoPortal(r,a,v.id);
-    if(window._portalConfig!==cfgPortal||!contasPortal.has(String(a.conta))||!Object.hasOwn(camposCusto,a.mkt))return;
-    if(!Number.isFinite(valor)||valor<0.01||valor>1e6){inp.value=dec(anterior);GLR.avisar('Digite um custo maior que zero.','erro');return;}
-    inp.disabled=true;
+  window._prRascunhoCusto = inp => {
+    if(!portal||window._portalConfig!==cfgPortal)return;
+    const caixa=inp.closest('.pr-confirma-custo');
+    if(!caixa||!el.contains(caixa))return;
+    const k=chaveRascunho(caixa.dataset.produto,caixa.dataset.variacao);
+    rascunhosCusto.set(k,inp.value);
+    caixa.querySelector('button').disabled=!valorCustoDigitado(inp.value)||custosEnviando.has(k);
+  };
+  window._prConfirmarCusto = async btn => {
+    if(!portal||window._portalConfig!==cfgPortal)return;
+    const caixa=btn.closest('.pr-confirma-custo');
+    if(!caixa||!el.contains(caixa))return;
+    const {produto,variacao}=caixa.dataset, k=chaveRascunho(produto,variacao);
+    const inp=caixa.querySelector('input');
+    const r=st.rows.find(x=>String(x.id)===produto);
+    if(!r||!rascunhosCusto.has(k)||custosEnviando.has(k))return;
+    const v=variacao?variacoesDaLinha(r).lista.find(x=>x.chave===variacao):null;
+    if(variacao&&!v)return;
+    const valor=valorCustoDigitado(rascunhosCusto.get(k));
+    if(!valor)return;
+    custosEnviando.add(k);
+    inp.disabled=true; btn.disabled=true; btn.textContent='Salvando…';
+    let confirmado=false;
     try{
-      const resp=await MarketplaceAPI.call('glr_portal_salvar_custo',{[camposCusto[a.mkt]]:a.conta,itens:[{id:a.id,variacaoId:String(v.id),valor}]});
-      if(!resp?.ok)throw new Error(resp?.error||'Gravação não confirmada.');
-      if(window._portalConfig!==cfgPortal)return;
-      await _portalSincronizarCustos();
-      if(window._portalConfig!==cfgPortal)return;
-      const k=custoChave(a)+'#'+v.id, salvo=resp.chaves?.[k];
-      if(!(salvo>0))throw new Error('O custo desta variação não foi confirmado.');
-      localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({...lerJSON('glr_vendas_custo_catalogo',{}),[k]:salvo}));
-      render();GLR.avisar('Custo da variação salvo.','sucesso');
+      confirmado=await gravarCustoConfirmado(r,v,valor);
+      if(confirmado&&window._portalConfig===cfgPortal){
+        rascunhosCusto.delete(k);
+        GLR.avisar(v?'Custo da variação salvo.':'Custo salvo.','sucesso');
+      }
     }catch(e){
-      if(window._portalConfig!==cfgPortal)return;
-      inp.value=dec(anterior);GLR.avisar(e.message,'erro');
-    }finally{inp.disabled=false;}
-  }
-  // Portal: grava pelo servidor (/api/mcp confere que os anúncios são das contas do cliente)
-  async function salvarCustoPortal(r, inp) {
-    if (!r || !podeEditarCustoPortal(r) || window._portalConfig!==cfgPortal) return;
-    const valor = num(inp.value);
-    if(!(valor>0) || valor>1e6){
-      inp.value=dec(r.custo);GLR.avisar('Informe um custo maior que zero (ex.: 24,90).','erro');return;
+      if(window._portalConfig===cfgPortal)GLR.avisar(e.message,'erro');
+    }finally{
+      custosEnviando.delete(k);
+      if(window._portalConfig===cfgPortal&&el.isConnected){
+        if(confirmado || !el.contains(caixa))render();
+        else {inp.disabled=false;btn.disabled=!valorCustoDigitado(inp.value);btn.textContent='Confirmar custo';}
+      }
     }
-    const porConta = new Map();
-    for (const a of r.anuncios) { const k = `${a.mkt}:${a.conta}`; if (!porConta.has(k)) porConta.set(k, { a, itens: [] }); porConta.get(k).itens.push({ id: a.id, valor }); }
-    inp.disabled = true; inp.classList.remove('ok', 'erro');
-    let salvas=0;
+  };
+  // Portal: só aplica a mudança após o servidor confirmar as chaves esperadas.
+  async function gravarCustoConfirmado(r,v,valor){
+    if(!v&&!podeEditarCustoPortal(r))throw new Error('Vincule um anúncio para editar.');
+    const alvos=v?[v.a]:r.anuncios;
+    const porConta=new Map();
+    for(const a of alvos){
+      if(!contasPortal.has(String(a.conta))||!Object.hasOwn(camposCusto,a.mkt))throw new Error('Loja não vinculada ao seu acesso.');
+      const k=a.mkt+':'+a.conta;
+      if(!porConta.has(k))porConta.set(k,{a,itens:[],chaves:[]});
+      const g=porConta.get(k);
+      g.itens.push({id:a.id,valor,...(v?{variacaoId:String(v.id)}:{})});
+      g.chaves.push(custoChave(a)+(v?'#'+v.id:''));
+    }
     const chavesSalvas={};
-    try {
-      for (const { a, itens } of porConta.values()) {
-        if(window._portalConfig!==cfgPortal)return;
-        const resp = await MarketplaceAPI.call('glr_portal_salvar_custo', { [camposCusto[a.mkt]]: a.conta, itens });
-        if(!resp?.ok)throw new Error(resp?.error||'Gravação não confirmada');
-        Object.assign(chavesSalvas,resp.chaves||{});
+    let salvas=0;
+    try{
+      for(const {a,itens,chaves} of porConta.values()){
+        if(window._portalConfig!==cfgPortal)return false;
+        const resp=await MarketplaceAPI.call('glr_portal_salvar_custo',{[camposCusto[a.mkt]]:a.conta,itens});
+        if(!resp?.ok||!chaves.every(k=>Object.hasOwn(resp.chaves||{},k)&&Number(resp.chaves[k])>0))throw new Error(resp?.error||'Gravação não confirmada.');
+        for(const k of chaves)chavesSalvas[k]=resp.chaves[k];
         salvas++;
       }
-      if(window._portalConfig!==cfgPortal)return;
-      await _portalSincronizarCustos();
-      if(window._portalConfig!==cfgPortal)return;
-      localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({...lerJSON('glr_vendas_custo_catalogo',{}),...chavesSalvas}));
-      r.custo = valor; r.custoExtra = 0; r.diverge = false;
-      inp.value = dec(valor); inp.classList.add('ok');
-      inp.classList.toggle('vazio', !temCusto(r));
-      const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
-      if(st.filtro==='comvenda')render();
-      GLR.avisar('Custo salvo.','sucesso');
-    } catch (e) {
-      if(window._portalConfig!==cfgPortal)return;
-      if(salvas)await _portalSincronizarCustos();
-      if(window._portalConfig!==cfgPortal)return;
-      inp.value = dec(r.custo); inp.classList.add('erro');
-      GLR.avisar((salvas?'Parte das lojas foi salva. ':'')+'Não consegui concluir: '+e.message,'erro');
-    } finally { inp.disabled = false; }
+    }catch(e){
+      if(salvas)throw new Error('Parte das lojas foi salva. O valor digitado foi mantido para tentar novamente. '+e.message);
+      throw e;
+    }
+    if(window._portalConfig!==cfgPortal)return false;
+    await _portalSincronizarCustos();
+    if(window._portalConfig!==cfgPortal)return false;
+    localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({...lerJSON('glr_vendas_custo_catalogo',{}),...chavesSalvas}));
+    return true;
   }
   window._prNovo = () => { st.modal = { tipo: 'editar', novo: true, prod: { id: novoId(), clienteId: st.cliente, sku: '', nome: '', imagem: '', custo: 0, custoExtra: 0, anuncios: [], criadoEm: new Date().toISOString() } }; render(); };
   window._prEditar = id => {
@@ -1091,7 +1124,7 @@ Router.register('produtos', (params, el) => {
   el.innerHTML = `<div class="page">
     <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:4px"><div style="font-size:22px;font-weight:650;letter-spacing:-0.02em;color:var(--text-primary)">${portal ? 'Meus produtos' : 'Produtos'}</div></div>
     <div class="pr-mut" style="margin-bottom:16px;max-width:900px">${portal
-      ? 'Seus produtos e o custo de cada um. Digite o custo direto na tabela (produto + embalagem) — ele entra no cálculo de margem e lucro de Vendas, Financeiro e Promoções. Produto <b>sem custo</b> deixa a margem incompleta.'
+      ? 'Seus produtos e o custo de cada um. Digite o custo (produto + embalagem) e clique em <b>Confirmar custo</b> — ele entra no cálculo de margem e lucro de Vendas, Financeiro e Promoções. Produto <b>sem custo</b> deixa a margem incompleta.'
       : 'Escolha o cliente: os produtos carregam das contas dele com o custo atual. Lance o custo direto na tabela — ele vale para todos os anúncios associados (Vendas, Financeiro, DRE, Promoções e portal do cliente).'}</div>
     <div id="pr-root"></div>
   </div>
@@ -1118,6 +1151,8 @@ Router.register('produtos', (params, el) => {
     .pr-var td{background:var(--bg-card-hover);padding-top:6px!important;padding-bottom:6px!important}
     .pr-var .pr-tit{font-weight:500}
     .pr-in{width:96px;text-align:right;background:var(--bg-card-hover);border:1px solid var(--border);border-radius:7px;color:var(--text-primary);padding:6px 8px;font-size:13px;font-variant-numeric:tabular-nums}
+    .pr-confirma-custo{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;min-width:125px}
+    .pr-confirma-custo button{font-size:11px;white-space:nowrap}
     .pr-in:focus{outline:none;border-color:var(--accent)}
     .pr-in.vazio{border-color:var(--red)} .pr-ncm{width:96px;text-align:left} .pr-in.pr-ncm.vazio{border-color:var(--border)} .pr-in.pr-ncm.vazio::placeholder{color:var(--text-muted);font-weight:400}.pr-in.vazio::placeholder{color:var(--red);font-weight:700}
     .pr-sem{color:var(--red);font-weight:700}
