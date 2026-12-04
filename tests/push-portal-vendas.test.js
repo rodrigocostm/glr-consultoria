@@ -36,7 +36,7 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
   '../js/data':{clienteNosTotais:()=>true},'./_auth':{cronAuthorized:()=>true},'./_push-db':push,
   './_notification-center':{registrar:async(id,_,eventos)=>central.push([id,eventos])},
   './_push-events':{gerarEventos:()=>({alterados:[],eventos:[{categoria:'projecao',chave:'projecao:a',contas:['a'],em},{categoria:'projecao',chave:'projecao:misturada',contas:['a','b'],em},{categoria:'projecao',chave:'projecao:b',contas:['b'],em},{categoria:'curva_a',chave:'curvaA:a',contas:['a'],em}]}),resumoAnterior:()=>({categoria:'resumo_diario',chave:'dia',contas:['a'],em})},
-  './_push-core':require('../api/_push-core'),'./_push-audience':audience,
+  './_push-core':require('../api/_push-core'),'./_push-equipe':require('../api/_push-equipe'),'./_push-audience':audience,
   './_playbook':{registros:async()=>[],eventos:()=>[]},
   './_vendas-prejuizo':{carregar:async()=>({grupos:[],cache:{em:+agora}})},
  });
@@ -47,6 +47,9 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
  assert.ok(!claims.some(x=>x.endpoint==='antigo'));
  assert.ok(claims.some(x=>x.endpoint==='equipe'&&x.evento==='agente:1'));
  assert.ok(central.find(([id])=>id==='sz')[1].some(e=>e.categoria==='saldo'));
+ const saldoEquipe=envios.find(x=>x.endpoint==='equipe'&&x.payload.tag==='glr-saldo').payload;
+ assert.equal(saldoEquipe.title,'Saldo de Ads');
+ assert.match(saldoEquipe.body,/aviso disponível/);
  const aviso=envios.find(x=>x.endpoint==='sz').payload;
  assert.equal(aviso.recipient,'sz');
  assert.equal(aviso.tag,'glr-vendas');

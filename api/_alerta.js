@@ -1,7 +1,6 @@
-// Avisos operacionais legados: detalhes permanecem dentro da GLR.
-// Mantém a assinatura usada pelos agentes, mas nunca distribui texto de lojas por push.
+// Os detalhes do alerta só ficam na central autenticada da equipe.
 const { enviarAvisoEquipe } = require('./_push-equipe');
-async function avisar(_sbSelect, _titulo, _corpo, tag) {
-  return enviarAvisoEquipe({tag});
+async function avisar(_sbSelect, titulo, texto, tag, url) {
+  return enviarAvisoEquipe({tag,url,titulo,texto});
 }
 module.exports = { avisar };
