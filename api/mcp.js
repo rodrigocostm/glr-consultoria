@@ -104,19 +104,23 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas) {
   if(!/^[a-zA-Z0-9_-]{1,150}$/.test(conta)||!contasPermitidas.has(conta))throw new Error('Conta não vinculada ao seu acesso');
   const itens = Array.isArray(p.itens) ? p.itens : [];
   if (!itens.length || itens.length>100) throw new Error('Informe de 1 a 100 anúncios');
-  const valorDe = new Map();
+  const valorDe = new Map(), porAnuncio=new Map();
   for (const it of itens) {
-    const id=String(it?.id??''), v=it?.valor;
+    const id=String(it?.id??''), v=it?.valor, variacao=String(it?.variacaoId??'');
+    if(variacao&&!/^[0-9]{1,30}$/.test(variacao))throw new Error('Variação inválida');
     if (!(mkt==='ml'?/^MLB[0-9]{1,30}$/:/^[0-9]{1,30}$/).test(id) || typeof v!=='number' || !Number.isFinite(v) || v<0.01 || v>1e6) throw new Error('Informe um custo válido e maior que zero');
-    valorDe.set(id, Math.round(v * 100) / 100);
+    const chave=variacao?id+'#'+variacao:id;
+    valorDe.set(chave, Math.round(v * 100) / 100);
+    if(!porAnuncio.has(id))porAnuncio.set(id,new Set());
+    if(variacao)porAnuncio.get(id).add(variacao);
   }
-  const ids = [...valorDe.keys()], confirmados=new Set();
+  const ids = [...porAnuncio.keys()], confirmados=new Map();
   if (mkt==='ml') {
     for (let i=0;i<ids.length;i+=20) {
       const r=await tiops(apiKey,'get_items',{meliUserId:conta,ids:ids.slice(i,i+20)});
       for (const e of (Array.isArray(r?.data)?r.data:Array.isArray(r)?r:[])) {
         const b=e?.body||e;
-        if(b?.id&&String(b.seller_id)===conta&&valorDe.has(String(b.id)))confirmados.add(String(b.id));
+        if(b?.id&&String(b.seller_id)===conta&&porAnuncio.has(String(b.id)))confirmados.set(String(b.id),new Set((b.variations||[]).map(v=>String(v.id))));
       }
     }
   } else if(mkt==='shopee') {
@@ -125,8 +129,16 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas) {
       const r=await tiops(apiKey,'shopee_get_items_batch',{shopId:conta,item_id_list:ids.slice(i,i+50).map(Number)});
       for(const d of (r?.data?.response?.item_list||r?.response?.item_list||r?.data?.item_list||[])){
         if(d.shop_id!=null&&String(d.shop_id)!==conta)continue;
-        if(valorDe.has(String(d.item_id)))confirmados.add(String(d.item_id));
+        if(porAnuncio.has(String(d.item_id)))confirmados.set(String(d.item_id),new Set());
       }
+    }
+    const precisa=ids.filter(id=>confirmados.has(id)&&porAnuncio.get(id).size);
+    if(precisa.length>10)throw new Error('Confira no máximo 10 anúncios com variações por vez');
+    for(const id of precisa){
+      const r=await tiops(apiKey,'shopee_get_models',{shopId:conta,item_id:Number(id)});
+      const d=r?.data?.response||r?.response||{};
+      if(d.item_id!=null&&String(d.item_id)!==id)continue;
+      confirmados.set(id,new Set((d.model||[]).filter(x=>x.model_status!=='MODEL_DELETED').map(x=>String(x.model_id))));
     }
   } else {
     let token='';
@@ -134,14 +146,15 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas) {
     for(let pg=0;pg<60&&Date.now()<prazo;pg++){
       const r=await tiops(apiKey,'tiktok_search_products',{open_id:conta,page_size:100,status:'ACTIVATE',...(token?{page_token:token}:{})});
       const d=r?.data||r||{};
-      for(const x of (d.products||[]))if(valorDe.has(String(x.id)))confirmados.add(String(x.id));
+      for(const x of (d.products||[]))if(porAnuncio.has(String(x.id)))confirmados.set(String(x.id),new Set((x.skus||[]).map(v=>String(v.id))));
       if(confirmados.size===ids.length||!d.next_page_token||d.next_page_token===token||!d.products?.length)break;
       token=d.next_page_token;
     }
   }
   if(confirmados.size!==ids.length)throw new Error('Não foi possível confirmar todos os anúncios desta conta. Nenhum custo deste lote foi alterado.');
+  if(ids.some(id=>[...porAnuncio.get(id)].some(v=>!confirmados.get(id)?.has(v))))throw new Error('Não foi possível confirmar todas as variações neste anúncio. Nada foi alterado.');
   const prefixo='pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+conta+':';
-  const chaves=ids.map(id=>[prefixo+id,valorDe.get(id)]);
+  const chaves=[...valorDe].map(([chave,valor])=>[prefixo+chave,valor]);
   const custosCliente=require('./_custos-cliente');
   // A cópia geral, restrita à equipe, mantém a chave composta para a rotina
   // que recompõe cada coleção. A coleção do cliente é a resposta do portal.
@@ -360,10 +373,16 @@ async function handler(req, res) {
       if (!r.ok) throw new Error('Não consegui ler os produtos');
       const todos = (await r.json())[0]?.dados;
       const cli = String(identity.portal?.clienteId ?? '');
-      const produtos = (Array.isArray(todos) ? todos : []).filter(x => cli && String(x?.clienteId) === cli).map(x => ({
-        id: x.id, clienteId: x.clienteId, sku: x.sku || '', nome: x.nome || '', imagem: x.imagem || '', custo: x.custo || 0, custoExtra: x.custoExtra || 0, custosVariacao: x.custosVariacao || {},
-        anuncios: (x.anuncios || []).filter(a => contasPermitidas.has(String(a.conta))),
-      }));
+      const produtos = (Array.isArray(todos) ? todos : []).filter(x => cli && String(x?.clienteId) === cli).map(x => {
+        const anuncios = (Array.isArray(x.anuncios) ? x.anuncios : []).filter(a => contasPermitidas.has(String(a.conta)));
+        const ids = new Set(anuncios.map(a => String(a.id)));
+        const custosVariacao = Object.fromEntries(Object.entries(x.custosVariacao || {}).filter(([k]) => {
+          const [id,varId] = k.split('#');
+          return ids.has(id) && /^[0-9]{1,30}$/.test(varId || '');
+        }));
+        return {id:x.id,clienteId:x.clienteId,sku:x.sku||'',nome:x.nome||'',imagem:x.imagem||'',
+          custo:x.custo||0,custoExtra:x.custoExtra||0,custosVariacao,anuncios};
+      });
       return res.status(200).json({ produtos });
     } catch (e) { return res.status(500).json({ error: e.message }); }
   }

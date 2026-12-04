@@ -181,15 +181,18 @@ Router.register('produtos', (params, el) => {
       if(error || !Array.isArray(data))throw new Error('Não foi possível consultar as vendas. Toque no filtro para tentar novamente.');
       const lojas = new Map(st.contas.map(c=>[c.mkt+':'+String(c.id),c.nome]));
       const vendas = new Map();
-      const itens = [];
+      const itens = [], vendasVariacoes=new Map();
       for(const r of data){
         const conta=String(r.conta_id??''), mkt=String(r.marketplace??''), id=String(r.id??''), qtd=Number(r.unidades);
         if(!contasPortal.has(conta)||!Object.hasOwn(camposCusto,mkt)||!id||!(qtd>0))continue;
         const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,vendidos90:qtd};
         vendas.set(chaveVendaPortal(produto),qtd);
+        if(Array.isArray(r.variacoes))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
+
         itens.push(produto);
       }
       st.itensVendidosPortal=itens;
+      st.vendasVariacoesPortal=vendasVariacoes;
       st.vendas90=vendas;
     } catch(e) {
       if(window._portalConfig===cfgPortal) st.erroVendasPortal=e.message;
@@ -293,7 +296,7 @@ Router.register('produtos', (params, el) => {
   }
 
   // ── Associação ──
-  const chaveAnuncio = a => `${a.mkt}:${a.id}`;
+  const chaveAnuncio = a => portal ? chaveVendaPortal(a) : `${a.mkt}:${a.id}`;
   // Cliente com empresas diferentes em cada conta (ex.: Mega Facil: EAP × MEGA): custo separado por conta —
   // o mesmo SKU em contas diferentes vira produtos diferentes, cada um com o próprio custo.
   const contaDe = a => `${a.mkt}:${a.conta}`;
@@ -408,6 +411,10 @@ Router.register('produtos', (params, el) => {
   // Só parte das variações com custo e o pai vazio = continua sem custo (faltam variações).
   const temCusto = r => {
     if (r.custo + r.custoExtra > 0) return true;
+    if(portal){
+      const {lista,pendentes}=variacoesDaLinha(r);
+      return !pendentes&&lista.length>0&&lista.every(v=>custoVariacaoPortal(r,v.a,v.id)>0);
+    }
     const cv = r.custosVariacao || {}; if (!Object.values(cv).some(v => num(v) > 0)) return false;
     const { lista, pendentes } = variacoesDaLinha(r);
     // Variações ainda não lidas da Shopee: o custo por variação já lançado vale até a conferência terminar
@@ -605,9 +612,20 @@ Router.register('produtos', (params, el) => {
   // unidades vendidas em 90 dias pelos anúncios da linha (pelo id; Shopee também pelo título)
   function vendidosDaLinha(r, apenasSemCusto=false) {
     if(portal){
-      if(apenasSemCusto&&(r.custoBasePortal||(!r.custo&&temCusto(r))))return 0;
+      if(apenasSemCusto&&r.custoBasePortal)return 0;
       const chaves=new Set((r.anuncios||[]).map(chaveVendaPortal));
-      return [...chaves].reduce((s,k)=>s+(apenasSemCusto && r.custosPorLoja?.get(k)>0 ? 0 : (st.vendas90?.get(k)||0)),0);
+      return [...chaves].reduce((s,k)=>{
+        const total=st.vendas90?.get(k)||0;
+        if(!apenasSemCusto)return s+total;
+        if(r.custosPorLoja?.get(k)>0)return s;
+        const a=r.anuncios.find(x=>chaveVendaPortal(x)===k);
+        const detalhes=st.vendasVariacoesPortal?.get(k);
+        if(!a || !detalhes?.length)return s+total;
+        return s+detalhes.reduce((n,v)=>{
+          const id=resolverVariacaoVendida(a,v);
+          return n+(id&&custoVariacaoPortal(r,a,id)>0?0:Number(v.unidades)||0);
+        },0);
+      },0);
     }
     const V = st.vendas90; if (!V) return 0;
     let n = 0; const vistos = new Set();
@@ -641,42 +659,67 @@ Router.register('produtos', (params, el) => {
   }
 
   // ── Variações: lista por linha, a partir dos anúncios carregados agora ──
+  function custoVariacaoPortal(r,a,id) {
+    const cat=st.catalogoPortal||{};
+    return num(cat[custoChave(a)+'#'+id]) || num(r.custosVariacao?.[a.id+'#'+id]);
+  }
+  function resolverVariacaoVendida(a,v){
+    if(/^[0-9]{1,30}$/.test(String(v.id||'')))return String(v.id);
+    if(a.mkt!=='tiktok'||!v.sku)return '';
+    const vivo=st.porChave?.get(chaveAnuncio(a))||a;
+    const encontrados=(vivo.variacoes||[]).filter(x=>String(x.sku||'')===String(v.sku));
+    return encontrados.length===1?String(encontrados[0].id):'';
+  }
+  function qtdVariacao(a,id){
+    return (st.vendasVariacoesPortal?.get(chaveVendaPortal(a))||[]).reduce((n,v)=>n+(resolverVariacaoVendida(a,v)===String(id)?Number(v.unidades)||0:0),0);
+  }
+  const varAbertas = r => st.abertos.has(r.id) || (portal&&st.filtro==='comvenda'&&vendidosDaLinha(r,true)>0&&!st.varFechadas?.has(r.id));
   function variacoesDaLinha(r) {
     const vivos = st.porChave || new Map(), lista = [], erros = [];
     let pendentes = 0;
     for (const a0 of r.anuncios || []) {
       const a = vivos.get(chaveAnuncio(a0)) || a0;
-      if (a.variacoes?.length) for (const v of a.variacoes) lista.push({ ...v, a, chave: `${a.id}#${v.id}` });
-      else if (a.temVariacao && !a.varErro) pendentes++;
+      const vars=new Map((a.variacoes||[]).map(v=>[String(v.id),v]));
+      if(portal)for(const hist of st.vendasVariacoesPortal?.get(chaveVendaPortal(a))||[]){
+        const id=resolverVariacaoVendida(a,hist);
+        if(id&&!vars.has(id))vars.set(id,{id,sku:hist.sku,nome:hist.nome||'Variação '+id});
+      }
+      for (const v of vars.values()) lista.push({ ...v, a, chave: portal ? custoChave(a)+'#'+v.id : `${a.id}#${v.id}` });
+      if (!a.variacoes?.length && a.temVariacao && !a.varErro) pendentes++;
       if (a.varErro) erros.push(a.varErro);
     }
     return { lista, pendentes, erros };
   }
   function botaoVariacoes(r, idx) {
-    if (portal) return '';
     const { lista, pendentes } = variacoesDaLinha(r);
     if (!lista.length && !pendentes) return '';
-    const aberto = st.abertos.has(r.id);
-    const comCusto = lista.filter(v => num(r.custosVariacao?.[v.chave]) > 0).length;
+    const aberto = varAbertas(r);
+    const comCusto = lista.filter(v => (portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave])) > 0).length;
     const txt = lista.length ? `${lista.length} variaç${lista.length === 1 ? 'ão' : 'ões'}${comCusto ? ` · ${comCusto} com custo` : ''}${pendentes ? ' +' : ''}` : 'ver variações';
     return `<button class="pr-var-btn" onclick="window._prVar(${idx})">${aberto ? '▾' : '▸'} ${txt}</button>`;
   }
   function linhasVariacoes(r, idx, multiConta) {
-    if (portal || !st.abertos.has(r.id)) return '';
+    if (!varAbertas(r)) return '';
     const { lista, pendentes, erros } = variacoesDaLinha(r);
-    const cols = 7;
+    if(!lista.length&&!pendentes&&!erros.length&&!st.abertos.has(r.id))return '';
+    const cols = portal?6:8;
     const aviso = t => `<tr class="pr-var"><td></td><td colspan="${cols - 1}" class="pr-mut">${t}</td></tr>`;
     if (st.carregandoVar === r.id) return aviso('⏳ Lendo as variações na Shopee…');
     const base = r.custo + r.custoExtra;
-    const linhas = lista.map(v => {
-      const c = num(r.custosVariacao?.[v.chave]);
+    const visiveis = portal&&st.filtro==='comvenda'&&lista.some(v=>qtdVariacao(v.a,v.id)>0)
+      ? lista.filter(v=>qtdVariacao(v.a,v.id)>0&&!(custoVariacaoPortal(r,v.a,v.id)>0)&&!r.custoBasePortal&&!(r.custosPorLoja?.get(chaveVendaPortal(v.a))>0))
+      : lista;
+    const linhas = visiveis.map(v => {
+      const c = portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave]);
+      const qtd = portal?qtdVariacao(v.a,v.id):0;
+      const pos = lista.indexOf(v);
       return `<tr class="pr-var">
         <td class="pr-sku">${h(v.sku || '—')}</td><td></td>
-        <td class="pr-tit"><span class="pr-mut">↳</span> ${h(v.nome || 'Variação sem nome')}<div class="pr-nota">${MKT[v.a.mkt].sigla} ${h(v.a.id)} · var. ${h(v.id)}${multiConta ? ' · ' + h(v.a.contaNome || v.a.conta) : ''}</div></td>
+        <td class="pr-tit"><span class="pr-mut">↳</span> ${h(v.nome || 'Variação sem nome')}${qtd?` <span class="pr-mut">· vendeu ${qtd} un.</span>`:''}<div class="pr-nota">${MKT[v.a.mkt].sigla} ${h(v.a.id)} · var. ${h(v.id)}${multiConta ? ' · ' + h(v.a.contaNome || v.a.conta) : ''}</div></td>
         <td class="pr-n"><input class="pr-in" inputmode="decimal" placeholder="${base > 0 ? '= produto' : 'sem custo'}" value="${dec(c)}"
-          title="Vazio = usa o custo do produto" onchange="window._prVarCusto(${idx},'${h(v.chave)}',this)" onkeydown="if(event.key==='Enter')this.blur()">
+          title="${portal?'Custo unitário desta variação':'Vazio = usa o custo do produto'}" onchange="window._prVarCusto(${idx},${pos},this)" onkeydown="if(event.key==='Enter')this.blur()">
           <div class="pr-nota" id="pr-vn-${h(v.chave.replace('#', '-'))}">${c > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : ''}</div></td>
-        <td></td><td></td><td></td><td></td></tr>`;
+        <td></td><td></td>${portal?'':'<td></td><td></td>'}</tr>`;
     }).join('');
     return linhas
       + (pendentes ? aviso(`<a href="#" onclick="window._prVarCarregar(${idx});return false;">Ler as variações de ${pendentes} anúncio(s) da Shopee</a>`) : '')
@@ -685,7 +728,7 @@ Router.register('produtos', (params, el) => {
   }
   // Variações já lidas ficam guardadas (memória da aba + chave compacta própria): recarregar a tela não
   // apaga a lista nem obriga a ler tudo de novo na Shopee. "Atualizar anúncios" lê de novo.
-  const VAR_MEM = window._glrVarMem || (window._glrVarMem = new Map());
+  const VAR_MEM = portal ? new Map() : (window._glrVarMem || (window._glrVarMem = new Map()));
   const VAR_LS = 'glr_prod_var_v1';
   function lembrarVariacoes(a) {
     if (!a?.variacoes?.length) return;
@@ -715,6 +758,7 @@ Router.register('produtos', (params, el) => {
     for (const a of alvos) {
       try {
         const resp = await tentar(() => MarketplaceAPI.call('shopee_get_models', { shopId: a.conta, item_id: Number(a.id) }));
+        if(portal&&window._portalConfig!==cfgPortal)return;
         const d = resp?.data?.response || resp?.response || {};
         const tiers = d.tier_variation || [];
         a.variacoes = (d.model || []).filter(m => m && m.model_id && m.model_status !== 'MODEL_DELETED').map(m => ({
@@ -726,6 +770,7 @@ Router.register('produtos', (params, el) => {
         if (!a.variacoes.length) a.varErro = `A Shopee não devolveu as variações do anúncio ${a.id}`;
       } catch (e) { a.varErro = `Não consegui ler as variações do anúncio ${a.id} (${e.message})`; }
     }
+    if (portal&&window._portalConfig!==cfgPortal)return;
     if (!silencioso) st.carregandoVar = null;
     if (!silencioso) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
     if (!silencioso) render();
@@ -827,6 +872,7 @@ Router.register('produtos', (params, el) => {
     const selCliente = portal ? '' : `<select class="pr-sel" onchange="window._prCliente(this.value)"><option value="">— Escolha o cliente —</option>${clientes.map(c => `<option value="${c.id}" ${String(c.id) === String(st.cliente) ? 'selected' : ''}>${h(c.nome)}${(vinc[String(c.id)] || []).length ? '' : ' (sem contas)'}</option>`).join('')}</select>`;
     if (!st.cliente) { box.innerHTML = `<div class="card pr-vazio">Escolha o cliente para carregar os produtos dele.${selCliente}</div>`; return; }
 
+    if(portal)st.catalogoPortal = lerJSON('glr_vendas_custo_catalogo',{});
     st.rows = montarLinhas(); st.materializados = {};
     st.porChave = new Map(st.anuncios.map(a => [chaveAnuncio(a), a]));
     const q = st.busca.toLowerCase();
@@ -926,14 +972,19 @@ Router.register('produtos', (params, el) => {
   // Variações: abre/fecha a lista; Shopee lê os modelos na primeira vez
   window._prVar = idx => {
     const r = linha(idx); if (!r) return;
-    if (st.abertos.has(r.id)) { st.abertos.delete(r.id); render(); return; }
+    if(portal && !st.varFechadas)st.varFechadas=new Set();
+    if (varAbertas(r)) { st.abertos.delete(r.id); st.varFechadas?.add(r.id); render(); return; }
+    st.varFechadas?.delete(r.id);
     st.abertos.add(r.id); render();
     if (variacoesDaLinha(r).pendentes) carregarVariacoesShopee(r);
   };
   window._prVarCarregar = idx => { const r = linha(idx); if (r) carregarVariacoesShopee(r); };
   // Custo da variação: vazio apaga (volta a usar o do produto). Salva sem redesenhar.
-  window._prVarCusto = (idx, chave, inp) => {
+  window._prVarCusto = (idx, pos, inp) => {
     const r = linha(idx); if (!r) return;
+    const variacao=variacoesDaLinha(r).lista[pos]; if(!variacao)return;
+    if(portal)return salvarVariacaoPortal(r,variacao,inp);
+    const chave=variacao.chave;
     const { p, ant } = produtoDaLinha(r);
     if (!ant || !(custoTotal(ant) > 0)) { p.custo = r.custo; p.custoExtra = r.custoExtra; } // parte do custo já lançado no anúncio
     const v = Math.round(num(inp.value) * 100) / 100;
@@ -947,6 +998,26 @@ Router.register('produtos', (params, el) => {
     if (nota) nota.textContent = v > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : '';
     const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
   };
+  async function salvarVariacaoPortal(r,v,inp){
+    const a=v.a, valor=num(inp.value), anterior=custoVariacaoPortal(r,a,v.id);
+    if(window._portalConfig!==cfgPortal||!contasPortal.has(String(a.conta))||!Object.hasOwn(camposCusto,a.mkt))return;
+    if(!Number.isFinite(valor)||valor<0.01||valor>1e6){inp.value=dec(anterior);GLR.avisar('Digite um custo maior que zero.','erro');return;}
+    inp.disabled=true;
+    try{
+      const resp=await MarketplaceAPI.call('glr_portal_salvar_custo',{[camposCusto[a.mkt]]:a.conta,itens:[{id:a.id,variacaoId:String(v.id),valor}]});
+      if(!resp?.ok)throw new Error(resp?.error||'Gravação não confirmada.');
+      if(window._portalConfig!==cfgPortal)return;
+      await _portalSincronizarCustos();
+      if(window._portalConfig!==cfgPortal)return;
+      const k=custoChave(a)+'#'+v.id, salvo=resp.chaves?.[k];
+      if(!(salvo>0))throw new Error('O custo desta variação não foi confirmado.');
+      localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({...lerJSON('glr_vendas_custo_catalogo',{}),[k]:salvo}));
+      render();GLR.avisar('Custo da variação salvo.','sucesso');
+    }catch(e){
+      if(window._portalConfig!==cfgPortal)return;
+      inp.value=dec(anterior);GLR.avisar(e.message,'erro');
+    }finally{inp.disabled=false;}
+  }
   // Portal: grava pelo servidor (/api/mcp confere que os anúncios são das contas do cliente)
   async function salvarCustoPortal(r, inp) {
     if (!r || !podeEditarCustoPortal(r) || window._portalConfig!==cfgPortal) return;
