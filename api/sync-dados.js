@@ -793,7 +793,7 @@ function mapearPedidoTikTok(openId, o) {
   const grupos = new Map();
   for (const li of (o.line_items || [])) { // a TikTok repete a linha por unidade
     const k = li.sku_id || li.product_id || li.id;
-    const g = grupos.get(k) || { item_id: String(li.product_id || ''), sku: li.seller_sku || '', nome: li.product_name || '—', variacao: li.sku_name || '', qtd: 0, preco: r2((parseFloat(li.original_price) || 0) - (parseFloat(li.seller_discount) || 0)), imagem: li.sku_image || '' };
+    const g = grupos.get(k) || { item_id: String(li.product_id || ''), sku: li.seller_sku || '', nome: li.product_name || '—', variacao: li.sku_name || '', ...(li.sku_id ? { variacao_id: String(li.sku_id) } : {}), qtd: 0, preco: r2((parseFloat(li.original_price) || 0) - (parseFloat(li.seller_discount) || 0)), imagem: li.sku_image || '' };
     g.qtd++; grupos.set(k, g);
   }
   const itens = [...grupos.values()];

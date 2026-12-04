@@ -107,12 +107,12 @@ const _localRemoveItem = localStorage.removeItem.bind(localStorage);
 // persistente global da equipe nem ficam disponíveis depois de uma troca de login.
 const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalogo','glr_aliquotas','glr_vendas_linhas','glr_vendas_cache','glr_fin_cache']);
 let _abaDadosPortal = new Map();
-const _chaveDadosPortal = k => _chavesDadosPortal.has(k) || /^(glr_portal_vendas_v|glr_prod_anuncios_|glr_vm_dia_v)/.test(String(k));
+const _chaveDadosPortal = k => _chavesDadosPortal.has(k) || /^(glr_portal_vendas_v|glr_prod_anuncios_|glr_prod_var_v|glr_vm_dia_v)/.test(String(k));
 function _limparDadosPortal(){
   _abaDadosPortal = new Map();
   for(const chave of _chavesDadosPortal) localStorage.removeItem(chave);
   for(const chave of Object.keys(localStorage)) {
-    if(/^glr_portal_vendas_v|^glr_prod_anuncios_|^glr_vendas_cache_cliente$|^glr_portal_contas_sel$/.test(chave))localStorage.removeItem(chave);
+    if(/^glr_portal_vendas_v|^glr_prod_anuncios_|^glr_prod_var_v|^glr_vendas_cache_cliente$|^glr_portal_contas_sel$/.test(chave))localStorage.removeItem(chave);
   }
 }
 localStorage.getItem = function(k) {
