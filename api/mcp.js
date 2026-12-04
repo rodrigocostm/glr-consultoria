@@ -95,43 +95,59 @@ async function tiops(apiKey, action, params) {
   return j;
 }
 
-// params: { meliUserId | shopId, itens: [{ id, valor }] } — valor = custo total
-// do produto (0 = apaga). A chave é só o id do anúncio, nunca o nome.
-async function salvarCustoPortal(apiKey, p, clienteId) {
-  const itens = Array.isArray(p.itens) ? p.itens.slice(0, 100) : [];
-  if (!itens.length) throw new Error('Nenhum item informado');
+// Valida posse na origem e grava uma chave por cliente, plataforma, conta e anúncio.
+async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas) {
+  if (!clienteId) throw new Error('Acesso sem cliente vinculado');
+  const selecao = [['ml',p.meliUserId],['shopee',p.shopId],['tiktok',p.open_id]].filter(([,id])=>id!=null&&id!=='');
+  if(selecao.length!==1)throw new Error('Informe uma única conta');
+  const [mkt,entrada]=selecao[0], conta=String(entrada);
+  if(!/^[a-zA-Z0-9_-]{1,150}$/.test(conta)||!contasPermitidas.has(conta))throw new Error('Conta não vinculada ao seu acesso');
+  const itens = Array.isArray(p.itens) ? p.itens : [];
+  if (!itens.length || itens.length>100) throw new Error('Informe de 1 a 100 anúncios');
   const valorDe = new Map();
   for (const it of itens) {
-    const v = Number(it?.valor);
-    if (!it?.id || !isFinite(v) || v < 0 || v > 1e6) throw new Error('Valor de custo inválido');
-    valorDe.set(String(it.id), Math.round(v * 100) / 100);
+    const id=String(it?.id??''), v=it?.valor;
+    if (!(mkt==='ml'?/^MLB[0-9]{1,30}$/:/^[0-9]{1,30}$/).test(id) || typeof v!=='number' || !Number.isFinite(v) || v<0.01 || v>1e6) throw new Error('Informe um custo válido e maior que zero');
+    valorDe.set(id, Math.round(v * 100) / 100);
   }
-  const ids = [...valorDe.keys()];
-  const chaves = []; // [chave, valor]
-  if (p.meliUserId) {
-    for (let i = 0; i < ids.length; i += 20) {
-      const r = await tiops(apiKey, 'get_items', { meliUserId: p.meliUserId, ids: ids.slice(i, i + 20) });
-      const arr = Array.isArray(r?.data) ? r.data : (Array.isArray(r) ? r : []);
-      for (const e of arr) {
-        const b = e?.body || e;
-        if (b?.id && String(b.seller_id) === String(p.meliUserId) && valorDe.has(String(b.id))) chaves.push([String(b.id), valorDe.get(String(b.id))]);
+  const ids = [...valorDe.keys()], confirmados=new Set();
+  if (mkt==='ml') {
+    for (let i=0;i<ids.length;i+=20) {
+      const r=await tiops(apiKey,'get_items',{meliUserId:conta,ids:ids.slice(i,i+20)});
+      for (const e of (Array.isArray(r?.data)?r.data:Array.isArray(r)?r:[])) {
+        const b=e?.body||e;
+        if(b?.id&&String(b.seller_id)===conta&&valorDe.has(String(b.id)))confirmados.add(String(b.id));
       }
     }
-  } else if (p.shopId) {
-    for (let i = 0; i < ids.length; i += 50) {
-      const r = await tiops(apiKey, 'shopee_get_items_batch', { shopId: p.shopId, item_id_list: ids.slice(i, i + 50).map(Number) });
-      for (const d of (r?.data?.response?.item_list || r?.response?.item_list || r?.data?.item_list || [])) {
-        const v = valorDe.get(String(d.item_id)); if (v == null) continue;
-        chaves.push([String(d.item_id), v]);
+  } else if(mkt==='shopee') {
+    if(ids.some(id=>!Number.isSafeInteger(Number(id))))throw new Error('Anúncio Shopee inválido');
+    for(let i=0;i<ids.length;i+=50){
+      const r=await tiops(apiKey,'shopee_get_items_batch',{shopId:conta,item_id_list:ids.slice(i,i+50).map(Number)});
+      for(const d of (r?.data?.response?.item_list||r?.response?.item_list||r?.data?.item_list||[])){
+        if(d.shop_id!=null&&String(d.shop_id)!==conta)continue;
+        if(valorDe.has(String(d.item_id)))confirmados.add(String(d.item_id));
       }
     }
-  } else throw new Error('Informe a conta');
-  if (!chaves.length) throw new Error('Nenhum anúncio desta conta encontrado');
-  // Só o id do anúncio. O nome do produto não é chave: dois clientes com o mesmo nome se atropelavam.
-  const custosCliente = require('./_custos-cliente');
-  const dados = await custosCliente.fundirCatalogo(chaves);
-  if (clienteId) await custosCliente.fundirColecao(clienteId, chaves);
-  return { ok: true, chaves: Object.fromEntries(chaves.filter(([id]) => Object.prototype.hasOwnProperty.call(dados, id))) };
+  } else {
+    let token='';
+    const prazo=Date.now()+15000;
+    for(let pg=0;pg<60&&Date.now()<prazo;pg++){
+      const r=await tiops(apiKey,'tiktok_search_products',{open_id:conta,page_size:100,status:'ACTIVATE',...(token?{page_token:token}:{})});
+      const d=r?.data||r||{};
+      for(const x of (d.products||[]))if(valorDe.has(String(x.id)))confirmados.add(String(x.id));
+      if(confirmados.size===ids.length||!d.next_page_token||d.next_page_token===token||!d.products?.length)break;
+      token=d.next_page_token;
+    }
+  }
+  if(confirmados.size!==ids.length)throw new Error('Não foi possível confirmar todos os anúncios desta conta. Nenhum custo deste lote foi alterado.');
+  const prefixo='pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+conta+':';
+  const chaves=ids.map(id=>[prefixo+id,valorDe.get(id)]);
+  const custosCliente=require('./_custos-cliente');
+  // A cópia geral, restrita à equipe, mantém a chave composta para a rotina
+  // que recompõe cada coleção. A coleção do cliente é a resposta do portal.
+  await custosCliente.fundirCatalogo(chaves);
+  await custosCliente.fundirColecao(clienteId,chaves);
+  return {ok:true,chaves:Object.fromEntries(chaves)};
 }
 
 // ── Login de cliente do portal pelo servidor (só a equipe, glr_staff) ──
@@ -354,7 +370,7 @@ async function handler(req, res) {
 
   if (action === 'glr_portal_salvar_custo') {
     if (!contasPermitidas) return res.status(403).json({ error: 'Somente para o portal do cliente' });
-    try { return res.status(200).json(await salvarCustoPortal(apiKey, p, String(identity.portal?.clienteId || ''))); }
+    try { return res.status(200).json(await salvarCustoPortal(apiKey, p, String(identity.portal?.clienteId || ''), contasPermitidas)); }
     catch (e) { return res.status(400).json({ error: e.message }); }
   }
 

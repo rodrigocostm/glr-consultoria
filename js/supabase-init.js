@@ -103,8 +103,23 @@ const _memLocal = {};
 const _temMem = k => Object.prototype.hasOwnProperty.call(_memLocal, k);
 const _localGetItem = localStorage.getItem.bind(localStorage);
 const _localRemoveItem = localStorage.removeItem.bind(localStorage);
-localStorage.getItem = function(k) { return _temMem(k) ? _memLocal[k] : _localGetItem(k); };
-localStorage.removeItem = function(k) { delete _memLocal[k]; return _localRemoveItem(k); };
+// Custos e pedidos do portal ficam apenas na aba autenticada. Nunca leem a cópia
+// persistente global da equipe nem ficam disponíveis depois de uma troca de login.
+const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalogo','glr_aliquotas','glr_vendas_linhas','glr_vendas_cache','glr_fin_cache']);
+let _abaDadosPortal = new Map();
+const _chaveDadosPortal = k => _chavesDadosPortal.has(k) || /^(glr_portal_vendas_v|glr_prod_anuncios_|glr_vm_dia_v)/.test(String(k));
+function _limparDadosPortal(){
+  _abaDadosPortal = new Map();
+  for(const chave of _chavesDadosPortal) localStorage.removeItem(chave);
+  for(const chave of Object.keys(localStorage)) {
+    if(/^glr_portal_vendas_v|^glr_prod_anuncios_|^glr_vendas_cache_cliente$|^glr_portal_contas_sel$/.test(chave))localStorage.removeItem(chave);
+  }
+}
+localStorage.getItem = function(k) {
+  if(window._portalConfig && _chaveDadosPortal(k))return _abaDadosPortal.get(k) ?? null;
+  return _temMem(k) ? _memLocal[k] : _localGetItem(k);
+};
+localStorage.removeItem = function(k) { _abaDadosPortal.delete(k); delete _memLocal[k]; return _localRemoveItem(k); };
 // Navegador sem espaço (~5 MB): apaga caches que as telas refazem sozinhas (fora do GLR_KEYS)
 // e tenta de novo; se ainda não couber, segue sem a cópia local em vez de travar a entrada.
 function _guardarLocal(k, v) {
@@ -253,6 +268,7 @@ function _salvarMapaMesclando(key, local, anterior) {
 try { localStorage.removeItem('glr_mc_apikey'); } catch (e) {}
 
 localStorage.setItem = function(key, value) {
+  if(window._portalConfig && _chaveDadosPortal(key)){_abaDadosPortal.set(key,String(value));return;}
   if (key === 'glr_mc_apikey') { localStorage.removeItem(key); return; }
   // cópia local ANTES desta gravação: é ela que diz o que este navegador realmente apagou
   let anterior = null;
@@ -541,12 +557,21 @@ async function _sairDaSessaoGLR() {
 _sb.auth.onAuthStateChange(ev => {
   if (ev === 'PASSWORD_RECOVERY') mostrarNovaSenha();
   // Também limpa o dispositivo quando a sessão é encerrada em outra aba.
-  if (ev === 'SIGNED_OUT') void _sincronizarPushDaSessao(null);
+  if (ev === 'SIGNED_OUT') {
+    if(window._portalConfig){
+      window._portalConfig = null;
+      window._glrAcessoPronto = false;
+      _limparDadosPortal();
+      mostrarLogin();
+    }
+    void _sincronizarPushDaSessao(null);
+  }
 });
 
 // ── Fazer Logout ──────────────────────────────────────────────
 window.fazerLogout = async function() {
   window._portalConfig = null;
+  _limparDadosPortal();
   await _sairDaSessaoGLR();
   GLR_KEYS.forEach(k => localStorage.removeItem(k));
   mostrarLogin();

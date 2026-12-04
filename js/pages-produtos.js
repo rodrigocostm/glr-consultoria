@@ -11,7 +11,7 @@
 //    (glr_vendas_custo_catalogo, o mesmo de Vendas/Financeiro/DRE/Promoções).
 // O custo do produto (custo + custo extra) é gravado no catálogo de custos na
 // chave de cada anúncio associado: ML = id do anúncio; Shopee = id e nome.
-// No portal do cliente a tela é só de consulta (contas do próprio cliente).
+// No portal, custo de anúncio próprio é editável e validado no servidor.
 // Variações (cor/tamanho): anúncio com variação abre a lista delas (ML vem no
 // próprio anúncio; Shopee lê os modelos ao abrir). Cada uma tem custo próprio,
 // guardado no produto (custosVariacao["idAnúncio#idVariação"]) e no catálogo
@@ -30,6 +30,10 @@ Router.register('produtos', (params, el) => {
   const POR_PAGINA = 25;
   const cfgPortal = window._portalConfig || null;
   const portal = !!cfgPortal;
+  const contasPortal = new Set((cfgPortal?.contaIds||[]).map(String));
+  const camposCusto = {ml:'meliUserId',shopee:'shopId',tiktok:'open_id'};
+  const podeEditarCustoPortal = r => !!r?.anuncios?.length && r.anuncios.every(a => Object.hasOwn(camposCusto,a.mkt) && contasPortal.has(String(a.conta)));
+  const custoChave = a => 'pv:'+encodeURIComponent(String(st.cliente))+':'+a.mkt+':'+a.conta+':'+a.id;
 
   const st = {
     cliente: portal ? String(cfgPortal.clienteId) : (GLR.ctx?.cliente?.() || (() => { try { return localStorage.getItem('glr_prod_cliente') || ''; } catch (e) { return ''; } })()), // cliente em foco (barra de cima) primeiro
@@ -336,7 +340,7 @@ Router.register('produtos', (params, el) => {
   // ── Linhas da tabela: produtos cadastrados + anúncios ainda sem produto ──
   function montarLinhas() {
     const cat = lerJSON('glr_vendas_custo_catalogo', {});
-    const custoDoAnuncio = a => { for (const k of chavesCatalogo(a)) { const v = num(cat[k]); if (v > 0) return v; } return 0; };
+    const custoDoAnuncio = a => { for (const k of [custoChave(a),...chavesCatalogo(a)]) { const v = num(cat[k]); if (v > 0) return v; } return 0; };
     const prods = doCliente();
     const assoc = new Set(prods.flatMap(p => (p.anuncios || []).map(chaveAnuncio)));
     const rows = prods.map(p => {
@@ -346,7 +350,7 @@ Router.register('produtos', (params, el) => {
       const diverge = proprio ? cats.some(v => Math.abs(v - custoTotal(p)) > 0.005) : new Set(cats).size > 1;
       return { id: String(p.id), sku: p.sku, nome: p.nome, imagem: p.imagem, anuncios: p.anuncios || [], custosVariacao: { ...(p.custosVariacao || {}) },
         // portal não tem a coluna Custo extra: mostra o custo total (produto + extra), o que entra na margem
-        custo: proprio ? num(p.custo) + (portal ? num(p.custoExtra) : 0) : (cats[0] || 0), custoExtra: proprio && !portal ? num(p.custoExtra) : 0,
+        custo: portal && (p.anuncios||[]).some(a=>Object.hasOwn(cat,custoChave(a))) ? (p.anuncios||[]).map(a=>num(cat[custoChave(a)])).find(v=>v>0) || 0 : proprio ? num(p.custo) + (portal ? num(p.custoExtra) : 0) : (cats[0] || 0), custoExtra: proprio && !portal ? num(p.custoExtra) : 0,
         origem: proprio ? 'produto' : (cats.length ? 'anuncio' : ''), diverge, custosAnuncios: [...new Set(cats)] };
     });
     const grupos = new Map();
@@ -587,6 +591,7 @@ Router.register('produtos', (params, el) => {
   }
   function celulaCusto(r, campo, i) {
     const v = r[campo];
+    if(portal && !podeEditarCustoPortal(r))return `<span>${v?R$(v):'—'}</span><div class="pr-nota">Vincule um anúncio para editar</div>`;
     const temVar = campo === 'custo' && !(num(r.custo) > 0) && Object.values(r.custosVariacao || {}).some(x => num(x) > 0);
     const soVar = temVar && temCusto(r); // todas as variações com custo: o pai não precisa
     const faltam = temVar && !soVar ? (() => { const { lista } = variacoesDaLinha(r); return lista.filter(v => !(num(r.custosVariacao?.[v.chave]) > 0)).length; })() : 0;
@@ -901,25 +906,36 @@ Router.register('produtos', (params, el) => {
   };
   // Portal: grava pelo servidor (/api/mcp confere que os anúncios são das contas do cliente)
   async function salvarCustoPortal(r, inp) {
-    if (!r) return;
+    if (!r || !podeEditarCustoPortal(r) || window._portalConfig!==cfgPortal) return;
     const valor = num(inp.value);
+    if(!(valor>0) || valor>1e6){
+      inp.value=dec(r.custo);GLR.avisar('Informe um custo maior que zero (ex.: 24,90).','erro');return;
+    }
     const porConta = new Map();
     for (const a of r.anuncios) { const k = `${a.mkt}:${a.conta}`; if (!porConta.has(k)) porConta.set(k, { a, itens: [] }); porConta.get(k).itens.push({ id: a.id, valor }); }
     inp.disabled = true; inp.classList.remove('ok', 'erro');
+    let salvas=0;
     try {
-      const cat = lerJSON('glr_vendas_custo_catalogo', {});
       for (const { a, itens } of porConta.values()) {
-        const resp = await MarketplaceAPI.call('glr_portal_salvar_custo', { [a.mkt === 'ml' ? 'meliUserId' : 'shopId']: a.conta, itens });
-        for (const [k, v] of Object.entries(resp?.chaves || {})) { if (v > 0) cat[k] = v; else delete cat[k]; }
+        if(window._portalConfig!==cfgPortal)return;
+        const resp = await MarketplaceAPI.call('glr_portal_salvar_custo', { [camposCusto[a.mkt]]: a.conta, itens });
+        if(!resp?.ok)throw new Error(resp?.error||'Gravação não confirmada');
+        salvas++;
       }
-      (typeof _localSetItem === 'function' ? _localSetItem : (k, v) => {})('glr_vendas_custo_catalogo', JSON.stringify(cat)); // local; o banco já foi gravado pelo servidor
+      if(window._portalConfig!==cfgPortal)return;
+      await _portalSincronizarCustos();
+      if(window._portalConfig!==cfgPortal)return;
       r.custo = valor; r.custoExtra = 0; r.diverge = false;
       inp.value = dec(valor); inp.classList.add('ok');
       inp.classList.toggle('vazio', !temCusto(r));
       const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
+      GLR.avisar('Custo salvo.','sucesso');
     } catch (e) {
-      inp.value = dec(r.custo + r.custoExtra); inp.classList.add('erro');
-      GLR.avisar('Não consegui salvar o custo: ' + e.message, 'erro');
+      if(window._portalConfig!==cfgPortal)return;
+      if(salvas)await _portalSincronizarCustos();
+      if(window._portalConfig!==cfgPortal)return;
+      inp.value = dec(r.custo); inp.classList.add('erro');
+      GLR.avisar((salvas?'Parte das lojas foi salva. ':'')+'Não consegui concluir: '+e.message,'erro');
     } finally { inp.disabled = false; }
   }
   window._prNovo = () => { st.modal = { tipo: 'editar', novo: true, prod: { id: novoId(), clienteId: st.cliente, sku: '', nome: '', imagem: '', custo: 0, custoExtra: 0, anuncios: [], criadoEm: new Date().toISOString() } }; render(); };

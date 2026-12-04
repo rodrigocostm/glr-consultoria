@@ -12,7 +12,7 @@ const _pCorMargem = m => m >= 15 ? 'var(--green)' : m >= 5 ? 'var(--yellow)' : '
 
 // Cache próprio do portal (por acesso de cliente) — populado pela busca real na API,
 // scoped somente às contas vinculadas a esse cliente
-const PORTAL_CACHE_VERSION = 10; // incrementar invalida cache de todos os clientes
+const PORTAL_CACHE_VERSION = 11; // incrementar invalida cache de todos os clientes
 function _portalCacheKey() {
   const cfg = window._portalConfig;
   return cfg ? `glr_portal_vendas_v${PORTAL_CACHE_VERSION}_${cfg.id || cfg.email}` : null;
@@ -32,16 +32,30 @@ function _portalFinCache() {
 // o portal do cliente não roda o sync geral do admin (isolamento de segurança), então
 // precisa puxar essas chaves especificamente pra calcular o mesmo lucro que o admin vê.
 async function _portalSincronizarCustos() {
+  const cfg = window._portalConfig;
+  const cli = String(cfg?.clienteId ?? '');
+  if (!cli) return;
   try {
-    const cli = String(window._portalConfig?.clienteId ?? '');
-    if (!cli) return;
-    const { data, error } = await _sb.from('glr_cliente_colecao')
-      .select('colecao, dados')
-      .eq('cliente_id', cli);
-    if (error || !data) return;
+    const { data, error } = await _sb.from('glr_cliente_colecao').select('colecao, dados').eq('cliente_id', cli);
+    if (cfg !== window._portalConfig || error || !data) return;
     const mapa = { custos: 'glr_vendas_custos', custo_catalogo: 'glr_vendas_custo_catalogo', aliquotas: 'glr_aliquotas', vendas_linhas: 'glr_vendas_linhas' };
-    const gravar = typeof _localSetItem === 'function' ? _localSetItem : localStorage.setItem.bind(localStorage);
-    data.forEach(row => { const chave = mapa[row.colecao]; if (chave && row.dados != null) gravar(chave, JSON.stringify(row.dados)); });
+    const colecoes = Object.fromEntries(data.map(row => [row.colecao,row.dados]));
+    const catalogo = {...colecoes.custo_catalogo};
+    // Somente os custos de anúncios deste cliente e das lojas do acesso atual.
+    // O alias por id conserva compatibilidade com as telas antigas do portal.
+    const prefixo = 'pv:' + encodeURIComponent(cli) + ':';
+    const permitidas = new Set((cfg.contaIds||[]).map(String));
+    const aliases = new Map();
+    for(const [k,v] of Object.entries(catalogo))if(k.startsWith('pv:')){
+      const partes=k.split(':');
+      if(!k.startsWith(prefixo)||partes.length!==5||!permitidas.has(partes[3])){delete catalogo[k];continue;}
+      const id=partes[4];
+      if(!aliases.has(id))aliases.set(id,[]);
+      aliases.get(id).push(v);
+    }
+    for(const [id,valores] of aliases)if(valores.length===1)catalogo[id]=valores[0];
+    colecoes.custo_catalogo=catalogo;
+    for(const [nome,chave] of Object.entries(mapa)) localStorage.setItem(chave,JSON.stringify(colecoes[nome] ?? (nome==='vendas_linhas'?[]:{})));
   } catch(e) {}
 }
 
@@ -640,6 +654,7 @@ async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
       contasInfo,
       at: Date.now(),
     };
+    if(window._portalConfig!==cfg)return;
     const payloadStr = JSON.stringify(payload);
     try {
       localStorage.setItem(cacheKey, payloadStr);
@@ -661,9 +676,10 @@ async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
     }
     // Dispara em segundo plano — não trava o retorno da função nem o render.
     // Quando terminar, atualiza o cache com valores precisos e re-renderiza.
-    pendenciasTaxasML.forEach(job => _portalEnriquecerTaxasML(job.mlPedidos, job.meliId, job.concorrencia, cacheKey));
+    pendenciasTaxasML.forEach(job => _portalEnriquecerTaxasML(job.mlPedidos, job.meliId, job.concorrencia, cacheKey, cfg));
   } catch(e) {
     console.warn('[Portal] Erro ao buscar vendas:', e.message);
+    if(window._portalConfig!==cfg)return;
     window._diagCacheSaved = `ERRO fetch: ${e.message}`;
     try {
       const ck = _portalCacheKey();
@@ -677,7 +693,7 @@ async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
 // Busca líquido (collections) e frete (shipments) por pedido ML SEM travar a UI —
 // roda depois que o dashboard já está de pé com a estimativa (valor - comissão).
 // Ao terminar, grava os valores precisos no cache e re-renderiza se ainda estiver no portal.
-async function _portalEnriquecerTaxasML(mlPedidos, meliId, concorrencia, cacheKey) {
+async function _portalEnriquecerTaxasML(mlPedidos, meliId, concorrencia, cacheKey, cfg) {
   const collectionsMap = {}, freteMap = {};
   await Promise.all([
     _portalMapLimit(mlPedidos.filter(p=>p.paymentId), concorrencia, async p => {
@@ -698,6 +714,7 @@ async function _portalEnriquecerTaxasML(mlPedidos, meliId, concorrencia, cacheKe
     }),
   ]);
 
+  if(window._portalConfig!==cfg)return;
   let cache;
   try { cache = JSON.parse(localStorage.getItem(cacheKey)||'null'); } catch(e) { return; }
   if (!cache?.pedidos) return;
@@ -839,6 +856,7 @@ async function _portalBuscarAdsPeriodo(de, ate) {
 
 // ── Inicializar portal cliente ────────────────────────────────
 window._initPortalCliente = async function(cfg) {
+  if (window._portalConfig !== cfg && typeof _limparDadosPortal === 'function') _limparDadosPortal();
   window._portalConfig = cfg;
   // Nada da equipe pode aparecer para o cliente: o seletor "Cliente" da barra de cima
   // pode ter sido montado antes de saber que é portal, e o navegador pode guardar o
@@ -846,8 +864,7 @@ window._initPortalCliente = async function(cfg) {
   document.querySelectorAll('.ctx-box').forEach(b => b.remove());
   window.GLRNav?.desligarTopo?.(); // o menu do topo (estilo UpSeller) é só da equipe: o portal segue com o menu lateral
   try {
-    const manter = new Set(['glr_vendas_custos', 'glr_vendas_custo_catalogo', 'glr_aliquotas', 'glr_vendas_linhas']); // custos: o portal relê abaixo
-    (typeof GLR_KEYS !== 'undefined' ? GLR_KEYS : []).forEach(k => { if (!manter.has(k)) localStorage.removeItem(k); });
+    (typeof GLR_KEYS !== 'undefined' ? GLR_KEYS : []).forEach(k => localStorage.removeItem(k));
     ['glr_ctx_cliente', 'glr_fin_empresa', 'glr_fin_conta'].forEach(k => localStorage.removeItem(k));
     if (typeof GLR !== 'undefined') ['clientes', 'gestores', 'tarefas', 'acoes', 'alertas', 'oportunidades'].forEach(k => { if (Array.isArray(GLR[k])) GLR[k] = []; });
   } catch (e) {}
@@ -864,6 +881,7 @@ window._initPortalCliente = async function(cfg) {
   }
   // Custos lançados no admin (mesmo lucro que a equipe vê)
   await _portalSincronizarCustos();
+  if(window._portalConfig!==cfg)return;
   // O portal usa as MESMAS telas da equipe, lendo da base automática (só as contas
   // do cliente — garantido pelo banco e pelo /api/mcp): abre na hora, sem "Aplicar".
   try { localStorage.setItem('glr_promo_aba', 'auto'); } catch (e) {}
