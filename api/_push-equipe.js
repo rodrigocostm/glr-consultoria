@@ -15,9 +15,38 @@ function assuntoInterno(tag){
   if(/^saldo/.test(tag))return 'Saldo de Ads';
   return ({cota:'Cota de sincronização','saude-api':'Saúde da integração','resumo-manha':'Resumo da manhã','perguntas-ml':'Perguntas do Mercado Livre',retencao:'Alerta de retenção',autonomia:'Autonomia do agente'})[tag] || 'Alerta operacional';
 }
-function previaEquipe(categoria,total){
-  return {title:tiposEquipe[categoria] || 'Novo aviso da GLR',
-    body:(total===1?'1 aviso disponível.':total+' avisos disponíveis.')+' Toque para ver na central.'};
+const categoriasComDetalhes = new Set(['saldo','oscilacao','resumo_diario','vendometro','gestores','projecao','curva_a','prejuizo']);
+function curto(valor,max){
+  const linha=String(valor??'').replace(/https?:\/\/\S+|[^\s@]+@[^\s@]+\.[^\s@]+/gi,'[oculto]').replace(/\s+/g,' ').trim();
+  const chars=Array.from(linha);
+  return chars.length>max?chars.slice(0,max-1).join('').trimEnd()+'…':linha;
+}
+function previaEquipe(categoria,eventos){
+  const total=eventos.length;
+  const title=tiposEquipe[categoria] || 'Novo aviso da GLR';
+  const e=eventos[0]||{};
+  let linha='';
+  if(categoriasComDetalhes.has(categoria)){
+    const titulo=curto(String(e.titulo||'').replace(/^(Venda com prejuízo|Curva A sem estoque) · /,''),47);
+    const partes=String(e.texto||'').split(/ · (?=estoque |\d+ pedido)/);
+    const detalhe=partes.length>1
+      ? [curto(partes[0],59),curto(partes.slice(1).join(' · ').split(/\. (?:Curva A|Revise)/)[0],80)].filter(Boolean).join(' · ')
+      : curto(e.texto,paraResumo(categoria)?145:106);
+    linha=[paraResumo(categoria)?'':titulo,detalhe].filter(Boolean).join(' · ');
+  }
+  return {title,body:linha?linha+(total>1?'\n+ '+(total-1)+' na central':''):(total===1?'1 aviso disponível.':total+' avisos disponíveis.')+' Toque para ver na central.'};
+}
+function paraResumo(categoria){return categoria==='resumo_diario'||categoria==='vendometro';}
+function previaOperacional(tag,titulo,texto){
+  const title=assuntoInterno(tag);
+  if(!/^(?:preco(?:s|-)|rep-|saldo-ads)/.test(tag))return {title,body:'Toque para ver o aviso na central.'};
+  const linhas=String(texto||'').split('\n').filter(x=>x.trim());
+  let primeiro=linhas[0]||'';
+  const precos=primeiro.split(/: (?=R\$)/);
+  primeiro=precos.length>1?curto(precos[0],63)+': '+curto(precos.slice(1).join(': '),72):curto(primeiro,115);
+  const chamada=tag==='precos'?'':curto(titulo,70);
+  const body=[chamada,primeiro,linhas.length>1?'Mais detalhes na central.':''].filter(Boolean).join('\n');
+  return {title,body:body||'Toque para ver o aviso na central.'};
 }
 
 async function enviarAvisoEquipe({ tag = 'sistema', url, titulo, texto } = {}, deps = push) {
@@ -55,7 +84,7 @@ async function enviarAvisoEquipe({ tag = 'sistema', url, titulo, texto } = {}, d
       } catch { continue; } // Não direciona para uma central onde o aviso não foi salvo.
     }
     const payload = JSON.stringify({
-      recipient:id,title:assunto,body:'Toque para ver o aviso na central.',url:central,
+      recipient:id,...previaOperacional(String(tag),titulo,texto),url:central,
       tag:'glr-interno-'+String(tag).replace(/[^\w-]/g,'').slice(0,70),
     });
     try {
@@ -65,4 +94,4 @@ async function enviarAvisoEquipe({ tag = 'sistema', url, titulo, texto } = {}, d
   }
   return enviados;
 }
-module.exports = { enviarAvisoEquipe, previaEquipe };
+module.exports = { enviarAvisoEquipe, previaEquipe, previaOperacional };

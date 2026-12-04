@@ -26,7 +26,7 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
    if(path.startsWith('push_deliveries?on_conflict')){const lote=JSON.parse(opts.body);claims.push(...lote);return lote;}
    return [];
   },
-  listar:async path=>path.startsWith('glr_pedidos?')?[pedido('a','nova'),pedido('b','outra'),pedido('a','antiga',velho),pedido('a','cancelada',em,'CANCELLED')]:path.startsWith('glr_agente_log?')?[{id:1,conta_id:'a',criado_em:em,dados:{acao:'saldo_ads'}}]:path.startsWith('push_event_state?')?[{chave:'cache_curva',dados:{itens:[],em:+agora}}]:[],
+  listar:async path=>path.startsWith('glr_pedidos?')?[pedido('a','nova'),pedido('b','outra'),pedido('a','antiga',velho),pedido('a','cancelada',em,'CANCELLED')]:path.startsWith('glr_agente_log?')?[{id:1,conta_id:'a',criado_em:em,titulo:'Loja Exemplo',explicacao:'Saldo: R$ 12,00',dados:{acao:'saldo_ads'}}]:path.startsWith('push_event_state?')?[{chave:'cache_curva',dados:{itens:[],em:+agora}}]:[],
   config:async()=>[],
   inicioRetomada:()=>+agora-2.5*3600000,
   usuarioPerfil:async id=>perfis[id],
@@ -49,7 +49,7 @@ test('cron envia só categorias autorizadas e isola as contas de cada portal',as
  assert.ok(central.find(([id])=>id==='sz')[1].some(e=>e.categoria==='saldo'));
  const saldoEquipe=envios.find(x=>x.endpoint==='equipe'&&x.payload.tag==='glr-saldo').payload;
  assert.equal(saldoEquipe.title,'Saldo de Ads');
- assert.match(saldoEquipe.body,/aviso disponível/);
+ assert.match(saldoEquipe.body,/Loja Exemplo.*R\$ 12,00/);
  const aviso=envios.find(x=>x.endpoint==='sz').payload;
  assert.equal(aviso.recipient,'sz');
  assert.equal(aviso.tag,'glr-vendas');
