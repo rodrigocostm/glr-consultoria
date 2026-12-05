@@ -35,3 +35,57 @@ test('SQL mantém o escopo do portal e usa identificador da variação nas venda
  const sql=fs.readFileSync('supabase-portal-variacoes-vendidas.sql','utf8');
  assert.match(sql,/security invoker/i);assert.match(sql,/glr_portal_ativo/);assert.match(sql,/p\.conta_id=a\.conta_id/);assert.match(sql,/item->>'variacao_id'/);
 });
+test('Mercado Livre confirma o formato de lista encapsulada sem perder a verificação do vendedor',async()=>{
+ const writes=[];
+ const res=await salvarCom(async(_key,_acao,p)=>{
+  assert.match(p.attributes,/seller_id/);
+  return {data:{items:[{body:{id:'MLB123',seller_id:'101',variations:[{id:'44'}]}}]}};
+ },writes)('fake',{meliUserId:'101',itens:[{id:'MLB123',variacaoId:'44',valor:23.5}]},'A',new Set(['101']));
+ assert.equal(res.chaves['pv:A:ml:101:MLB123#44'],23.5);
+ assert.equal(writes.length,2);
+});
+
+test('registra custo para anúncio inativo com confirmação da venda exata do portal',async()=>{
+ const writes=[];
+ const res=await salvarCom(async()=>({data:[]}),writes)('fake',{meliUserId:'101',itens:[
+  {id:'MLB123',valor:23.5},{id:'MLB123',variacaoId:'44',valor:19.25}
+ ]},'A',new Set(['101']),async()=>[
+  {marketplace:'ml',conta_id:'101',id:'MLB123',unidades:1,variacoes:[{id:'44',unidades:1}]}
+ ]);
+ assert.equal(res.chaves['pv:A:ml:101:MLB123'],23.5);
+ assert.equal(res.chaves['pv:A:ml:101:MLB123#44'],19.25);
+ assert.equal(writes[1].id,'A');
+});
+
+test('histórico sem a correspondência exata não autoriza gravar o custo',async()=>{
+ const base={marketplace:'ml',conta_id:'101',id:'MLB123',unidades:1,variacoes:[{id:'44',unidades:1}]};
+ for(const dif of [
+  {marketplace:'shopee'}, {conta_id:'102'}, {id:'MLB735'}, {unidades:0},
+  {variacoes:[{id:'45',sku:'ABC',unidades:1}]}, {variacoes:[{id:'44',unidades:0}]}
+ ]){
+  const writes=[];
+  await assert.rejects(salvarCom(async()=>({data:[]}),writes)('fake',{
+   meliUserId:'101',itens:[{id:'MLB123',variacaoId:'44',valor:23.5}]
+  },'A',new Set(['101']),async()=>[{...base,...dif}]),/Nenhum custo deste lote foi alterado/);
+  assert.equal(writes.length,0);
+ }
+});
+
+test('quando o marketplace identifica outro dono, não substitui a verificação pelo histórico',async()=>{
+ const writes=[];
+ let consultou=false;
+ await assert.rejects(salvarCom(async()=>({data:[{id:'MLB123',seller_id:'102'}]}),writes)('fake',{
+  meliUserId:'101',itens:[{id:'MLB123',valor:23.5}]
+ },'A',new Set(['101']),async()=>{consultou=true;return [];}),/Nenhum custo deste lote foi alterado/);
+ assert.equal(consultou,false);
+ assert.equal(writes.length,0);
+});
+
+test('sem fonte de validação disponível, devolve erro para tentar de novo e não grava',async()=>{
+ const writes=[];
+ const indisponivel=async()=>{throw Error('upstream');};
+ await assert.rejects(salvarCom(indisponivel,writes)('fake',{
+  shopId:'101',itens:[{id:'123',valor:23.5}]
+ },'A',new Set(['101']),indisponivel),/Tente novamente/);
+ assert.equal(writes.length,0);
+});
