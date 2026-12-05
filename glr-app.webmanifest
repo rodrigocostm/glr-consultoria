@@ -1,0 +1,16 @@
+{
+  "id": "/index.html",
+  "name": "GLR Consultoria",
+  "short_name": "GLR",
+  "lang": "pt-BR",
+  "description": "Centro de Operações e Portal do Cliente da GLR Consultoria.",
+  "start_url": "/index.html?login=1",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0B1F3B",
+  "background_color": "#0B1F3B",
+  "icons": [
+    { "src": "/img/brand/glr-monogram-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/img/brand/glr-monogram-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

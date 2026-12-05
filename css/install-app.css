@@ -1,0 +1,57 @@
+.glr-install[hidden], .glr-install [hidden] { display: none !important; }
+
+.glr-install {
+  box-sizing: border-box;
+  position: fixed;
+  z-index: 10001;
+  inset-inline: 12px;
+  bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  max-width: 398px;
+  max-height: 72dvh;
+  overflow: auto;
+  margin-inline: auto;
+  padding: 16px;
+  border: 1px solid #dbe4f1;
+  border-radius: 22px;
+  background: #f8fbff;
+  color: #0b1f3b;
+  box-shadow: 0 12px 42px #0b1f3b3d;
+  font: 400 14px/1.45 system-ui, sans-serif;
+  text-align: left;
+  color-scheme: light;
+}
+body:has(#glr-nova-senha) .glr-install { display: none !important; }
+.glr-install header { display: flex; align-items: center; gap: 10px; }
+.glr-install img { display: block; flex: none; width: 44px; height: 44px; }
+.glr-install strong { flex: 1; font-size: 16px; }
+.glr-install p { margin: 10px 0; }
+.glr-install button { font: inherit; cursor: pointer; }
+.glr-install button:focus-visible { outline: 3px solid #2768cf; outline-offset: 2px; }
+.glr-install-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #e6edf8;
+  color: #0b1f3b;
+}
+.glr-install-close span { font-size: 22px; line-height: 1; }
+.glr-install .glr-install-cta {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 12px;
+  background: #0b1f3b;
+  color: #fff;
+  font-weight: 650;
+}
+@media (min-width: 768px) {
+  .glr-install { inset-inline: auto 22px; bottom: 22px; }
+}
+@media print { .glr-install { display: none !important; } }
