@@ -1075,7 +1075,7 @@ Router.register('produtos', (params, el) => {
       for(const {a,itens,chaves} of porConta.values()){
         if(window._portalConfig!==cfgPortal)return false;
         const resp=await MarketplaceAPI.call('glr_portal_salvar_custo',{[camposCusto[a.mkt]]:a.conta,itens});
-        if(!resp?.ok||!chaves.every(k=>Object.hasOwn(resp.chaves||{},k)&&Number(resp.chaves[k])>0))throw new Error(resp?.error||'Gravação não confirmada.');
+        if(!resp?.ok||!chaves.every(k=>Object.hasOwn(resp.chaves||{},k)&&Number(resp.chaves[k])===valor))throw new Error(resp?.error||'Gravação não confirmada.');
         for(const k of chaves)chavesSalvas[k]=resp.chaves[k];
         salvas++;
       }

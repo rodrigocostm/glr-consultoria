@@ -96,7 +96,7 @@ async function tiops(apiKey, action, params) {
 }
 
 // Valida posse na origem e grava uma chave por cliente, plataforma, conta e anúncio.
-async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas) {
+async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarVendidos) {
   if (!clienteId) throw new Error('Acesso sem cliente vinculado');
   const selecao = [['ml',p.meliUserId],['shopee',p.shopId],['tiktok',p.open_id]].filter(([,id])=>id!=null&&id!=='');
   if(selecao.length!==1)throw new Error('Informe uma única conta');
@@ -114,45 +114,76 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas) {
     if(!porAnuncio.has(id))porAnuncio.set(id,new Set());
     if(variacao)porAnuncio.get(id).add(variacao);
   }
-  const ids = [...porAnuncio.keys()], confirmados=new Map();
-  if (mkt==='ml') {
-    for (let i=0;i<ids.length;i+=20) {
-      const r=await tiops(apiKey,'get_items',{meliUserId:conta,ids:ids.slice(i,i+20)});
-      for (const e of (Array.isArray(r?.data)?r.data:Array.isArray(r)?r:[])) {
-        const b=e?.body||e;
-        if(b?.id&&String(b.seller_id)===conta&&porAnuncio.has(String(b.id)))confirmados.set(String(b.id),new Set((b.variations||[]).map(v=>String(v.id))));
+  const ids = [...porAnuncio.keys()], confirmados=new Map(), divergentes=new Set();
+  if (mkt==='shopee' && ids.some(id=>!Number.isSafeInteger(Number(id)))) throw new Error('Anúncio Shopee inválido');
+  const faltaComprovar = id => !confirmados.has(id) ||
+    [...porAnuncio.get(id)].some(v=>!confirmados.get(id).has(v));
+  let indisponivel=false;
+  try {
+    if (mkt==='ml') {
+      for (let i=0;i<ids.length;i+=20) {
+        const lote=ids.slice(i,i+20);
+        const r=await tiops(apiKey,'get_items',{meliUserId:conta,ids:lote,attributes:'id,seller_id,variations'});
+        const arr=[r?.data,r?.data?.items,r?.items,r].find(Array.isArray) || [];
+        for (const e of arr) {
+          const b=e?.body||e, id=String(b?.id??'');
+          if(!lote.includes(id)||b?.seller_id==null)continue;
+          if(String(b.seller_id)!==conta)divergentes.add(id);
+          else confirmados.set(id,new Set((b.variations||[]).map(v=>String(v.id))));
+        }
+      }
+    } else if(mkt==='shopee') {
+      for(let i=0;i<ids.length;i+=50){
+        const r=await tiops(apiKey,'shopee_get_items_batch',{shopId:conta,item_id_list:ids.slice(i,i+50).map(Number)});
+        for(const d of (r?.data?.response?.item_list||r?.response?.item_list||r?.data?.item_list||[])){
+          if(d.shop_id!=null&&String(d.shop_id)!==conta){divergentes.add(String(d.item_id));continue;}
+          if(porAnuncio.has(String(d.item_id)))confirmados.set(String(d.item_id),new Set());
+        }
+      }
+      const precisa=ids.filter(id=>confirmados.has(id)&&porAnuncio.get(id).size);
+      for(const id of precisa.slice(0,10)){
+        const r=await tiops(apiKey,'shopee_get_models',{shopId:conta,item_id:Number(id)});
+        const d=r?.data?.response||r?.response||{};
+        if(d.item_id!=null&&String(d.item_id)!==id){divergentes.add(id);continue;}
+        confirmados.set(id,new Set((d.model||[]).filter(x=>x.model_status!=='MODEL_DELETED').map(x=>String(x.model_id))));
+      }
+    } else {
+      let token='';
+      const prazo=Date.now()+15000;
+      for(let pg=0;pg<60&&Date.now()<prazo;pg++){
+        const r=await tiops(apiKey,'tiktok_search_products',{open_id:conta,page_size:100,status:'ACTIVATE',...(token?{page_token:token}:{})});
+        const d=r?.data||r||{};
+        for(const x of (d.products||[]))if(porAnuncio.has(String(x.id)))confirmados.set(String(x.id),new Set((x.skus||[]).map(v=>String(v.id))));
+        if(confirmados.size===ids.length||!d.next_page_token||d.next_page_token===token||!d.products?.length)break;
+        token=d.next_page_token;
       }
     }
-  } else if(mkt==='shopee') {
-    if(ids.some(id=>!Number.isSafeInteger(Number(id))))throw new Error('Anúncio Shopee inválido');
-    for(let i=0;i<ids.length;i+=50){
-      const r=await tiops(apiKey,'shopee_get_items_batch',{shopId:conta,item_id_list:ids.slice(i,i+50).map(Number)});
-      for(const d of (r?.data?.response?.item_list||r?.response?.item_list||r?.data?.item_list||[])){
-        if(d.shop_id!=null&&String(d.shop_id)!==conta)continue;
-        if(porAnuncio.has(String(d.item_id)))confirmados.set(String(d.item_id),new Set());
+  } catch { indisponivel=true; }
+
+  // Anúncio pausado/removido ou modelo antigo pode não voltar no marketplace.
+  // Confirma a venda registrada com a sessão do portal (RLS), para a mesma
+  // plataforma, loja e anúncio. SKU/nome nunca comprovam uma variação.
+  if (!ids.some(id=>divergentes.has(id)) && buscarVendidos && ids.some(faltaComprovar)) {
+    try {
+      const vendidos=await buscarVendidos();
+      for (const item of vendidos) {
+        const id=String(item?.id??'');
+        if (item?.marketplace!==mkt || String(item.conta_id)!==conta ||
+            !porAnuncio.has(id) || !(Number(item.unidades)>0)) continue;
+        const variants=confirmados.get(id)||new Set();
+        for(const v of (Array.isArray(item.variacoes)?item.variacoes:[])){
+          const variacao=String(v?.id??'');
+          if(/^[0-9]{1,30}$/.test(variacao)&&Number(v.unidades)>0)variants.add(variacao);
+        }
+        confirmados.set(id,variants);
       }
-    }
-    const precisa=ids.filter(id=>confirmados.has(id)&&porAnuncio.get(id).size);
-    if(precisa.length>10)throw new Error('Confira no máximo 10 anúncios com variações por vez');
-    for(const id of precisa){
-      const r=await tiops(apiKey,'shopee_get_models',{shopId:conta,item_id:Number(id)});
-      const d=r?.data?.response||r?.response||{};
-      if(d.item_id!=null&&String(d.item_id)!==id)continue;
-      confirmados.set(id,new Set((d.model||[]).filter(x=>x.model_status!=='MODEL_DELETED').map(x=>String(x.model_id))));
-    }
-  } else {
-    let token='';
-    const prazo=Date.now()+15000;
-    for(let pg=0;pg<60&&Date.now()<prazo;pg++){
-      const r=await tiops(apiKey,'tiktok_search_products',{open_id:conta,page_size:100,status:'ACTIVATE',...(token?{page_token:token}:{})});
-      const d=r?.data||r||{};
-      for(const x of (d.products||[]))if(porAnuncio.has(String(x.id)))confirmados.set(String(x.id),new Set((x.skus||[]).map(v=>String(v.id))));
-      if(confirmados.size===ids.length||!d.next_page_token||d.next_page_token===token||!d.products?.length)break;
-      token=d.next_page_token;
-    }
+    } catch { indisponivel=true; }
   }
-  if(confirmados.size!==ids.length)throw new Error('Não foi possível confirmar todos os anúncios desta conta. Nenhum custo deste lote foi alterado.');
-  if(ids.some(id=>[...porAnuncio.get(id)].some(v=>!confirmados.get(id)?.has(v))))throw new Error('Não foi possível confirmar todas as variações neste anúncio. Nada foi alterado.');
+  if(ids.some(id=>divergentes.has(id)||faltaComprovar(id))) {
+    if(indisponivel&&!ids.some(id=>divergentes.has(id)))throw new Error('Não foi possível validar este custo agora. Tente novamente em instantes.');
+    if(ids.some(id=>divergentes.has(id)||!confirmados.has(id)))throw new Error('Não foi possível confirmar este anúncio na sua loja. Nenhum custo deste lote foi alterado.');
+    throw new Error('Não foi possível confirmar esta variação na sua loja. Nenhum custo deste lote foi alterado.');
+  }
   const prefixo='pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+conta+':';
   const chaves=[...valorDe].map(([chave,valor])=>[prefixo+chave,valor]);
   const custosCliente=require('./_custos-cliente');
@@ -389,8 +420,24 @@ async function handler(req, res) {
 
   if (action === 'glr_portal_salvar_custo') {
     if (!contasPermitidas) return res.status(403).json({ error: 'Somente para o portal do cliente' });
-    try { return res.status(200).json(await salvarCustoPortal(apiKey, p, String(identity.portal?.clienteId || ''), contasPermitidas)); }
-    catch (e) { return res.status(400).json({ error: e.message }); }
+    const buscarVendidos = async () => {
+      const r=await sbSvc('rpc/glr_portal_produtos_vendidos', {
+        method:'POST', headers:{Authorization:req.headers.authorization}, body:'{}',
+        signal:AbortSignal.timeout(9000)
+      });
+      if(!r.ok)throw new Error('Histórico indisponível');
+      const rows=await r.json();
+      if(!Array.isArray(rows))throw new Error('Histórico indisponível');
+      return rows;
+    };
+    try {
+      const resposta=await salvarCustoPortal(apiKey,p,String(identity.portal?.clienteId||''),contasPermitidas,buscarVendidos);
+      console.info('[portal-custo] confirmado');
+      return res.status(200).json(resposta);
+    } catch (e) {
+      console.warn('[portal-custo] recusado');
+      return res.status(400).json({error:e.message});
+    }
   }
 
   try {
