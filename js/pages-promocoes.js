@@ -583,6 +583,17 @@ const TIPO_LABEL = {
   MARKETPLACE_CAMPAIGN: 'Campanha do ML',
 };
 
+function campanhasML(r) {
+  const camadas = [r?.data?.response, r?.response, r?.data, r];
+  for (const d of camadas) {
+    if (!d) continue;
+    if (d.error && String(d.error).trim()) throw new Error(d.message || d.error);
+    const lista = Array.isArray(d) ? d : d.results ?? d.promotions;
+    if (Array.isArray(lista)) return lista.filter(p => p && typeof p === 'object');
+  }
+  throw new Error('O Mercado Livre não devolveu a lista de campanhas em um formato reconhecido.');
+}
+
 async function buscarPromocoes() {
   const body = document.getElementById('promo-body');
   if (!body || !contaAtual) return;
@@ -598,8 +609,7 @@ async function buscarPromocoes() {
   try {
     const r = await MarketplaceAPI.call('ml_list_promotions', { meliUserId: meliId, limit: 50 });
     if (!vivo()) return;
-    const lista = r?.data?.results ?? r?.results ?? (Array.isArray(r?.data) ? r.data : []);
-    promocoes = Array.isArray(lista) ? lista : [];
+    promocoes = campanhasML(r);
   } catch(e) {
     if (!vivo()) return;
     promocoes = [];

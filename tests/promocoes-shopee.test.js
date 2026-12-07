@@ -117,3 +117,18 @@ test('oferta relâmpago: monta o envio com e sem variação e lê as recusas', (
   assert.deepEqual(calc.recusasFlash({ failed_items: [{ item_id: 11, model_id: 5, err_msg: 'price too high' }] }), [{ item_id: '11', model_id: 5, motivo: 'price too high' }]);
   assert.deepEqual(calc.recusasFlash({}), []);
 });
+
+test('ponte Shopee preserva resposta direta e encapsulada e não confunde recusa com sucesso', () => {
+  const { respostaShopee, numeroOferta } = require('../js/promocoes-shopee.js');
+  assert.equal(numeroOferta({ flash_sale_id: 42 }), 42);
+  assert.equal(numeroOferta({ data: { response: { flash_sale_id: '42' }, error: 0 } }), '42');
+  assert.throws(() => respostaShopee({ status:200, data:{ error:'flash_sale.invalid', message:'sem janela' } }), /sem janela/);
+  assert.throws(() => respostaShopee({ data:{ response:{ error:'permission_denied' } } }), /permission_denied/);
+  assert.equal(numeroOferta({ response:{ flash_sale_id:'0' } }), null);
+});
+test('janelas retornadas em formas alternativas mantêm a janela válida e não escondem resposta incompleta', () => {
+  const { janelasShopee } = require('../js/promocoes-shopee.js');
+  assert.deepEqual(janelasShopee({ time_slots:[{time_slot_id:'5',start_time:'20',end_time:30},{timeslot_id:1,start_time:2,end_time:3}] },10).map(x=>x.timeslot_id),['5']);
+  assert.deepEqual(janelasShopee({ time_slot_list:[] },10),[]);
+  assert.throws(()=>janelasShopee({},10),/não trouxe a lista/);
+});
