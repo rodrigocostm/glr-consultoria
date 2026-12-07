@@ -44,3 +44,51 @@
 .dre-intro{margin-top:clamp(3rem,6vw,5rem)}
 @media(max-width:850px){.results-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){.results-grid{grid-template-columns:1fr}.brand .glr-logo{width:66px}.brand>span{padding-left:.55rem;font-size:.98rem}.brand small{font-size:.65rem}.top .pill{font-size:.85rem;padding:.45rem .65rem}.result-info dl div{row-gap:.15rem}}
+
+/* Página de venda direta: oferta primeiro, prova e detalhes depois. */
+.sales-top{border:0;background:#0a1930}
+.sales-top .top-inner{justify-content:center;min-height:64px}
+.sales-top .glr-logo{width:96px;height:50px;object-fit:contain}
+.sales-hero{padding:clamp(2.1rem,5.1vw,5.4rem) 0 clamp(2rem,5vw,4rem)}
+.sales-hero-grid{display:grid;grid-template-columns:minmax(0,1.44fr) minmax(260px,.75fr);gap:clamp(1.8rem,5.5vw,5.5rem);align-items:center}
+.sales-hero h1{font-size:clamp(2.85rem,5.6vw,5.55rem);max-width:13ch;margin-bottom:1rem;line-height:.98;letter-spacing:-.057em}
+.sales-hero h1 em{color:#64d7ff}
+.sales-hero .lead{max-width:38rem;margin-bottom:1.2rem}
+.sales-eyebrow{margin-bottom:.8rem}
+.sales-buy{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;column-gap:1.1rem;row-gap:.55rem;max-width:34rem}
+.sales-price{display:grid;line-height:1.04}
+.sales-price small{font-size:.79rem;color:#a9c1dc;margin-bottom:.3rem}
+.sales-price b{color:#fff;font-size:clamp(1.7rem,3vw,2.45rem);letter-spacing:-.05em;white-space:nowrap}
+.sales-cta.button{gap:.65rem;background:#075fe3;border-color:#4a98ff;color:#fff;min-height:54px;font-weight:860;box-shadow:0 9px 26px #0051cc52}
+.sales-cta.button:hover{background:#074ebb;border-color:#77bdff}
+.sales-guarantee{grid-column:1/-1;font-size:.8rem;margin:0;color:#c4d9ef}
+.sales-guarantee span{padding:0 .3rem;color:#57d7ff}
+.sales-proof{background:linear-gradient(160deg,#102b50,#0d203b);border:1px solid #33547f;border-top:3px solid #3ccaff;box-shadow:0 18px 65px #0005;padding:clamp(1.2rem,3vw,2.3rem);border-radius:16px}
+.sales-proof-label{font-size:.72rem;font-weight:800;letter-spacing:.12em;color:#b0d9fb;margin:0 0 .7rem}
+.sales-proof>strong{display:block;font-size:clamp(2.5rem,5vw,4.85rem);line-height:1;letter-spacing:-.08em;font-variant-numeric:tabular-nums}
+.sales-proof>strong span{color:#64d7ff;font-size:.25em;letter-spacing:.05em;vertical-align:middle}
+.sales-proof>p:not(:first-child){color:#cee3fa;margin:.7rem 0 1rem;font-size:.95rem}
+.sales-proof-link{color:#a5e7ff;font-weight:800;text-underline-offset:.18em}
+.sales-proof small{display:block;color:#b1c7de;font-size:.75rem;line-height:1.45;margin-top:.9rem}
+.sales-mid{display:flex;justify-content:center;margin-top:1.5rem}
+.demo{border:1px solid #304966;border-radius:12px;padding:.8rem 1rem;margin-block:1.2rem;color:var(--ink,#edf7ff)}
+.demo summary{cursor:pointer;font-weight:750;color:inherit}
+.demo .practice-grid,.demo .evidence{margin-top:1rem}
+.demo .intro h2,.demo h2{font-size:clamp(1.3rem,3vw,2.05rem)}
+.demo .dre-intro{margin-top:1rem}
+.offer-card .price{margin-top:.2rem}
+@media(max-width:700px){
+  .sales-top .top-inner{min-height:50px}
+  .sales-top .glr-logo{width:78px;height:42px}
+  .sales-hero{padding:1.25rem 0 1.65rem}
+  .sales-hero-grid{grid-template-columns:1fr;gap:1.2rem}
+  .sales-eyebrow{margin-bottom:.64rem;font-size:.66rem}
+  .sales-hero h1{font-size:clamp(2.1rem,9vw,3.8rem);max-width:16ch;margin-bottom:.64rem}
+  .sales-hero .lead{font-size:.96rem;line-height:1.42;margin-bottom:.9rem}
+  .sales-buy{grid-template-columns:1fr;row-gap:.48rem}
+  .sales-price{display:flex;align-items:baseline;gap:.48rem;flex-wrap:wrap}
+  .sales-price small{margin:0}
+  .sales-cta.button{width:100%;min-height:48px}
+  .sales-proof>strong{font-size:2.7rem}
+  .mobile-cta .sales-cta.button{width:auto;min-height:46px}
+}
