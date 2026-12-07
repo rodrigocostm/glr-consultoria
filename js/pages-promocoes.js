@@ -9,26 +9,57 @@ let contasSel  = [];   // contas ML carregadas
 let contaAtual = null; // conta selecionada
 let promocoes  = [];   // últimas promoções buscadas
 
-let mktPromo = (() => { try { return window._portalConfig ? 'ml' : (localStorage.getItem('glr_promo_mkt') || 'ml'); } catch (e) { return 'ml'; } })();
-let abaPromo = (() => { try { return localStorage.getItem('glr_promo_aba') || (window._portalConfig ? 'auto' : 'agente'); } catch (e) { return 'auto'; } })();
+const lerPref = chave => { try { return localStorage.getItem(chave); } catch { return null; } };
+const salvarPref = (chave, valor) => { try { localStorage.setItem(chave, valor); } catch {} };
+const escPM = valor => String(valor ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+let mktPromo = 'ml', abaPromo = 'agente';
+let paginaPromo = 0;
+let campReq = 0;
 
-function renderPage(params, container) {
-  container.innerHTML = `<div id="promo-root" style="padding:24px;max-width:1400px;margin:0 auto;"></div>`;
-  if (window._portalConfig && abaPromo === 'agente') abaPromo = 'auto'; // sugestões do agente são da GLR
-  renderShell();
-  carregarContas();
-  if (abaPromo === 'agente') carregarAgentePromo();
-  if (mktPromo === 'shopee') window.PromoShopee?.abrir();
+function carregarAbaML() {
+  if (mktPromo !== 'ml') return;
+  if (abaPromo === 'agente' && !window._portalConfig) return carregarAgentePromo();
+  if (!contaAtual) { renderVazio(); PM.limpar(); return; }
+  if (abaPromo === 'camp') return buscarPromocoes();
+  if (abaPromo === 'auto') return PM.carregar(false);
 }
 
-// Mercado Livre | Shopee (o portal do cliente fica só no ML por enquanto)
+function renderPage(params, container) {
+  paginaPromo++;
+  campReq++;
+  const portal = !!window._portalConfig;
+  const aba = lerPref('glr_promo_aba');
+  mktPromo = !portal && lerPref('glr_promo_mkt') === 'shopee' ? 'shopee' : 'ml';
+  abaPromo = ['auto','camp'].includes(aba) ? aba : portal ? 'auto' : 'agente';
+  contaAtual = null;
+  promocoes = [];
+  container.innerHTML = `<div id="promo-root" style="padding:24px;max-width:1400px;margin:0 auto;"></div>`;
+  renderShell();
+  PM.limpar();
+  if (mktPromo === 'ml') abrirML();
+  else abrirShopee();
+}
+
+function abrirShopee() {
+  if (window.PromoShopee) window.PromoShopee.abrir();
+  else document.getElementById('pm-shopee').textContent = 'A aba Shopee não carregou. Atualize a página para tentar novamente.';
+}
+
+function abrirML() {
+  if (abaPromo === 'agente') carregarAgentePromo();
+  else void carregarAbaML();
+  if (document.getElementById('promo-sel-conta')?.dataset.pronto !== '1') carregarContas();
+}
+
 window._pmMkt = m => {
-  mktPromo = m; try { localStorage.setItem('glr_promo_mkt', m); } catch (e) {}
+  if (!['ml','shopee'].includes(m) || window._portalConfig || m === mktPromo) return;
+  mktPromo = m; salvarPref('glr_promo_mkt', m);
   const ml = document.getElementById('pm-ml'), sh = document.getElementById('pm-shopee');
   if (ml) ml.style.display = m === 'ml' ? '' : 'none';
   if (sh) sh.style.display = m === 'shopee' ? '' : 'none';
   document.querySelectorAll('.pm-mkt button').forEach(b => b.classList.toggle('on', b.dataset.mkt === m));
-  if (m === 'shopee') window.PromoShopee?.abrir();
+  if (m === 'shopee') abrirShopee();
+  else abrirML();
 };
 
 function renderShell() {
@@ -47,6 +78,7 @@ function renderShell() {
       <select id="promo-sel-conta" class="form-input" style="border-radius:99px;padding:7px 14px;min-width:200px;">
         <option value="">Carregando contas...</option>
       </select>
+      <span id="pm-contas-erro" role="alert" hidden>Falha ao buscar contas. <button class="btn btn-secondary btn-sm" onclick="window._pmRecarregarContas()">Tentar de novo</button></span>
     </div>
     <div class="pm-abas">
       ${window._portalConfig ? '' : `<button id="pm-aba-agente" class="pm-aba ${abaPromo === 'agente' ? 'on' : ''}" onclick="window._pmAba('agente')">Sugestões do agente</button>`}
@@ -67,61 +99,51 @@ function renderShell() {
 }
 
 async function carregarContas() {
+  const sel = document.getElementById('promo-sel-conta');
+  if (!sel || sel.dataset.pronto === '1' || sel.dataset.carregando) return;
+  const pagina = paginaPromo;
+  const erro = document.getElementById('pm-contas-erro');
+  sel.dataset.carregando = '1';
+  if (erro) erro.hidden = true;
   try {
-    let contas = [];
-    try {
-      contas = await MarketplaceAPI.listAccounts();
-      localStorage.setItem('glr_mc_accounts', JSON.stringify(contas));
-    } catch(e) {
-      const raw = localStorage.getItem('glr_mc_accounts');
-      contas = raw ? JSON.parse(raw) : [];
-    }
+    const contas = await MarketplaceAPI.listAccounts();
+    if (pagina !== paginaPromo || document.getElementById('promo-sel-conta') !== sel) return;
+    if (!Array.isArray(contas)) throw new Error('Resposta inválida da integração.');
     contasSel = contas.filter(c => ['mercadolivre','ml','meli'].includes(c.marketplace));
-
-    const nicks = (() => { try { return JSON.parse(localStorage.getItem('glr_mc_nicknames')||'{}'); } catch(e) { return {}; } })();
-    const nomeConta = c => {
-      const tag = c.tags?.[0]?.name || '';
-      return nicks[c.external_id] || tag || c.nickname || c.name || c.external_id;
-    };
-
-    const sel = document.getElementById('promo-sel-conta');
-    if (!sel) return;
-    sel.innerHTML = `<option value="">— Selecione a conta —</option>` +
-      contasSel.map((c, i) => `<option value="${i}">${nomeConta(c)}</option>`).join('');
-
-    sel.addEventListener('change', e => {
-      const idx = parseInt(e.target.value);
-      contaAtual = isNaN(idx) ? null : contasSel[idx];
-      if (contaAtual) {
-        try { localStorage.setItem('glr_promo_ultima_conta', contaAtual.external_id); } catch(e2) {}
+    const nicks = (() => { try { return JSON.parse(localStorage.getItem('glr_mc_nicknames')||'{}') || {}; } catch { return {}; } })();
+    const nomeConta = c => nicks[c.external_id] || c.tags?.[0]?.name || c.nickname || c.name || c.external_id;
+    sel.innerHTML = `<option value="">${contasSel.length ? '— Selecione a conta —' : 'Nenhuma conta Mercado Livre disponível'}</option>` +
+      contasSel.map((c, i) => `<option value="${i}">${escPM(nomeConta(c))}</option>`).join('');
+    const ativar = (idx, manual) => {
+      contaAtual = idx === '' ? null : contasSel[Number(idx)] || null;
+      campReq++;
+      promocoes = [];
+      PM.limpar();
+      if (contaAtual && manual) {
+        salvarPref('glr_promo_ultima_conta', contaAtual.external_id);
         GLR.ctx?.definirPorConta('ml', contaAtual.external_id);
-        buscarPromocoes();
-        PM.carregar(false);
-      } else {
-        renderVazio();
-        PM.limpar();
       }
-    });
-
-    // cliente em foco: só as contas ML dele; com uma só, o seletor vira o nome da conta
-    const ajuste = GLR.ctx?.ajustarSeletor?.(sel, { conta: op => { const c = contasSel[parseInt(op.value)]; return c ? { mkt: 'ml', id: c.external_id } : null; }, disparar: false, vazio: 'Este cliente não tem conta do Mercado Livre' });
-    if (!ajuste || ajuste.n) try {
-      let ultimaId = localStorage.getItem('glr_promo_ultima_conta');
-      if (GLR.ctx?.focarConta) ultimaId = GLR.ctx.focarConta('ml', contasSel.map(c => c.external_id), ultimaId); // cliente em foco (barra de cima)
-      if (ultimaId) {
-        const idx = contasSel.findIndex(c => String(c.external_id) === String(ultimaId));
-        if (idx >= 0) {
-          sel.value = String(idx);
-          contaAtual = contasSel[idx];
-          buscarPromocoes();
-          PM.carregar(false);
-        }
-      }
-    } catch(e2) {}
-  } catch(e) {
-    console.warn('[Promo] Erro ao carregar contas:', e.message);
-  }
+      if (abaPromo !== 'agente') void carregarAbaML();
+    };
+    const ajuste = GLR.ctx?.ajustarSeletor?.(sel, { conta: op => {
+      const c = op.value === '' ? null : contasSel[Number(op.value)];
+      return c ? { mkt:'ml', id:c.external_id } : null;
+    }, disparar:false, vazio:'Este cliente não tem conta do Mercado Livre' });
+    if (!ajuste || ajuste.n) {
+      const anterior = contasSel.findIndex(c => String(c.external_id) === lerPref('glr_promo_ultima_conta'));
+      if (anterior >= 0 && [...sel.options].some(op => op.value === String(anterior))) sel.value = String(anterior);
+      else if (!ajuste && contasSel.length === 1) sel.value = '0';
+    }
+    sel.addEventListener('change', e => ativar(e.target.value, true));
+    sel.dataset.pronto = '1';
+    ativar(sel.value, false);
+  } catch (e) {
+    if (pagina !== paginaPromo || document.getElementById('promo-sel-conta') !== sel) return;
+    sel.innerHTML = '<option value="">Não foi possível carregar as contas</option>';
+    if (erro) erro.hidden = false;
+  } finally { delete sel.dataset.carregando; }
 }
+window._pmRecarregarContas = carregarContas;
 
 
 // ============================================================
@@ -143,6 +165,7 @@ const PM = (() => {
   const TIPO = { LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada' };
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']); // preço definido pelo ML
   let st = { conta: null, carregando: false, progresso: '', itens: [], erro: null, filtro: 'todos', escolha: {}, aplicando: {}, resultado: {}, emLote: false };
+  let geracaoPM = 0;
   const taxaCache = {}; // `${cat}|${tipo}|${preço<79 ? preço : 'pct'}` → { pct, fixo }
   const freteCache = {}; // `${item}|${preço}` → custo do frete para o vendedor
   const R = v => (parseFloat(v) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -299,18 +322,23 @@ const PM = (() => {
   async function carregar(forcar) {
     if (!contaAtual) return;
     const meli = meliDe(contaAtual);
+    if (!forcar && st.conta === meli && (st.carregando || (st.buscadoEm && !st.erro))) return;
+    const minha = ++geracaoPM;
+    const atual = () => minha === geracaoPM && contaAtual && meliDe(contaAtual) === meli;
     const quem = (await _sb.auth.getSession().catch(() => null))?.data?.session?.user?.id || 'anon';
+    if (!atual()) return;
     const chave = `glr_promo_cache2_${quem}_${meli}`; // por usuário: o cache de um login não vale para outro
     st.chaveCache = chave;
     try { Object.keys(localStorage).filter(k => k.startsWith('glr_promo_cache_')).forEach(k => localStorage.removeItem(k)); } catch (e) {} // formato antigo (não separava usuário e guardava erro)
     if (!forcar) {
       const c = lerJSON(chave, null);
-      if (c && Date.now() - c.em < 30 * 60000 && st.conta !== meli) {
+      if (c && Array.isArray(c.itens) && Date.now() - c.em < 30 * 60000 && st.conta !== meli) {
         Object.assign(st, { conta: meli, meli, itens: c.itens, erro: null, escolha: {}, resultado: {} });
         carregarTacos();
         Object.assign(taxaCache, c.taxas || {}); Object.assign(freteCache, c.fretes || {});
-        await mapLimit(st.itens, 4, async it => { try { await avaliar(it); } catch (e) { it.erroPromo = e.message; it.opcoes = []; } });
-        render(); return;
+        await mapLimit(st.itens, 4, async it => { if (!atual()) return; try { await avaliar(it); } catch (e) { it.erroPromo = e.message; it.opcoes = []; } });
+        if (atual()) { st.buscadoEm = c.em; st.guardado = true; render(); }
+        return;
       }
     }
     Object.assign(st, { conta: meli, meli, carregando: true, erro: null, itens: [], escolha: {}, resultado: {}, progresso: 'listando anúncios ativos…' });
@@ -321,13 +349,15 @@ const PM = (() => {
       st.progresso = forcar ? 'buscando no Mercado Livre todos os anúncios e as promoções de cada um…' : 'carregando anúncios e promoções…'; render();
       const t0 = Date.now();
       const r = await apiPromos({ acao: 'carregar', conta: meli, forcar: !!forcar });
+      if (!atual()) return;
       st.itens = (r.itens || []).map(it => ({ ...it, promos: it.promos || [] }));
       Object.assign(taxaCache, r.taxas || {}); Object.assign(freteCache, r.fretes || {});
       st.buscadoEm = r.em; st.guardado = !!r.guardado; st.falhas = r.falhas || 0; st.tempoBusca = Math.round((Date.now() - t0) / 1000);
       st.progresso = 'calculando margens…'; render();
-      await mapLimit(st.itens, 4, async it => { try { await avaliar(it); } catch (e) { it.erroPromo = e.message; it.opcoes = []; } });
+      await mapLimit(st.itens, 4, async it => { if (!atual()) return; try { await avaliar(it); } catch (e) { it.erroPromo = e.message; it.opcoes = []; } });
+      if (!atual()) return;
       if (!st.itens.some(x => x.erroPromo)) { try { localStorage.setItem(chave, JSON.stringify({ em: Date.now(), itens: st.itens.map(({ opcoes, melhor, ativa, erroPromo, ...x }) => x), taxas: taxaCache, fretes: freteCache })); } catch (e) {} }
-    } catch (e) { st.erro = e.message || String(e); }
+    } catch (e) { if (!atual()) return; st.erro = e.message || String(e); }
     st.carregando = false;
     render();
   }
@@ -402,7 +432,8 @@ const PM = (() => {
   function render() {
     const box = document.getElementById('pm-auto');
     if (!box) return;
-    if (!contaAtual) { box.innerHTML = ''; return; }
+    if (!contaAtual) { box.innerHTML = '<div class="card" style="padding:24px">Selecione uma conta do Mercado Livre para ver as promoções por anúncio.</div>'; return; }
+    if (st.conta == null) { box.innerHTML = '<div class="card" style="padding:24px">Carregando promoções da conta…</div>'; return; }
     if (st.erro) { box.innerHTML = `<div class="card" style="padding:24px;color:var(--red);">Erro: ${h(st.erro)} <button class="btn btn-secondary btn-sm" onclick="window._pmAtualizar()">Tentar de novo</button></div>`; return; }
     const m = margemMin(), d = despesas();
     const itens = st.itens;
@@ -494,6 +525,7 @@ const PM = (() => {
   }
 
   window._pmAba = a => {
+    if (!['agente','auto','camp'].includes(a) || (a === 'agente' && window._portalConfig)) return;
     abaPromo = a; try { localStorage.setItem('glr_promo_aba', a); } catch (e) {}
     document.getElementById('pm-auto').style.display = a === 'auto' ? '' : 'none';
     document.getElementById('promo-body').style.display = a === 'camp' ? '' : 'none';
@@ -501,7 +533,7 @@ const PM = (() => {
     document.getElementById('pm-aba-auto').classList.toggle('on', a === 'auto');
     document.getElementById('pm-aba-camp').classList.toggle('on', a === 'camp');
     document.getElementById('pm-aba-agente')?.classList.toggle('on', a === 'agente');
-    if (a === 'agente') carregarAgentePromo();
+    void carregarAbaML();
   };
   window._pmFiltro = f => { st.filtro = f; render(); };
   window._pmAtualizar = () => carregar(true);
@@ -527,7 +559,7 @@ const PM = (() => {
     localStorage.setItem('glr_promo_margem_min', JSON.stringify(mm));
     mapLimit(st.itens, 4, it => avaliar(it).catch(e => { it.erroPromo = e.message; })).then(render);
   };
-  return { carregar, limpar: () => { st.itens = []; st.conta = null; render(); } };
+  return { carregar, limpar: () => { geracaoPM++; Object.assign(st, { conta:null, meli:null, itens:[], erro:null, buscadoEm:null, carregando:false, escolha:{}, resultado:{} }); render(); } };
 })();
 
 function renderVazio() {
@@ -565,14 +597,19 @@ async function buscarPromocoes() {
   </div>
   <style>@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}</style>`;
 
+  const minha = ++campReq;
+  const vivo = () => minha === campReq && body === document.getElementById('promo-body');
   const meliId = contaAtual.param_to_use?.meliUserId || contaAtual.external_id;
   try {
     const r = await MarketplaceAPI.call('ml_list_promotions', { meliUserId: meliId, limit: 50 });
-    promocoes = r?.data?.results || r?.results || [];
+    if (!vivo()) return;
+    const lista = r?.data?.results ?? r?.results ?? (Array.isArray(r?.data) ? r.data : []);
+    promocoes = Array.isArray(lista) ? lista : [];
   } catch(e) {
+    if (!vivo()) return;
     promocoes = [];
     body.innerHTML = `<div style="background:var(--red-bg);border:1px solid color-mix(in srgb,var(--red) 28%,transparent);border-radius:12px;padding:24px;text-align:center;color:var(--red);">
-      <div style="font-weight:600;">Erro ao buscar promoções: ${e.message}</div>
+      <div style="font-weight:600;">Erro ao buscar promoções: ${escPM(e.message)} <button class="btn btn-secondary btn-sm" onclick="window._pmAba('camp')">Tentar de novo</button></div>
     </div>`;
     return;
   }
@@ -800,7 +837,8 @@ const paH = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g,
 const paR = v => v == null ? '—' : 'R$ ' + (parseFloat(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const paP = v => v == null ? '—' : `${String(Math.round(v * 10) / 10).replace('.', ',')}%`;
 async function carregarAgentePromo(forcarConta) {
-  const el = document.getElementById('pm-agente'); if (!el) return;
+  const el = document.getElementById('pm-agente'); if (!el || window._portalConfig) return;
+  pa.erro = null;
   pa.carregando = true; renderAgentePromo();
   try {
     if (!pa.contas.length || forcarConta) {
@@ -829,6 +867,7 @@ async function carregarAgentePromo(forcarConta) {
 function renderAgentePromo() {
   const el = document.getElementById('pm-agente'); if (!el) return;
   if (pa.carregando && !pa.dados) { el.innerHTML = '<div class="pa-sub" style="padding:30px">Carregando sugestões…</div>'; return; }
+  if (pa.erro) { el.innerHTML = `<div class="card" role="alert" style="padding:22px">Não consegui carregar as sugestões: ${paH(pa.erro)} <button class="btn btn-secondary btn-sm" onclick="window._paTentar()">Tentar de novo</button></div>`; return; }
   if (!pa.contas.length) { el.innerHTML = `<div class="card" style="padding:22px"><b>O Agente de Promoções ainda não rodou.</b><div class="pa-sub" style="margin-top:6px">Ele analisa cada loja uma vez por dia, depois das 06:00, usando o cálculo de estoque e margem (tela Estoque e margem). Sem custo cadastrado, o produto fica de fora.</div>${pa.erro ? `<div class="pa-sub" style="color:var(--red)">${paH(pa.erro)}</div>` : ''}</div>`; return; }
   const d = pa.dados, mkt = d?.mkt;
   const itens = d ? Object.entries(d.itens || {}).map(([id, x]) => ({ id, ...x })) : [];
@@ -874,6 +913,7 @@ function renderAgentePromo() {
       .pa-prod{white-space:normal!important;min-width:220px;max-width:360px} .pa-prod a{color:var(--text-primary);text-decoration:none;font-weight:550} .pa-prod a:hover{text-decoration:underline}
     </style>`;
 }
+window._paTentar = () => carregarAgentePromo(true);
 window._paConta = k => { pa.conta = k; try { localStorage.setItem('glr_pa_conta', k); } catch (e) {} GLR.ctx?.definirPorConta(...k.split(':')); carregarAgentePromo(); };
 window._paAplicar = async id => {
   const d = pa.dados, x = d?.itens?.[id], o = x?.melhor; if (!o || d.mkt !== 'ml') return;
