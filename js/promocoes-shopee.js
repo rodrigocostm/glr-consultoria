@@ -141,7 +141,29 @@ function recusasFlash(r) {
   return (Array.isArray(l) ? l : []).map(x => ({ item_id: String(x.item_id ?? ''), model_id: x.model_id ?? null, motivo: x.err_msg || x.fail_message || x.motivo || x.reason || x.err_code || 'recusado' }));
 }
 
-const calc = { FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash };
+// A ponte às vezes envolve a resposta Shopee em data/response. A Shopee
+// também usa HTTP 200 para comunicar uma recusa no próprio corpo.
+function respostaShopee(r) {
+  const camadas = [r, r?.data, r?.response, r?.data?.response];
+  for (const d of camadas) {
+    if (!d || !d.error || String(d.error).trim() === '0') continue;
+    throw new Error(d.message ? `${d.error}: ${d.message}` : String(d.error));
+  }
+  return r?.data?.response ?? r?.response ?? r?.data ?? r ?? {};
+}
+function janelasShopee(d, agora) {
+  const lista = Array.isArray(d) ? d : d.time_slot_list ?? d.timeslot_list ?? d.time_slots ?? d.slots;
+  if (!Array.isArray(lista)) throw new Error('A resposta não trouxe a lista de janelas.');
+  return lista.map(x => ({...x, timeslot_id:x.timeslot_id ?? x.time_slot_id, start_time:Number(x.start_time), end_time:Number(x.end_time)}))
+    .filter(x => Number(x.timeslot_id) > 0 && x.start_time > agora && x.end_time > x.start_time)
+    .sort((a,b) => a.start_time - b.start_time);
+}
+function numeroOferta(r) {
+  const d = respostaShopee(r);
+  return [d.flash_sale_id,r?.data?.flash_sale_id,r?.flash_sale_id].find(x => /^\d+$/.test(String(x ?? '')) && Number(x) > 0) || null;
+}
+
+const calc = { FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
 if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
 // ── Tela ──
@@ -166,7 +188,7 @@ async function tentar(fn, n = 3) {
     try { return await fn(); } catch (e) { if (i >= n - 1 || /404|not.?found/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 700 * (i + 1))); }
   }
 }
-const resp = r => r?.response || r?.data?.response || r?.data || {};
+const resp = respostaShopee;
 const call = (a, p) => tentar(() => MarketplaceAPI.call(a, { shopId: st.conta, ...p })).then(resp);
 
 const margemMin = () => { const v = parseFloat(lerJSON('glr_promo_margem_min', {})[st.conta]); return isNaN(v) ? 15 : v; };
@@ -500,7 +522,8 @@ async function carregarSlots() {
   try {
     const d = await call('shopee_flash_sale_time_slots', { start_time: agora + 60, end_time: agora + 7 * 86400 });
     if (st.cria !== c || st.conta !== conta) return;
-    c.slots = (Array.isArray(d) ? d : d.time_slot_list || d.timeslot_list || []).filter(x => x.timeslot_id && x.start_time > agora).sort((a, b) => a.start_time - b.start_time);
+    c.slots = janelasShopee(d, agora);
+    c.slotsErro = null;
   } catch (e) {
     if (st.cria !== c) return;
     c.slotsErro = /not_meet_shop_criteria|shop criteria/i.test(e.message) ? 'A Shopee não libera oferta relâmpago para esta loja agora (a loja não cumpre os critérios dela, como avaliação, envio ou tempo de loja). Isso se vê na Central do Vendedor.' : `A Shopee não devolveu as janelas: ${String(e.message || e).slice(0, 160)}`;
@@ -571,7 +594,7 @@ function htmlCria() {
     <div class="pm-bloco-top"><b>Criar oferta relâmpago</b><button class="pm-link" onclick="window._pmcFechar()">fechar</button></div>
     ${c.resultado ? `<div class="pmc-res" style="--c:${c.resultado.ok ? 'var(--green)' : 'var(--red)'}">${c.resultado.html}</div>` : ''}
     <div class="pmc-passo"><span class="pmc-n">1</span><div style="flex:1"><b>Janela</b> <span class="pm-mut">A Shopee só aceita oferta relâmpago dentro das janelas dela, nos próximos dias.</span><div style="margin-top:6px">
-      ${c.slots == null ? '<span class="pm-mut">⏳ Buscando as janelas na Shopee…</span>' : c.slotsErro ? `<span style="color:var(--red);font-size:12.5px">${h(c.slotsErro)}</span>` : !c.slots.length ? '<span class="pm-mut">A Shopee não tem janela disponível nos próximos 7 dias para esta loja.</span>' : `
+      ${c.slots == null ? '<span class="pm-mut">⏳ Buscando as janelas na Shopee…</span>' : c.slotsErro ? `<span style="color:var(--red);font-size:12.5px">${h(c.slotsErro)}</span> <button class="btn btn-secondary btn-sm" onclick="window._pmcTentarJanelas()">Tentar novamente</button>` : !c.slots.length ? '<span class="pm-mut">A Shopee não tem janela disponível nos próximos 7 dias para esta loja.</span>' : `
       <select class="form-input" style="max-width:420px" onchange="window._pmcSlot(this.value)"><option value="">— escolha a janela —</option>${c.slots.map(s => `<option value="${h(s.timeslot_id)}" ${String(s.timeslot_id) === c.slot ? 'selected' : ''}>${h(dataSlot(s.start_time))} até ${h(dataSlot(s.end_time))}${flashNaJanela(s) ? ' (já tem oferta)' : ''}</option>`).join('')}</select>
       ${existente ? '<div class="pm-mut" style="margin-top:4px">A loja já tem uma oferta relâmpago nessa janela: os produtos entram nela, sem criar outra.</div>' : ''}`}
     </div></div></div>
@@ -640,17 +663,18 @@ async function criarFlash() {
   try {
     if (!id) {
       const r = await MarketplaceAPI.call('shopee_flash_sale_create', { shopId: conta, timeslot_id: Number(slot.timeslot_id) });
-      id = resp(r).flash_sale_id; criou = true;
+      id = numeroOferta(r); criou = !!id;
       if (!id) throw new Error('a Shopee não devolveu o número da oferta');
     }
   } catch (e) {
     c.enviando = false;
-    c.resultado = { ok: false, html: `Não criei a oferta: ${h(String(e.message || e).slice(0, 200))}. Nada mudou na loja.` };
+    c.resultado = { ok: false, html: `Não consegui confirmar a criação: ${h(String(e.message || e).slice(0, 200))}. Confira a janela na Central do Vendedor antes de reenviar.` };
     render(); return;
   }
   try {
     const r = await MarketplaceAPI.call('shopee_flash_sale_add_items', { shopId: conta, flash_sale_id: Number(id), items: itens });
-    const rec = [r?.response, r?.data?.response, r?.data, r].map(recusasFlash).find(x => x.length) || [];
+    const d = respostaShopee(r);
+    const rec = [d, r?.data, r].map(recusasFlash).find(x => x.length) || [];
     const nomeRec = x => `${h(String(st.itens[x.item_id]?.nome || x.item_id).slice(0, 60))}${x.model_id ? ` (variação ${h(x.model_id)})` : ''}: ${h(x.motivo)}`;
     c.resultado = { ok: rec.length < l.length, html: `${criou ? `Oferta relâmpago criada (nº ${h(id)})` : `Produtos enviados para a oferta nº ${h(id)}`} para ${h(dataSlot(slot.start_time))}. ${l.length - rec.length} de ${l.length} variação(ões) aceitas pela Shopee.${rec.length ? `<div style="margin-top:6px"><b>Recusadas:</b><br>${rec.map(nomeRec).join('<br>')}</div>` : ''}` };
     if (rec.length < l.length) c.sel = {};
@@ -663,6 +687,7 @@ async function criarFlash() {
 }
 
 window._pmcAbrir = () => abrirCria();
+window._pmcTentarJanelas = () => { if (st.cria) { st.cria.slots = null; st.cria.slotsErro = null; render(); carregarSlots(); } };
 window._pmcFechar = () => { st.cria = null; render(); };
 window._pmcSlot = v => { st.cria.slot = String(v || ''); render(); };
 window._pmcBusca = v => { st.cria.busca = v; const el = document.getElementById('pmc-lista'); if (el) el.innerHTML = htmlListaBusca(); };

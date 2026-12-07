@@ -75,3 +75,13 @@ test('Shopee inicial não dispara consulta ML escondida', async()=>{
   await tick();
   assert.equal(t.calls(),1);
 });
+
+test('lista de campanhas do ML aceita resposta encapsulada e mostra erro quando não há lista', () => {
+  const src = source.slice(source.indexOf('function campanhasML('), source.indexOf('async function buscarPromocoes('));
+  const read = vm.runInNewContext(src + '\ncampanhasML');
+  assert.equal(read({data:{response:{results:[{id:'a'}]}}})[0].id,'a');
+  assert.equal(read({data:{promotions:[{id:'b'}]}})[0].id,'b');
+  assert.equal(read({results:[]}).length,0);
+  assert.throws(()=>read({data:{message:'formato estranho'}}),/formato reconhecido/);
+  assert.throws(()=>read({data:{error:'permissão negada'}}),/permissão negada/);
+});
