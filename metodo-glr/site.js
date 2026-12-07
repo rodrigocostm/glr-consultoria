@@ -1,6 +1,6 @@
 const slider = document.getElementById('margem');
 const format = new Intl.NumberFormat('pt-BR',{maximumFractionDigits:2});
-slider.addEventListener('input',() => {
+slider?.addEventListener('input',() => {
   const margin = Number(slider.value);
   document.getElementById('pct').textContent = format.format(margin)+'%';
   document.getElementById('roas').textContent = format.format(100/margin)+'×';
@@ -16,9 +16,12 @@ for (const link of document.querySelectorAll('[data-checkout]')) {
 }
 if ('IntersectionObserver' in window) {
   const bar = document.querySelector('.mobile-cta');
-  const offer = document.querySelector('.offer-card');
-  new IntersectionObserver(([item]) => {
-    bar.classList.toggle('at-offer',item.isIntersecting);
-    bar.inert = item.isIntersecting;
-  },{threshold:0.22}).observe(offer);
+  const targets = document.querySelectorAll('#compra, .offer-card');
+  const seen = new Set();
+  const io = new IntersectionObserver(entries => {
+    for (const item of entries) { if (item.isIntersecting) seen.add(item.target); else seen.delete(item.target); }
+    bar.classList.toggle('at-offer', seen.size > 0);
+    bar.inert = seen.size > 0;
+  },{threshold:0.2});
+  targets.forEach(e => io.observe(e));
 }
