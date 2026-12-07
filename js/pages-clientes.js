@@ -2,9 +2,22 @@
 // GLR Consultoria — Gestão de Clientes + Perfil do Cliente
 // ============================================================
 
-// ---- Persistência ----
-function salvarClientes() {
-  localStorage.setItem('glr_clientes', JSON.stringify(GLR.clientes));
+// Um ID explícito vale mais que o nome legado, que pode estar desatualizado.
+function clienteDoGestor(c, g) {
+  return c.gestorId ? String(c.gestorId) === String(g.id) : c.gestor === g.nome;
+}
+
+function editarCamposCliente(lista, original, alteracoes) {
+  const idx = lista.findIndex(c => String(c.id) === String(original.id));
+  if (idx < 0) throw new Error('Este cliente não está mais cadastrado.');
+  const atual = lista[idx];
+  const igual = (a, b) => _carteiraJson(a) === _carteiraJson(b);
+  for (const [campo, novo] of Object.entries(alteracoes)) {
+    if (!igual(atual[campo], original[campo]) && !igual(atual[campo], novo)) {
+      throw new Error('Outra pessoa alterou este cadastro. Reabra o cliente para conferir antes de salvar.');
+    }
+  }
+  return lista.map((c, i) => i === idx ? { ...c, ...alteracoes } : c);
 }
 
 function nomeGestor(gestorId) {
@@ -231,7 +244,7 @@ function setupClienteHandlers() {
           <label class="form-label">Gestor GLR Responsável *</label>
           <select class="form-select" id="c-gestor">
             <option value="">Selecione o gestor</option>
-            ${GLR.gestores.map(g => `<option value="${g.id}" ${c?.gestorId === g.id ? 'selected' : ''}>${g.nome}</option>`).join('')}
+            ${GLR.gestores.map(g => `<option value="${g.id}" ${c && clienteDoGestor(c, g) ? 'selected' : ''}>${g.nome}</option>`).join('')}
           </select>
         </div>
         <div class="form-group" style="grid-column:1/-1">
@@ -291,82 +304,91 @@ function setupClienteHandlers() {
       <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:16px;">
         <button class="btn btn-secondary" onclick="this.closest('.modal-overlay').remove()">Cancelar</button>
         ${c ? `<button class="btn btn-ghost btn-sm" style="color:var(--red);margin-right:auto;" onclick="removerCliente(${c.id})">Remover</button>` : ''}
-        <button class="btn btn-primary" onclick="salvarCliente(${c?.id || 'null'})">
+        <button class="btn btn-primary" data-salvar-cliente onclick="salvarCliente()">
           ${c ? 'Salvar alterações' : 'Cadastrar Cliente'}
         </button>
       </div>
     </div>`;
     document.body.appendChild(overlay);
-    // Keep typed text independently from remote refresh/navigation, even before Save.
-  const fields = ['a-cliente','a-data','a-cat','a-desc','a-resp','a-status'];
-  let touched = false;
-  overlay.addEventListener('input', () => {
-    touched = true;
-    if (!overlay._draftKey) return;
-    try { _localSetItem(overlay._draftKey, JSON.stringify(Object.fromEntries(fields.map(id => [id, overlay.querySelector('#'+id).value])))); }
-    catch { /* The open form is kept; saving explicitly reports storage failures. */ }
-  });
-  _sb.auth.getSession().then(async ({data}) => {
-    if (!data?.session?.user?.id || !overlay.isConnected) return;
-    overlay._draftKey = 'glr_acao_rascunho_'+data.session.user.id+'_'+(acaoId ?? 'nova');
-    try {
-      const draft = JSON.parse(localStorage.getItem(overlay._draftKey) || 'null');
-      if (draft && !touched && (await GLR.confirmar('Há um rascunho não enviado neste navegador. Restaurar o texto?'))) for (const id of fields) if (draft[id] != null) overlay.querySelector('#'+id).value = draft[id];
-    } catch {}
-  }).catch(()=>{});
-  overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
+    overlay._clienteOriginal = c ? structuredClone(c) : null;
+    overlay._clienteCampos = lerCadastroCliente();
+    overlay.addEventListener('click', e => { if (e.target === overlay && !overlay._clienteOcupado) overlay.remove(); });
     window._cliComPrevia();
   };
 
-  window.salvarCliente = (id) => {
-    const nome = document.getElementById('c-nome').value.trim();
-    const gestorId = parseInt(document.getElementById('c-gestor').value);
-    if (!nome) { GLR.avisar('Informe o nome da empresa.', 'info'); return; }
-    if (!gestorId) { GLR.avisar('Selecione o gestor responsável.', 'info'); return; }
-
-    const existente = id ? GLR.clientes.find(c => c.id === id) : null;
-
-    const status = document.getElementById('c-status').value;
-    const cliente = {
-      ...existente,
-      id: id || GLR.nextId(GLR.clientes),
-      nome,
-      responsavel:  document.getElementById('c-responsavel').value.trim(),
-      categoria:    document.getElementById('c-categoria').value.trim(),
-      gestorId,
+  function lerCadastroCliente() {
+    const valor = id => document.getElementById(id).value;
+    const status = valor('c-status');
+    return {
+      nome: valor('c-nome').trim(),
+      responsavel: valor('c-responsavel').trim(),
+      categoria: valor('c-categoria').trim(),
+      gestorId: Number(valor('c-gestor')),
       ...window._cliComLer(),
-      status,
-      incluirNosTotais: status !== 'inativo', // retrocompatibilidade com versões anteriores
-      metaMensal:   parseFloat(document.getElementById('c-meta-mensal').value) || 0,
-      adsIdeal:     document.getElementById('c-ads-ideal').value !== '' ? parseFloat(document.getElementById('c-ads-ideal').value)/100 : 0.04,
-      // Preserva dados existentes ou inicia zerado
-      faturamento:  existente?.faturamento  || 0,
-      crescimento:  existente?.crescimento  || 0,
-      score:        existente?.score        || 0,
-      historico:    existente?.historico    || [],
-      scoreDetalhes: existente?.scoreDetalhes || { precificacao:0, rentabilidade:0, crescimento:0, execucao:0, conversao:0, organizacao:0 },
+      status, incluirNosTotais: status !== 'inativo',
+      metaMensal: parseFloat(valor('c-meta-mensal')) || 0,
+      adsIdeal: valor('c-ads-ideal') !== '' ? parseFloat(valor('c-ads-ideal')) / 100 : 0.04,
     };
+  }
 
-    if (id) {
-      const idx = GLR.clientes.findIndex(c => c.id === id);
-      if (idx >= 0) GLR.clientes[idx] = cliente;
-    } else {
-      GLR.clientes.push(cliente);
+  async function gravarCadastro(overlay, alterar, terminou) {
+    if (!overlay || overlay._clienteOcupado) return;
+    overlay._clienteOcupado = true;
+    const habilitados = [...overlay.querySelectorAll('button,input,select')].filter(x => !x.disabled);
+    const botao = overlay.querySelector('[data-salvar-cliente]');
+    const anterior = botao.textContent;
+    habilitados.forEach(x => { x.disabled = true; });
+    botao.textContent = 'Salvando…';
+    try {
+      await window.glrEditarCarteira(alterar);
+      overlay.remove();
+      terminou();
+    } catch (e) {
+      GLR.avisar(e.message || 'Não consegui salvar. Seus dados continuam no formulário.', 'erro');
+    } finally {
+      overlay._clienteOcupado = false;
+      habilitados.forEach(x => { x.disabled = false; });
+      botao.textContent = anterior;
     }
+  }
 
-    salvarClientes();
-    document.querySelector('.modal-overlay')?.remove();
-    Router.navigate('clientes', { totais: status === 'inativo' ? 'excluidos' : 'incluidos' });
+  window.salvarCliente = () => {
+    const overlay = document.getElementById('c-nome')?.closest('.modal-overlay');
+    if (!overlay || overlay._clienteOcupado) return;
+    const dados = lerCadastroCliente();
+    const gestor = GLR.gestores.find(g => String(g.id) === String(dados.gestorId));
+    if (!dados.nome) { GLR.avisar('Informe o nome da empresa.', 'info'); return; }
+    if (!gestor) { GLR.avisar('Selecione o gestor responsável.', 'info'); return; }
+    const original = overlay._clienteOriginal;
+    const mudou = Object.fromEntries(Object.entries(dados).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(overlay._clienteCampos[k])));
+    if (!original || 'gestorId' in mudou) {
+      dados.gestor = gestor.nome;
+      mudou.gestor = gestor.nome;
+    }
+    return gravarCadastro(overlay, lista => {
+      if (original) return editarCamposCliente(lista, original, mudou);
+      const id = GLR.nextId(lista);
+      return [...lista, { ...dados, id, faturamento:0, crescimento:0, score:0, historico:[],
+        scoreDetalhes:{precificacao:0,rentabilidade:0,crescimento:0,execucao:0,conversao:0,organizacao:0} }];
+    }, () => {
+      Router.navigate('clientes', { totais: dados.status === 'inativo' ? 'excluidos' : 'incluidos' });
+      GLR.avisar('Cadastro confirmado no servidor.', 'sucesso');
+    });
   };
 
   window.removerCliente = async (id) => {
-    const c = GLR.clientes.find(cl => cl.id === id);
-    if (!(await GLR.confirmar(`Remover o cliente "${c?.nome}"? Esta ação não pode ser desfeita.`, { perigo: true }))) return;
-    GLR.clientes = GLR.clientes.filter(cl => cl.id !== id);
-    salvarClientes();
-    document.querySelector('.modal-overlay')?.remove();
-    Router.navigate('clientes');
+    const overlay = document.getElementById('c-nome')?.closest('.modal-overlay');
+    if (!overlay || overlay._clienteOcupado) return;
+    const c = overlay._clienteOriginal;
+    if (!c || String(c.id) !== String(id)) return;
+    if (!(await GLR.confirmar(`Remover o cliente "${c.nome}"? Esta ação não pode ser desfeita.`, { perigo: true }))) return;
+    return gravarCadastro(overlay, lista => {
+      const atual = lista.find(cl => String(cl.id) === String(id));
+      if (atual && _carteiraJson(atual) !== _carteiraJson(c)) throw new Error('O cadastro mudou. Reabra antes de remover.');
+      return lista.filter(cl => String(cl.id) !== String(id));
+    }, () => Router.navigate('clientes'));
   };
+
 }
 
 // ---- Perfil do Cliente (Casa do cliente) ----

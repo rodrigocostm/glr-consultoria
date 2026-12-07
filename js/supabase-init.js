@@ -267,9 +267,53 @@ function _salvarMapaMesclando(key, local, anterior) {
 
 try { localStorage.removeItem('glr_mc_apikey'); } catch (e) {}
 
+// A carteira é um registro compartilhado. Não confirme nem substitua a lista
+// local antes de o banco aceitar uma alteração feita sobre a versão lida.
+const _carteiraKey = 'glr_clientes';
+function _carteiraJson(valor) {
+  return JSON.stringify(valor, (_, x) => x && typeof x === 'object' && !Array.isArray(x)
+    ? Object.fromEntries(Object.keys(x).sort().map(k => [k, x[k]])) : x);
+}
+let _carteiraVersao = -Infinity;
+function _aplicarCarteira(row) {
+  const versao = Date.parse(row?.atualizado_em);
+  if (!Array.isArray(row?.dados) || !Number.isFinite(versao) || versao < _carteiraVersao) return false;
+  _guardarLocal(_carteiraKey, JSON.stringify(row.dados));
+  _carteiraVersao = versao;
+  return true;
+}
+window.glrEditarCarteira = async function(alterar) {
+  if (window._portalConfig || !window._glrAcessoPronto) throw new Error('Sessão da equipe indisponível.');
+  _gravando++;
+  try {
+    const campos = 'chave,dados,atualizado_em';
+    for (let tentativa = 0; tentativa < 5; tentativa++) {
+      const { data: atual, error } = await _comPrazo(_sb.from('glr_storage').select(campos).eq('chave', _carteiraKey).single());
+      if (error || !Array.isArray(atual?.dados) || !Number.isFinite(Date.parse(atual.atualizado_em))) throw new Error('Não consegui ler a carteira no servidor.');
+      const dados = alterar(atual.dados);
+      if (_carteiraJson(dados) === _carteiraJson(atual.dados)) {
+        _aplicarCarteira(atual);
+        if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
+        return;
+      }
+      const atualizado_em = new Date(Math.max(Date.now(), Date.parse(atual.atualizado_em) + 1)).toISOString();
+      const { data: salvo, error: falha } = await _comPrazo(_sb.from('glr_storage').update({dados, atualizado_em})
+        .eq('chave', _carteiraKey).eq('atualizado_em', atual.atualizado_em).select(campos).maybeSingle());
+      if (falha) throw new Error('O servidor recusou a gravação da carteira.');
+      if (!salvo) continue; // houve outra gravação entre ler e salvar; recalcule sobre a nova versão
+      if (_carteiraJson(salvo.dados) !== _carteiraJson(dados)) throw new Error('O servidor retornou um resultado diferente. Confira o cadastro.');
+      _aplicarCarteira(salvo);
+      if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
+      return;
+    }
+    throw new Error('A carteira mudou durante a gravação. Tente novamente.');
+  } finally { _gravando--; }
+};
+
 localStorage.setItem = function(key, value) {
   if(window._portalConfig && _chaveDadosPortal(key)){_abaDadosPortal.set(key,String(value));return;}
   if (key === 'glr_mc_apikey') { localStorage.removeItem(key); return; }
+  if (key === _carteiraKey) return; // carteira só por glrEditarCarteira
   // cópia local ANTES desta gravação: é ela que diz o que este navegador realmente apagou
   let anterior = null;
   if (CHAVES_POR_ITEM.includes(key) || CHAVES_POR_CHAVE.includes(key)) { try { anterior = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { anterior = null; } }
@@ -315,7 +359,7 @@ function _mesclarProfundo(remoto, local) {
 
 // ── Carrega todos os dados do Supabase para o localStorage local ──
 async function sincronizarDoSupabase() {
-  const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados'));
+  const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados, atualizado_em'));
   if (error) throw new Error(GLR_CONEXAO_INDISPONIVEL);
   // Chaves que antes viviam só em cada navegador: na 1ª sincronização deste
   // navegador, MESCLA o que ele tinha com o que já está no banco (vindo de
@@ -341,6 +385,7 @@ async function sincronizarDoSupabase() {
     data.forEach(row => {
       // A chave do Tiops não volta para o navegador, mesmo se ainda estiver na tabela.
       if (row.chave === 'glr_mc_apikey') return;
+      if (row.chave === _carteiraKey) { _aplicarCarteira(row); return; }
       // Lista com gravação item a item que ainda está sendo gravada: não atropela
       if (CHAVES_POR_ITEM.includes(row.chave)) _baseSync[row.chave] = Array.isArray(row.dados) ? row.dados : [];
       if (CHAVES_POR_CHAVE.includes(row.chave)) _baseSync[row.chave] = _ehMapa(row.dados) ? row.dados : {};
@@ -386,7 +431,9 @@ function ativarRealtime() {
         if (payload.new.chave === 'glr_mc_apikey') return;
         if (CHAVES_POR_ITEM.includes(payload.new.chave)) _baseSync[payload.new.chave] = Array.isArray(payload.new.dados) ? payload.new.dados : [];
         if (CHAVES_POR_CHAVE.includes(payload.new.chave)) _baseSync[payload.new.chave] = _ehMapa(payload.new.dados) ? payload.new.dados : {};
-        _guardarLocal(payload.new.chave, _paraLocalStorage(payload.new.dados));
+        if (payload.new.chave === _carteiraKey) {
+          if (!_aplicarCarteira(payload.new)) return;
+        } else _guardarLocal(payload.new.chave, _paraLocalStorage(payload.new.dados));
         if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
         // Mostra notificação discreta
         mostrarNotifSync(payload.new.chave);
@@ -571,6 +618,7 @@ window.fazerLogout = async function() {
   window._portalConfig = null;
   _limparDadosPortal();
   await _sairDaSessaoGLR();
+  _carteiraVersao = -Infinity;
   GLR_KEYS.forEach(k => localStorage.removeItem(k));
   mostrarLogin();
 };
@@ -685,6 +733,7 @@ async function _detectarPortalCliente(email) {
   if (!error && access?.role === 'staff') return null;
   if (!error && access?.role === 'portal' && access.portal) return access.portal;
   await _sairDaSessaoGLR();
+  _carteiraVersao = -Infinity;
   GLR_KEYS.forEach(k => localStorage.removeItem(k));
   mostrarLogin(error ? 'Não foi possível verificar suas permissões. Tente novamente.' : 'Acesso não autorizado ou desativado. Fale com a GLR Consultoria.');
   return { bloqueado: true };

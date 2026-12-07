@@ -996,11 +996,10 @@ const _projecaoDetalhe = (params, el) => {
     renderTabela();
   };
 
-  window.salvarProjecao = (btn) => {
+  window.salvarProjecao = async (btn) => {
     projecaoAtiva.obs = document.getElementById('proj-obs')?.value || '';
     projecaoAtiva.atualizadoEm = new Date().toISOString();
     const lblAtt = document.getElementById('lbl-atualizado');
-    if (lblAtt) lblAtt.textContent = 'Salvo ' + new Date().toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 
     // ── Lê diasDecorridos/diasNoMes dos campos ao vivo ──────────────
     const dd = parseInt(document.getElementById('inp-dias-dec')?.value) || projecaoAtiva.diasDecorridos || 2;
@@ -1026,18 +1025,13 @@ const _projecaoDetalhe = (params, el) => {
     _rotulosDaDataBase(projecaoAtiva);
     const mesLabel = projecaoAtiva.mes;
 
-    // ── Sincroniza com GLR.clientes (lê e salva no localStorage) ────
-    if (cidAtual && !isNaN(cidAtual)) {
-      // Sempre relê do localStorage para ter a versão mais recente
-      let clientes = [];
-      try { clientes = JSON.parse(localStorage.getItem('glr_clientes') || '[]'); } catch(e) {}
-
-      const idx = clientes.findIndex(c => c.id === cidAtual);
-
-      if (idx === -1) {
-        console.warn('[GLR] Cliente ID', cidAtual, 'não encontrado no localStorage. Clientes:', clientes.map(c=>c.id));
-      } else {
-        const cli = clientes[idx];
+    // Atualiza a projeção sobre o cadastro mais recente; nunca reenvia a carteira local.
+    if (btn) btn.disabled = true;
+    try {
+      if (cidAtual && !isNaN(cidAtual)) await window.glrEditarCarteira(clientes => {
+        const idx = clientes.findIndex(c => String(c.id) === String(cidAtual));
+        if (idx < 0) throw new Error('Cliente da projeção não encontrado.');
+        const cli = structuredClone(clientes[idx]);
 
         cli.faturamento       = Math.round(fatProj);
         cli.vendasProjetadas  = Math.round(vendasProj);
@@ -1045,10 +1039,12 @@ const _projecaoDetalhe = (params, el) => {
         cli.crescimento       = crescimento;
 
         // Status automático
-        if      (crescimento >=  5) cli.status = 'crescimento';
-        else if (crescimento >=  0) cli.status = 'ativo';
-        else if (crescimento >= -10) cli.status = 'queda';
-        else                        cli.status = 'risco';
+        if (!GLR.clienteInativo(cli)) {
+          if      (crescimento >=  5) cli.status = 'crescimento';
+          else if (crescimento >=  0) cli.status = 'ativo';
+          else if (crescimento >= -10) cli.status = 'queda';
+          else                        cli.status = 'risco';
+        }
 
         // Histórico mensal
         if (!cli.historico) cli.historico = [];
@@ -1076,20 +1072,19 @@ const _projecaoDetalhe = (params, el) => {
           return ia - ib;
         });
 
-        clientes[idx] = cli;
-
-        // Salva no localStorage E atualiza memória
-        localStorage.setItem('glr_clientes', JSON.stringify(clientes));
-        GLR.clientes = clientes;
-
-        console.log('[GLR] Sync OK → Cliente:', cli.nome, '| Fat:', cli.faturamento, '| Cresc:', cli.crescimento, '%');
-      }
-    } else {
-      console.warn('[GLR] Nenhum cliente selecionado para sync. cidAtual=', cidAtual);
+        return clientes.map((c, i) => i === idx ? cli : c);
+      });
+    } catch (e) {
+      GLR.avisar(e.message || 'Não consegui sincronizar a projeção com o cadastro.', 'erro');
+      return;
+    } finally {
+      if (btn) btn.disabled = false;
     }
 
     // ── Salva a projeção ─────────────────────────────────────────────
     salvar();
+
+    if (lblAtt) lblAtt.textContent = 'Salvo ' + new Date().toLocaleString('pt-BR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
 
     // Feedback no botão
     if (btn) {
@@ -1959,7 +1954,7 @@ Router.register('ia', (params, el) => {
     if (q.includes('gestor') || q.includes('pendência') || q.includes('pendencia') || q.includes('responsável')) {
       if (!ge.length) return `Nenhum gestor cadastrado ainda. Adicione gestores em **Gestores**.`;
       const dados = ge.map(g=>{
-        const clientesG = cl.filter(c=>c.gestorId===g.id||c.gestor===g.nome);
+        const clientesG = cl.filter(c=>clienteDoGestor(c, g));
         const tarefasG  = ta.filter(t=>t.responsavel===g.nome&&t.status!=='concluida');
         const atrasG    = ta.filter(t=>t.responsavel===g.nome&&t.status!=='concluida'&&t.prazo&&t.prazo<new Date().toISOString().slice(0,10));
         const crescG    = clientesG.length ? (clientesG.reduce((s,c)=>s+(c.crescimento||0),0)/clientesG.length) : 0;
