@@ -156,6 +156,7 @@ const st = {
   contas: [], conta: '', aba: lerJSON('glr_pms_aba', 'anuncio') || 'anuncio', filtro: 'todos', abertos: {},
   carregando: false, progresso: '', erro: null, avisos: [], buscadoEm: null,
   itens: {}, sinais: {}, descontos: [], flash: [], cupons: [],
+  tacos: null, adsBuscando: false,
   cria: null, // painel "Criar oferta relâmpago" (null = fechado)
 };
 let geracao = 0;
@@ -169,11 +170,15 @@ const resp = r => r?.response || r?.data?.response || r?.data || {};
 const call = (a, p) => tentar(() => MarketplaceAPI.call(a, { shopId: st.conta, ...p })).then(resp);
 
 const margemMin = () => { const v = parseFloat(lerJSON('glr_promo_margem_min', {})[st.conta]); return isNaN(v) ? 15 : v; };
+function adsAtual() {
+  const api = root.GLRPromoAds;
+  return api?.selecionar(api.obterManual(localStorage, 'shopee', st.conta), st.tacos) || {pct:null, fonte:'indisponivel'};
+}
 function despesas() {
   const imp = parseFloat(lerJSON('glr_aliquotas', {})[st.conta]) || 0;
   let extraPct = 0, extraFixo = 0;
   for (const l of lerJSON('glr_vendas_linhas', [])) { if (l.tipo === 'pct') extraPct += parseFloat(l.valor) || 0; else extraFixo += parseFloat(l.valor) || 0; }
-  const ads = parseFloat(lerJSON('glr_promo_ads_pct', {})[st.conta]) || 0;
+  const ads = adsAtual().pct ?? 0;
   return { imp, extraPct, extraFixo, ads };
 }
 function custoDe(id, nome) {
@@ -211,11 +216,18 @@ async function carregarContas() {
 async function carregar() {
   if (!st.conta) return;
   const minha = ++geracao, vivo = () => minha === geracao;
-  Object.assign(st, { carregando: true, erro: null, avisos: [], itens: {}, sinais: {}, descontos: [], flash: [], cupons: [], abertos: {} });
+  const conta = st.conta;
+  Object.assign(st, { carregando: true, tacos: null, adsBuscando: true, erro: null, avisos: [], itens: {}, sinais: {}, descontos: [], flash: [], cupons: [], abertos: {} });
   const prog = t => { if (vivo()) { st.progresso = t; render(); } };
   const aviso = (o, e) => st.avisos.push(`${o}: ${String(e?.message || e).slice(0, 140)}`);
   render();
   const agora = Date.now() / 1000;
+  void Promise.resolve(root.GLRPromoAds?.lerMes(root.BaseDados, 'shopee', [conta])).then(mes => {
+    if (!vivo()) return;
+    st.tacos = mes || null;
+    st.adsBuscando = false;
+    render();
+  });
   try {
     // taxa medida nas vendas (agente de Estoque/Margem)
     try {
@@ -678,7 +690,7 @@ window._pmcCriar = () => criarFlash();
 
 function render() {
   const box = document.getElementById('pm-shopee'); if (!box) return;
-  const m = margemMin(), d = despesas();
+  const m = margemMin(), d = despesas(), ads = adsAtual();
   const abas = [['anuncio', 'Por anúncio'], ['desc', `Descontos${st.descontos.length ? ` (${st.descontos.length})` : ''}`], ['flash', `Oferta relâmpago${st.flash.length ? ` (${st.flash.length})` : ''}`], ['cupom', `Cupons${st.cupons.length ? ` (${st.cupons.length})` : ''}`]];
   box.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
@@ -692,7 +704,8 @@ function render() {
     <div class="pm-abas">${abas.map(([k, t]) => `<button class="pm-aba ${st.aba === k ? 'on' : ''}" onclick="window._pmsAba('${k}')">${t}</button>`).join('')}</div>
     <div class="pm-config card">
       <label>Margem mínima <input type="number" step="0.5" value="${m}" onchange="window._pmsMargem(this.value)">%</label>
-      <label title="Investimento em ADS como % do preço — entra na margem (margem pós-ADS)">ADS <input type="number" step="0.1" min="0" value="${d.ads || ''}" placeholder="0" onchange="window._pmsAds(this.value)">%</label>
+      <label title="Investimento em Ads como percentual do faturamento. Apague para voltar ao automático.">Ads <input type="number" step="0.1" min="0" value="${ads.pct == null ? '' : +ads.pct.toFixed(2)}" placeholder="—" onchange="window._pmsAds(this.value)">%</label>
+      <span class="pm-mut">${ads.fonte === 'manual' ? 'Ajuste manual · limpe o campo para usar o TACOS' : ads.fonte === 'tacos' ? `TACOS do mês: ${R(ads.valor)} em Ads` : st.adsBuscando ? 'Buscando Ads…' : 'Ads sem dados suficientes · margem antes de Ads'}</span>
       <span class="pm-mut">Imposto da conta: <b>${d.imp ? P(d.imp) : 'não definido'}</b>${d.extraPct || d.extraFixo ? ` · despesas extras de Vendas: ${d.extraPct ? P(d.extraPct) : ''}${d.extraPct && d.extraFixo ? ' + ' : ''}${d.extraFixo ? R(d.extraFixo) + '/pedido' : ''}` : ''}</span>
       <span class="pm-mut" style="flex:1">Margem${d.ads ? ' pós-ADS' : ''} = (preço − taxa da Shopee − custo − imposto − despesas${d.ads ? ' − ADS' : ''}) ÷ preço. Taxa medida nas vendas do anúncio; sem vendas, tabela 2026.</span>
       <button class="btn btn-secondary btn-sm" ${st.carregando ? 'disabled' : ''} onclick="window._pmsAtualizar()">Atualizar</button>
@@ -753,7 +766,7 @@ window._pmsAbrir = k => { st.abertos[k] = !st.abertos[k]; render(); };
 window._pmsAtualizar = () => carregar();
 const salvarPorConta = (chave, v, min) => { const mm = lerJSON(chave, {}); const n = parseFloat(String(v).replace(',', '.')); mm[st.conta] = isNaN(n) ? 0 : Math.max(min ?? -Infinity, n); try { localStorage.setItem(chave, JSON.stringify(mm)); } catch (e) {} render(); };
 window._pmsMargem = v => salvarPorConta('glr_promo_margem_min', v);
-window._pmsAds = v => salvarPorConta('glr_promo_ads_pct', v, 0);
+window._pmsAds = v => { if (st.conta && root.GLRPromoAds?.salvarManual(localStorage, 'shopee', st.conta, v)) render(); };
 
 root.PromoShopee = {
   // abre a visão Shopee dentro de #pm-shopee (a tela de Promoções cria o contêiner)

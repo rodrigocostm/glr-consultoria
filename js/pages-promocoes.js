@@ -173,22 +173,10 @@ const PM = (() => {
   const lerJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') ?? d; } catch (e) { return d; } };
   const meliDe = c => String(c.param_to_use?.meliUserId || c.external_id);
   const margemMin = () => { const v = parseFloat(lerJSON('glr_promo_margem_min', {})[contaAtual?.external_id]); return isNaN(v) ? 15 : v; };
-  // % de ADS sobre o preço (por conta) — a margem mostrada e o "bate a margem" são pós-ADS
-  const adsPct = () => { const v = parseFloat(lerJSON('glr_promo_ads_pct', {})[contaAtual?.external_id]); return isNaN(v) ? 0 : v; };
-  // TACOS do mês da conta (base automática), sugerido para preencher o ADS %
-  let tacosSug = null;
-  async function carregarTacos() {
-    tacosSug = null;
-    try {
-      if (!window.BaseDados) return;
-      const base = await BaseDados.carregar();
-      const info = base[BaseDados.chave('ml', st.meli)];
-      const hoje = new Date(), pad = n => String(n).padStart(2, '0');
-      const ini = `${hoje.getFullYear()}-${pad(hoje.getMonth() + 1)}-01`, ate = `${hoje.getFullYear()}-${pad(hoje.getMonth() + 1)}-${pad(hoje.getDate())}`;
-      if (info && BaseDados.cobre(info, ini) && BaseDados.cobreAds(info, ini)) { const t = BaseDados.somar(info, ini, ate); if (t.faturamento > 0) tacosSug = t.ads / t.faturamento * 100; }
-    } catch (e) {}
-    render();
-  }
+  const adsAtual = () => {
+    const api = window.GLRPromoAds, id = contaAtual?.external_id;
+    return api?.selecionar(api.obterManual(localStorage, 'ml', id), st.tacos) || {pct:null, fonte:'indisponivel'};
+  };
 
   async function tentar(fn, n = 3) {
     for (let i = 0; ; i++) {
@@ -239,7 +227,7 @@ const PM = (() => {
     const aliq = parseFloat(lerJSON('glr_aliquotas', {})[contaAtual.external_id]) || 0;
     let pct = 0, fixo = 0;
     for (const l of lerJSON('glr_vendas_linhas', [])) { if (l.tipo === 'pct') pct += parseFloat(l.valor) || 0; else fixo += parseFloat(l.valor) || 0; }
-    return { imp: aliq, extraPct: pct, extraFixo: fixo, ads: adsPct() };
+    return { imp: aliq, extraPct: pct, extraFixo: fixo, ads: adsAtual().pct ?? 0 };
   }
   function custoDe(id) { const v = parseFloat(lerJSON('glr_vendas_custo_catalogo', {})[id]); return v > 0 ? v : null; }
 
@@ -329,12 +317,19 @@ const PM = (() => {
     if (!atual()) return;
     const chave = `glr_promo_cache2_${quem}_${meli}`; // por usuário: o cache de um login não vale para outro
     st.chaveCache = chave;
+    const lerTacos = window.GLRPromoAds?.lerMes(window.BaseDados, 'ml', [meli, contaAtual.external_id]);
+    st.tacos = null; st.adsBuscando = !!lerTacos;
+    const aplicarTacos = async () => {
+      const mes = await lerTacos;
+      if (atual()) { st.tacos = mes || null; st.adsBuscando = false; }
+    };
     try { Object.keys(localStorage).filter(k => k.startsWith('glr_promo_cache_')).forEach(k => localStorage.removeItem(k)); } catch (e) {} // formato antigo (não separava usuário e guardava erro)
     if (!forcar) {
       const c = lerJSON(chave, null);
       if (c && Array.isArray(c.itens) && Date.now() - c.em < 30 * 60000 && st.conta !== meli) {
         Object.assign(st, { conta: meli, meli, itens: c.itens, erro: null, escolha: {}, resultado: {} });
-        carregarTacos();
+        await aplicarTacos();
+        if (!atual()) return;
         Object.assign(taxaCache, c.taxas || {}); Object.assign(freteCache, c.fretes || {});
         await mapLimit(st.itens, 4, async it => { if (!atual()) return; try { await avaliar(it); } catch (e) { it.erroPromo = e.message; it.opcoes = []; } });
         if (atual()) { st.buscadoEm = c.em; st.guardado = true; render(); }
@@ -343,12 +338,12 @@ const PM = (() => {
     }
     Object.assign(st, { conta: meli, meli, carregando: true, erro: null, itens: [], escolha: {}, resultado: {}, progresso: 'listando anúncios ativos…' });
     render();
-    carregarTacos();
+
     try {
       // 1) anúncios + promoções de cada um, buscados no servidor em paralelo (e guardados para os próximos)
       st.progresso = forcar ? 'buscando no Mercado Livre todos os anúncios e as promoções de cada um…' : 'carregando anúncios e promoções…'; render();
       const t0 = Date.now();
-      const r = await apiPromos({ acao: 'carregar', conta: meli, forcar: !!forcar });
+      const [r] = await Promise.all([apiPromos({ acao: 'carregar', conta: meli, forcar: !!forcar }), aplicarTacos()]);
       if (!atual()) return;
       st.itens = (r.itens || []).map(it => ({ ...it, promos: it.promos || [] }));
       Object.assign(taxaCache, r.taxas || {}); Object.assign(freteCache, r.fretes || {});
@@ -435,7 +430,7 @@ const PM = (() => {
     if (!contaAtual) { box.innerHTML = '<div class="card" style="padding:24px">Selecione uma conta do Mercado Livre para ver as promoções por anúncio.</div>'; return; }
     if (st.conta == null) { box.innerHTML = '<div class="card" style="padding:24px">Carregando promoções da conta…</div>'; return; }
     if (st.erro) { box.innerHTML = `<div class="card" style="padding:24px;color:var(--red);">Erro: ${h(st.erro)} <button class="btn btn-secondary btn-sm" onclick="window._pmAtualizar()">Tentar de novo</button></div>`; return; }
-    const m = margemMin(), d = despesas();
+    const m = margemMin(), d = despesas(), ads = adsAtual();
     const itens = st.itens;
     const semCusto = itens.filter(it => custoDe(it.id) == null);
     const batem = itens.filter(it => it.melhor?.bate && !it.ativa);
@@ -450,7 +445,8 @@ const PM = (() => {
     box.innerHTML = `
       <div class="pm-config card">
         <label>Margem mínima <input id="pm-mmin" type="number" step="0.5" value="${m}" onchange="window._pmMargem(this.value)">%</label>
-        <label title="Investimento em ADS como % do preço — entra na margem (margem pós-ADS)">ADS <input id="pm-ads" type="number" step="0.1" min="0" value="${d.ads || ''}" placeholder="0" onchange="window._pmAds(this.value)">%${tacosSug != null ? ` <button class="pm-link" type="button" onclick="window._pmAds('${tacosSug.toFixed(1)}')" title="TACOS do mês desta conta (base automática)">usar TACOS do mês (${tacosSug.toFixed(1).replace('.', ',')}%)</button>` : ''}</label>
+        <label title="Investimento em Ads como percentual do faturamento. Apague para voltar ao automático.">Ads <input id="pm-ads" type="number" step="0.1" min="0" value="${ads.pct == null ? '' : +ads.pct.toFixed(2)}" placeholder="—" onchange="window._pmAds(this.value)">%</label>
+        <span class="pm-mut">${ads.fonte === 'manual' ? 'Ajuste manual · limpe o campo para usar o TACOS' : ads.fonte === 'tacos' ? `TACOS do mês: ${R(ads.valor)} em Ads` : st.adsBuscando ? 'Buscando Ads…' : 'Ads sem dados suficientes · margem antes de Ads'}</span>
         <span class="pm-mut">Imposto da conta: <b>${d.imp ? d.imp.toString().replace('.', ',') + '%' : 'não definido'}</b>${d.extraPct || d.extraFixo ? ` · despesas extras de Vendas: ${d.extraPct ? d.extraPct + '%' : ''}${d.extraPct && d.extraFixo ? ' + ' : ''}${d.extraFixo ? R(d.extraFixo) + '/pedido' : ''}` : ''}</span>
         <span class="pm-mut" style="flex:1">Margem${d.ads ? ' pós-ADS' : ''} = (preço − tarifa ML − frete do ML naquele preço − custo − imposto − despesas${d.ads ? ' − ADS' : ''}) ÷ preço</span>
         <button class="btn btn-secondary btn-sm" ${st.carregando ? 'disabled' : ''} onclick="window._pmAtualizar()" title="Busca de novo no Mercado Livre todos os anúncios e as promoções de cada um">Atualizar</button>
@@ -549,8 +545,7 @@ const PM = (() => {
   window._pmCusto = (id, v) => salvarCusto(id, v);
   window._pmEditarCusto = async id => { const atual = custoDe(id); const v = (await GLR.perguntar('Custo do produto (R$) — salva também em Vendas:', { valor: atual != null ? String(atual).replace('.', ',') : '' })); if (v != null) salvarCusto(id, v); };
   window._pmAds = v => {
-    const mm = lerJSON('glr_promo_ads_pct', {}); mm[contaAtual.external_id] = Math.max(0, parseFloat(String(v).replace(',', '.')) || 0);
-    localStorage.setItem('glr_promo_ads_pct', JSON.stringify(mm));
+    if (!contaAtual || !window.GLRPromoAds?.salvarManual(localStorage, 'ml', contaAtual.external_id, v)) return;
     mapLimit(st.itens, 4, it => avaliar(it).catch(e => { it.erroPromo = e.message; })).then(render);
     render();
   };
@@ -559,7 +554,7 @@ const PM = (() => {
     localStorage.setItem('glr_promo_margem_min', JSON.stringify(mm));
     mapLimit(st.itens, 4, it => avaliar(it).catch(e => { it.erroPromo = e.message; })).then(render);
   };
-  return { carregar, limpar: () => { geracaoPM++; Object.assign(st, { conta:null, meli:null, itens:[], erro:null, buscadoEm:null, carregando:false, escolha:{}, resultado:{} }); render(); } };
+  return { carregar, limpar: () => { geracaoPM++; Object.assign(st, { conta:null, meli:null, itens:[], erro:null, buscadoEm:null, carregando:false, tacos:null, adsBuscando:false, escolha:{}, resultado:{} }); render(); } };
 })();
 
 function renderVazio() {
@@ -839,6 +834,7 @@ const paP = v => v == null ? '—' : `${String(Math.round(v * 10) / 10).replace(
 async function carregarAgentePromo(forcarConta) {
   const el = document.getElementById('pm-agente'); if (!el || window._portalConfig) return;
   pa.erro = null;
+  pa.adsMes = null;
   pa.carregando = true; renderAgentePromo();
   try {
     if (!pa.contas.length || forcarConta) {
@@ -856,8 +852,14 @@ async function carregarAgentePromo(forcarConta) {
     pa.dados = null;
     if (pa.conta) {
       const [mkt, id] = pa.conta.split(':');
-      const { data, error } = await _sb.from('glr_sync_estado').select('cursor').eq('recurso', 'promocoes').eq('marketplace', mkt).eq('conta_id', id).limit(1);
+      const chaveConta = pa.conta;
+      const [{ data, error }, ads] = await Promise.all([
+        _sb.from('glr_sync_estado').select('cursor').eq('recurso', 'promocoes').eq('marketplace', mkt).eq('conta_id', id).limit(1),
+        window.GLRPromoAds?.lerMes(window.BaseDados, mkt, [id]),
+      ]);
+      if (chaveConta !== pa.conta) return;
       if (error) throw error;
+      pa.adsMes = ads;
       pa.dados = data?.[0]?.cursor || null;
     }
     pa.erro = null;
@@ -884,6 +886,7 @@ function renderAgentePromo() {
         ${pa.contas.map(c => { const k = `${c.marketplace}:${c.conta_id}`; return `<option value="${paH(k)}" ${k === pa.conta ? 'selected' : ''}>${paH(c.nome)}${c.resumo?.sugeridas ? ` — ${c.resumo.sugeridas} sugestão(ões)` : ''}</option>`; }).join('')}
       </select>
       <span class="pa-sub">analisado em ${quando} · margem mínima ${paP(mMin)} + 3 pontos de folga para o ADS · margem estimada pelo repasse médio do produto</span>
+      <span class="pa-sub">${pa.adsMes ? `Ads no mês: ${paR(pa.adsMes.valor)} · TACOS ${paP(pa.adsMes.pct)}` : 'Ads do mês sem dados suficientes'}</span>
     </div>
     ${!d ? '<div class="pa-sub" style="padding:20px">Sem dados desta conta.</div>' : `
     <div class="card pa-card">
