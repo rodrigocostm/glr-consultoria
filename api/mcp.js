@@ -53,6 +53,7 @@ const ACOES_EQUIPE = new Set([
   'shopee_update_price','shopee_update_stock','shopee_upload_image',
   // Promoções da Shopee (js/promocoes-shopee.js): leitura
   'shopee_get_discount_list','shopee_get_discount','shopee_get_item_promotion','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
+  'glr_shopee_criar_desconto', // equipe; criação validada e conferida na Shopee
   'glr_shopee_editar_desconto', // preço promocional; apenas equipe e um produto/variação por confirmação
   // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
   'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
@@ -302,6 +303,14 @@ async function handler(req, res) {
       return res.status(400).json({ error: 'Informe a loja Shopee e até 50 anúncios válidos.' });
     }
     p = {shopId:String(p.shopId),item_id_list:[...new Set(p.item_id_list.map(Number))]};
+  }
+  if (action === 'glr_shopee_criar_desconto') {
+    if (identity.role !== 'staff') return res.status(403).json({error:'Acesso restrito à equipe GLR.'});
+    try {
+      const prazo=Date.now()+35000;
+      const t=(a,q)=>tiops(apiKey,a,q,AbortSignal.timeout(Math.max(1,Math.min(10000,prazo-Date.now()))));
+      return res.status(200).json(await require('./_shopee-discount-create').criar(t,p));
+    } catch(e) { return res.status(400).json({error:e.message||'Não foi possível criar o desconto.'}); }
   }
   if (action === 'glr_shopee_editar_desconto') {
     if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
