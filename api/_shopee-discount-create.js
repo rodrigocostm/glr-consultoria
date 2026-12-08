@@ -15,15 +15,23 @@ function dados(r) {
   return r?.data?.response ?? r?.response ?? r?.data ?? r;
 }
 function entradaItem(p={}) {
-  const shop = id(p.shopId), item_id=id(p.item_id), model_id=id(p.model_id,true);
-  if (!shop || !item_id || model_id==null) throw new Error('Selecione uma loja, um produto e uma variação válidos.');
+  const shop=id(p.shopId), item_id=id(p.item_id), limite=p.limite ?? 0;
+  if (!shop || !item_id) throw new Error('Selecione uma loja e um anúncio válidos.');
   if (p.confirmado!==true) throw new Error('Confirme os dados da campanha antes de enviar.');
-  const preco=p.preco_centavos, anterior=p.preco_cheio_centavos, limite=p.limite ?? 0;
-  if ([preco,anterior].some(n=>!Number.isSafeInteger(n)) || preco<1 || preco>=anterior || anterior>100000000) {
-    throw new Error('Informe um preço menor que o preço cheio.');
-  }
+  const lote=p.modelos!=null;
+  const dados=lote?p.modelos:[p];
+  if (!Array.isArray(dados) || !dados.length || dados.length>100) throw new Error('Informe de 1 a 100 variações.');
+  const modelos=dados.map(m=>{
+    const model_id=id(m?.model_id,!lote), preco=m?.preco_centavos, anterior=m?.preco_cheio_centavos;
+    if (model_id==null) throw new Error('Variação inválida.');
+    if ([preco,anterior].some(n=>!Number.isSafeInteger(n)) || preco<1 || preco>=anterior || anterior>100000000) {
+      throw new Error('Informe para cada variação um preço menor que o preço cheio.');
+    }
+    return {model_id,preco,anterior};
+  });
+  if (new Set(modelos.map(m=>m.model_id)).size!==modelos.length) throw new Error('As variações não podem se repetir.');
   if (!Number.isInteger(limite)||limite<0||limite>9999) throw new Error('O limite por comprador deve ser um número inteiro de 0 a 9999.');
-  return {shopId:String(shop),item_id,model_id,preco,anterior,limite};
+  return {shopId:String(shop),item_id,modelos,lote,limite};
 }
 function entrada(p={},agora=Math.floor(Date.now()/1000)) {
   const produto=entradaItem(p);
@@ -60,17 +68,17 @@ function contratoItem(adicionar,p) {
   const item={item_id:p.item_id};
   if (tem(itemProps,'purchase_limit')) item.purchase_limit=p.limite;
   else if (p.limite) throw new Error('A integração não confirmou o limite por comprador. Nada foi alterado.');
-  if (p.model_id===0) {
+  if (p.modelos[0].model_id===0) {
     const campo=['promotion_price','item_promotion_price'].find(k=>tem(itemProps,k));
     if (!campo) throw new Error('O formato de preço do produto não foi confirmado pela integração.');
-    item[campo]=p.preco/100;
+    item[campo]=p.modelos[0].preco/100;
   } else {
-    const m=itemProps.model_list?.items, mp=m?.properties;
+    const spec=itemProps.model_list, m=spec?.items, mp=m?.properties;
     const campo=['model_promotion_price','promotion_price'].find(k=>tem(mp,k));
     if (!tem(mp,'model_id') || !campo) throw new Error('O formato de preço das variações não foi confirmado pela integração.');
-    const modelo={model_id:p.model_id,[campo]:p.preco/100};
-    if ((m.required||[]).some(k=>!tem(modelo,k))) throw new Error('A Shopee exige mais informações para incluir essa variação no desconto.');
-    item.model_list=[modelo];
+    if (Number.isSafeInteger(spec.maxItems) && p.modelos.length>spec.maxItems) throw new Error('A integração não aceita todas as variações deste anúncio em um envio. Nada foi alterado.');
+    item.model_list=p.modelos.map(x=>({model_id:x.model_id,[campo]:x.preco/100}));
+    if ((m.required||[]).some(k=>!tem(item.model_list[0],k))) throw new Error('A Shopee exige mais informações para incluir as variações no desconto.');
   }
   if ((itemSchema.required||[]).some(k=>!tem(item,k))) throw new Error('A Shopee exige mais informações para incluir esse produto no desconto.');
   return item;
@@ -78,19 +86,41 @@ function contratoItem(adicionar,p) {
 async function conferirProduto(t,p) {
   const d=dados(await t('shopee_get_items_batch',{shopId:p.shopId,item_id_list:[p.item_id]}));
   const it=Array.isArray(d?.item_list)?d.item_list.find(x=>id(x.item_id)===p.item_id):null;
-  if (!it || it.item_status && it.item_status!=='NORMAL') throw new Error('O anúncio não está ativo na loja selecionada.');
-  let ms=Array.isArray(it.models)?it.models:[];
-  if ((p.model_id || it.has_model===true) && !ms.length) {
+  if (!it || it.shop_id!=null && id(it.shop_id)!==id(p.shopId) || it.item_status && it.item_status!=='NORMAL') throw new Error('O anúncio não está ativo na loja selecionada.');
+  let ms=Array.isArray(it.models)?it.models.filter(m=>m?.model_status!=='MODEL_DELETED'):[];
+  const catalogo=new Map(ms.map(m=>[id(m?.model_id),m?.price_info?.[0]||{}]));
+  const temVariacao=[true,1,'true'].includes(it.has_model);
+  if (p.lote || ((p.modelos[0].model_id || temVariacao) && !ms.length)) {
     const m=dados(await t('shopee_get_models',{shopId:p.shopId,item_id:p.item_id}));
-    ms=Array.isArray(m?.model)?m.model:[];
-    if (!ms.length) throw new Error('Não consegui confirmar as variações deste anúncio.');
+    if(m?.item_id!=null&&id(m.item_id)!==p.item_id)throw new Error('A Shopee retornou variações de outro anúncio.');
+    ms=m?.model ?? m?.models;
+    if (Array.isArray(ms)) ms=ms.filter(m=>m?.model_status!=='MODEL_DELETED');
+    if ([true,1,'true'].includes(m?.more ?? m?.has_next_page) || !Array.isArray(ms) || !ms.length) throw new Error('Não consegui confirmar todas as variações deste anúncio.');
   }
-  if (ms.length && p.model_id===0 || !ms.length && p.model_id!==0) throw new Error('Selecione uma variação válida do anúncio.');
-  const alvo=ms.length?ms.find(m=>id(m.model_id)===p.model_id):it;
-  if (!alvo) throw new Error('A variação não pertence a este anúncio da loja.');
-  const cheio=cp(alvo.price_info?.[0]?.original_price ?? alvo.price_info?.[0]?.current_price);
-  if (cheio!==p.anterior || p.preco>=cheio) throw new Error('O preço cheio mudou na Shopee. Atualize a tela e confira a margem antes de tentar de novo.');
+  if (ms.length && p.modelos[0].model_id===0 || !ms.length && p.modelos[0].model_id!==0) {
+    throw new Error('Confira as variações deste anúncio.');
+  }
+  const porId=new Map(ms.map(m=>[id(m?.model_id),m]));
+  if (p.lote && (porId.has(null) || porId.size!==ms.length || porId.size!==p.modelos.length)) {
+    throw new Error('As variações mudaram na Shopee. Atualize a lista para revisar todos os preços antes de continuar.');
+  }
+  for (const m of p.modelos) {
+    const alvo=m.model_id?porId.get(m.model_id):it;
+    if (!alvo) throw new Error('A variação não pertence a este anúncio da loja. Atualize a lista.');
+    const pi=alvo.price_info?.[0]||{}, original=catalogo.get(m.model_id)||{};
+    const cheio=cp(pi.original_price) || cp(original.original_price) || cp(pi.current_price) || cp(original.current_price);
+    if (cheio!==m.anterior || m.preco>=cheio) throw new Error('O preço cheio mudou na Shopee. Atualize a tela e confira a margem antes de tentar de novo.');
+  }
 }
+function confirmaPrecos(it,p) {
+  if (!it || it.purchase_limit!=null && Number(it.purchase_limit)!==p.limite) return false;
+  const ms=Array.isArray(it.model_list)?it.model_list:[];
+  if (p.modelos[0].model_id===0) return !ms.length && cp(it.item_promotion_price ?? it.promotion_price)===p.modelos[0].preco;
+  const precos=new Map(ms.map(m=>[id(m?.model_id),cp(m?.model_promotion_price ?? m?.promotion_price)]));
+  if (p.lote && (precos.size!==p.modelos.length || ms.length!==p.modelos.length)) return false;
+  return p.modelos.every(m=>precos.get(m.model_id)===m.preco);
+}
+
 async function acharCampanha(t,p) {
   const encontradas=[];
   for (let page_no=1;page_no<=3;page_no++) {
@@ -108,9 +138,7 @@ async function detalhe(t,p,discount_id) {
   const itens=d.item_list ?? (d.more===false && (!d.total_count || Number(d.total_count)===0) ? []:null);
   if(!Array.isArray(itens)) throw new Error('A Shopee não confirmou os produtos desta campanha.');
   const it=itens.find(x=>id(x.item_id)===p.item_id);
-  const m=p.model_id ? it?.model_list?.find(x=>id(x.model_id)===p.model_id) : null;
-  const preco=p.model_id ? cp(m?.model_promotion_price ?? m?.promotion_price) : cp(it?.item_promotion_price ?? it?.promotion_price);
-  return {confirmada:preco===p.preco,vazia:itens.length===0 && !d.more};
+  return {confirmada:confirmaPrecos(it,p),vazia:itens.length===0 && !d.more};
 }
 async function criar(t,params,agora) {
   const p=entrada(params,agora);
@@ -149,7 +177,7 @@ async function criar(t,params,agora) {
     if(v.confirmada)return {ok:true,discount_id};
     if(v.vazia)return {ok:false,retomar_id:discount_id,mensagem:'Campanha criada, mas sem produto confirmado. '+(erro||'Confira o preço e reenvie só o produto nesta campanha.')};
   } catch(e){erro=erro||clean(e.message);}
-  return {ok:false,incerto:true,discount_id,mensagem:'Campanha nº '+discount_id+' localizada, mas o preço não foi confirmado. Atualize antes de reenviar. '+(erro||'')};
+  return {ok:false,incerto:true,discount_id,mensagem:'Campanha nº '+discount_id+' localizada, mas nem todos os preços esperados foram confirmados. Atualize antes de reenviar. '+(erro||'')};
 }
 // Consulta somente a campanha e loja confirmadas. Um item encontrado em
 // qualquer página nunca é reenviado pela ação de inclusão.
@@ -169,12 +197,7 @@ async function consultarExistente(t,p,agora) {
     const itens=d.item_list ?? (terminal && (d.total_count==null || Number(d.total_count)===0)?[]:null);
     if (!Array.isArray(itens)) throw new Error('Não consegui conferir os produtos já incluídos. Atualize os descontos.');
     const it=itens.find(x=>id(x?.item_id)===p.item_id);
-    if (it) {
-      const modelos=Array.isArray(it.model_list)?it.model_list:[];
-      const m=p.model_id ? modelos.find(x=>id(x.model_id)===p.model_id) : null;
-      const preco=p.model_id ? cp(m?.model_promotion_price ?? m?.promotion_price) : modelos.length ? null : cp(it.item_promotion_price ?? it.promotion_price);
-      return {incluso:true,confirmado:preco===p.preco && (it.purchase_limit==null || Number(it.purchase_limit)===p.limite)};
-    }
+    if (it) return {incluso:true,confirmado:confirmaPrecos(it,p)};
     lidos+=itens.length;
     const mais=[true,1,'true'].includes(d.more) || Number(d.total_count)>lidos;
     if (!mais && (terminal || d.more==null && itens.length<100)) return {incluso:false};
@@ -205,6 +228,6 @@ async function adicionarExistente(t,params={},agora=()=>Math.floor(Date.now()/10
     if(depois.confirmado)return {ok:true,discount_id};
     if(recusa && !depois.incluso)return {ok:false,recusado:true,mensagem:'A Shopee não incluiu o produto: '+recusa};
   } catch(e) { erro=erro||clean(e.message); }
-  return {ok:false,incerto:true,discount_id,mensagem:'Não consegui confirmar o preço na campanha nº '+discount_id+'. Atualize os descontos antes de tentar de novo. '+(recusa||erro)};
+  return {ok:false,incerto:true,discount_id,mensagem:'Não consegui confirmar todos os preços na campanha nº '+discount_id+'. Atualize os descontos antes de tentar de novo. '+(recusa||erro)};
 }
 module.exports={criar,entrada,contrato,adicionarExistente};
