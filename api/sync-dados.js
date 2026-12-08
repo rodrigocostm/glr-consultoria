@@ -14,6 +14,7 @@
 // ============================================================
 const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
 const { conferirFreteCompartilhado, compradorNaOrdem } = require('./_ml-frete');
+const { ratearFreteML, candidatosVendaDividida, grupoDoPack } = require('./_ml-rateio-frete');
 const { validarLote, auditarPedido } = require('./_ml-releitura-frete');
 const { waitUntil } = require('@vercel/functions');
 const { AGENDA_AGENTE, agoraBRT } = require('./_agenda-agente');
@@ -376,7 +377,9 @@ function mapearPedidoML(contaId, o) {
     // dos pagamentos aprovados. Só o 1º virava "líquido" e o resto aparecia como frete (falso prejuízo).
     taxas: { tarifa_venda: r2(itens.reduce((s, i) => s + i.tarifa_venda * i.qtd, 0)), pack_id: o.pack_id || null, payment_id: o.payments?.[0]?.id || null,
       ...(freteComprador > 0 && o.shipping?.id ? { ml_frete_comprador: freteComprador, ml_envio_id: String(o.shipping.id) } : {}),
-      ...(pagamentosAprovadosML(o).length > 1 ? { payment_ids: pagamentosAprovadosML(o) } : {}), ...(reembolsado > 0 ? { reembolsado } : {}) },
+      ...(pagamentosAprovadosML(o).length > 1 ? { payment_ids: pagamentosAprovadosML(o) } : {}), ...(reembolsado > 0 ? { reembolsado } : {}),
+      // venda que o ML dividiu em pacotes: o frete de todos vem num pedido só (ver _ml-rateio-frete)
+      ...((o.tags || []).includes('splitted_order') ? { ml_dividido: true } : {}) },
     itens, sincronizado_em: new Date().toISOString(),
   };
 }
@@ -402,7 +405,9 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
             r2(anterior.valor_bruto) === l.valor_bruto) {
           if (tx.pag_ok === true) l.taxas.pag_ok = true;
           if (tx.ml_frete_conciliado) l.taxas.ml_frete_conciliado = tx.ml_frete_conciliado;
+          if (tx.ml_frete_rateado) l.taxas.ml_frete_rateado = tx.ml_frete_rateado;
         }
+        if (tx?.ml_grupo_frete) l.taxas.ml_grupo_frete = tx.ml_grupo_frete;
       }
     }
     linhas.forEach(l => tocar('ml', contaId, l.criado_em));
@@ -644,7 +649,47 @@ async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
     } catch (e) { falhas++; }
   }
   if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('ml', contaId, l.criado_em)); }
+  await ratearFretePorVendaML(apiKey, contaId, t, prazo).catch(e => console.warn('[sync-dados] rateio de frete ML', contaId, e.message));
   return linhas.length;
+}
+// Carrinho ou venda dividida em pacotes: o ML tira o envio todo do recebimento de um
+// pedido só. Reparte o frete do grupo pelo valor de cada pedido (_ml-rateio-frete).
+async function ratearFretePorVendaML(apiKey, contaId, t, prazo, limitePacks = 20) {
+  // janela maior que a das taxas: só lê o banco, e assim acerta também as vendas antigas
+  const desde = encodeURIComponent(new Date((t - 200 * DIA) * SEG).toISOString());
+  const rows = [];
+  for (let off = 0; off < 20000; off += 1000) {
+    const pg = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&taxas->>pack_id=not.is.null&criado_em=gte.${desde}&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,liquido,frete,taxas&order=pedido_id&limit=1000&offset=${off}`);
+    rows.push(...pg);
+    if (pg.length < 1000) break;
+  }
+  if (rows.length < 2) return 0;
+  // Venda dividida: cada pedido tem pacote próprio; a venda original vem do /packs.
+  const conferidos = new Map();
+  let consultas = 0, parar = false;
+  for (const bloco of candidatosVendaDividida(rows)) {
+    // um bloco (mesmo segundo) é conferido inteiro, para não repartir com parte da venda
+    if (parar || Date.now() > prazo || (consultas > 0 && consultas + bloco.length > limitePacks)) break;
+    for (const p of bloco) {
+      if (!/^\d{1,20}$/.test(String(p.taxas.pack_id))) continue;
+      consultas++;
+      try {
+        const pack = await mcpCall(apiKey, 'raw', { method: 'GET', path: `/packs/${p.taxas.pack_id}`, meliUserId: contaId });
+        const grupo = grupoDoPack(pack, p.pedido_id, p.taxas.pack_id);
+        if (grupo) { p.taxas = { ...p.taxas, ml_grupo_frete: grupo }; conferidos.set(p.pedido_id, p); }
+      } catch (e) { if (/limite|quota|429/i.test(e.message)) { parar = true; break; } }
+    }
+  }
+  const porId = new Map(rows.map(p => [p.pedido_id, p]));
+  const mudou = new Map(ratearFreteML(rows).map(m => [m.pedido_id, m]));
+  const linhas = [];
+  for (const id of new Set([...conferidos.keys(), ...mudou.keys()])) {
+    const p = porId.get(id), m = mudou.get(id);
+    linhas.push({ marketplace: 'ml', conta_id: p.conta_id, pedido_id: p.pedido_id, criado_em: p.criado_em, situacao: p.situacao, valor_bruto: p.valor_bruto,
+      liquido: m ? m.liquido : p.liquido, frete: m ? m.frete : p.frete, taxas: m ? m.taxas : p.taxas });
+  }
+  if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); [...mudou.keys()].forEach(id => tocar('ml', contaId, porId.get(id).criado_em)); }
+  return mudou.size;
 }
 
 // ── Resumo diário por loja (fica no próprio glr_sync_estado, recurso
@@ -1795,6 +1840,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, brutoShopee, mapearPedidoTikTok };
+module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, brutoShopee, mapearPedidoTikTok };
 
 

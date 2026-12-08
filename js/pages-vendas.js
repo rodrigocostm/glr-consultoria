@@ -2106,6 +2106,27 @@ Router.register('vendas', async (params, el) => {
     return { valor: v, rotulo: m.modelo === 'venda' || m.modelo === 'misto' ? `Comissão GLR (${R$(m.valor)} × ${n} ${porPed ? 'pedido' : 'un.'}${m.modelo === 'misto' ? ' + fixo mensal' : ''})` : 'Comissão GLR (faixa de ticket)' };
   }
 
+  // Carrinho do ML: o recebimento de um pedido traz o envio inteiro e os outros vêm
+  // com frete 0. Reparte o frete do pacote pelo valor de cada pedido (mesma regra
+  // da base: líquido + frete de cada pedido e o total do pacote não mudam).
+  function ratearFreteCarrinhoML(lista) {
+    const grupos = {};
+    for (const p of lista) if (p.packId) (grupos[p.packId] = grupos[p.packId] || []).push(p);
+    for (const g of Object.values(grupos)) {
+      if (g.length < 2 || g.some(p => p.taxas?.liquido == null || p.taxas?.frete == null)) continue;
+      const fr = g.map(p => Math.round(Math.max(0, p.taxas.frete) * 100)), total = fr.reduce((s, v) => s + v, 0);
+      if (total <= 0 || !fr.some(v => v === 0)) continue;
+      const vs = g.map(p => Math.round(Math.max(0, p.valor || 0) * 100)), somaV = vs.reduce((s, v) => s + v, 0);
+      let resto = total;
+      g.forEach((p, i) => {
+        const parte = i === g.length - 1 ? resto : Math.round(somaV > 0 ? total * vs[i] / somaV : total / g.length);
+        resto -= parte;
+        const base = Math.round(p.taxas.liquido * 100) + fr[i];
+        p.taxas.liquido = (base - parte) / 100; p.taxas.frete = parte / 100;
+      });
+    }
+  }
+
   function renderDetalhe(p, l) {
     const tx = p.taxas||{};
     const hasEscrow = p.taxas != null;
@@ -2538,7 +2559,7 @@ Router.register('vendas', async (params, el) => {
               produto: itens[0]?.nome||'—', imagem: '',
               qtd: itens.reduce((s,i)=>s+i.qtd,0),
               valor: totalAmount, status: o.status||'',
-              paymentId, shippingId,
+              paymentId, shippingId, packId: o.pack_id ? String(o.pack_id) : null,
               itens,
               taxas: {
                 liquido:     null,  // preenchido pelo /collections
@@ -2623,6 +2644,7 @@ Router.register('vendas', async (params, el) => {
               p.taxas.frete = freteEnvio;
             }
           }
+          ratearFreteCarrinhoML(mlPedidos);
           pedidos.push(...mlPedidos);
         }
 
