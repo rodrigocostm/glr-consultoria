@@ -100,7 +100,23 @@
     throw new Error(erro);
   }
 
-  const api = { parametros, entrou, conferir, aplicarConferindo, ehCupom, ehRelampago, estoqueRelampago, faixa, PRECO_FIXO };
+  // Erros do ML em português claro. ERROR_CREDIBILITY_DISCOUNTED_PRICE: o ML acha que o
+  // desconto não é crível (08/12: relâmpago do Rack Cantinho do Café MLB5234471361 a
+  // R$ 169,15 com o anúncio já a R$ 189,05 numa campanha). Para o relâmpago, o candidato
+  // traz em price o preço que o próprio ML propõe; é o primeiro preço a tentar de novo.
+  function explicarErro(msg, promo, preco, fmt = v => 'R$ ' + Number(v).toFixed(2).replace('.', ',')) {
+    const texto = String(msg || '');
+    if (/CREDIBILITY/i.test(texto)) {
+      const proposto = parseFloat(promo?.price);
+      const dica = ehRelampago(promo?.type) && proposto > 0 && proposto < preco - 0.005
+        ? ` Para esta oferta o ML propõe ${fmt(proposto)}: escolha a opção com esse preço e aplique de novo.`
+        : ' Tente um preço mais baixo.';
+      return `o ML não aceitou ${fmt(preco)} como desconto crível para esta oferta.${dica}`;
+    }
+    return texto;
+  }
+
+  const api = { explicarErro, parametros, entrou, conferir, aplicarConferindo, ehCupom, ehRelampago, estoqueRelampago, faixa, PRECO_FIXO };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GLRPromoML = api;
 })(typeof window !== 'undefined' ? window : globalThis);

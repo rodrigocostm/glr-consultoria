@@ -305,6 +305,13 @@ const PM = (() => {
         }
       }
       it.opcoes.push({ promo: p, preco, ...r, bate: r.margem != null && r.margem >= m - 0.01, motivo, desconto: it.preco > 0 ? (1 - preco / it.preco) * 100 : 0 });
+      // Relâmpago: o candidato traz em price o preço que o ML propõe, em geral mais baixo que o
+      // sugerido. Fica como opção para quando o ML recusa o sugerido por credibilidade.
+      const proposto = parseFloat(p.price);
+      if (window.GLRPromoML.ehRelampago(p.type) && proposto > 0 && proposto >= min && proposto <= max && Math.abs(proposto - preco) > 0.005) {
+        const rp = await avaliarEm(proposto);
+        it.opcoes.push({ promo: p, preco: proposto, ...rp, bate: rp.margem != null && rp.margem >= m - 0.01, motivo: 'preço que o ML propõe para o relâmpago', desconto: it.preco > 0 ? (1 - proposto / it.preco) * 100 : 0 });
+      }
     }
     // Em vigor
     // com duas em vigor (ex.: campanha do ML e desconto próprio) o comprador paga a de menor preço
@@ -411,7 +418,7 @@ const PM = (() => {
       await avaliar(it);
       return true;
     } catch (e) {
-      st.resultado[id] = { ok: false, txt: `Não aplicou: ${e.message}` };
+      st.resultado[id] = { ok: false, txt: `Não aplicou: ${window.GLRPromoML.explicarErro(e.message, p, op.preco, R)}` };
       return false;
     } finally { st.aplicando[id] = false; if (!silencioso) render(); }
   }
