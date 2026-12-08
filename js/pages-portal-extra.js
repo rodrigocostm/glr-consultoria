@@ -7,7 +7,7 @@
 // para a equipe, as telas usam o cliente em foco no topo.
 //  • meus-ads        — visão geral do ADS (não é o agente)
 //  • meu-analitico   — mês a mês (~3 meses da base), marketplace, dia da semana,
-//                      ticket, cancelamentos e devoluções
+//                      ticket, cancelamentos, devoluções e vendas por estado
 //  • meus-reembolsos — produtos devolvidos/reembolsados no período, com a %
 //  • calculadora     — a Calculadora GLR (calculadora.html) dentro do portal
 //  • meu-chat        — conversa com a IA sobre as lojas (api/portal-chat.js),
@@ -149,6 +149,120 @@
     render();
   });
 
+
+  // ── Vendas por estado (Analítico) ─────────────────────────────
+  // Lê glr_vendas_por_uf (totais por marketplace e estado, só pedido válido; no portal o banco
+  // só devolve as contas do login). Mapa em blocos: cada estado na posição aproximada do mapa.
+  const UF_NOME = { AC: 'Acre', AL: 'Alagoas', AP: 'Amapá', AM: 'Amazonas', BA: 'Bahia', CE: 'Ceará', DF: 'Distrito Federal', ES: 'Espírito Santo', GO: 'Goiás', MA: 'Maranhão', MT: 'Mato Grosso', MS: 'Mato Grosso do Sul', MG: 'Minas Gerais', PA: 'Pará', PB: 'Paraíba', PR: 'Paraná', PE: 'Pernambuco', PI: 'Piauí', RJ: 'Rio de Janeiro', RN: 'Rio Grande do Norte', RS: 'Rio Grande do Sul', RO: 'Rondônia', RR: 'Roraima', SC: 'Santa Catarina', SP: 'São Paulo', SE: 'Sergipe', TO: 'Tocantins' };
+  const UF_POS = { RR: [0, 2], AP: [0, 3], AM: [1, 1], PA: [1, 3], MA: [1, 4], CE: [1, 5], RN: [1, 6], AC: [2, 0], RO: [2, 1], MT: [2, 2], TO: [2, 3], PI: [2, 4], PE: [2, 5], PB: [2, 6], MS: [3, 2], GO: [3, 3], DF: [3, 4], BA: [3, 5], AL: [3, 6], SP: [4, 3], MG: [4, 4], ES: [4, 5], SE: [4, 6], PR: [5, 3], RJ: [5, 4], SC: [6, 3], RS: [7, 3] };
+  const UF_REGIAO = { Norte: ['AC', 'AP', 'AM', 'PA', 'RO', 'RR', 'TO'], Nordeste: ['AL', 'BA', 'CE', 'MA', 'PB', 'PE', 'PI', 'RN', 'SE'], 'Centro-Oeste': ['DF', 'GO', 'MT', 'MS'], Sudeste: ['ES', 'MG', 'RJ', 'SP'], Sul: ['PR', 'RS', 'SC'] };
+  const COR_REGIAO = { Sudeste: '#2563eb', Sul: '#0d9488', Nordeste: '#d97706', 'Centro-Oeste': '#7c3aed', Norte: '#16a34a' };
+  const lerLS = (k, pad) => { try { return localStorage.getItem(k) || pad; } catch (e) { return pad; } };
+  const gravarLS = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+
+  // Junta as linhas do banco (marketplace × estado) no recorte escolhido
+  function resumirUf(linhas, mkt) {
+    const porUf = {}, porMkt = {};
+    let fat = 0, ped = 0, fatPend = 0, fatSem = 0;
+    for (const r of linhas || []) {
+      if (mkt !== 'todos' && r.mkt !== mkt) continue;
+      const f = +r.faturamento || 0, p = +r.pedidos || 0;
+      fat += f; ped += p;
+      const m = porMkt[r.mkt] || (porMkt[r.mkt] = { fat: 0, pend: 0, sem: 0 }); m.fat += f;
+      if (r.uf === '?') { fatPend += f; m.pend += f; continue; }
+      if (!UF_NOME[r.uf]) { fatSem += f; m.sem += f; continue; }
+      const x = porUf[r.uf] || (porUf[r.uf] = { uf: r.uf, fat: 0, ped: 0 }); x.fat += f; x.ped += p;
+    }
+    const lista = Object.values(porUf).sort((a, b) => b.fat - a.fat);
+    const fatUf = lista.reduce((s, x) => s + x.fat, 0);
+    const regioes = Object.entries(UF_REGIAO).map(([nome, ufs]) => ({ nome, fat: ufs.reduce((s, u) => s + (porUf[u]?.fat || 0), 0) })).sort((a, b) => b.fat - a.fat);
+    return { lista, fatUf, fat, ped, fatPend, fatSem, porMkt, regioes };
+  }
+
+  function mapaUf(r) {
+    const T = 46, G = 4, max = r.lista[0]?.fat || 1;
+    const tiles = Object.entries(UF_POS).map(([u, [lin, col]]) => {
+      const x = r.lista.find(i => i.uf === u), share = x && r.fatUf > 0 ? x.fat / r.fatUf * 100 : 0;
+      const forca = x ? 0.12 + 0.88 * Math.sqrt(x.fat / max) : 0;
+      const fill = x ? `color-mix(in srgb, var(--accent) ${Math.round(forca * 100)}%, var(--bg-card))` : 'var(--bg-subtle)';
+      const escuro = forca > 0.55;
+      const X = col * (T + G), Y = lin * (T + G);
+      return `<g><rect x="${X}" y="${Y}" width="${T}" height="${T}" rx="7" fill="${fill}" stroke="var(--border)"><title>${h(UF_NOME[u])}: ${x ? `${R0(x.fat)} · ${pct(share)} · ${N(x.ped)} pedidos` : 'sem vendas no período'}</title></rect>
+        <text x="${X + T / 2}" y="${Y + 20}" text-anchor="middle" style="font-size:12px;font-weight:650;fill:${escuro ? 'var(--bg-card)' : 'var(--text-primary)'};pointer-events:none">${u}</text>
+        <text x="${X + T / 2}" y="${Y + 35}" text-anchor="middle" style="font-size:10px;fill:${escuro ? 'var(--bg-card)' : 'var(--text-muted)'};opacity:${escuro ? .85 : 1};pointer-events:none">${x ? (share >= 10 ? Math.round(share) : share.toFixed(1).replace('.', ',')) + '%' : '—'}</text></g>`;
+    }).join('');
+    const W = 7 * (T + G) - G, H = 8 * (T + G) - G;
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:340px;height:auto;display:block;margin:0 auto" role="img" aria-label="mapa do Brasil com a participação de cada estado no faturamento">${tiles}</svg>`;
+  }
+
+  function htmlUf(st, lojas) {
+    const pers = [['mes', 'Mês atual'], ['30', '30 dias'], ['90', '90 dias']];
+    const mkts = [...new Set(lojas.map(l => l.mkt))].filter(Boolean);
+    const botoes = `<div class="px-per">${pers.map(([k, t]) => `<button class="${st.per === k ? 'on' : ''}" onclick="window._pxUfPer('${k}')">${t}</button>`).join('')}</div>
+      ${mkts.length > 1 ? `<div class="px-per" style="margin-top:6px">${[['todos', 'Todos'], ...mkts.map(m => [m, MKT[m] || m])].map(([k, t]) => `<button class="${st.mkt === k ? 'on' : ''}" onclick="window._pxUfMkt('${k}')">${h(t)}</button>`).join('')}</div>` : ''}`;
+    const topo = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:flex-start;margin-bottom:10px"><div><h3>Vendas por estado</h3><div class="px-sub" style="margin:0">para onde as vendas foram, pelo endereço de entrega · ${h(st.rotulo || '')}</div></div><div style="text-align:right">${botoes}</div></div>`;
+    if (st.erro === 'sem-funcao') return `${topo}<div class="px-vazio">A visão por estado ainda está sendo preparada. Volte em breve.</div>`;
+    if (st.erro) return `${topo}<div class="px-vazio">Não consegui ler as vendas por estado: ${h(st.erro)}</div>`;
+    if (!st.linhas) return `${topo}<div class="px-vazio">Carregando…</div>`;
+    const r = resumirUf(st.linhas, st.mkt);
+    if (!r.fat) return `${topo}<div class="px-vazio">Nenhuma venda no período.</div>`;
+    if (!r.lista.length) return `${topo}<div class="px-vazio">Os estados destes pedidos ainda estão sendo buscados nos marketplaces. Volte em algumas horas.</div>`;
+    const cobertura = r.fat > 0 ? r.fatUf / r.fat * 100 : 0;
+    const top = r.lista[0], top3 = r.lista.slice(0, 3).reduce((s, x) => s + x.fat, 0);
+    const lista = st.todos ? r.lista : r.lista.slice(0, 10);
+    const tabela = `<div class="px-tab-w"><table class="px-tab" data-todas-colunas><thead><tr><th>#</th><th>Estado</th><th class="num">Faturamento</th><th style="min-width:130px">% do total</th><th class="num">Pedidos</th><th class="num">Ticket</th></tr></thead>
+      <tbody>${lista.map((x, i) => { const sh = x.fat / r.fatUf * 100; return `<tr><td style="color:var(--text-muted)">${i + 1}</td><td><b>${x.uf}</b> <span style="color:var(--text-secondary)">${h(UF_NOME[x.uf])}</span></td><td class="num">${R0(x.fat)}</td><td><div style="display:flex;align-items:center;gap:8px"><div class="px-barra" style="flex:1;height:8px"><i style="width:${Math.max(1, sh / (r.lista[0].fat / r.fatUf * 100) * 100)}%;background:var(--accent)"></i></div><span style="font-variant-numeric:tabular-nums;min-width:44px;text-align:right">${pct(sh)}</span></div></td><td class="num">${N(x.ped)}</td><td class="num">${x.ped > 0 ? R$(x.fat / x.ped) : '—'}</td></tr>`; }).join('')}</tbody></table></div>
+      ${r.lista.length > 10 ? `<button class="btn btn-secondary btn-sm" style="margin-top:8px" onclick="window._pxUfTodos()">${st.todos ? 'Mostrar só os 10 primeiros' : `Ver todos os ${r.lista.length} estados`}</button>` : ''}`;
+    const regioes = `<div class="px-barra" style="height:12px;margin:4px 0 6px">${r.regioes.filter(g => g.fat > 0).map(g => `<i style="width:${g.fat / r.fatUf * 100}%;background:${COR_REGIAO[g.nome]}" title="${g.nome}: ${R0(g.fat)}"></i>`).join('')}</div>
+      <div class="px-leg">${r.regioes.filter(g => g.fat > 0).map(g => `<span><i style="background:${COR_REGIAO[g.nome]}"></i>${g.nome} ${pct(g.fat / r.fatUf * 100, 0)}</span>`).join('')}</div>`;
+    // o que ficou sem estado, por marketplace, para ninguém ler o mapa como a venda inteira
+    const avisos = [];
+    const pend = Object.entries(r.porMkt).filter(([, m]) => m.pend > m.fat * 0.02).map(([k]) => MKT[k] || k);
+    const sem = Object.entries(r.porMkt).filter(([, m]) => m.sem > m.fat * 0.5).map(([k]) => MKT[k] || k);
+    if (pend.length) avisos.push(`${pend.join(', ')}: ainda buscando o estado de parte dos pedidos (os mais antigos entram aos poucos)`);
+    if (sem.length) avisos.push(`${sem.join(', ')} não informa o estado do comprador`);
+    return `${topo}
+      <div class="px-kpis" style="margin-bottom:12px">
+        ${kpi('Estado que mais vende', `${top.uf} · ${pct(top.fat / r.fatUf * 100, 0)}`, `${h(UF_NOME[top.uf])} · ${R0(top.fat)}`)}
+        ${kpi('3 maiores estados', pct(top3 / r.fatUf * 100, 0), r.lista.slice(0, 3).map(x => x.uf).join(', '))}
+        ${kpi('Estados com venda', `${r.lista.length} de 27`, `${N(r.lista.reduce((s, x) => s + x.ped, 0))} pedidos`)}
+        ${kpi('Com estado identificado', pct(cobertura, 0), `do faturamento de ${R0(r.fat)}`, cobertura < 80 ? 'var(--yellow)' : null)}
+      </div>
+      <div style="display:grid;--cols:minmax(260px,340px) minmax(0,1fr);gap:18px;align-items:start" class="px-uf-grid">
+        <div>${mapaUf(r)}<div style="margin-top:10px">${regioes}</div></div>
+        <div>${tabela}</div>
+      </div>
+      <p class="px-nota">Estado do endereço de entrega, só pedidos válidos (sem cancelados e devoluções). As porcentagens são sobre o faturamento com estado identificado.${avisos.length ? ' ' + h(avisos.join('. ')) + '.' : ''}</p>
+      <style>@media (max-width:760px){.px-uf-grid[style]{grid-template-columns:1fr}}</style>`;
+  }
+
+  async function montarUf(el, lojas) {
+    const box = el.querySelector('#px-uf'); if (!box) return;
+    const st = { per: lerLS('glr_px_uf_per', '30'), mkt: lerLS('glr_px_uf_mkt', 'todos'), todos: false, linhas: null, erro: null };
+    if (st.mkt !== 'todos' && !lojas.some(l => l.mkt === st.mkt)) st.mkt = 'todos';
+    const render = () => { const b = el.querySelector('#px-uf'); if (b) b.innerHTML = htmlUf(st, lojas); };
+    let vez = 0;
+    async function carregar() {
+      const minha = ++vez, hoje = hojeIso();
+      const de = st.per === 'mes' ? hoje.slice(0, 8) + '01' : somaDias(hoje, -(parseInt(st.per) - 1));
+      st.rotulo = `${dm(de)} a ${dm(hoje)}`; st.linhas = null; st.erro = null; render();
+      try {
+        const { data, error } = await _sb.rpc('glr_vendas_por_uf', { p_contas: [...new Set(lojas.map(l => String(l.id)))], p_de: new Date(`${de}T00:00:00-03:00`).toISOString(), p_ate: new Date(`${somaDias(hoje, 1)}T00:00:00-03:00`).toISOString() });
+        if (minha !== vez) return;
+        if (error) throw error;
+        st.linhas = Array.isArray(data) ? data : [];
+      } catch (e) {
+        if (minha !== vez) return;
+        st.erro = /glr_vendas_por_uf|function|PGRST202|42883/i.test(`${e?.code || ''} ${e?.message || ''}`) ? 'sem-funcao' : (e?.message || String(e));
+      }
+      render();
+    }
+    window._pxUfPer = k => { st.per = k; gravarLS('glr_px_uf_per', k); carregar(); };
+    window._pxUfMkt = k => { st.mkt = k; st.todos = false; gravarLS('glr_px_uf_mkt', k); render(); };
+    window._pxUfTodos = () => { st.todos = !st.todos; render(); };
+    await carregar();
+  }
+
   // ── Analítico ─────────────────────────────────────────────────
   Router.register('meu-analitico', async (params, el) => {
     el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>Analítico</h1><p>Como as suas vendas estão evoluindo mês a mês, em cada marketplace, por dia da semana, e quanto foi cancelado ou devolvido.</p></div></div><div id="px-root"><div class="card px-vazio">Carregando…</div></div></div>`;
@@ -211,6 +325,7 @@
         ${kpi('Cancelado no mês', R$(mUlt.canc), vendido(mUlt) > 0 ? `${pct(mUlt.canc / vendido(mUlt) * 100)} do vendido` : '')}
         ${kpi('Devolvido/reembolsado', R$(mUlt.dev), vendido(mUlt) > 0 ? `${pct(mUlt.dev / vendido(mUlt) * 100)} do vendido` : '')}
       </div>
+      <section class="card px-card" id="px-uf" style="margin-bottom:14px"></section>
       <div class="px-grid">
         <section class="card px-card"><h3>Faturamento por mês</h3><div class="px-sub">sem cancelados e devoluções · mês atual parcial</div>${barras(ord.map(m => ({ rot: rotM(m), v: meses[m].fat })), { fmt: R0 })}</section>
         <section class="card px-card"><h3>Pedidos e unidades por mês</h3><div class="px-leg"><span><i style="background:var(--accent)"></i>pedidos</span><span><i style="background:#10b981"></i>unidades</span></div>${barras(ord.map(m => ({ rot: rotM(m), v: meses[m].ped, v2: meses[m].un })), { cor2: '#10b981' })}</section>
@@ -227,6 +342,7 @@
         ${porLoja()}
       </div>
       <p class="px-nota">Fonte: a base de vendas da GLR, desde ${primeiroDia ? primeiroDia.split('-').reverse().join('/') : '—'} (a base guarda os últimos ~3 meses). Faturamento sem cancelados e devoluções. Para lucro por produto, veja Financeiro.</p>`;
+    montarUf(el, lojas);
   });
 
   // ── Projeção do mês (módulo liberado por acesso: cfg.projecao) ─────
