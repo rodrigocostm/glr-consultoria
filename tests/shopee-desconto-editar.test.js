@@ -75,12 +75,13 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 async function tela({confirma = () => true, retorna, semLista = false, tipo = 'Discount Promotions', detalheId = 20, sinalSemCampanha = false, variacoes = false, semCusto = false} = {}) {
   const box = {innerHTML:''}, lucro = {innerHTML:''}, margem = {innerHTML:''}, botao = {};
+  const camposLote=Object.fromEntries(['pms-ed-preco-40','pms-ed-preco-41','pms-ed-valor-todas','pms-ed-aviso-todas','pms-ed-contagem'].map(id=>[id,{}]));
   const toasts=[], writes=[], confs=[];
   const storage = new Map([['glr_pms_aba',JSON.stringify('desc')],['glr_vendas_custo_catalogo',JSON.stringify(semCusto?{}:variacoes?{'30':75,'30#40':45,'30#41':80}:{'30':48})]]);
   const origem = ambiente({modelos:true});
   const ctx = vm.createContext({
     console, Date, setTimeout,
-    document:{getElementById:k=>({'pm-shopee':box,'pms-ed-lucro-40':lucro,'pms-ed-margem-40':margem,'pms-salvar-desconto':botao}[k]??null)},
+    document:{getElementById:k=>({'pm-shopee':box,'pms-ed-lucro-40':lucro,'pms-ed-margem-40':margem,'pms-salvar-desconto':botao,...camposLote}[k]??null)},
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
     GLR:{ctx:{},confirmar:(...args)=>{confs.push(args);return confirma();},avisar:(...a)=>toasts.push(a)},
     MarketplaceAPI:{
@@ -104,7 +105,7 @@ async function tela({confirma = () => true, retorna, semLista = false, tipo = 'D
   await new Promise(r=>setImmediate(r));
   ctx._pmsConta('10');
   await new Promise(r=>setImmediate(r));
-  return {ctx,box,lucro,margem,botao,writes,confs};
+  return {ctx,box,lucro,margem,botao,writes,confs,camposLote};
 }
 test('aba Descontos: prévia de margem, confirmação e envio apenas para a loja/variação escolhida',async()=>{
  const {ctx,box,lucro,margem,botao,writes,confs}=await tela();
@@ -244,4 +245,40 @@ test('sem custo e anúncio em campanha não recebem sugestão de novo desconto',
  a.ctx._pmsAba('anuncio');assert.doesNotMatch(a.box.innerHTML,/>Usar sugestão</);
  const b=await tela({semLista:true,tipo:'platform_sale'});
  b.ctx._pmsAba('anuncio');assert.doesNotMatch(b.box.innerHTML,/>Usar sugestão</);
+});
+
+test('lápis: um mesmo preço preenche as variações da campanha, mas só envia após revisar e confirmar',async()=>{
+ const {ctx,box,writes,confs,camposLote}=await tela({retorna:(_,p)=>({ok:true,precos:p.precos.map(x=>({model_id:x.model_id,preco_centavos:x.preco_novo_centavos}))})});
+ ctx._pmsAbrirEdicao('20','30','40');
+ assert.match(box.innerHTML,/Aplicar a todas/);
+ assert.match(box.innerHTML,/id="pms-ed-valor-todas"[^>]*value="89,00"/);
+ ctx._pmsPrecoEdicao('40','65,90');
+ assert.equal(camposLote['pms-ed-valor-todas'].value,'65,90');
+ ctx._pmsAplicarPrecoTodasEdicao();
+ assert.equal(camposLote['pms-ed-preco-40'].value,'65,90');
+ assert.equal(camposLote['pms-ed-preco-41'].value,'65,90');
+ assert.equal(camposLote['pms-ed-contagem'].textContent,'2 preço(s) alterado(s)');
+ assert.equal(writes.length,0);
+ assert.equal(confs.length,0);
+ await ctx._pmsSalvarEdicao();
+ assert.equal(writes.length,1);
+ assert.equal(writes[0][0],'glr_shopee_editar_desconto');
+ assert.deepEqual(JSON.parse(JSON.stringify(writes[0][1].precos)),[
+   {model_id:'40',preco_atual_centavos:8900,preco_novo_centavos:6590},
+   {model_id:'41',preco_atual_centavos:6900,preco_novo_centavos:6590}
+ ]);
+});
+test('lápis: preço comum não válido para qualquer variante não sobrescreve rascunhos',async()=>{
+ const {ctx,box,writes,camposLote}=await tela();
+ ctx._pmsAbrirEdicao('20','30');
+ assert.match(box.innerHTML,/id="pms-ed-valor-todas"[^>]*value=""/);
+ ctx._pmsPrecoEdicao('40','66,00');
+ ctx._pmsCampoPrecoTodasEdicao('95,01'); // menor que o cheio do Branco, acima do Preto
+ ctx._pmsAplicarPrecoTodasEdicao();
+ assert.match(camposLote['pms-ed-aviso-todas'].textContent,/menor preço cheio/);
+ assert.equal(camposLote['pms-ed-contagem'].textContent,'1 preço(s) alterado(s)');
+ ctx._pmsAba('desc');
+ assert.match(box.innerHTML,/id="pms-ed-preco-40"[^>]*value="66,00"/);
+ assert.match(box.innerHTML,/id="pms-ed-preco-41"[^>]*value="69,00"/);
+ assert.equal(writes.length,0);
 });
