@@ -294,7 +294,15 @@ async function handler(req, res) {
   }
 
   if (!contasPermitidas && !ACOES_EQUIPE.has(action)) return res.status(403).json({ error: `Ação '${action}' não permitida via proxy` });
-  const p = params || {};
+  let p = params || {};
+  if (action === 'shopee_get_item_promotion') {
+    if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
+    const idValido = v => /^\d{1,16}$/.test(String(v ?? '')) && Number.isSafeInteger(Number(v)) && Number(v) > 0;
+    if (!idValido(p.shopId) || !Array.isArray(p.item_id_list) || !p.item_id_list.length || p.item_id_list.length > 50 || !p.item_id_list.every(idValido)) {
+      return res.status(400).json({ error: 'Informe a loja Shopee e até 50 anúncios válidos.' });
+    }
+    p = {shopId:Number(p.shopId),item_id_list:[...new Set(p.item_id_list.map(Number))]};
+  }
   if (action === 'glr_shopee_editar_desconto') {
     if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
     const editar = require('./_shopee-discount-edit').editar;
