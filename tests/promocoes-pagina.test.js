@@ -4,25 +4,35 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync('js/pages-promocoes.js','utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
-function montou({pref={}, portal=false, contas, falhaAgente=false} = {}) {
+function montou({pref={}, portal=false, contas, falhaAgente=false,promocoesML} = {}) {
   const nodes = new Map();
   const control = () => ({ innerHTML:'', textContent:'', hidden:true, style:{}, classList:{toggle(){}}, dataset:{} });
   const select = control();
   select.value = ''; select.options = [];
   select.addEventListener = (evt, f) => { select.evento = f; };
-  let listCalls=0, shCalls=0, consultas=[], rota;
+  let listCalls=0, shCalls=0, adsCalls=0, consultas=[], rota;
   const storage = new Map(Object.entries(pref));
   const ctx = vm.createContext({
-    console, Date,
+    console, Date, setTimeout,
+    GLRPromoML:require('../js/promocoes-ml-aplicar'),
+    GLRPromoAds:{
+      lerMes:async()=>{adsCalls++;return {pct:60,valor:600};},
+      obterManual:()=>{adsCalls++;return 50;},
+      selecionar:(n)=>({pct:n,fonte:'manual'})
+    },
+    glrApiFetch:async()=>({ok:true,json:async()=>promocoesML||{itens:[]}}),
     Router:{register:(k,f)=>{if(k==='promocoes') rota=f}},
     document:{getElementById:k=>nodes.get(k),querySelectorAll:()=>[]},
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,String(v))},
     GLR:{clientes:[],ctx:{},nomeConta:()=> 'Loja',quandoClientes:()=>{}},
     MarketplaceAPI:{
       listAccounts(){listCalls++;return contas ? contas(listCalls) : Promise.resolve([]);},
-      call(k, p){consultas.push([k,p]); return Promise.resolve({data:{results:[]}});}
+      call(k, p){consultas.push([k,p]);
+        if(k==='ml_listing_fees')return Promise.resolve({data:{sale_fee_details:{percentage_fee:12,fixed_fee:4}}});
+        if(k==='raw')return Promise.resolve({data:{coverage:{all_country:{list_cost:10}}}});
+        return Promise.resolve({data:{results:[]}});}
     },
-    _sb:{from(){return {select(){return this},eq(){return Promise.resolve({data:[],error:falhaAgente?{message:'rede indisponível'}:null})}}}},
+    _sb:{auth:{getSession:async()=>({data:{session:{user:{id:'fixture'}}}})},from(){return {select(){return this},eq(){return Promise.resolve({data:[],error:falhaAgente?{message:'rede indisponível'}:null})}}}},
     PromoShopee:{abrir(){shCalls++;}},
     _portalConfig:portal,
   });
@@ -33,7 +43,7 @@ function montou({pref={}, portal=false, contas, falhaAgente=false} = {}) {
     nodes.set('promo-sel-conta',select);
   }};
   rota({},box);
-  return {ctx,nodes,select,consultas,calls:()=>listCalls,shCalls:()=>shCalls};
+  return {ctx,nodes,select,consultas,calls:()=>listCalls,shCalls:()=>shCalls,adsCalls:()=>adsCalls,storage};
 }
 test('preferência inválida volta ao Mercado Livre e aba sem conta não fica em branco', async()=>{
   const t=montou({pref:{glr_promo_mkt:'antigo',glr_promo_aba:'auto'}});
@@ -84,4 +94,29 @@ test('lista de campanhas do ML aceita resposta encapsulada e mostra erro quando 
   assert.equal(read({results:[]}).length,0);
   assert.throws(()=>read({data:{message:'formato estranho'}}),/formato reconhecido/);
   assert.throws(()=>read({data:{error:'permissão negada'}}),/permissão negada/);
+});
+
+test('Mercado Livre: recomendação e margem ignoram Ads manual e TACOS, mantendo frete, tarifas e demais despesas',async()=>{
+  const pref={glr_promo_aba:'auto',glr_promo_ads_pct:JSON.stringify({ml:{'10':50}}),
+    glr_aliquotas:'{"10":5}',glr_vendas_linhas:'[{"tipo":"pct","valor":2},{"tipo":"fixo","valor":3}]',
+    glr_vendas_custo_catalogo:'{"MLB1234":40}'};
+  const t=montou({pref,contas:async()=>[{marketplace:'ml',external_id:'10',nickname:'Loja'}],promocoesML:{em:Date.now(),itens:[{
+    id:'MLB1234',titulo:'Produto exemplo',preco:150,cat:'A',tipo:'gold_special',mercadoEnvios:true,promos:[
+      {id:'a',status:'candidate',type:'SMART',price:100},
+      {id:'b',status:'candidate',type:'PRICE_DISCOUNT',min_discounted_price:80,max_discounted_price:130,suggested_discounted_price:80}
+    ]
+  }]}});
+  await tick();await tick();
+  const tela=()=>t.nodes.get('pm-auto').innerHTML;
+  assert.match(tela(),/Margem antes de Ads/);
+  assert.doesNotMatch(tela(),/pm-ads|Ajuste manual|TACOS do mês/);
+  assert.match(tela(),/ajustado para bater a margem/);
+  assert.match(tela(),/R\$\s*86,37/);
+  assert.match(tela(),/>15,0%/);
+  t.ctx._pmEscolha('MLB1234',0);
+  assert.match(tela(),/>24,0%/); // R$100 - R$16 de tarifa - R$10 frete - R$40 custo - R$7 percentuais - R$3 fixos.
+  assert.match(tela(),/lucro R\$\s*24,00/);
+  assert.match(tela(),/frete R\$\s*10,00/);
+  assert.equal(t.adsCalls(),0);
+  assert.equal(t.storage.get('glr_promo_ads_pct'),pref.glr_promo_ads_pct);
 });

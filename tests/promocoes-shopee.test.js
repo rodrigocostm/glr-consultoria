@@ -25,11 +25,14 @@ test('margem sem custo fica vazia, nunca zero', () => {
   assert.ok(r.taxa > 0);
 });
 
-test('margem com custo, imposto, ADS e despesa fixa', () => {
-  // 150 − 41 (tabela) − 60 custo − 150×(6+4)% − 2 fixo = 32 → 21,33%
-  const r = calc.margemNoPreco(150, 60, null, { imp: 6, extraPct: 0, extraFixo: 2, ads: 4 });
-  perto(r.lucro, 32);
-  perto(r.margem, 32 / 150 * 100);
+test('margem não desconta Ads e mantém custo, imposto, taxa, despesa percentual e fixa', () => {
+  // 150 − 41 (tabela) − 60 custo − 150×(6+2)% − 2 fixo = 35.
+  const d = {imp:6,extraPct:2,extraFixo:2};
+  const r = calc.margemNoPreco(150,60,null,d);
+  perto(r.lucro,35);
+  perto(r.margem,35/150*100);
+  assert.deepEqual(calc.margemNoPreco(150,60,null,{...d,ads:45}),r);
+  assert.equal(calc.precoMinimo(60,.77,{...d,ads:45},15),calc.precoMinimo(60,.77,d,15));
 });
 
 test('preço mínimo devolve um preço que fecha a margem mínima (tabela por faixa)', () => {
@@ -140,7 +143,8 @@ test('sugere faixa de 5, 10 e 15% só quando o preço do desconto mantém a marg
  const o=calc.opcaoRecomendadaShopee(x);assert.equal(o.preco,61.2);
  perto(o.margem,calc.margemNoPreco(o.preco,20.65,null,d).margem);
  const x2=calc.opcoesDescontoShopee(modelo,20.65,null,{...d,ads:26},15);
- assert.equal(x2.length,0);
+ assert.deepEqual(x2,x);
+ assert.deepEqual(calc.opcoesDescontoShopee(modelo,42,null,d,15),[]);
 });
 test('sugestão considera a taxa na nova faixa e não recomenda aumento, produto sem custo ou sem estoque',()=>{
  const d={...semDesp,imp:4};
