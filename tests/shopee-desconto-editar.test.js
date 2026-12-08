@@ -182,3 +182,31 @@ test('D&G ASSIS: more:false é uma lista vazia normal e a marca do catálogo nã
  assert.doesNotMatch(box.innerHTML,/promoção não confirmada|preço abaixo do original|Editar desconto/);
  assert.match(box.innerHTML,/>nenhuma</);
 });
+test('D&G ASSIS: a aba vazia e o produto sem promoção oferecem Criar desconto',async()=>{
+ const {ctx,box,writes,confs}=await tela({semLista:true,sinalSemCampanha:true,retorna:()=>({ok:true,discount_id:55})});
+ assert.match(box.innerHTML,/Nenhum desconto da loja confirmado/);
+ assert.match(box.innerHTML,/\+ Criar desconto/);
+ ctx._pmsAba('anuncio');assert.match(box.innerHTML,/_pmsNovoDesconto\('30'\)/);
+ ctx._pmsNovoDesconto('30');
+ assert.match(box.innerHTML,/Criar desconto comum na Shopee/);
+ ctx._pmsCampoNovoDesconto('nome','Teste de desconto');
+ ctx._pmsCampoNovoDesconto('preco','81,90');
+ ctx._pmsCampoNovoDesconto('limite','1');
+ assert.equal(writes.length,0);
+ await ctx._pmsEnviarNovoDesconto();
+ assert.equal(writes.length,1);
+ assert.equal(writes[0][0],'glr_shopee_criar_desconto');
+ assert.equal(writes[0][1].shopId,'10');
+ assert.equal(writes[0][1].preco_centavos,8190);
+ assert.equal(writes[0][1].limite,1);
+ assert.match(confs[0][0],/Teste de desconto.*Aparador.*81,90/s);
+ assert.match(box.innerHTML,/Desconto nº 55 confirmado na Shopee/);
+});
+test('cancelar a criação de desconto não dispara ação de escrita',async()=>{
+ const {ctx,writes}=await tela({semLista:true,sinalSemCampanha:true,confirma:()=>false});
+ ctx._pmsNovoDesconto('30');
+ ctx._pmsCampoNovoDesconto('nome','Teste de desconto');
+ ctx._pmsCampoNovoDesconto('preco','81,90');
+ await ctx._pmsEnviarNovoDesconto();
+ assert.equal(writes.length,0);
+});
