@@ -25,3 +25,73 @@ if ('IntersectionObserver' in window) {
   },{threshold:0.2});
   targets.forEach(e => io.observe(e));
 }
+
+// Only the Método GLR landing page owns this opt-in. Use Meta's image Pixel
+// so no third-party JavaScript can run on the authenticated portal's origin.
+(() => {
+  const panel = document.getElementById('marketing-consent');
+  const settings = document.getElementById('marketing-settings');
+  const reject = document.getElementById('marketing-reject');
+  const accept = document.getElementById('marketing-accept');
+  if (!panel || !settings || !reject || !accept) return;
+  const key = 'glr-metodo-marketing-v1';
+  const sixMonths = 180*24*60*60*1000;
+  let sent = false;
+  let reopened = false;
+
+  function sendPageView() {
+    if (sent || location.origin !== 'https://consultoriaglr.com.br' ||
+        !/^\/metodo-glr(?:\/index\.html|\/)?$/.test(location.pathname)) return;
+    sent = true;
+    const landing = new URL('https://consultoriaglr.com.br/metodo-glr');
+    const clickId = new URLSearchParams(location.search).get('fbclid');
+    // Keep attribution for a Meta ad click without sending arbitrary query
+    // strings, such as an email or a referral from another part of the site.
+    if (clickId && /^[a-zA-Z0-9._-]{1,512}$/.test(clickId)) landing.searchParams.set('fbclid',clickId);
+    const url = new URL('https://www.facebook.com/tr');
+    url.search = new URLSearchParams({ id:'441794228714622', ev:'PageView', dl:landing.href, ts:String(Date.now()) });
+    const pixel = document.createElement('img');
+    pixel.hidden = true;
+    pixel.className = 'marketing-pixel';
+    pixel.alt = '';
+    pixel.width = 1;
+    pixel.height = 1;
+    pixel.referrerPolicy = 'no-referrer';
+    pixel.src = url.href;
+    document.body.append(pixel);
+  }
+
+  function readChoice() {
+    try {
+      const value = JSON.parse(localStorage.getItem(key));
+      const age = Date.now()-value?.at;
+      if (age>=0 && age<sixMonths && ['accepted','rejected'].includes(value?.choice)) return value.choice;
+    } catch (_) { /* Storage can be unavailable; opt-in is off by default. */ }
+    return null;
+  }
+
+  function display(visible) {
+    panel.hidden = !visible;
+    settings.setAttribute('aria-expanded',String(visible));
+  }
+
+  function choose(choice) {
+    try { localStorage.setItem(key,JSON.stringify({ choice, at:Date.now() })); } catch (_) {}
+    display(false);
+    if (reopened) settings.focus();
+    reopened = false;
+    if (choice === 'accepted') sendPageView();
+  }
+
+  reject.addEventListener('click',() => choose('rejected'));
+  accept.addEventListener('click',() => choose('accepted'));
+  settings.addEventListener('click',() => {
+    reopened = true;
+    display(true);
+    reject.focus();
+  });
+  settings.hidden = false;
+  const choice = readChoice();
+  display(choice === null);
+  if (choice === 'accepted') sendPageView();
+})();
