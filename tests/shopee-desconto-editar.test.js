@@ -74,13 +74,13 @@ test('localiza o produto também em uma página seguinte do desconto',async()=>{
 const fs = require('node:fs');
 const vm = require('node:vm');
 async function tela({confirma = () => true, retorna, semLista = false, tipo = 'Discount Promotions', detalheId = 20, sinalSemCampanha = false, variacoes = false, semCusto = false} = {}) {
-  const box = {innerHTML:''}, prev = {innerHTML:''}, botao = {};
+  const box = {innerHTML:''}, lucro = {innerHTML:''}, margem = {innerHTML:''}, botao = {};
   const toasts=[], writes=[], confs=[];
   const storage = new Map([['glr_pms_aba',JSON.stringify('desc')],['glr_vendas_custo_catalogo',JSON.stringify(semCusto?{}:variacoes?{'30':75,'30#40':45,'30#41':80}:{'30':48})]]);
   const origem = ambiente({modelos:true});
   const ctx = vm.createContext({
     console, Date, setTimeout,
-    document:{getElementById:k=>({'pm-shopee':box,'pms-previa-desconto':prev,'pms-salvar-desconto':botao}[k]??null)},
+    document:{getElementById:k=>({'pm-shopee':box,'pms-ed-lucro-40':lucro,'pms-ed-margem-40':margem,'pms-salvar-desconto':botao}[k]??null)},
     localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
     GLR:{ctx:{},confirmar:(...args)=>{confs.push(args);return confirma();},avisar:(...a)=>toasts.push(a)},
     MarketplaceAPI:{
@@ -104,14 +104,19 @@ async function tela({confirma = () => true, retorna, semLista = false, tipo = 'D
   await new Promise(r=>setImmediate(r));
   ctx._pmsConta('10');
   await new Promise(r=>setImmediate(r));
-  return {ctx,box,prev,botao,writes,confs};
+  return {ctx,box,lucro,margem,botao,writes,confs};
 }
 test('aba Descontos: prévia de margem, confirmação e envio apenas para a loja/variação escolhida',async()=>{
- const {ctx,box,prev,botao,writes,confs}=await tela();
+ const {ctx,box,lucro,margem,botao,writes,confs}=await tela();
  assert.match(box.innerHTML,/Editar desconto/);
- ctx._pmsAbrirEdicao('20','30'); assert.match(box.innerHTML,/role="region" aria-label="Editar desconto Shopee"/);
- ctx._pmsPrecoEdicao('100,01'); assert.equal(botao.disabled,true);
- ctx._pmsPrecoEdicao('82,09'); assert.match(prev.innerHTML,/Margem estimada antes de Ads/);
+ ctx._pmsAbrirEdicao('20','30');
+ assert.match(box.innerHTML,/<td class="pm-n"><input id="pms-ed-preco-40"/);
+ assert.match(box.innerHTML,/<td class="pm-n"><input id="pms-ed-preco-41"/);
+ assert.doesNotMatch(box.innerHTML,/aria-label="Editar desconto Shopee"|Escolher variação/);
+ ctx._pmsPrecoEdicao('40','100,01'); assert.equal(botao.disabled,true);
+ ctx._pmsPrecoEdicao('40','49,00');assert.match(lucro.innerHTML,/Prejuízo/);
+ ctx._pmsPrecoEdicao('40','82,09'); assert.match(lucro.innerHTML,/Com lucro/);
+ assert.match(margem.innerHTML,/pm-chip/);
  assert.equal(botao.disabled,false);
  assert.equal(writes.length,0);
  await ctx._pmsSalvarEdicao();
@@ -123,12 +128,12 @@ test('aba Descontos: prévia de margem, confirmação e envio apenas para a loja
 });
 test('cancelar ou trocar de loja no diálogo não envia edição',async()=>{
  const a=await tela({confirma:()=>false});
- a.ctx._pmsAbrirEdicao('20','30');a.ctx._pmsPrecoEdicao('79,90');
+ a.ctx._pmsAbrirEdicao('20','30');a.ctx._pmsPrecoEdicao('40','79,90');
  await a.ctx._pmsSalvarEdicao();
  assert.equal(a.writes.length,0);
  let aceite;
  const b=await tela({confirma:()=>new Promise(r=>{aceite=r;})});
- b.ctx._pmsAbrirEdicao('20','30');b.ctx._pmsPrecoEdicao('79,90');
+ b.ctx._pmsAbrirEdicao('20','30');b.ctx._pmsPrecoEdicao('40','79,90');
  const acao=b.ctx._pmsSalvarEdicao();
  b.ctx._pmsConta('11');aceite(true);
  await acao;
@@ -136,7 +141,7 @@ test('cancelar ou trocar de loja no diálogo não envia edição',async()=>{
 });
 test('estado pendente bloqueia outro envio sem atualização',async()=>{
  const {ctx,writes,box}=await tela({retorna:()=>({ok:false,pendente:true,mensagem:'Atualize para conferir.'})});
- ctx._pmsAbrirEdicao('20','30');ctx._pmsPrecoEdicao('79,90');
+ ctx._pmsAbrirEdicao('20','30');ctx._pmsPrecoEdicao('40','79,90');
  await ctx._pmsSalvarEdicao();await ctx._pmsSalvarEdicao();
  assert.match(box.innerHTML,/Atualize para conferir/);
  assert.equal(writes.length,1);

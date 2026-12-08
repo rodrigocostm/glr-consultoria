@@ -55,7 +55,7 @@ const ACOES_EQUIPE = new Set([
   'shopee_get_discount_list','shopee_get_discount','shopee_get_item_promotion','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
   'glr_shopee_adicionar_desconto', // inclui um anúncio em uma campanha confirmada; só equipe
   'glr_shopee_criar_desconto', // equipe; criação validada e conferida na Shopee
-  'glr_shopee_editar_desconto', // preço promocional; apenas equipe e um produto/variação por confirmação
+  'glr_shopee_editar_desconto', // preços promocionais; apenas equipe e um produto por confirmação
   // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
   'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
   // Produtos: variações (modelos) do anúncio para lançar custo por variação — leitura
