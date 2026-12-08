@@ -22,7 +22,7 @@ function lerEntrada(p = {}) {
   if (!shopId || !discount_id || !item_id || model_id == null) throw new Error('Selecione uma loja, um desconto e um produto válidos.');
   for (const n of [anterior, novo]) if (!Number.isInteger(n) || n < 1 || n > 100000000) throw new Error('Informe um preço válido com até dois decimais.');
   if (anterior === novo) throw new Error('O novo preço é igual ao atual.');
-  return {shopId, discount_id, item_id, model_id, anterior, novo};
+  return {shopId:String(shopId), discount_id, item_id, model_id, anterior, novo};
 }
 async function acharOferta(tiops, p, leitura = true) {
   for (let page_no = 1; page_no <= 30; page_no++) {
@@ -50,7 +50,8 @@ async function editar(tiops, entrada) {
   if (it.cheio == null || p.novo >= it.cheio) throw new Error('O novo preço promocional precisa ficar abaixo do preço cheio confirmado pela Shopee.');
   const item = {item_id: p.item_id};
   if (it.comVariacao) item.model_list = [{model_id: p.model_id, model_promotion_price: p.novo / 100}];
-  else item.item_promotion_price = p.novo / 100;
+  // Contrato Tiops: promotion_price no item, model_promotion_price na variação.
+  else item.promotion_price = p.novo / 100;
   let falhaTecnica = null, rejeicao = null;
   try {
     const d = resposta(await tiops('shopee_update_discount_item', {shopId: p.shopId, discount_id: p.discount_id, item_list: [item]}));

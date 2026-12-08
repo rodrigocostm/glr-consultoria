@@ -167,6 +167,9 @@ function numeroOferta(r) {
 // qualquer origem; só get_discount confirma que a campanha é da loja e editável.
 function listaDescontos(d) {
   const a = Array.isArray(d) ? d : d?.discount_list ?? d?.discounts;
+  // Nesta integração, Shopee omite discount_list quando o último resultado é vazio.
+  // Só aceita como vazio o envelope terminal sem outro conteúdo, não um erro solto.
+  if (a == null && d?.more === false && Object.keys(d).every(k => ['discount_list','discounts','more','total_count'].includes(k)) && (d.total_count == null || Number(d.total_count) === 0)) return [];
   if (!Array.isArray(a)) throw new Error('A Shopee não retornou uma lista de descontos reconhecida.');
   return a;
 }
@@ -176,11 +179,11 @@ function origensDasPromocoes(d, ids, agora) {
   for (const item of d.success_list) {
     const itemId = String(item.item_id ?? '');
     if (!permitidos.has(itemId)) continue;
+    if (!origens.has(itemId)) origens.set(itemId, new Set());
     for (const p of (Array.isArray(item.promotion) ? item.promotion : [])) {
       if (!p || !(Number(p.end_time) > agora) || !(Number(p.start_time) > 0)) continue;
       const tipo = String(p.promotion_type || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
       if (!tipo) continue;
-      if (!origens.has(itemId)) origens.set(itemId, new Set());
       origens.get(itemId).add(tipo);
       const id = String(p.promotion_id ?? '');
       if (/^(discount|discount_promotion|discount_promotions|seller_discount)$/.test(tipo) && /^\d{1,16}$/.test(id) && Number.isSafeInteger(Number(id)) && Number(id) > 0) {
@@ -371,7 +374,8 @@ async function carregar() {
               const modelos = (b.models || []).map(m => ({ id: m.model_id, nome: m.model_name || (m.tier_index || []).join('/'), atual: parseFloat(m.price_info?.[0]?.current_price), orig: parseFloat(m.price_info?.[0]?.original_price), estoque: m.stock_info_v2?.summary_info?.total_available_stock ?? null })).filter(m => m.atual > 0);
               const atual = modelos.length ? Math.min(...modelos.map(m => m.atual)) : parseFloat(pi.current_price ?? b.price_min);
               const orig = modelos.length ? Math.min(...modelos.map(m => m.orig || m.atual)) : parseFloat(pi.original_price) || atual;
-              st.itens[String(b.item_id)] = { id: String(b.item_id), nome: b.item_name, foto: b.image?.image_url_list?.[0] || '', atual, orig, modelos, promo: !!(b.has_promotion || (b.models || []).some(m => m.has_promotion) || (orig > 0 && atual < orig - 0.01)), estoque: b.stock_info_v2?.summary_info?.total_available_stock ?? null, categoria: b.category_id ?? null };
+              const precoReduzido = modelos.length ? modelos.some(m=>m.orig > m.atual + .009) : orig > atual + .009;
+              st.itens[String(b.item_id)] = { id: String(b.item_id), nome: b.item_name, foto: b.image?.image_url_list?.[0] || '', atual, orig, modelos, precoReduzido, promo: b.has_promotion === true || (b.models || []).some(m => m.has_promotion === true) || precoReduzido, estoque: b.stock_info_v2?.summary_info?.total_available_stock ?? null, categoria: b.category_id ?? null };
             }
           }
         } catch (e) { aviso('Anúncios', e); }
@@ -483,7 +487,13 @@ function linhasAnuncio() {
     const pMin = precoMinimo(a.custo, rzDe(it.id), d, m);
     const folga = pMin != null && it.atual > 0 ? Math.max(0, (1 - pMin / it.atual) * 100) : null;
     const onde = [emDesc.has(it.id) && 'desconto', emFlash.has(it.id) && 'relâmpago'].filter(Boolean);
-    if (!onde.length && it.promo) onde.push((st.origensPromocoes[it.id] || []).some(tipo=>/^(platform_|low_price|deep_discount)/.test(tipo)) ? 'campanha da Shopee' : 'preço promocional sem desconto da loja confirmado');
+    if (!onde.length && it.promo) {
+      const tipos = st.origensPromocoes[it.id];
+      if (tipos?.some(tipo=>/^(platform_|low_price|deep_discount)/.test(tipo))) onde.push('campanha da Shopee');
+      else if (it.precoReduzido) onde.push('preço abaixo do original');
+      else if (tipos?.length) onde.push('promoção não editável aqui');
+      else if (!tipos) onde.push('promoção não confirmada');
+    }
     return { ...it, ...a, pMin, folga, onde, descontos:emDesc.get(it.id)||[], sit: situacao(a.margem, m) };
   });
 }
@@ -656,7 +666,7 @@ window._pmsSalvarEdicao = async () => {
 };
 
 function htmlDescontos() {
-  if (!st.descontos.length) return `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando os descontos…' : '<b>Nenhum desconto da loja confirmado para edição.</b><p>Um anúncio com preço promocional pode estar em Oferta relâmpago ou em campanha da Shopee. Só os descontos comuns identificados nesta loja aparecem aqui.</p>'}</div>`;
+  if (!st.descontos.length) return `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando os descontos…' : '<b>Nenhum desconto da loja confirmado para edição.</b><p>A Shopee não listou descontos comuns ativos ou programados para editar nesta loja. O preço do anúncio, por si só, não confirma que ele está em um desconto da loja.</p>'}</div>`;
   const m = margemMin();
   const c = estadoEdicao();
   return st.descontos.map(ds => {
