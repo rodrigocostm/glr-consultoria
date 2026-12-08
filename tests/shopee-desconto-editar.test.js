@@ -1,0 +1,139 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {editar} = require('../api/_shopee-discount-edit');
+const entrada = {shopId:'10',discount_id:'20',item_id:'30',model_id:'0',preco_atual_centavos:8900,preco_novo_centavos:8209};
+function ambiente(opts = {}) {
+  let preco = opts.preco ?? 89, primeira = true;
+  const calls = [], item = () => opts.modelos ? {item_id:30,purchase_limit:3,model_list:[{model_id:40,model_promotion_price:preco,model_original_price:100},{model_id:41, model_promotion_price:69,model_original_price:95}]} : {item_id:30,item_promotion_price:preco,item_original_price:100,purchase_limit:2};
+  async function t(action,p) {
+    calls.push({action,p});
+    if (action === 'shopee_get_discount') {
+      const pagina = opts.paginado && p.page_no === 1;
+      if (opts.perdeLeitura && !primeira) throw new Error('timeout');
+      if (!pagina) primeira = false;
+      return {status:200,data:{error:'',response:{discount_id:opts.outroDesconto ?? 20, end_time: Date.now()/1000 + (opts.terminou?-10:10000), item_list:pagina ? [] : [item()], more:pagina}}};
+    }
+    if (opts.rejeita) return {data:{response:{count:0,error_list:[{item_id:30,fail_message:'fora da regra'}]}}};
+    if (!opts.semConfirma) preco = p.item_list[0].model_list?.[0].model_promotion_price ?? p.item_list[0].item_promotion_price;
+    if (opts.perdeEnvio) throw new Error('timeout');
+    return {data:{error:'',response:{discount_id:20,count:1}}};
+  }
+  return {calls,t};
+}
+test('edita um preço em centavos e verifica no mesmo desconto; não envia limites nem estoque',async()=>{
+ const {t,calls}=ambiente();
+ assert.deepEqual(await editar(t,entrada),{ok:true,preco_centavos:8209});
+ assert.equal(calls.length,3);
+ assert.deepEqual(calls[1],{action:'shopee_update_discount_item',p:{shopId:10,discount_id:20,item_list:[{item_id:30,item_promotion_price:82.09}]}});
+ assert.equal(calls[2].p.shopId,10);
+});
+test('restringe a edição a uma única variação existente',async()=>{
+ const a=ambiente({modelos:true});
+ await editar(a.t,{...entrada,model_id:'40'});
+ assert.deepEqual(a.calls[1].p.item_list,[{item_id:30,model_list:[{model_id:40,model_promotion_price:82.09}]}]);
+ const b=ambiente({modelos:true});
+ await assert.rejects(()=>editar(b.t,{...entrada,model_id:'42'}),/variação não está/);
+ assert.equal(b.calls.length,1);
+});
+test('sem loja ou sem dois decimais no máximo, bloqueia antes de chamar integração',async()=>{
+ const {t,calls}=ambiente();
+ for(const p of [{shopId:null},{preco_novo_centavos:89.32},{preco_novo_centavos:0},{preco_novo_centavos:8900}])
+  await assert.rejects(()=>editar(t,{...entrada,...p}));
+ assert.equal(calls.length,0);
+});
+test('não grava desconto de outra resposta, expirado, preço desatualizado ou acima do preço cheio',async()=>{
+ for(const [o,p,err] of [[{outroDesconto:21},{},/não confirmou/],[{terminou:true},{},/já terminou/],[{preco:79},{},/preço mudou/],[{},{preco_novo_centavos:10000},/abaixo do preço cheio/]]){
+  const {t,calls}=ambiente(o);
+  await assert.rejects(()=>editar(t,{...entrada,...p}),err);
+  assert.equal(calls.length,1);
+ }
+});
+test('reconhece resposta HTTP 200 com recusa no item e não repete a escrita',async()=>{
+ const {t,calls}=ambiente({rejeita:true});
+ await assert.rejects(()=>editar(t,entrada),/fora da regra/);
+ assert.equal(calls.filter(x=>x.action.includes('update')).length,1);
+});
+test('confirma por releitura mesmo com timeout no envio',async()=>{
+ const {t,calls}=ambiente({perdeEnvio:true});
+ assert.equal((await editar(t,entrada)).ok,true);
+ assert.equal(calls.filter(x=>x.action.includes('update')).length,1);
+});
+test('sem confirmação não declara sucesso',async()=>{
+ for(const o of [{semConfirma:true},{perdeLeitura:true}]){
+  const {t,calls}=ambiente(o), r=await editar(t,entrada);
+  assert.equal(r.ok,false);
+  assert.equal(r.pendente,true);
+  assert.equal(calls.length,3);
+ }
+});
+test('localiza o produto também em uma página seguinte do desconto',async()=>{
+ const {t,calls}=ambiente({paginado:true});
+ assert.equal((await editar(t,entrada)).ok,true);
+ assert.deepEqual(calls.filter(c=>c.action.includes('get')).map(c=>c.p.page_no),[1,2,1,2]);
+});
+const fs = require('node:fs');
+const vm = require('node:vm');
+async function tela({confirma = () => true, retorna} = {}) {
+  const box = {innerHTML:''}, prev = {innerHTML:''}, botao = {};
+  const toasts=[], writes=[], confs=[];
+  const storage = new Map([['glr_pms_aba',JSON.stringify('desc')],['glr_vendas_custo_catalogo',JSON.stringify({'30':48})]]);
+  const origem = ambiente({modelos:true});
+  const ctx = vm.createContext({
+    console, Date, setTimeout,
+    document:{getElementById:k=>({'pm-shopee':box,'pms-previa-desconto':prev,'pms-salvar-desconto':botao}[k]??null)},
+    localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)},
+    GLR:{ctx:{},confirmar:(...args)=>{confs.push(args);return confirma();},avisar:(...a)=>toasts.push(a)},
+    MarketplaceAPI:{
+      listAccounts:async()=>[{marketplace:'shopee',external_id:'10',nickname:'Loja A'},{marketplace:'shopee',external_id:'11',nickname:'Loja B'}],
+      call:async (a,p) => {
+        if (a==='shopee_get_discount_list') return {response:{discount_list:p.discount_status==='ongoing' ? [{discount_id:20,discount_name:'Desconto A'}]:[],more:false}};
+        if (a==='shopee_get_discount') return {response:{item_list:[{item_id:30,item_name:'Aparador',model_list:[{model_id:40,model_name:'Branco',model_promotion_price:89,model_original_price:100},{model_id:41,model_name:'Preto',model_promotion_price:69,model_original_price:95}]}]}};
+        if (a==='shopee_list_items') return {response:{item:[]}};
+        return {response:{}};
+      },
+      _call:async (a,p) => {writes.push([a,p]);return retorna ? retorna(a,p) : editar(origem.t,p);}
+    },
+  });
+  ctx.window=ctx;
+  vm.runInContext(fs.readFileSync('js/promocoes-shopee.js','utf8'),ctx);
+  ctx.PromoShopee.abrir();
+  await new Promise(r=>setImmediate(r));
+  ctx._pmsConta('10');
+  await new Promise(r=>setImmediate(r));
+  return {ctx,box,prev,botao,writes,confs};
+}
+test('aba Descontos: prévia de margem, confirmação e envio apenas para a loja/variação escolhida',async()=>{
+ const {ctx,box,prev,botao,writes,confs}=await tela();
+ assert.match(box.innerHTML,/Editar desconto/);
+ ctx._pmsAbrirEdicao('20','30'); assert.match(box.innerHTML,/role="region" aria-label="Editar desconto Shopee"/);
+ ctx._pmsPrecoEdicao('100,01'); assert.equal(botao.disabled,true);
+ ctx._pmsPrecoEdicao('82,09'); assert.match(prev.innerHTML,/Margem estimada antes de Ads/);
+ assert.equal(botao.disabled,false);
+ assert.equal(writes.length,0);
+ await ctx._pmsSalvarEdicao();
+ assert.match(confs[0][0],/Loja A \(10\).*?Desconto A.*?Branco/s);
+ assert.equal(writes[0][0],'glr_shopee_editar_desconto');
+ assert.equal(writes[0][1].preco_novo_centavos,8209);
+ assert.equal(writes[0][1].model_id,'40');
+ assert.match(box.innerHTML,/atualizado e confirmado na Shopee/);
+});
+test('cancelar ou trocar de loja no diálogo não envia edição',async()=>{
+ const a=await tela({confirma:()=>false});
+ a.ctx._pmsAbrirEdicao('20','30');a.ctx._pmsPrecoEdicao('79,90');
+ await a.ctx._pmsSalvarEdicao();
+ assert.equal(a.writes.length,0);
+ let aceite;
+ const b=await tela({confirma:()=>new Promise(r=>{aceite=r;})});
+ b.ctx._pmsAbrirEdicao('20','30');b.ctx._pmsPrecoEdicao('79,90');
+ const acao=b.ctx._pmsSalvarEdicao();
+ b.ctx._pmsConta('11');aceite(true);
+ await acao;
+ assert.equal(b.writes.length,0);
+});
+test('estado pendente bloqueia outro envio sem atualização',async()=>{
+ const {ctx,writes,box}=await tela({retorna:()=>({ok:false,pendente:true,mensagem:'Atualize para conferir.'})});
+ ctx._pmsAbrirEdicao('20','30');ctx._pmsPrecoEdicao('79,90');
+ await ctx._pmsSalvarEdicao();await ctx._pmsSalvarEdicao();
+ assert.match(box.innerHTML,/Atualize para conferir/);
+ assert.equal(writes.length,1);
+});

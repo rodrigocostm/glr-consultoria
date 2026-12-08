@@ -53,6 +53,7 @@ const ACOES_EQUIPE = new Set([
   'shopee_update_price','shopee_update_stock','shopee_upload_image',
   // Promoções da Shopee (js/promocoes-shopee.js): leitura
   'shopee_get_discount_list','shopee_get_discount','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
+  'glr_shopee_editar_desconto', // preço promocional; apenas equipe e um produto/variação por confirmação
   // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
   'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
   // Produtos: variações (modelos) do anúncio para lançar custo por variação — leitura
@@ -87,9 +88,9 @@ function gravarConsumoTelas() {
     'telas').catch(() => {}));
 }
 
-async function tiops(apiKey, action, params) {
+async function tiops(apiKey, action, params, signal) {
   consumo.contar(action);
-  const r = await fetch('https://mcp.tiops.com.br', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey }, body: JSON.stringify({ action, params }) });
+  const r = await fetch('https://mcp.tiops.com.br', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey }, body: JSON.stringify({ action, params }), signal });
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(j?.error || `Tiops ${r.status}`);
   return j;
@@ -294,6 +295,14 @@ async function handler(req, res) {
 
   if (!contasPermitidas && !ACOES_EQUIPE.has(action)) return res.status(403).json({ error: `Ação '${action}' não permitida via proxy` });
   const p = params || {};
+  if (action === 'glr_shopee_editar_desconto') {
+    if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
+    const editar = require('./_shopee-discount-edit').editar;
+    try {
+      const t = (a, q) => tiops(apiKey, a, q, AbortSignal.timeout(9000));
+      return res.status(200).json(await editar(t, p));
+    } catch (e) { return res.status(400).json({ error: e.message || 'Não foi possível editar o desconto.' }); }
+  }
   if (contasPermitidas) {
     // Portal: apenas consultas explicitamente permitidas e custo validado.
     if ((!ALLOWED_ACTIONS.has(action) && !CRIACAO_PORTAL.has(action) && action !== 'glr_portal_salvar_custo' && action !== 'glr_portal_produtos' && !/^glr_nfe_|^glr_estoque_|^glr_portal_(ncm|salvar_ncm)$/.test(action) && !CATALOGO_LIVRE.has(action)) || action === 'raw' || BLOQUEADAS_PORTAL.test(action)) return res.status(403).json({ error: 'Ação não disponível no portal' });
