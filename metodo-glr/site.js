@@ -16,7 +16,7 @@ for (const link of document.querySelectorAll('[data-checkout]')) {
 }
 if ('IntersectionObserver' in window) {
   const bar = document.querySelector('.mobile-cta');
-  const targets = document.querySelectorAll('#compra, .offer-card');
+  const targets = document.querySelectorAll('#compra [data-checkout], .offer-buy [data-checkout]');
   const seen = new Set();
   const io = new IntersectionObserver(entries => {
     for (const item of entries) { if (item.isIntersecting) seen.add(item.target); else seen.delete(item.target); }
