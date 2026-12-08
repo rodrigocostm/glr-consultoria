@@ -132,3 +132,21 @@ test('janelas retornadas em formas alternativas mantêm a janela válida e não 
   assert.deepEqual(janelasShopee({ time_slot_list:[] },10),[]);
   assert.throws(()=>janelasShopee({},10),/não trouxe a lista/);
 });
+test('sugere faixa de 5, 10 e 15% só quando o preço do desconto mantém a margem mínima',()=>{
+ const modelo={orig:68,atual:68,estoque:3};
+ const d={...semDesp,imp:4};
+ const x=calc.opcoesDescontoShopee(modelo,20.65,null,d,15);
+ assert.deepEqual(x.map(o=>o.faixa),[5,10,15]);
+ const o=calc.opcaoRecomendadaShopee(x);assert.equal(o.preco,61.2);
+ perto(o.margem,calc.margemNoPreco(o.preco,20.65,null,d).margem);
+ const x2=calc.opcoesDescontoShopee(modelo,20.65,null,{...d,ads:26},15);
+ assert.equal(x2.length,0);
+});
+test('sugestão considera a taxa na nova faixa e não recomenda aumento, produto sem custo ou sem estoque',()=>{
+ const d={...semDesp,imp:4};
+ const op=calc.opcoesDescontoShopee({orig:102,atual:102},50,null,d,15);
+ for(const x of op)assert.ok(calc.margemNoPreco(x.preco,50,null,d).margem>=15);
+ assert.deepEqual(calc.opcoesDescontoShopee({orig:102,atual:81},40,null,d,15),[]);
+ assert.deepEqual(calc.opcoesDescontoShopee({orig:102,atual:102,estoque:0},25,null,d,15),[]);
+ assert.deepEqual(calc.opcoesDescontoShopee({orig:102,atual:102},null,null,d,15),[]);
+});

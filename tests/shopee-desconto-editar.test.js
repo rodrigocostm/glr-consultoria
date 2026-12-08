@@ -73,10 +73,10 @@ test('localiza o produto também em uma página seguinte do desconto',async()=>{
 });
 const fs = require('node:fs');
 const vm = require('node:vm');
-async function tela({confirma = () => true, retorna, semLista = false, tipo = 'Discount Promotions', detalheId = 20, sinalSemCampanha = false} = {}) {
+async function tela({confirma = () => true, retorna, semLista = false, tipo = 'Discount Promotions', detalheId = 20, sinalSemCampanha = false, variacoes = false, semCusto = false} = {}) {
   const box = {innerHTML:''}, prev = {innerHTML:''}, botao = {};
   const toasts=[], writes=[], confs=[];
-  const storage = new Map([['glr_pms_aba',JSON.stringify('desc')],['glr_vendas_custo_catalogo',JSON.stringify({'30':48})]]);
+  const storage = new Map([['glr_pms_aba',JSON.stringify('desc')],['glr_vendas_custo_catalogo',JSON.stringify(semCusto?{}:variacoes?{'30':75,'30#40':45,'30#41':80}:{'30':48})]]);
   const origem = ambiente({modelos:true});
   const ctx = vm.createContext({
     console, Date, setTimeout,
@@ -90,7 +90,7 @@ async function tela({confirma = () => true, retorna, semLista = false, tipo = 'D
         if (a==='shopee_get_discount_list') return {response:{discount_list:!semLista && p.discount_status==='ongoing' ? [{discount_id:20,discount_name:'Desconto A'}]:[],more:false}};
         if (a==='shopee_get_discount') return {response:{discount_id:detalheId,discount_name:'Desconto A',status:'ongoing',item_list:[{item_id:30,item_name:'Aparador',model_list:[{model_id:40,model_name:'Branco',model_promotion_price:89,model_original_price:100},{model_id:41,model_name:'Preto',model_promotion_price:69,model_original_price:95}]}]}};
         if (a==='shopee_list_items') return {response:{item:semLista?[{item_id:30}]:[]}};
-        if (a==='shopee_get_items_batch') return {response:{item_list:[{item_id:30,item_name:'Aparador',has_promotion:true,price_info:[{current_price:sinalSemCampanha?100:89,original_price:100}]}]}};
+        if (a==='shopee_get_items_batch') return {response:{item_list:[{item_id:30,item_name:'Aparador',has_promotion:true,price_info:[{current_price:sinalSemCampanha?100:89,original_price:100}],models:variacoes?[{model_id:40,model_name:'Branco',price_info:[{current_price:100,original_price:100}]},{model_id:41,model_name:'Preto',price_info:[{current_price:100,original_price:100}]}]:[]}]}};
         if (a==='shopee_get_item_promotion') return {response:{success_list:[sinalSemCampanha?{item_id:30}:{item_id:30,promotion:[{promotion_type:tipo,promotion_id:20,model_id:40,start_time:Date.now()/1000-3600,end_time:Date.now()/1000+3600}]}]}};
         return {response:{}};
       },
@@ -209,4 +209,29 @@ test('cancelar a criação de desconto não dispara ação de escrita',async()=>
  ctx._pmsCampoNovoDesconto('preco','81,90');
  await ctx._pmsEnviarNovoDesconto();
  assert.equal(writes.length,0);
+});
+test('usa a sugestão da variação elegível e preenche o rascunho sem publicar',async()=>{
+ const {ctx,box,writes,confs}=await tela({semLista:true,sinalSemCampanha:true,variacoes:true});
+ ctx._pmsAba('anuncio');
+ assert.match(box.innerHTML,/_pmsUsarSugestao\('30','40',10\)/);
+ assert.match(box.innerHTML,/R\$\s*90,00/);
+ assert.match(box.innerHTML,/Com sugestão/);
+ ctx._pmsUsarSugestao('30','40',10);
+ assert.match(box.innerHTML,/Criar desconto comum na Shopee/);
+ assert.match(box.innerHTML,/id="pms-preco-novo-desconto"[^>]*value="90,00"/);
+ assert.match(box.innerHTML,/value="40" selected>Branco/);
+ assert.match(box.innerHTML,/Sugestões da GLR/);
+ assert.equal(writes.length,0);
+ assert.equal(confs.length,0);
+ ctx._pmsAplicarSugestao(5);
+ // Ao reapresentar a tela, o preço já reflete o novo botão de sugestão.
+ ctx._pmsAba('anuncio');
+ assert.match(box.innerHTML,/id="pms-preco-novo-desconto"[^>]*value="95,00"/);
+ assert.equal(writes.length,0);
+});
+test('sem custo e anúncio em campanha não recebem sugestão de novo desconto',async()=>{
+ const a=await tela({semLista:true,sinalSemCampanha:true,semCusto:true});
+ a.ctx._pmsAba('anuncio');assert.doesNotMatch(a.box.innerHTML,/>Usar sugestão</);
+ const b=await tela({semLista:true,tipo:'platform_sale'});
+ b.ctx._pmsAba('anuncio');assert.doesNotMatch(b.box.innerHTML,/>Usar sugestão</);
 });

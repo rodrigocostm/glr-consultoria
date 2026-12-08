@@ -195,7 +195,26 @@ function origensDasPromocoes(d, ids, agora) {
   return {descontos,origens};
 }
 
-const calc = { listaDescontos, origensDasPromocoes, FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
+// Faixas de sugestão GLR, não são preços indicados pela Shopee. A margem
+// é recalculada no valor proposto: a taxa de tabela pode mudar de faixa.
+function opcoesDescontoShopee(modelo, custo, rz, d, minima) {
+  const cheio=Number(modelo?.orig), atual=Number(modelo?.atual), alvo=Number(minima);
+  if (!(cheio>0 && atual>0 && custo>0) || ![cheio,atual,custo,alvo].every(Number.isFinite) || (modelo?.estoque!=null && Number(modelo.estoque)===0)) return [];
+  const base=Math.round(cheio*100), atualC=Math.round(atual*100);
+  if (!Number.isSafeInteger(base) || !Number.isSafeInteger(atualC)) return [];
+  const lim=Math.max(0,alvo);
+  return [5,10,15].flatMap(faixa=>{
+    // Arredonda para cima sem ultrapassar o desconto anunciado.
+    const centavos=Math.ceil(base*(100-faixa)/100);
+    if(centavos<=0 || centavos>=atualC || centavos>=base)return [];
+    const preco=centavos/100, r=margemNoPreco(preco,custo,rz,d);
+    if(!Number.isFinite(r?.margem)||r.margem+1e-8<lim)return [];
+    return [{faixa,centavos,preco,desconto:(1-centavos/base)*100,margem:r.margem,lucro:r.lucro}];
+  });
+}
+const opcaoRecomendadaShopee = opcoes => opcoes.find(x=>x.faixa===10) || opcoes.at(-1) || null;
+
+const calc = { opcoesDescontoShopee, opcaoRecomendadaShopee, listaDescontos, origensDasPromocoes, FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
 if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
 // ── Tela ──
@@ -236,20 +255,39 @@ function despesas() {
   const ads = adsAtual().pct ?? 0;
   return { imp, extraPct, extraFixo, ads };
 }
-function custoDe(id, nome) {
-  const cat = lerJSON('glr_vendas_custo_catalogo', {});
+function contextoMargemShopee() {
+  const clienteId=GLR.ctx?.clienteDaConta?.('shopee',st.conta)||'';
+  const porItem=new Map();
+  if(clienteId && window.GLRProductCost){
+    const produtos=lerJSON('glr_produtos',[]);
+    for(const p of (Array.isArray(produtos)?produtos:[])){
+      if(!p||String(p.clienteId)!==String(clienteId))continue;
+      for(const a of (p.anuncios||[])){
+        if(a.mkt!=='shopee'||String(a.conta)!==String(st.conta))continue;
+        const k=String(a.id);
+        if(!porItem.has(k))porItem.set(k,[]);
+        if(!porItem.get(k).includes(p))porItem.get(k).push(p);
+      }
+    }
+  }
+  return {clienteId,porItem,cat:lerJSON('glr_vendas_custo_catalogo',{}),d:despesas(),minima:margemMin()};
+}
+function custoDe(id, nome, modelo, ctx) {
+  const c=ctx||contextoMargemShopee(), cat=c.cat;
+  const variacao_id=Number(modelo)>0?String(modelo):'';
   if (window.GLRProductCost) {
-    const r = GLRProductCost.resolve({ itens: [{ item_id: String(id), nome, qtd: 1 }], catalogo: cat, produtos: lerJSON('glr_produtos', []), clienteId: GLR.ctx?.clienteDaConta?.('shopee', st.conta) || '', mkt: 'shopee', contaId: st.conta });
+    const r = GLRProductCost.resolve({ itens: [{ item_id: String(id), nome, qtd: 1, variacao_id }], catalogo:cat, produtos:c.porItem.get(String(id))||[], clienteId:c.clienteId, mkt:'shopee', contaId:st.conta });
     if (r?.total > 0) return r.total;
   }
-  const v = parseFloat(cat[nome]) || parseFloat(cat[String(id)]);
+  const v = (variacao_id ? parseFloat(cat[id+'#'+variacao_id]) : 0) || parseFloat(cat[nome]) || parseFloat(cat[String(id)]);
   return v > 0 ? v : null;
 }
 const rzDe = id => { const v = st.sinais?.[String(id)]?.rz; return v != null && isFinite(v) ? v : null; };
 const nomeDe = (id, alt) => st.itens[String(id)]?.nome || alt || `Anúncio ${id}`;
-function avaliar(id, nome, preco) {
-  const custo = custoDe(id, nomeDe(id, nome));
-  return { custo, ...(margemNoPreco(preco, custo, rzDe(id), despesas()) || {}) };
+function avaliar(id, nome, preco, modelo, ctx) {
+  const c=ctx||contextoMargemShopee();
+  const custo = custoDe(id, nomeDe(id, nome), modelo, c);
+  return { custo, ...(margemNoPreco(preco, custo, rzDe(id), c.d) || {}) };
 }
 
 // ── Contas Shopee ──
@@ -463,9 +501,9 @@ async function carregar() {
 
 // ── Montagem das linhas ──
 // pior variação de um item numa promoção (a de menor margem)
-function linhaPromo(it) {
+function linhaPromo(it, c = contextoMargemShopee()) {
   const nome = nomeDe(it.id, it.nome);
-  const ms = it.modelos.map(m => ({ ...m, ...avaliar(it.id, nome, m.promo), desc: m.orig > 0 ? (1 - m.promo / m.orig) * 100 : null }));
+  const ms = it.modelos.map(m => ({ ...m, ...avaliar(it.id, nome, m.promo, m.id, c), desc: m.orig > 0 ? (1 - m.promo / m.orig) * 100 : null }));
   const comM = ms.filter(m => m.margem != null);
   const pior = comM.length ? comM.reduce((a, b) => (b.margem < a.margem ? b : a)) : ms[0];
   return { ...it, nome, foto: it.foto || st.itens[it.id]?.foto || '', ms, pior, semCusto: !comM.length };
@@ -473,7 +511,7 @@ function linhaPromo(it) {
 const situacao = (mg, m) => mg == null ? 'semcusto' : mg >= m ? 'bate' : 'abaixo';
 
 function linhasAnuncio() {
-  const m = margemMin(), d = despesas();
+  const ctx = contextoMargemShopee(), m = ctx.minima, d = ctx.d;
   const emDesc = new Map();
   for (const ds of st.descontos) if (!ds.erro && idDesconto(ds.id)) {
     for (const i of ds.itens) if (i.modelos.length) {
@@ -483,7 +521,8 @@ function linhasAnuncio() {
   }
   const emFlash = new Set(st.flash.flatMap(x => x.itens.map(i => i.id)));
   return Object.values(st.itens).map(it => {
-    const a = avaliar(it.id, it.nome, it.atual);
+    const modelo = it.modelos?.find(x=>x.atual===it.atual);
+    const a = avaliar(it.id, it.nome, it.atual, modelo?.id, ctx);
     const pMin = precoMinimo(a.custo, rzDe(it.id), d, m);
     const folga = pMin != null && it.atual > 0 ? Math.max(0, (1 - pMin / it.atual) * 100) : null;
     const onde = [emDesc.has(it.id) && 'desconto', emFlash.has(it.id) && 'relâmpago'].filter(Boolean);
@@ -494,7 +533,7 @@ function linhasAnuncio() {
       else if (tipos?.length) onde.push('promoção não editável aqui');
       else if (!tipos) onde.push('promoção não confirmada');
     }
-    return { ...it, ...a, pMin, folga, onde, descontos:emDesc.get(it.id)||[], sit: situacao(a.margem, m) };
+    return { ...it, ...a, pMin, folga, onde, descontos:emDesc.get(it.id)||[], sugestoes:onde.length?[]:sugestoesPorAnuncio(it,ctx), sit: situacao(a.margem, m) };
   });
 }
 
@@ -509,7 +548,8 @@ const card = (k, rot, n, sub, cor, ativo) => `<button class="pm-card ${ativo ? '
 
 function tabelaPromoItens(itens, chave, extraCols, desconto) {
   const m = margemMin();
-  const linhas = itens.filter(i => i.modelos.length).map(linhaPromo).sort((a, b) => (a.pior?.margem ?? 999) - (b.pior?.margem ?? 999));
+  const c = contextoMargemShopee();
+  const linhas = itens.filter(i => i.modelos.length).map(i=>linhaPromo(i,c)).sort((a, b) => (a.pior?.margem ?? 999) - (b.pior?.margem ?? 999));
   if (!linhas.length) return '<div class="pm-mut" style="padding:10px">Nenhum produto nesta promoção.</div>';
   return `<div style="overflow-x:auto"><table class="pm-tab"><thead><tr><th>Produto</th><th class="pm-n">Preço cheio</th><th class="pm-n">Preço na promoção</th><th class="pm-n">Desconto</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem</th>${extraCols ? '<th>Na campanha</th>' : desconto ? '<th>Ações</th>' : ''}</tr></thead><tbody>
     ${linhas.map(l => {
@@ -537,14 +577,14 @@ function tabelaPromoItens(itens, chave, extraCols, desconto) {
 const dataInputDesconto = ms => new Date(ms).toLocaleString('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(' ','T');
 const unixDesconto = s => /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(s) ? Math.floor(Date.parse(s+':00-03:00')/1000) : NaN;
 function modelosNovoDesconto(it) {
-  return it?.modelos?.length ? it.modelos : it ? [{id:0,nome:'',orig:it.orig,atual:it.atual}] : [];
+  return it?.modelos?.length ? it.modelos : it ? [{id:0,nome:'',orig:it.orig,atual:it.atual,estoque:it.estoque}] : [];
 }
 function calcNovoDesconto() {
   const e=st.nova, it=e && st.itens[e.item];
   const m=modelosNovoDesconto(it).find(x=>String(x.id)===e?.modelo);
   const cheio=Number(m?.orig ?? m?.atual), base=Math.round(cheio*100);
   const n=precoDesconto(e?.preco), ini=unixDesconto(e?.inicio), fim=unixDesconto(e?.fim), limite=e?.limite==='' ? 0 : (/^\d{1,4}$/.test(e?.limite??'') ? Number(e.limite):NaN);
-  const preco = n ? n/100 : null, margem = preco && it ? avaliar(it.id,it.nome,preco).margem : null;
+  const preco = n ? n/100 : null, margem = preco && it && m ? avaliar(it.id,it.nome,preco,m.id).margem : null;
   const avisos=[];
   if(!it || !m) avisos.push('Selecione o anúncio e a variação.');
   if(!e?.nome.trim()||e.nome.trim().length<2) avisos.push('Informe um nome para a campanha.');
@@ -585,16 +625,17 @@ function htmlNovoDesconto() {
       <label>Preço promocional (R$) <input id="pms-preco-novo-desconto" class="form-input" type="text" inputmode="decimal" value="${h(e.preco)}" oninput="window._pmsCampoNovoDesconto('preco',this.value)" ${travado?'disabled':''}></label>
       <label>Limite por comprador <input class="form-input" type="text" inputmode="numeric" placeholder="Sem limite" value="${h(e.limite)}" oninput="window._pmsCampoNovoDesconto('limite',this.value)" ${travado?'disabled':''}></label>
     </div>
+    ${htmlBotoesSugestaoShopee(v)}
     <p id="pms-previa-novo-desconto" aria-live="polite">${htmlPreviaNovoDesconto(v)}</p>
     <p class="pm-mut" id="pms-valida-novo-desconto">${h(v.avisos[0] || '')}</p>
     ${e.msg ? `<p role="status">${h(e.msg)}</p>` : ''}
     <div class="pmc-rodape"><button class="btn btn-primary btn-sm" id="pms-enviar-novo-desconto" type="button" onclick="window._pmsEnviarNovoDesconto()" ${travado||v.avisos.length?'disabled':''}>${e.salvando?'Conferindo na Shopee…':e.retomar?'Adicionar produto à campanha':'Revisar e criar'}</button><span class="pm-mut">A Shopee exige início com pelo menos 1 hora de antecedência.</span></div>
   </div>`;
 }
-window._pmsNovoDesconto = (item='') => {
+window._pmsNovoDesconto = (item='',sug=null) => {
   if (!st.conta || st.carregando || st.nova?.salvando || st.edicao?.salvando) return;
   const ini=Date.now()+90*60000, it=st.itens[item];
-  st.nova={conta:st.conta,item:it?.id||'',modelo:it?.modelos?.length?'':'0',nome:'',busca:'',preco:'',limite:'',inicio:dataInputDesconto(ini),fim:dataInputDesconto(ini+86400000)};
+  st.nova={conta:st.conta,item:it?.id||'',modelo:sug?.modelo||(it?.modelos?.length?'':'0'),nome:sug?.nome||'',busca:'',preco:sug?.preco||'',limite:'',inicio:dataInputDesconto(ini),fim:dataInputDesconto(ini+86400000)};
   render();
   document.getElementById('pms-novo-desconto')?.scrollIntoView?.({block:'nearest'});
 };
@@ -630,7 +671,8 @@ window._pmsEnviarNovoDesconto = async () => {
   if (!e||e.salvando||e.incerto||e.ok||v.avisos.length||e.conta!==st.conta||st.carregando||!['anuncio','desc'].includes(st.aba)) return;
   const g=geracao, loja=st.contas.find(x=>x.id===e.conta)?.nome||e.conta;
   e.salvando=true;render();
-  const av=v.margem==null?'\nMargem não calculada. Confira o custo.':v.margem<margemMin()?'\nA margem estimada ('+P(v.margem)+') está abaixo da mínima.':'';
+  const notaAds=adsAtual().pct==null?' (antes de Ads)':'';
+  const av=v.margem==null?'\nMargem não calculada. Confira o custo.':v.margem<margemMin()?'\nA margem estimada de '+P(v.margem)+notaAds+' está abaixo da mínima.':'\nMargem estimada: '+P(v.margem)+notaAds+'.';
   const msg=`Loja: ${loja} (${e.conta})\nCampanha: ${e.nome.trim()}${e.retomar?' · nº '+e.retomar:''}\nProduto: ${v.it.nome || v.it.id}${v.m.nome?' · '+v.m.nome:''}\nPreço: ${R(v.cheio)} → ${R(v.n/100)} (−${P(v.desconto)})\nPeríodo: ${dataBR(v.ini)} até ${dataBR(v.fim)} (Brasília)\nLimite por comprador: ${v.limite||'sem limite'}${av}`;
   try {
     if(!(await GLR.confirmar(msg,{titulo:e.retomar?'Adicionar o produto ao desconto?':'Criar desconto comum na Shopee?',ok:e.retomar?'Adicionar na Shopee':'Criar na Shopee',perigo:true})))return;
@@ -653,27 +695,72 @@ window._pmsEnviarNovoDesconto = async () => {
     }
   } finally {e.salvando=false;if(e===st.nova)render();}
 };
+function sugestoesParaModelo(it,m,ctx) {
+  if(!it || !m || st.carregando || !idDesconto(it.id) || !idDesconto(m.id) || m.estoque===0)return [];
+  const c=ctx||contextoMargemShopee();
+  return opcoesDescontoShopee(m,custoDe(it.id,it.nome,m.id,c),rzDe(it.id),c.d,c.minima);
+}
+function sugestoesPorAnuncio(it,ctx) {
+  return modelosNovoDesconto(it).map(m=>{
+    const opcoes=sugestoesParaModelo(it,m,ctx);
+    return {m,opcoes,principal:opcaoRecomendadaShopee(opcoes)};
+  }).filter(x=>x.principal)
+    .sort((a,b)=>(b.principal.faixa===10)-(a.principal.faixa===10) || b.principal.margem-a.principal.margem || String(a.m.id).localeCompare(String(b.m.id)));
+}
+const temDescOuPromocao = id => st.descontos.some(d=>d.itens.some(i=>i.id===id)) || st.flash.some(f=>f.itens.some(i=>i.id===id)) || (st.itens[id]?.promo && (st.itens[id].precoReduzido || !st.origensPromocoes[id] || st.origensPromocoes[id].length));
+function htmlBotoesSugestaoShopee(v) {
+  if (!v.it || !v.m || v.e.salvando || v.e.incerto || v.e.ok || v.e.retomar || temDescOuPromocao(v.it.id)) return '';
+  const opcoes=sugestoesParaModelo(v.it,v.m), escolhida=opcaoRecomendadaShopee(opcoes);
+  if (!opcoes.length) return '';
+  return `<div class="pms-sug-form"><b>Sugestões da GLR</b><span class="pm-mut"> Escolha uma opção ou digite seu preço. Nada é enviado nesta etapa.</span>
+    <div class="pms-sug-opcoes">${opcoes.map(x=>`<button type="button" class="btn btn-secondary btn-sm" onclick="window._pmsAplicarSugestao(${x.faixa})">${x===escolhida?'Sugestão · ':''}−${P(x.desconto)} · ${R(x.preco)} · margem ${P(x.margem)}</button>`).join('')}</div></div>`;
+}
+window._pmsAplicarSugestao = faixa => {
+  const v=calcNovoDesconto(), e=v.e;
+  if(!e || e.salvando || e.incerto || e.ok || e.retomar || !v.it || temDescOuPromocao(v.it.id))return;
+  const x=sugestoesParaModelo(v.it,v.m).find(x=>x.faixa===faixa); if(!x)return;
+  const campo=document.getElementById('pms-preco-novo-desconto'), valor=x.preco.toFixed(2).replace('.',',');
+  if(campo)campo.value=valor;
+  window._pmsCampoNovoDesconto('preco',valor);
+};
+function celulaSugestaoShopee(x) {
+  const s=x.sugestoes[0], o=s?.principal;
+  if(!o)return x.onde.length ? '<span class="pm-mut">Já em promoção ou a confirmar</span>' : '<span class="pm-mut">Sem sugestão dentro da margem</span>';
+  return `<div class="pms-sug-cel"><b>${R(o.preco)}</b> <span class="pm-tag" style="--c:var(--green)">−${P(o.desconto)}</span>
+    ${s.m.nome?`<div class="pm-mut">${h(s.m.nome)}</div>`:''}
+    <div class="pm-mut">${P(o.margem)} de margem ${adsAtual().pct==null?'(antes de Ads)':''}</div>
+    <button type="button" class="btn btn-primary btn-sm" onclick="window._pmsUsarSugestao('${h(x.id)}','${h(s.m.id)}',${o.faixa})" ${st.nova?.salvando||st.edicao?.salvando?'disabled':''}>Usar sugestão</button></div>`;
+}
+window._pmsUsarSugestao = (item,modelo,faixa) => {
+  if(!st.conta || st.carregando || st.nova?.salvando || st.edicao?.salvando || !idDesconto(item) || !idDesconto(modelo) || temDescOuPromocao(item))return;
+  const it=st.itens[item], m=modelosNovoDesconto(it).find(x=>String(x.id)===modelo);
+  const sug=sugestoesParaModelo(it,m).find(x=>x.faixa===faixa);
+  if(!sug)return;
+  window._pmsNovoDesconto(item,{modelo,preco:sug.preco.toFixed(2).replace('.',','),nome:('Desconto '+(it.nome||it.id)).slice(0,50)});
+};
+
 const botaoNovoDesconto=(item='')=>`<button class="btn btn-primary btn-sm" type="button" onclick="window._pmsNovoDesconto('${h(item)}')" ${st.carregando||st.nova?.salvando||st.edicao?.salvando?'disabled':''}>+ Criar desconto</button>`;
 
 function htmlAnuncio() {
   const m = margemMin(), todas = linhasAnuncio();
-  const F = { todos: todas, promo: todas.filter(x => x.onde.length), folga: todas.filter(x => !x.onde.length && x.folga != null && x.folga >= 5), abaixo: todas.filter(x => x.sit === 'abaixo'), semcusto: todas.filter(x => x.sit === 'semcusto') };
-  const lista = (F[st.filtro] || todas).slice().sort((a, b) => (b.folga ?? -1) - (a.folga ?? -1));
+  const F = { todos: todas, promo: todas.filter(x => x.onde.length), folga: todas.filter(x => x.sugestoes.length), abaixo: todas.filter(x => x.sit === 'abaixo'), semcusto: todas.filter(x => x.sit === 'semcusto') };
+  const lista = (F[st.filtro] || todas).slice().sort((a, b) => Number(!!b.sugestoes.length)-Number(!!a.sugestoes.length) || (b.folga ?? -1) - (a.folga ?? -1));
   if (!todas.length) return `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando os anúncios…' : 'Nenhum anúncio ativo encontrado nesta loja.'}</div>`;
   return `
     ${htmlNovoDesconto()}
     <div class="pm-cards">
       ${card('todos', 'Anúncios ativos', todas.length, 'margem no preço de hoje', 'var(--accent)', st.filtro === 'todos')}
       ${card('promo', 'Em promoção', F.promo.length, 'desconto ou relâmpago', 'var(--text-muted)', st.filtro === 'promo')}
-      ${card('folga', 'Cabem num desconto', F.folga.length, `fora de promoção, folga ≥ 5% acima de ${P(m)}`, 'var(--green)', st.filtro === 'folga')}
+      ${card('folga', 'Com sugestão', F.folga.length, `preço novo mantendo margem de ${P(Math.max(0,m))}`, 'var(--green)', st.filtro === 'folga')}
       ${card('abaixo', 'Abaixo da margem', F.abaixo.length, `menos de ${P(m)} já no preço de hoje`, 'var(--yellow)', st.filtro === 'abaixo')}
       ${card('semcusto', 'Sem custo', F.semcusto.length, 'cadastre em Produtos para ver a margem', 'var(--red)', st.filtro === 'semcusto')}
     </div>
-    <div class="pm-mut" style="margin-bottom:8px">${lista.length} anúncio(s) · ordenado pelo maior desconto que ainda cabe na margem · preço = a variação mais barata</div>
-    <div class="card" style="padding:0;overflow-x:auto"><table class="pm-tab"><thead><tr><th>Anúncio</th><th class="pm-n">Preço hoje</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem hoje</th><th>Promoção</th><th class="pm-n" title="Maior desconto sobre o preço de hoje que ainda deixa a margem mínima">Desconto máximo na margem</th></tr></thead><tbody>
+    <div class="pm-mut" style="margin-bottom:8px">${lista.length} anúncio(s) · sugestões da GLR primeiro · preço de hoje = variação mais barata. O preço sugerido é uma simulação, não uma campanha da Shopee.</div>
+    <div class="card" style="padding:0;overflow-x:auto"><table class="pm-tab"><thead><tr><th>Anúncio</th><th class="pm-n">Preço hoje</th><th>Sugestão GLR</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem hoje</th><th>Promoção</th><th class="pm-n" title="Maior desconto sobre o preço de hoje que ainda deixa a margem mínima">Desconto máximo na margem</th></tr></thead><tbody>
       ${lista.slice(0, 300).map(x => `<tr>
         <td>${anuncioCel(x.id, x.nome, x.foto)}</td>
         <td class="pm-n"><b>${R(x.atual)}</b>${x.orig > x.atual + 0.01 ? `<div class="pm-mut"><s>${R(x.orig)}</s></div>` : ''}</td>
+        <td>${celulaSugestaoShopee(x)}</td>
         <td class="pm-n">${R(x.taxa)}<br>${fonteTxt(x.fonte)}</td>
         <td class="pm-n">${x.custo == null ? '<span class="pm-mut" style="color:var(--red)">sem custo</span>' : R(x.custo)}</td>
         <td class="pm-n">${x.lucro == null ? '—' : `<span style="color:${x.lucro >= 0 ? 'var(--green)' : 'var(--red)'}">${R(x.lucro)}</span>`}</td>
@@ -708,7 +795,7 @@ function checarEdicao(c) {
   const p = n != null ? n / 100 : 0;
   if (!n) return {erro:'Informe um preço em reais com até duas casas decimais.'};
   if (!cheio || p >= cheio) return {erro:'O preço da promoção deve ficar abaixo do preço cheio.'};
-  const a = avaliar(it.id, it.nome, p);
+  const a = avaliar(it.id, it.nome, p, m.id);
   return {n, atual, mudou:n !== atual, margem:a.margem, desconto:(1-p/cheio)*100};
 }
 function htmlPreviaDesconto(c) {
@@ -791,10 +878,10 @@ window._pmsSalvarEdicao = async () => {
 function htmlDescontos() {
   const criar = `<div style="display:flex;justify-content:flex-end;margin-bottom:10px">${botaoNovoDesconto()}</div>${htmlNovoDesconto()}`;
   if (!st.descontos.length) return criar+`<div class="card pm-vazio">${st.carregando ? '⏳ Buscando os descontos…' : '<b>Nenhum desconto da loja confirmado para edição.</b><p>A Shopee não listou descontos comuns ativos ou programados para editar nesta loja. O preço do anúncio, por si só, não confirma que ele está em um desconto da loja.</p>'}</div>`;
-  const m = margemMin();
+  const m = margemMin(), custos = contextoMargemShopee();
   const c = estadoEdicao();
   return criar+st.descontos.map(ds => {
-    const abaixo = ds.itens.map(linhaPromo).filter(l => l.ms.some(x => x.margem != null && x.margem < m)).length;
+    const abaixo = ds.itens.map(i=>linhaPromo(i,custos)).filter(l => l.ms.some(x => x.margem != null && x.margem < m)).length;
     return `<div class="card pm-bloco">
       <div class="pm-bloco-top"><div><b>${h(ds.nome || 'Desconto')}</b> <span class="pm-tag" style="--c:${ds.status === 'ongoing' ? 'var(--green)' : 'var(--accent)'}">${ds.status === 'ongoing' ? 'em andamento' : 'programado'}</span></div>
       <span class="pm-mut">${dataBR(ds.ini)} até ${dataBR(ds.fim)} · ${ds.itens.length} produto(s)${abaixo ? ` · <b style="color:var(--yellow)">${abaixo} com variação abaixo de ${P(m)}</b>` : ''}</span></div>
@@ -1118,6 +1205,9 @@ function render() {
       #pm-shopee .pmc-off td{opacity:.55}
       #pm-shopee .pmc-rodape{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border)}
       #pm-shopee .pmc-res{padding:10px 12px;border-radius:10px;margin-bottom:8px;font-size:13px;color:var(--text-primary);background:color-mix(in srgb,var(--c) 12%,transparent);border:1px solid color-mix(in srgb,var(--c) 40%,transparent)}
+      #pm-shopee .pms-sug-cel{min-width:180px;display:grid;gap:3px;justify-items:start}
+      #pm-shopee .pms-sug-form{margin:10px 0;padding:10px 12px;background:var(--bg-card-hover);border-radius:9px}
+      #pm-shopee .pms-sug-opcoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
       #pm-shopee .pm-bloco-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
     </style>`;
 }
