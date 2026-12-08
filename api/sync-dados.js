@@ -46,6 +46,7 @@ const GMV_RECENTE_A_CADA_MS = 2 * 3600 * 1000; // GMV Max dos últimos dias (17 
 // Agente de Qualidade de Anúncio (1x por dia por loja, depois das 06:00)
 const qualidadeAg = require('./_qualidade');
 const statusPedido = require('../js/status-pedido');
+const uf = require('./_uf'); // estado de destino do pedido (Analítico → vendas por estado)
 const contasInativas = require('../js/contas-inativas'); // lojas desligadas pelo dono: fora da sync e dos alertas // regra única de pedido válido (somas, comissão, vendômetro)
 
 // Dispara a rodada do Agente nos horários da agenda (o próprio agente trava
@@ -67,6 +68,8 @@ const DIAS_HISTORICO = 90;       // histórico inicial carregado aos poucos
 const DIAS_REPROCESSAR = 45;     // rede de segurança diária (cancelamento/devolução tardia)
 const TEMPO_FUNDO_POR_CONTA_MS = 60000; // histórico/reprocesso: no máx. 1 min por loja por rodada
 const TEMPO_TAXAS_POR_CONTA_MS = 25000; // taxas reais por pedido: no máx. 25 s por loja por rodada
+const TEMPO_UF_POR_CONTA_MS = 12000;   // estado de destino dos pedidos antigos: no máx. 12 s por loja por rodada
+const DIAS_UF = 100;                   // estado preenchido para os pedidos dos últimos 100 dias
 const SEG = 1000;
 const DIA = 86400;
 
@@ -86,6 +89,14 @@ async function sbUpsert(table, rows, onConflict) {
     if (!r.ok) throw new Error(`Supabase upsert ${table}: HTTP ${r.status} ${await r.text().catch(() => '')}`);
   }
 }
+// Atualiza só as colunas do corpo nas linhas do filtro (não mexe em mais nada do pedido)
+async function sbPatch(table, qs, body) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${qs}`, {
+    method: 'PATCH', headers: sbHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }), body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`Supabase patch ${table}: HTTP ${r.status} ${await r.text().catch(() => '')}`);
+}
+const listaIn = ids => encodeURIComponent(ids.map(i => `"${String(i).replace(/"/g, '')}"`).join(','));
 
 async function mcpCall(apiKey, action, params) {
   // 403 "plano cobre até 100 contas" da Tiops vem de vez em quando com o plano ativo: tenta de novo
@@ -196,6 +207,7 @@ function mapearPedidoShopee(shopId, o) {
     situacao: statusPedido.situacaoBase(/CANCEL/i.test(status) ? 'cancelado' : 'valido', status),
     valor_bruto: subtotal > 0 ? subtotal : total,
     valor_itens: subtotal, frete: r2(Math.max(0, total - subtotal)),
+    uf: uf.ufShopee(o), // estado de destino (recipient_address.state, por extenso)
     itens, sincronizado_em: new Date().toISOString(),
   };
 }
@@ -212,7 +224,7 @@ async function gravarPedidos(apiKey, shopId, sns, prazo) {
   for (let i = 0; i < sns.length; i += 50) {
     if (prazo && Date.now() > prazo) return { n, completo: false };
     const lote = sns.slice(i, i + 50);
-    const r = await comRetry(() => mcpCall(apiKey, 'shopee_get_order_detail', { shopId, order_sn_list: lote, response_optional_fields: 'total_amount,item_list,order_status,update_time' }));
+    const r = await comRetry(() => mcpCall(apiKey, 'shopee_get_order_detail', { shopId, order_sn_list: lote, response_optional_fields: 'total_amount,item_list,order_status,update_time,recipient_address' }));
     const linhas = [];
     for (const o of (r.data?.response?.order_list || r.response?.order_list || [])) {
       const linha = mapearPedidoShopee(shopId, o);
@@ -222,11 +234,12 @@ async function gravarPedidos(apiKey, shopId, sns, prazo) {
       // Devolução aceita vem de outra lista (get_return_list) e o pedido segue
       // COMPLETED — não deixa a releitura do pedido desfazer a marcação.
       // Releitura também não pode devolver o cupom do vendedor ao bruto (o pedido não traz o cupom; o escrow traz).
-      const ant = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,cupom:taxas->>cupomVendedor,cupomDet:taxas->detalhes->>voucher_from_seller,moedasDesc:taxas->>moedasDesconto,moedas:taxas->>moedas`).catch(() => []);
+      const ant = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,uf,cupom:taxas->>cupomVendedor,cupomDet:taxas->detalhes->>voucher_from_seller,moedasDesc:taxas->>moedasDesconto,moedas:taxas->>moedas`).catch(() => []);
       const porSn = new Map(ant.map(d => [d.pedido_id, d]));
       for (const l of linhas) {
         const a = porSn.get(l.pedido_id);
         if (a?.situacao === 'devolvido' && l.situacao === 'valido') l.situacao = 'devolvido';
+        if (!l.uf && a?.uf) l.uf = a.uf; // releitura sem endereço não apaga o estado já gravado
         // escrow gravado antes de 27/11/2026 guarda o cupom só em detalhes.voucher_from_seller
         const cupom = parseFloat(a?.cupom ?? a?.cupomDet) || 0;
         const moedas = parseFloat(a?.moedasDesc ?? a?.moedas) || 0; // moedasDesconto desde 01/12/2026; antes só a soma moedas
@@ -853,7 +866,7 @@ function mapearPedidoTikTok(openId, o) {
     marketplace: 'tiktok', conta_id: String(openId), pedido_id: String(o.id),
     criado_em: isoDeUnix(o.create_time), atualizado_mkt: o.update_time ? isoDeUnix(o.update_time) : null,
     status_original: o.status || '', situacao: statusPedido.situacaoBase(status === 'CANCELLED' ? 'cancelado' : 'valido', o.status),
-    valor_bruto: Math.max(0, valor), valor_itens: somaItens, frete: null,
+    valor_bruto: Math.max(0, valor), valor_itens: somaItens, frete: null, uf: uf.ufTikTok(o),
     // líquido e taxas NÃO vão aqui: vêm do acerto (enriquecerTaxasTikTok) e não podem ser apagados a cada atualização
     itens, sincronizado_em: new Date().toISOString(),
   };
@@ -867,6 +880,7 @@ async function gravarPedidosTikTok(apiKey, openId, filtro, prazo) {
     const orders = d.orders || [];
     const linhas = orders.filter(o => o && o.id && o.create_time && String(o.status || '').toUpperCase() !== 'UNPAID').map(o => mapearPedidoTikTok(openId, o));
     if (linhas.length) {
+      await manterUf('tiktok', openId, linhas);
       await sbUpsert('glr_pedidos', [...new Map(linhas.map(l => [l.pedido_id, l])).values()], 'marketplace,conta_id,pedido_id');
       linhas.forEach(l => tocar('tiktok', openId, l.criado_em));
     }
@@ -956,7 +970,7 @@ function mapearPedidoMagalu(accId, o) {
     marketplace: 'magalu', conta_id: String(accId), pedido_id: String(o.code || o.id),
     criado_em: new Date(o.purchased_at || o.created_at).toISOString(), atualizado_mkt: o.updated_at ? new Date(o.updated_at).toISOString() : null,
     status_original: o.status || '', situacao: statusPedido.situacaoBase(/cancel|unapproved/.test(st) ? 'cancelado' : devolvido ? 'devolvido' : 'valido', o.status),
-    valor_bruto: valor, valor_itens: somaItens, frete: r2(centavos(o.amounts?.freight)),
+    valor_bruto: valor, valor_itens: somaItens, frete: r2(centavos(o.amounts?.freight)), uf: uf.ufMagalu(o),
     taxas: { tarifa_venda: comissao }, liquido: null, itens, sincronizado_em: new Date().toISOString(),
   };
 }
@@ -978,6 +992,7 @@ async function gravarPedidosMagalu(apiKey, accId, filtro, prazo) {
     primeiroAnt = primeiro;
     const linhas = res.filter(o => o && (o.code || o.id) && (o.purchased_at || o.created_at) && !/^new$|pending/i.test(o.status || '')).map(o => mapearPedidoMagalu(accId, o));
     if (linhas.length) {
+      await manterUf('magalu', accId, linhas);
       await sbUpsert('glr_pedidos', [...new Map(linhas.map(l => [l.pedido_id, l])).values()], 'marketplace,conta_id,pedido_id');
       linhas.forEach(l => tocar('magalu', accId, l.criado_em));
     }
@@ -1238,6 +1253,81 @@ async function avisarPrecosShopee(shopId, nome, mud) {
   await require('./_alerta').avisar(sbSelect, `💲 ${mud.length === 1 ? 'Preço mudou' : `${mud.length} preços mudaram`} na Shopee — ${nome || `loja ${shopId}`}`, linhas.join('\n'), `preco-shopee-${shopId}`);
 }
 
+// ── Estado de destino (UF) ──────────────────────────────────────────────────
+// Shopee, TikTok e Magalu mandam o endereço no próprio pedido (gravado na leitura).
+// Mercado Livre e Amazon só no envio/detalhe: uma consulta por pedido, aos poucos.
+// Shein não informa o endereço. uf = '' quer dizer "consultado, sem estado" (não tenta de novo).
+async function manterUf(mkt, conta, linhas) {
+  const sem = linhas.filter(l => !l.uf).map(l => l.pedido_id);
+  if (!sem.length) return;
+  const ant = await sbSelect('glr_pedidos', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&pedido_id=in.(${listaIn(sem)})&uf=not.is.null&select=pedido_id,uf`).catch(() => []);
+  const porId = new Map(ant.map(a => [a.pedido_id, a.uf]));
+  for (const l of linhas) if (!l.uf) l.uf = porId.get(l.pedido_id) || null;
+}
+const UF_LOTE = { ml: 60, amazon: 10, shopee: 300, tiktok: 200, magalu: 20 };
+async function ufsDoMarketplace(apiKey, mkt, conta, ids, prazo) {
+  const achou = new Map();
+  const naoAchou = id => { if (!achou.has(id)) achou.set(id, ''); };
+  // erro passageiro (limite, fila, rede) tenta de novo na próxima rodada; qualquer outro = pedido sem envio/endereço
+  const passageiro = e => /limit|429|too many|timeout|abort|econn|fetch failed|http 5\d\d|indispon/i.test(String(e?.message || e || ''));
+  if (mkt === 'shopee') {
+    for (let i = 0; i < ids.length && Date.now() < prazo; i += 50) {
+      const lote = ids.slice(i, i + 50);
+      const r = await comRetry(() => mcpCall(apiKey, 'shopee_get_order_detail', { shopId: conta, order_sn_list: lote, response_optional_fields: 'recipient_address' }), 2);
+      for (const o of (r.data?.response?.order_list || r.response?.order_list || [])) achou.set(String(o.order_sn), uf.ufShopee(o) || '');
+      lote.forEach(naoAchou);
+    }
+  } else if (mkt === 'tiktok') {
+    for (let i = 0; i < ids.length && Date.now() < prazo; i += 50) {
+      const lote = ids.slice(i, i + 50);
+      const r = await comRetry(() => mcpCall(apiKey, 'tiktok_get_order', { open_id: conta, ids: lote.join(',') }), 2);
+      for (const o of (r.data?.orders || r.orders || [])) achou.set(String(o.id), uf.ufTikTok(o) || '');
+      lote.forEach(naoAchou);
+    }
+  } else if (mkt === 'ml') {
+    // um envio por pedido (pacote = mesmo envio); 4 de cada vez
+    for (let i = 0; i < ids.length && Date.now() < prazo; i += 4) {
+      await Promise.all(ids.slice(i, i + 4).map(async id => {
+        try {
+          const r = await mcpCall(apiKey, 'raw', { method: 'GET', path: `/orders/${id}/shipments`, meliUserId: conta });
+          const env = r.data || r;
+          if (env && (env.id || env.receiver_address)) achou.set(id, uf.ufEnvioML(env) || '');
+        } catch (e) { if (!passageiro(e)) achou.set(id, ''); }
+      }));
+    }
+  } else if (mkt === 'amazon') {
+    for (const id of ids) {
+      if (Date.now() > prazo) break;
+      try {
+        const r = conferirContaAmazon(await mcpCall(apiKey, 'amazon_get_order', { amazon_account_id: conta, order_id: id }), conta);
+        const o = r.order || r.data?.order || r.payload;
+        if (!o) break;
+        achou.set(id, uf.ufAmazon(o) || '');
+      } catch (e) { if (passageiro(e)) break; achou.set(id, ''); }
+    }
+  } else if (mkt === 'magalu') {
+    for (const id of ids) {
+      if (Date.now() > prazo) break;
+      // só marca "sem estado" se a resposta for mesmo o pedido; erro ou resposta estranha para e tenta depois
+      try { const r = await mcpCall(apiKey, 'magalu_get_order', { magalu_account_id: conta, code: id }); const o = r.data?.deliveries ? r.data : r; if (!o.deliveries) break; achou.set(id, uf.ufMagalu(o) || ''); } catch (e) { break; }
+    }
+  }
+  return achou;
+}
+async function preencherUf(apiKey, mkt, conta, prazo) {
+  const lote = UF_LOTE[mkt];
+  if (!lote) return 0; // Shein: sem endereço
+  const desde = new Date(Date.now() - DIAS_UF * DIA * SEG).toISOString();
+  const pend = await sbSelect('glr_pedidos', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&situacao=eq.valido&uf=is.null&criado_em=gte.${encodeURIComponent(desde)}&order=criado_em.desc&limit=${lote}&select=pedido_id`);
+  if (!pend.length) return 0;
+  const achou = await ufsDoMarketplace(apiKey, mkt, conta, pend.map(p => String(p.pedido_id)), prazo);
+  const porUf = new Map();
+  for (const [id, u] of achou) { if (!porUf.has(u)) porUf.set(u, []); porUf.get(u).push(id); }
+  for (const [u, lista] of porUf) for (let i = 0; i < lista.length; i += 100)
+    await sbPatch('glr_pedidos', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&pedido_id=in.(${listaIn(lista.slice(i, i + 100))})&uf=is.null`, { uf: u });
+  return achou.size;
+}
+
 const ADAPTADORES = {
   shopee: {
     // Por data de ATUALIZAÇÃO: venda nova, cancelamento e devolução de qualquer data.
@@ -1382,6 +1472,11 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
     if (ad.taxas && Date.now() < prazo && taxasNaVez) {
       try { cursor.taxas_ult = await ad.taxas(apiKey, shopId, t, Math.min(prazo, Date.now() + TEMPO_TAXAS_POR_CONTA_MS), cursor); cursor.taxas_em = Date.now(); delete cursor.taxas_erro; }
       catch (e) { cursor.taxas_erro = String(e.message || e).slice(0, 200); }
+    }
+    // Estado de destino dos pedidos que ainda não têm (Analítico → vendas por estado)
+    if (Date.now() < prazo - 30000) {
+      try { cursor.uf_ult = await preencherUf(apiKey, mkt, shopId, Math.min(prazo - 20000, Date.now() + TEMPO_UF_POR_CONTA_MS)); delete cursor.uf_erro; }
+      catch (e) { cursor.uf_erro = String(e.message || e).slice(0, 200); }
     }
     await salvarEstado(mkt, shopId, 'pedidos', { ultimo_sucesso: new Date().toISOString(), ultimo_erro: null, cursor, registros: gravados });
   } catch (e) {
@@ -1840,6 +1935,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, brutoShopee, mapearPedidoTikTok };
+module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, brutoShopee, mapearPedidoTikTok };
 
 
