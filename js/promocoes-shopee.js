@@ -3,7 +3,7 @@
 // ------------------------------------------------------------
 // Leitura de descontos, oferta relâmpago e cupons, e CRIAÇÃO de oferta relâmpago
 // (aba Oferta relâmpago, "+ Criar oferta relâmpago": só envia depois do diálogo de
-// confirmação). Descontos e cupons seguem só leitura. Margem de cada variação
+// confirmação); descontos comuns podem ter o preço promocional editado. Cupons só leitura. Margem de cada variação
 // com a mesma conta da Central de Promoções do ML:
 //   margem = (preço − taxa da Shopee − custo − imposto − despesas − ADS) ÷ preço
 // Taxa da Shopee (comissão + taxa de serviço + frete):
@@ -179,6 +179,7 @@ const st = {
   carregando: false, progresso: '', erro: null, avisos: [], buscadoEm: null,
   itens: {}, sinais: {}, descontos: [], flash: [], cupons: [],
   tacos: null, adsBuscando: false,
+  edicao: null,
   cria: null, // painel "Criar oferta relâmpago" (null = fechado)
 };
 let geracao = 0;
@@ -237,6 +238,7 @@ async function carregarContas() {
 // ── Carga ──
 async function carregar() {
   if (!st.conta) return;
+  st.edicao = null;
   const minha = ++geracao, vivo = () => minha === geracao;
   const conta = st.conta;
   Object.assign(st, { carregando: true, tacos: null, adsBuscando: true, erro: null, avisos: [], itens: {}, sinais: {}, descontos: [], flash: [], cupons: [], abertos: {} });
@@ -396,11 +398,11 @@ const fonteTxt = f => f === 'medida' ? '<span class="pm-mut" title="Comissão, t
 const anuncioCel = (id, nome, img) => `<div class="pm-anuncio">${img ? `<img src="${h(img)}" alt="" loading="lazy">` : ''}<div><a href="https://shopee.com.br/product/${h(st.conta)}/${h(id)}" target="_blank" rel="noopener">${h(nome)}</a><div class="pm-mut">${h(id)}</div></div></div>`;
 const card = (k, rot, n, sub, cor, ativo) => `<button class="pm-card ${ativo ? 'on' : ''}" style="--c:${cor}" onclick="window._pmsFiltro('${k}')"><span class="pm-rot">${rot}</span><b>${n}</b><span class="pm-sub">${sub}</span></button>`;
 
-function tabelaPromoItens(itens, chave, extraCols) {
+function tabelaPromoItens(itens, chave, extraCols, desconto) {
   const m = margemMin();
   const linhas = itens.filter(i => i.modelos.length).map(linhaPromo).sort((a, b) => (a.pior?.margem ?? 999) - (b.pior?.margem ?? 999));
   if (!linhas.length) return '<div class="pm-mut" style="padding:10px">Nenhum produto nesta promoção.</div>';
-  return `<div style="overflow-x:auto"><table class="pm-tab"><thead><tr><th>Produto</th><th class="pm-n">Preço cheio</th><th class="pm-n">Preço na promoção</th><th class="pm-n">Desconto</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem</th>${extraCols ? '<th>Na campanha</th>' : ''}</tr></thead><tbody>
+  return `<div style="overflow-x:auto"><table class="pm-tab"><thead><tr><th>Produto</th><th class="pm-n">Preço cheio</th><th class="pm-n">Preço na promoção</th><th class="pm-n">Desconto</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem</th>${extraCols ? '<th>Na campanha</th>' : desconto ? '<th>Ações</th>' : ''}</tr></thead><tbody>
     ${linhas.map(l => {
       const k = `${chave}|${l.id}`, aberto = st.abertos[k], p = l.pior || {};
       const precos = l.ms.map(x => x.promo), pmin = Math.min(...precos), pmax = Math.max(...precos);
@@ -415,6 +417,7 @@ function tabelaPromoItens(itens, chave, extraCols) {
         <td class="pm-n">${x.lucro == null ? '—' : `<span style="color:${x.lucro >= 0 ? 'var(--green)' : 'var(--red)'}">${R(x.lucro)}</span>`}</td>
         <td>${chip(x.margem, m)}${!sub && l.ms.length > 1 && x.margem != null ? '<div class="pm-mut">pior variação</div>' : ''}</td>
         ${extraCols ? `<td class="pm-mut">${extraCols(x, sub)}</td>` : ''}
+        ${desconto ? `<td>${!sub && !st.carregando && idDesconto(desconto.id) && idDesconto(l.id) ? `<button class="btn btn-secondary btn-sm" type="button" ${st.edicao?.salvando ? 'disabled' : ''} onclick="window._pmsAbrirEdicao('${h(desconto.id)}','${h(l.id)}')">Editar desconto</button>` : ''}</td>` : ''}
       </tr>`;
       return linhaM({ ...p, nome: p.nome }, false) + (aberto ? l.ms.map(x => linhaM(x, true)).join('') : '');
     }).join('')}
@@ -449,15 +452,116 @@ function htmlAnuncio() {
     </tbody></table>${lista.length > 300 ? `<div class="pm-mut" style="padding:10px">Mostrando 300 de ${lista.length}. Use os filtros acima.</div>` : ''}</div>`;
 }
 
+// ── Editar preço de um item no desconto escolhido (só equipe) ──
+const idDesconto = v => /^\d{1,16}$/.test(String(v ?? '')) && Number.isSafeInteger(Number(v));
+function precoDesconto(v) {
+  const s = String(v ?? '').trim();
+  if (!/^\d{1,7}(?:[,.]\d{1,2})?$/.test(s)) return null;
+  const n = Math.round(Number(s.replace(',', '.')) * 100);
+  return n > 0 && n <= 100000000 ? n : null;
+}
+function estadoEdicao() {
+  const e = st.edicao;
+  if (!e || e.conta !== st.conta) return null;
+  const ds = st.descontos.find(x => String(x.id) === e.desconto);
+  const it = ds?.itens.find(x => x.id === e.item);
+  const m = it?.modelos.find(x => String(x.id) === e.modelo);
+  return ds && it && m ? {e,ds,it,m} : null;
+}
+function checarEdicao(c) {
+  if (!c) return {};
+  const {e,it,m} = c, n = precoDesconto(e.valor);
+  const cheio = m.orig > 0 ? m.orig : 0;
+  const atual = Math.round(m.promo * 100);
+  const p = n != null ? n / 100 : 0;
+  if (!n) return {erro:'Informe um preço em reais com até duas casas decimais.'};
+  if (!cheio || p >= cheio) return {erro:'O preço da promoção deve ficar abaixo do preço cheio.'};
+  const a = avaliar(it.id, it.nome, p);
+  return {n, atual, mudou:n !== atual, margem:a.margem, desconto:(1-p/cheio)*100};
+}
+function htmlPreviaDesconto(c) {
+  const v = checarEdicao(c);
+  if (v.erro) return h(v.erro);
+  return `Desconto: <b>${P(v.desconto)}</b> · Margem estimada${adsAtual().pct == null ? ' antes de Ads' : ''}: ${chip(v.margem, margemMin())}${v.margem != null && v.margem < margemMin() ? ' · <strong style="color:var(--yellow)">Abaixo da margem mínima</strong>' : ''}`;
+}
+function htmlEditarDesconto(c) {
+  const {e,ds,it,m} = c, v = checarEdicao(c);
+  return `<div class="pmc-res" role="region" aria-label="Editar desconto Shopee" style="--c:var(--accent);margin-top:12px">
+    <div class="pm-bloco-top"><div><b>Editar desconto</b><br><span class="pm-mut">${h(nomeDe(it.id,it.nome))} · ${h(it.id)}</span></div><button class="pm-link" type="button" onclick="window._pmsFecharEdicao()" ${e.salvando ? 'disabled' : ''}>Fechar</button></div>
+    <div class="pmc-glob">
+      ${it.modelos.length > 1 ? `<label>Variação <select class="form-input" onchange="window._pmsVariacaoEdicao(this.value)" ${e.salvando || e.bloqueado ? 'disabled' : ''}>${it.modelos.map(x => `<option value="${h(x.id)}" ${String(x.id)===e.modelo?'selected':''}>${h(x.nome || 'Variação '+x.id)}</option>`).join('')}</select></label>` : m.nome ? `<span>Variação: <b>${h(m.nome)}</b></span>` : ''}
+      <label>Novo preço (R$) <input id="pms-novo-preco" type="text" inputmode="decimal" autocomplete="off" value="${h(e.valor)}" oninput="window._pmsPrecoEdicao(this.value)" ${e.salvando || e.bloqueado ? 'disabled' : ''}></label>
+      <span>Preço cheio: <b>${R(m.orig)}</b> · Na promoção: <b>${R(m.promo)}</b></span>
+    </div>
+    <p id="pms-previa-desconto" aria-live="polite">${htmlPreviaDesconto(c)}</p>
+    ${e.msg ? `<p role="status">${h(e.msg)}</p>` : ''}
+    <div class="pmc-rodape"><button class="btn btn-primary btn-sm" id="pms-salvar-desconto" type="button" onclick="window._pmsSalvarEdicao()" ${v.erro || !v.mudou || e.salvando || e.bloqueado ? 'disabled' : ''}>${e.salvando ? 'Conferindo na Shopee…' : 'Salvar na Shopee'}</button><span class="pm-mut">Altera apenas este preço promocional. Estoque, prazo, limite e preço cheio não são enviados.</span></div>
+  </div>`;
+}
+window._pmsAbrirEdicao = (desconto, item) => {
+  if (st.edicao?.salvando || st.carregando) return;
+  const ds = st.descontos.find(x => String(x.id) === desconto);
+  const it = ds?.itens.find(x => x.id === item), m = it?.modelos[0];
+  if (!m || ds.erro || !idDesconto(desconto) || !idDesconto(item) || !idDesconto(m.id)) return;
+  st.edicao = {conta:st.conta, desconto, item, modelo:String(m.id), valor:Number(m.promo).toFixed(2).replace('.',',')};
+  render();
+  document.getElementById('pms-novo-preco')?.focus();
+};
+window._pmsFecharEdicao = () => {if (!st.edicao?.salvando) {st.edicao = null; render();}};
+window._pmsVariacaoEdicao = modelo => {
+  const c = estadoEdicao(), m = c?.it.modelos.find(x => String(x.id) === modelo);
+  if (!m || c.e.salvando || c.e.bloqueado) return;
+  Object.assign(c.e, {modelo, valor:Number(m.promo).toFixed(2).replace('.',','), msg:''});
+  render();
+};
+window._pmsPrecoEdicao = valor => {
+  const c = estadoEdicao();
+  if (!c || c.e.salvando || c.e.bloqueado) return;
+  c.e.valor = valor;
+  const p = document.getElementById('pms-previa-desconto'), b = document.getElementById('pms-salvar-desconto');
+  if (p) p.innerHTML = htmlPreviaDesconto(c);
+  const v = checarEdicao(c);
+  if (b) b.disabled = !!v.erro || !v.mudou;
+};
+window._pmsSalvarEdicao = async () => {
+  const c = estadoEdicao(), v = checarEdicao(c);
+  if (!c || !v.mudou || v.erro || c.e.salvando || c.e.bloqueado || st.carregando || st.aba !== 'desc') return;
+  const {e,ds,it,m} = c, g = geracao;
+  const loja = st.contas.find(x => x.id === e.conta)?.nome || e.conta;
+  const aviso = v.margem == null ? '\nNão foi possível estimar a margem: confira o custo antes de confirmar.' : v.margem < margemMin() ? '\nAtenção: a margem estimada (' + P(v.margem) + ') está abaixo da mínima.' : '';
+  e.salvando = true; render();
+  try {
+    const texto = `Loja: ${loja} (${e.conta})\nDesconto: ${ds.nome || ds.id}\nProduto: ${nomeDe(it.id,it.nome)} (${it.id})${m.nome ? '\nVariação: '+m.nome : ''}\nPreço: ${R(m.promo)} → ${R(v.n / 100)}${aviso}`;
+    if (!(await GLR.confirmar(texto, {titulo:'Alterar desconto na Shopee?', perigo:true, ok:'Salvar na Shopee'}))) return;
+    if (g !== geracao || estadoEdicao()?.e !== e || st.aba !== 'desc') return;
+    // A chamada simples não repete uma escrita automaticamente.
+    const r = await MarketplaceAPI._call('glr_shopee_editar_desconto', {shopId:e.conta, discount_id:e.desconto, item_id:e.item, model_id:e.modelo, preco_atual_centavos:v.atual, preco_novo_centavos:v.n});
+    if (g !== geracao || estadoEdicao()?.e !== e) return;
+    if (!r?.ok || r.preco_centavos !== v.n) {
+      e.bloqueado = true;
+      e.msg = r?.mensagem || 'Novo preço não confirmado. Clique em Atualizar antes de tentar novamente.';
+      return;
+    }
+    m.promo = r.preco_centavos / 100;
+    e.msg = 'Preço promocional atualizado e confirmado na Shopee.';
+  } catch (err) {
+    if (estadoEdicao()?.e !== e) return;
+    e.bloqueado = true;
+    e.msg = String(err?.message || 'A Shopee não confirmou a alteração.') + ' Clique em Atualizar para consultar o estado atual.';
+  } finally { e.salvando = false; if (estadoEdicao()?.e === e) render(); }
+};
+
 function htmlDescontos() {
   if (!st.descontos.length) return `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando os descontos…' : 'Nenhum desconto da loja em andamento ou programado.'}</div>`;
   const m = margemMin();
+  const c = estadoEdicao();
   return st.descontos.map(ds => {
     const abaixo = ds.itens.map(linhaPromo).filter(l => l.ms.some(x => x.margem != null && x.margem < m)).length;
     return `<div class="card pm-bloco">
       <div class="pm-bloco-top"><div><b>${h(ds.nome || 'Desconto')}</b> <span class="pm-tag" style="--c:${ds.status === 'ongoing' ? 'var(--green)' : 'var(--accent)'}">${ds.status === 'ongoing' ? 'em andamento' : 'programado'}</span></div>
       <span class="pm-mut">${dataBR(ds.ini)} até ${dataBR(ds.fim)} · ${ds.itens.length} produto(s)${abaixo ? ` · <b style="color:var(--yellow)">${abaixo} com variação abaixo de ${P(m)}</b>` : ''}</span></div>
-      ${ds.erro ? `<div class="pm-mut" style="color:var(--red)">Não consegui ler os produtos: ${h(ds.erro)}</div>` : tabelaPromoItens(ds.itens, 'd' + ds.id)}
+      ${ds.erro ? `<div class="pm-mut" style="color:var(--red)">Não consegui ler os produtos: ${h(ds.erro)}</div>` : tabelaPromoItens(ds.itens, 'd' + ds.id, null, ds)}
+      ${c?.ds === ds ? htmlEditarDesconto(c) : ''}
     </div>`;
   }).join('');
 }
@@ -719,7 +823,7 @@ function render() {
   const abas = [['anuncio', 'Por anúncio'], ['desc', `Descontos${st.descontos.length ? ` (${st.descontos.length})` : ''}`], ['flash', `Oferta relâmpago${st.flash.length ? ` (${st.flash.length})` : ''}`], ['cupom', `Cupons${st.cupons.length ? ` (${st.cupons.length})` : ''}`]];
   box.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;">
-      <div class="ajuda">Shopee — descontos da loja, oferta relâmpago e cupons com a margem de cada variação. Só a oferta relâmpago pode ser criada daqui, e só depois da sua confirmação.</div>
+      <div class="ajuda">Shopee — descontos da loja, oferta relâmpago e cupons com a margem de cada variação. Edite o preço de descontos existentes ou crie ofertas relâmpago. As duas ações pedem confirmação.</div>
       <select id="pms-conta" class="form-input" style="border-radius:99px;padding:7px 14px;min-width:220px;" onchange="window._pmsConta(this.value)">
         <option value="">${st.contas.length ? '— Selecione a loja Shopee —' : 'Carregando lojas…'}</option>
         ${st.contas.map(c => `<option value="${h(c.id)}" ${c.id === st.conta ? 'selected' : ''}>${h(c.nome)}</option>`).join('')}
@@ -781,6 +885,7 @@ function render() {
 }
 
 window._pmsConta = id => {
+  st.edicao = null;
   st.cria = null;
   st.conta = String(id || ''); try { localStorage.setItem('glr_pms_conta', JSON.stringify(st.conta)); } catch (e) {}
   if (st.conta) { GLR.ctx?.definirPorConta?.('shopee', st.conta); carregar(); } else { geracao++; render(); }
@@ -788,7 +893,7 @@ window._pmsConta = id => {
 window._pmsAba = a => { st.aba = a; st.filtro = 'todos'; try { localStorage.setItem('glr_pms_aba', JSON.stringify(a)); } catch (e) {} render(); };
 window._pmsFiltro = f => { st.filtro = f; render(); };
 window._pmsAbrir = k => { st.abertos[k] = !st.abertos[k]; render(); };
-window._pmsAtualizar = () => carregar();
+window._pmsAtualizar = () => { if (!st.edicao?.salvando) carregar(); };
 const salvarPorConta = (chave, v, min) => { const mm = lerJSON(chave, {}); const n = parseFloat(String(v).replace(',', '.')); mm[st.conta] = isNaN(n) ? 0 : Math.max(min ?? -Infinity, n); try { localStorage.setItem(chave, JSON.stringify(mm)); } catch (e) {} render(); };
 window._pmsMargem = v => salvarPorConta('glr_promo_margem_min', v);
 window._pmsAds = v => { if (st.conta && root.GLRPromoAds?.salvarManual(localStorage, 'shopee', st.conta, v)) render(); };
