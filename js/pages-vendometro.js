@@ -82,7 +82,34 @@ window.GLRVendometro = (() => {
     }
     return { dia, em, fat, ped, contas: contas.size, clientes: [...por.values()].filter(c => c.fat > 0).sort((a, b) => b.fat - a.fat) };
   }
-  return { contasVinculadas, hoje, hojePorCliente };
+  // Produtos mais vendidos: soma item a item dos pedidos já filtrados (válidos, do cliente).
+  // O valor do pedido (valor_bruto, a mesma base do total do Vendômetro) é repartido entre os
+  // itens pelo peso de cada um (preço × quantidade), então a soma dos produtos fecha com o total.
+  // Pedidos sem itens identificados (ex.: Amazon ainda sem detalhe) ficam de fora e são contados.
+  function produtosMaisVendidos(pedidos) {
+    const por = new Map(); let semItens = 0;
+    const qtd = i => Math.max(1, Math.round(Number(i.qtd) || 1));
+    for (const p of pedidos || []) {
+      const itens = (Array.isArray(p.itens) ? p.itens : []).filter(i => i && (String(i.item_id || '').trim() || String(i.nome || '').trim()));
+      if (!itens.length) { semItens++; continue; }
+      const peso = itens.map(i => Math.max(0, Number(i.preco) || 0) * qtd(i));
+      const somaPeso = peso.reduce((s, x) => s + x, 0), somaUn = itens.reduce((s, i) => s + qtd(i), 0);
+      const total = Number(p.valor_bruto) || 0, vistos = new Set();
+      itens.forEach((i, n) => {
+        const id = String(i.item_id || '').trim(), nome = String(i.nome || '').trim();
+        const k = `${p.marketplace}:${id || 'nome:' + nome.toLowerCase()}`;
+        const x = por.get(k) || { chave: k, mkt: p.marketplace, id, nome: '', un: 0, fat: 0, ped: 0 };
+        if (!x.nome && nome) x.nome = nome;
+        x.un += qtd(i);
+        x.fat += somaPeso > 0 ? total * peso[n] / somaPeso : total * qtd(i) / somaUn;
+        if (!vistos.has(k)) { x.ped++; vistos.add(k); }
+        por.set(k, x);
+      });
+    }
+    const lista = [...por.values()].map(x => ({ ...x, nome: x.nome || (x.id ? `Anúncio ${x.id}` : 'Produto sem nome') }));
+    return { lista, semItens };
+  }
+  return { contasVinculadas, hoje, hojePorCliente, produtosMaisVendidos };
 })();
 
 Router.register('vendometro', (params, el) => {
@@ -99,6 +126,7 @@ Router.register('vendometro', (params, el) => {
     mkt: (() => { try { return localStorage.getItem('glr_vm_mkt') || 'todos'; } catch (e) { return 'todos'; } })(),
     hoje: [], ontem: [], ads: [], dia: null, visitas: {}, visitasEm: 0, visitasProg: '',
     carregando: false, erro: null, atualizadoEm: 0, valorMostrado: 0, todos: false, grafico: null,
+    prodTodos: false, prodOrdem: (() => { try { return localStorage.getItem('glr_vm_prod_ordem') === 'fat' ? 'fat' : 'un'; } catch (e) { return 'un'; } })(),
     ...(() => { try { const v = JSON.parse(localStorage.getItem('glr_vm_sel') || '{}'); return { cliente: v.cliente || '', conta: v.conta || '', gestor: v.gestor || '' }; } catch (e) { return { cliente: '', conta: '', gestor: '' }; } })(),
     contasPortal: null,
     // Modo foto: esconde nomes e números sensíveis para prints (Instagram)
@@ -169,7 +197,7 @@ Router.register('vendometro', (params, el) => {
   }
   async function pedidosDaData(dia, inicio, incluirItens = false) {
     const cached = lerCacheDia(dia);
-    if (cached) return cached;
+    if (cached && (!incluirItens || !cached.length || cached.some(p => Array.isArray(p.itens)))) return cached;
     const campos = 'marketplace,conta_id,pedido_id,criado_em,situacao,status_original,valor_bruto' + (incluirItens ? ',itens' : '');
     const rows = await paginar(() => _sb.from('glr_pedidos').select(campos)
       .gte('criado_em', new Date(inicio).toISOString())
@@ -304,6 +332,7 @@ Router.register('vendometro', (params, el) => {
     const T = { fat: 0, ped: 0, un: 0, ads: 0, vis: 0, pedML: 0, fatOntem: 0, fatOntemAgora: 0, hoje: Array(24).fill(0), ontem: Array(24).fill(0) };
     const P = periodo();
     const limOntem = P.aoVivo ? P.inicioComparar + (Date.now() - P.inicio) : P.inicioComparar + DIA - 1;
+    const doCliente = []; // pedidos válidos do cliente escolhido (ou do portal): base dos produtos mais vendidos
     for (const p of pedidosDia(st.hoje, P.dia)) {
       const k = `${p.marketplace}:${p.conta_id}`, ct = contas.get(k);
       if (!window.GLRStatusPedido.valido(p) || !ct || !passa(k)) continue; // só válidos: sem cancelado, reembolsado ou em aberto
@@ -311,6 +340,7 @@ Router.register('vendometro', (params, el) => {
       const u = (Array.isArray(p.itens) ? p.itens : []).reduce((s, i) => s + (Number(i.qtd) || 1), 0) || 1;
       T.fat += v; T.ped++; T.un += u; T.hoje[horaBRT(t)] += v; if (ct.mkt === 'ml') T.pedML++;
       const c = linha(ct); c.fat += v; c.ped++; c.un += u;
+      if (porConta) doCliente.push(p);
     }
     for (const p of pedidosDia(st.ontem, P.comparar)) {
       const k = `${p.marketplace}:${p.conta_id}`;
@@ -329,6 +359,11 @@ Router.register('vendometro', (params, el) => {
     }
     T.clientes = [...clientes.values()].sort((a, b) => b.fat - a.fat || b.ped - a.ped || a.nome.localeCompare(b.nome));
     T.vendendo = T.clientes.filter(c => c.ped > 0).length;
+    if (porConta) {
+      const r = window.GLRVendometro.produtosMaisVendidos(doCliente);
+      T.produtos = r.lista.sort(st.prodOrdem === 'fat' ? (a, b) => b.fat - a.fat || b.un - a.un : (a, b) => b.un - a.un || b.fat - a.fat);
+      T.semItens = r.semItens;
+    }
     return T;
   }
 
@@ -396,11 +431,39 @@ Router.register('vendometro', (params, el) => {
       </div>`).join('') || `<div class="vm-vazio">Nenhuma conta ${st.cliente ? 'deste cliente ' : 'vinculada '}nesta plataforma.</div>`);
     setTxt('vm-ver-todos', T.clientes.length > 10 ? `<button onclick="window._vmTodos()">${st.todos ? 'Mostrar top 10' : `Ver todos os ${T.clientes.length} ${st.cliente ? 'contas' : 'clientes'}`}</button>` : '');
 
+    desenharProdutos(T, P);
+
     setTxt('vm-status', st.erro ? `<span style="color:var(--red)">⚠ ${h(st.erro)}</span>`
       : `${st.carregando ? '⏳ atualizando…' : `atualizado às ${new Date(st.atualizadoEm || Date.now()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`} · base sincroniza a cada 15 min${st.visitasProg ? ' · ' + st.visitasProg : ''}`);
 
     desenharGrafico(T);
   }
+
+  // Produtos mais vendidos: só com um cliente escolhido (ou no portal, que já é de um cliente)
+  function desenharProdutos(T, P) {
+    const card = document.getElementById('vm-prod-card'); if (!card) return;
+    card.hidden = !T.produtos;
+    if (!T.produtos) return;
+    setTxt2('vm-prod-periodo', `${st.prodOrdem === 'fat' ? 'por faturamento' : 'por unidades'} · vendas de ${h(rotuloDia(P.dia).toLowerCase())}`);
+    for (const b of document.querySelectorAll('.vm-prod-ordem button')) b.classList.toggle('on', b.dataset.v === st.prodOrdem);
+    const lista = st.prodTodos ? T.produtos : T.produtos.slice(0, 10);
+    const topo = Math.max(...lista.map(x => st.prodOrdem === 'fat' ? x.fat : x.un), 0) || 1;
+    const pct = x => T.fat > 0 ? x.fat / T.fat * 100 : 0;
+    const num = v => v.toLocaleString('pt-BR', { maximumFractionDigits: v < 10 ? 1 : 0 });
+    setTxt2('vm-produtos', lista.map((x, i) => `
+      <div class="vm-prod">
+        <span class="vm-pos ${i < 3 ? 'p' + (i + 1) : ''}">${i + 1}</span>
+        <div class="vm-cli-n">
+          <div class="vm-cli-t"><b title="${h(x.nome)}">${h(x.nome)}</b>${MKT[x.mkt] ? `<span class="vm-tag" style="--c:${MKT[x.mkt].cor}" title="${MKT[x.mkt].nome}">${MKT[x.mkt].sigla}</span>` : ''}</div>
+          ${oculta('linha') ? '' : `<div class="vm-cli-s">${st.prodOrdem === 'fat' ? `<span>${N(x.un)} un.</span>` : ''}<span>${N(x.ped)} ped.</span>${oculta('valores') ? '' : `<span>${num(pct(x))}% das vendas</span>`}</div>`}
+          <div class="vm-prod-barra"><i style="width:${Math.max(2, (st.prodOrdem === 'fat' ? x.fat : x.un) / topo * 100).toFixed(1)}%"></i></div>
+        </div>
+        <div class="vm-cli-v">${st.prodOrdem === 'un' ? `<span>${N(x.un)} un.</span>` : ''}<span class="${st.prodOrdem === 'un' ? 'vm-prod-sub' : ''}">${oculta('valores') ? '<span class="vm-oculto">R$ ••••</span>' : R$(x.fat)}</span></div>
+      </div>`).join('') || `<div class="vm-vazio">${st.carregando ? 'Carregando…' : `Nenhum produto vendido ${P.aoVivo ? 'hoje' : 'em ' + h(dataCurta(P.dia))}${st.mkt !== 'todos' ? ' nesta plataforma' : ''}.`}</div>`);
+    setTxt2('vm-prod-todos', (T.produtos.length > 10 ? `<button onclick="window._vmProdTodos()">${st.prodTodos ? 'Mostrar top 10' : `Ver todos os ${T.produtos.length} produtos`}</button>` : '')
+      + (T.semItens ? `<div class="vm-prod-nota">${N(T.semItens)} ${T.semItens === 1 ? 'pedido ainda sem' : 'pedidos ainda sem'} detalhe dos produtos (entram no total, não na lista).</div>` : ''));
+  }
+  function setTxt2(id, html) { const e = document.getElementById(id); if (e) e.innerHTML = html; }
 
   function desenharGrafico(T) {
     const cv = document.getElementById('vm-grafico'); if (!cv || typeof Chart === 'undefined') return;
@@ -475,7 +538,7 @@ Router.register('vendometro', (params, el) => {
   };
   window._vmRepetirHistorico = () => { if (st.historicoAtivo) return; for (const [k, v] of st.historico) if (!v.ok) st.historico.delete(k); carregarHistorico(); };
   function salvarSel() { try { localStorage.setItem('glr_vm_sel', JSON.stringify({ cliente: st.cliente, conta: st.conta, gestor: st.gestor })); } catch (e) {} }
-  window._vmCliente = v => { st.cliente = v; GLR.ctx?.definir(v, true); st.conta = ''; st.todos = false; salvarSel(); render(); carregarHistorico(); };
+  window._vmCliente = v => { st.cliente = v; GLR.ctx?.definir(v, true); st.conta = ''; st.todos = false; st.prodTodos = false; salvarSel(); render(); carregarHistorico(); };
   window._vmGestor = v => { st.gestor = v; st.cliente = ''; st.conta = ''; st.todos = false; GLR.ctx?.definir('', true); salvarSel(); render(); carregarHistorico(); };
   window._vmConta = v => { st.conta = v; salvarSel(); render(); carregarHistorico(); };
   // listas de cliente e conta (só clientes com conta vinculada)
@@ -522,6 +585,8 @@ Router.register('vendometro', (params, el) => {
   };
   if (!window._vmFotoFora) { window._vmFotoFora = true; document.addEventListener('click', ev => { const m = document.getElementById('vm-foto-menu'); if (m && !m.hidden && !ev.target.closest('.vm-foto')) m.hidden = true; }); }
   window._vmTodos = () => { st.todos = !st.todos; render(); };
+  window._vmProdTodos = () => { st.prodTodos = !st.prodTodos; render(); };
+  window._vmProdOrdem = v => { st.prodOrdem = v === 'fat' ? 'fat' : 'un'; try { localStorage.setItem('glr_vm_prod_ordem', st.prodOrdem); } catch (e) {} render(); };
   window._vmTelaCheia = () => { const e = document.querySelector('.vm'); if (!document.fullscreenElement) e?.requestFullscreen?.(); else document.exitFullscreen?.(); };
 
   const filtro = [['todos', 'Todas'], ['ml', 'Mercado Livre'], ['shopee', 'Shopee'], ['amazon', 'Amazon'], ['tiktok', 'TikTok'], ['magalu', 'Magalu'], ['shein', 'Shein']];
@@ -557,6 +622,11 @@ Router.register('vendometro', (params, el) => {
       <div class="vm-card"><div class="vm-card-t">Métricas principais</div><div class="vm-mets" id="vm-metricas"></div></div>
       <div class="vm-card"><div class="vm-card-t">Tendência de vendas <small id="vm-graf-periodo">por hora · hoje × ontem</small></div><div class="vm-graf"><canvas id="vm-grafico"></canvas></div></div>
       <div class="vm-card"><div class="vm-card-t"><span id="vm-rank-t">Ranking de clientes</span> <small id="vm-rank-periodo">vendas de hoje</small></div><div class="vm-rank" id="vm-ranking"></div><div class="vm-todos" id="vm-ver-todos"></div></div>
+      <div class="vm-card vm-prod-card" id="vm-prod-card" hidden>
+        <div class="vm-card-t vm-prod-t"><span>Produtos mais vendidos <small id="vm-prod-periodo"></small></span>
+          <div class="vm-prod-ordem" role="group" aria-label="Ordenar produtos"><button data-v="un" onclick="window._vmProdOrdem('un')">Unidades</button><button data-v="fat" onclick="window._vmProdOrdem('fat')">Faturamento</button></div></div>
+        <div class="vm-prods" id="vm-produtos"></div><div class="vm-todos" id="vm-prod-todos"></div>
+      </div>
     </div>
     <div class="vm-historico-aviso" id="vm-historico-status" role="status" aria-live="polite"></div>
     <div class="vm-rodape"><img src="logo.png" alt=""><span>GLR Consultoria · consultoriaglr.com.br</span><span class="vm-status" id="vm-status"></span></div>
@@ -622,6 +692,17 @@ Router.register('vendometro', (params, el) => {
     .vm-cli-s{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:var(--text-muted);margin-top:2px;font-variant-numeric:tabular-nums}
     .vm-cli-v{font-size:14px;font-weight:800;color:var(--vm-ind);white-space:nowrap;font-variant-numeric:tabular-nums}
     .vm-todos button{margin-top:10px;width:100%;background:none;border:1px dashed var(--border);border-radius:9px;padding:7px;color:var(--text-secondary);cursor:pointer;font-size:12px}
+    .vm-prod-card{grid-column:1/-1}.vm-prod-card[hidden]{display:none}
+    .vm-prod-t{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+    .vm-prod-ordem{display:flex;border:1px solid var(--border);border-radius:9px;overflow:hidden}
+    .vm-prod-ordem button{background:none;border:0;color:var(--text-secondary);font-size:12px;padding:5px 11px;cursor:pointer}
+    .vm-prod-ordem button.on{background:var(--vm-ind);color:#fff;font-weight:700}
+    .vm-prods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
+    @media (max-width:900px){.vm-prods{grid-template-columns:1fr}}
+    .vm-prod{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 10px;border-radius:10px;background:var(--bg-card-hover)}
+    .vm-prod-barra{height:4px;border-radius:99px;background:var(--border);margin-top:6px;overflow:hidden}.vm-prod-barra i{display:block;height:100%;border-radius:99px;background:var(--vm-ind)}
+    .vm-prod .vm-cli-v{display:flex;flex-direction:column;align-items:flex-end;gap:2px}.vm-prod-sub{font-size:11px;font-weight:600;color:var(--text-muted)}
+    .vm-prod-nota{margin-top:8px;font-size:11px;color:var(--text-muted);text-align:center}
     .vm-vazio{padding:20px;text-align:center;color:var(--text-muted);font-size:13px}
     .vm-rodape{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:11px;color:var(--text-muted);flex-wrap:wrap}
     .vm-rodape img{width:22px;height:22px;object-fit:contain;background:#000;border-radius:5px}
