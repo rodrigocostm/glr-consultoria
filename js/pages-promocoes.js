@@ -162,7 +162,7 @@ window._pmRecarregarContas = carregarContas;
 // consultado em cada preço avaliado. Sem média, sem estimativa.
 // ============================================================
 const PM = (() => {
-  const TIPO = { LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada' };
+  const TIPO = { LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada', SELLER_COUPON_CAMPAIGN: 'Cupom do vendedor' };
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']); // preço definido pelo ML
   let st = { conta: null, carregando: false, progresso: '', itens: [], erro: null, filtro: 'todos', escolha: {}, aplicando: {}, resultado: {}, emLote: false };
   let geracaoPM = 0;
@@ -273,6 +273,15 @@ const PM = (() => {
     for (const p of it.promos.filter(p => p.status === 'candidate')) {
       const min = parseFloat(p.min_discounted_price) || 0, max = parseFloat(p.max_discounted_price) || it.preco;
       const fixo = PRECO_FIXO.has(p.type) && parseFloat(p.price) > 0;
+      if (/COUPON/.test(p.type)) {
+        // Cupom: o preço do anúncio não muda; o comprador ganha o desconto no carrinho, sobre o
+        // preço que estiver valendo, e quem paga é o vendedor. A margem é nesse valor pago.
+        const vigente = Math.min(it.preco, ...it.promos.filter(x => x.status === 'started' && parseFloat(x.price) > 0).map(x => parseFloat(x.price)));
+        const pago = Math.round((p.sub_type === 'FIXED_AMOUNT' ? vigente - (parseFloat(p.fixed_amount) || 0) : vigente * (1 - (parseFloat(p.fixed_percentage) || 0) / 100)) * 100) / 100;
+        const rc = await (semCusto ? doCache(pago) : custosNoPreco(it, pago).then(({ tx, fr }) => conta(it, pago, tx, fr)));
+        it.opcoes.push({ promo: p, preco: pago, ...rc, bate: rc.margem != null && rc.margem >= m - 0.01, motivo: 'cupom no carrinho, sobre o preço em vigor', desconto: it.preco > 0 ? (1 - pago / it.preco) * 100 : 0 });
+        continue;
+      }
       const sug = fixo ? parseFloat(p.price) : (parseFloat(p.suggested_discounted_price) || parseFloat(p.price) || max);
       const avaliarEm = async pr => { if (semCusto) return doCache(pr); const { tx, fr } = await custosNoPreco(it, pr); return conta(it, pr, tx, fr); };
       let preco = sug, r = await avaliarEm(sug), motivo = 'preço sugerido pelo ML';
@@ -364,37 +373,33 @@ const PM = (() => {
     const p = op.promo;
     st.aplicando[id] = true; if (!silencioso) render();
     try {
-      const base = { meliUserId: st.meli, promotion_type: p.type };
-      let params;
-      if (p.type === 'PRICE_DISCOUNT') {
-        const fmt = d => d.toISOString().slice(0, 19);
-        const ini = new Date(Date.now() - 3 * 3600000 + 5 * 60000), fim = new Date(ini.getTime() + 13 * 86400000);
-        params = { ...base, items: [id], deal_price: op.preco, start_date: fmt(ini), finish_date: fmt(fim) };
-      } else if (PRECO_FIXO.has(p.type)) {
-        params = { ...base, promotion_id: p.id, items: [{ id, offer_id: p.ref_id }] };
-      } else {
-        params = { ...base, promotion_id: p.id, items: [{ id, deal_price: op.preco, ...(p.ref_id ? { offer_id: p.ref_id } : {}) }] };
-      }
+      const ML = window.GLRPromoML;
+      const params = ML.parametros(p, id, op.preco, st.meli);
       const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
       const res = (r?.results || r?.data?.results || [])[0] || {};
       if (res.error || res.erro) throw new Error(res.error || res.erro);
       let aplicado = parseFloat(res.aplicado?.price) || op.preco;
+      const cupom = ML.ehCupom(p.type);
+      const nomeCupom = cupom && p.fixed_percentage ? ` de ${p.fixed_percentage}% no carrinho` : '';
       // Relê no ML o que ficou no anúncio (e corrige o guardado da equipe: sem isso a tela
-      // reabria com o estado de antes por até 6 h e parecia que não tinha aplicado)
-      const lido = await apiPromos({ acao: 'item', conta: st.meli, item_id: id }).catch(() => null);
-      let txt;
-      if (Array.isArray(lido?.promos)) {
-        it.promos = lido.promos;
-        const entrou = lido.promos.find(x => ['started', 'pending'].includes(x.status) && x.type === p.type && parseFloat(x.price) > 0);
-        if (!entrou) throw new Error('o ML não recusou, mas a promoção não aparece no anúncio. Confira em alguns minutos com Atualizar.');
-        aplicado = parseFloat(entrou.price);
-        const menor = lido.promos.filter(x => x.status === 'started' && parseFloat(x.price) > 0).sort((a, b) => parseFloat(a.price) - parseFloat(b.price))[0];
-        txt = `${entrou.status === 'pending' ? 'Agendado' : 'Aplicado'}: ${TIPO[p.type] || p.type} a ${R(aplicado)}` + (menor && parseFloat(menor.price) < aplicado - 0.005 ? ` — o comprador paga ${R(menor.price)} (${TIPO[menor.type] || menor.type} em vigor, mais barata)` : '');
+      // reabria com o estado de antes por até 6 h). O ML leva alguns segundos para mostrar
+      // a promoção, então relê algumas vezes antes de concluir.
+      st.resultado[id] = { ok: true, txt: 'Enviado ao ML, conferindo no anúncio…' }; if (!silencioso) render();
+      const conf = await ML.conferir(() => apiPromos({ acao: 'item', conta: st.meli, item_id: id }).then(l => Array.isArray(l?.promos) ? l.promos : null), p);
+      if (Array.isArray(conf.promos)) it.promos = conf.promos;
+      let txt, aviso = false;
+      if (conf.entrou) {
+        const entrou = conf.entrou;
+        if (!cupom) aplicado = parseFloat(entrou.price);
+        const menor = it.promos.filter(x => x.status === 'started' && parseFloat(x.price) > 0).sort((a, b) => parseFloat(a.price) - parseFloat(b.price))[0];
+        txt = `${entrou.status === 'pending' ? 'Agendado' : 'Aplicado'}: ${TIPO[p.type] || p.type}` + (cupom ? nomeCupom : ` a ${R(aplicado)}`)
+          + (!cupom && menor && parseFloat(menor.price) < aplicado - 0.005 ? ` — o comprador paga ${R(menor.price)} (${TIPO[menor.type] || menor.type} em vigor, mais barata)` : '');
       } else {
-        p.status = 'started'; p.price = aplicado;
-        txt = `Aplicado: ${TIPO[p.type] || p.type} a ${R(aplicado)} (não consegui reler no ML para conferir)`;
+        // O ML aceitou o pedido mas ainda não mostra: não é recusa, só falta aparecer
+        aviso = true;
+        txt = `Enviado: o ML aceitou ${TIPO[p.type] || p.type}${cupom ? nomeCupom : ` a ${R(aplicado)}`}, mas ainda não aparece no anúncio. Confira em alguns minutos com Atualizar.`;
       }
-      st.resultado[id] = { ok: true, txt: txt + (res.atencao ? ` — ${res.atencao}` : '') };
+      st.resultado[id] = { ok: true, aviso, txt: txt + (res.atencao ? ` — ${res.atencao}` : '') };
       try { const c = lerJSON(st.chaveCache, null); const x = c?.itens?.find(y => y.id === id); if (x) { x.promos = it.promos; localStorage.setItem(st.chaveCache, JSON.stringify(c)); } } catch (e) {}
       await avaliar(it);
       return true;
@@ -482,7 +487,7 @@ const PM = (() => {
               <td class="pm-n">${op && op.recebe != null ? `<b>${R(op.recebe)}</b><div class="pm-mut">tarifa ${R(op.tarifa)}${op.frete ? ` · frete ${R(op.frete)}` : ''}</div>` : '—'}</td>
               <td class="pm-n">${op ? chipM(op.margem) + (op.lucro != null ? `<div class="pm-mut">lucro ${R(op.lucro)}</div>${d.ads ? `<div class="pm-mut">ADS ${R(op.adsValor)} · antes do ADS ${op.margemAntesAds.toFixed(1).replace('.', ',')}%</div>` : ''}` : '') : '—'}</td>
               <td>${op ? `<button class="btn btn-sm ${op.bate ? 'btn-primary' : 'btn-secondary'}" ${st.aplicando[it.id] || st.emLote ? 'disabled' : ''} onclick="window._pmAplicar('${it.id}')" title="${op.bate ? 'Bate a margem mínima' : 'Fica abaixo da margem mínima'}">${st.aplicando[it.id] ? '⏳' : 'Aplicar'}</button>` : ''}
-                ${res ? `<div class="pm-res" style="color:${res.ok ? 'var(--green)' : 'var(--red)'}">${h(res.txt)}</div>` : ''}</td>
+                ${res ? `<div class="pm-res" style="color:${!res.ok ? 'var(--red)' : res.aviso ? 'var(--yellow)' : 'var(--green)'}">${h(res.txt)}</div>` : ''}</td>
             </tr>`;
           }).join('') || '<tr><td colspan="7" class="pm-mut" style="padding:24px;text-align:center">Nada neste filtro.</td></tr>'}</tbody>
         </table>
