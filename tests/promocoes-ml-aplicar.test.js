@@ -95,3 +95,13 @@ test('faixa de preço do relâmpago vem do flex; desconto próprio segue min/max
   assert.deepEqual(ML.faixa({ type: 'PRICE_DISCOUNT', min_discounted_price: 65.34, max_discounted_price: 171 }, 180), { min: 65.34, max: 171 });
   assert.deepEqual(ML.faixa({ type: 'DEAL' }, 180), { min: 0, max: 180 });
 });
+
+test('erro de credibilidade vira explicação com o preço que o ML propõe para o relâmpago', () => {
+  const lgh = { id: 'LGH-MLB1000', type: 'LIGHTNING', price: 144.68, suggested_discounted_price: 169.15, stock: { min: 5, max: 96 } };
+  const erro = '{"message":"Errors: ERROR_CREDIBILITY_DISCOUNTED_PRICE - The discounted price is not credible.","error":"bad_request","status":400}';
+  const t = ML.explicarErro(erro, lgh, 169.15);
+  assert.match(t, /não aceitou R\$ 169,15 como desconto crível/);
+  assert.match(t, /o ML propõe R\$ 144,68/);
+  assert.match(ML.explicarErro(erro, { type: 'PRICE_DISCOUNT' }, 50), /Tente um preço mais baixo/);
+  assert.equal(ML.explicarErro('outro erro', lgh, 169.15), 'outro erro');
+});
