@@ -46,16 +46,26 @@ function entrada(p={},agora=Math.floor(Date.now()/1000)) {
   return {...produto,nome,ini,fim,retomar};
 }
 const tem=(obj,k)=>Object.prototype.hasOwnProperty.call(obj||{},k);
+const schemaAcao = d => d?.inputSchema ?? d?.input_schema ?? d?.schema ?? d?.parameters ?? d;
+function parametrosCriar(descricao,p) {
+  const schema=schemaAcao(descricao), props=schema?.properties;
+  const dados={discount_name:p.nome,start_time:p.ini,end_time:p.fim};
+  if (Object.keys(dados).every(k=>tem(props,k)) &&
+      (schema.required||[]).every(k=>k==='shopId'||tem(dados,k))) return {shopId:p.shopId,...dados};
+  // A ação genérica da Tiops descreve o corpo oficial da Shopee em "params".
+  // Não envia chaves arbitrárias: nome e período já passaram pela validação.
+  if (descricao?.action==='shopee_add_discount' && props?.params?.type==='object' &&
+      props.params.additionalProperties===true && props?.shopId?.type==='string' &&
+      Object.keys(props).every(k=>['shopId','params'].includes(k)) &&
+      (schema.required||[]).every(k=>['shopId','params'].includes(k))) return {shopId:p.shopId,params:dados};
+  throw new Error('A integração não confirmou o formato para criar descontos. Nada foi alterado.');
+}
 function contrato(criar,adicionar,p) {
-  if (!['discount_name','start_time','end_time'].every(k=>tem(criar?.properties,k))) {
-    throw new Error('A integração não confirmou o formato para criar descontos. Nada foi alterado.');
-  }
-  if ((criar.required||[]).some(k=>!['shopId','discount_name','start_time','end_time'].includes(k))) {
-    throw new Error('A integração exige campos extras para criar o desconto. Nada foi alterado.');
-  }
+  parametrosCriar(criar,p);
   return contratoItem(adicionar,p);
 }
 function contratoItem(adicionar,p) {
+  adicionar=schemaAcao(adicionar);
   const add=adicionar?.properties;
   if (!['discount_id','item_list'].every(k=>tem(add,k))) {
     throw new Error('A integração não confirmou o formato para adicionar produtos ao desconto. Nada foi alterado.');
@@ -148,7 +158,7 @@ async function criar(t,params,agora) {
     acharCampanha(t,p),
     conferirProduto(t,p)
   ]);
-  const item=contrato(criarSchema,itemSchema,p);
+  const criarParams=parametrosCriar(criarSchema,p), item=contratoItem(itemSchema,p);
   if (campanhas.length>1) throw new Error('Há mais de uma campanha com esse nome e período. Escolha outro nome ou confira a Central da Shopee.');
   let discount_id=campanhas[0]||null;
   if (discount_id) {
@@ -159,7 +169,7 @@ async function criar(t,params,agora) {
   } else {
     if(p.retomar)throw new Error('Não confirmei a campanha pendente na Shopee. Atualize a tela antes de continuar.');
     try {
-      const r=dados(await t('shopee_add_discount',{shopId:p.shopId,discount_name:p.nome,start_time:p.ini,end_time:p.fim}));
+      const r=dados(await t('shopee_add_discount',criarParams));
       discount_id=id(r?.discount_id);
     } catch(e){
       return {ok:false,incerto:true,mensagem:'Não confirmei se a campanha foi criada. Confira na Shopee antes de repetir. '+clean(e.message)};
@@ -197,7 +207,7 @@ async function consultarExistente(t,p,agora) {
     const itens=d.item_list ?? (terminal && (d.total_count==null || Number(d.total_count)===0)?[]:null);
     if (!Array.isArray(itens)) throw new Error('Não consegui conferir os produtos já incluídos. Atualize os descontos.');
     const it=itens.find(x=>id(x?.item_id)===p.item_id);
-    if (it) return {incluso:true,confirmado:confirmaPrecos(it,p)};
+    if (it) return {incluso:true,confirmado:confirmaPrecos(it,p),it};
     lidos+=itens.length;
     const mais=[true,1,'true'].includes(d.more) || Number(d.total_count)>lidos;
     if (!mais && (terminal || d.more==null && itens.length<100)) return {incluso:false};
@@ -205,7 +215,28 @@ async function consultarExistente(t,p,agora) {
   }
   throw new Error('Não consegui conferir a lista inteira de produtos da campanha. Nenhum novo envio será feito.');
 }
-async function adicionarExistente(t,params={},agora=()=>Math.floor(Date.now()/1000)) {
+// Só devolve preços que a releitura da campanha confirmou. A tela consegue
+// atualizar a tabela sem depender de baixar de novo todos os anúncios da loja.
+function inclusaoConfirmada(p,atual,jaIncluso=false) {
+  const it=atual.it;
+  const modelo = m => (it.model_list||[]).find(x=>id(x.model_id)===m.model_id);
+  const modeloConfirmado=m=>{
+    const x=modelo(m);
+    return {model_id:m.model_id,model_name:clean(x.model_name),
+      model_original_price:(cp(x.model_original_price)||m.anterior)/100,
+      model_promotion_price:cp(x.model_promotion_price??x.promotion_price)/100,
+      model_promotion_stock:x.model_promotion_stock??null};
+  };
+  return {ok:true,discount_id:p.discount_id,...(jaIncluso?{ja_incluso:true}:{}),
+    item:{item_id:p.item_id,item_name:clean(it.item_name),purchase_limit:it.purchase_limit??p.limite,
+      ...(p.modelos[0].model_id===0 ?
+        {item_original_price:(cp(it.item_original_price)||p.modelos[0].anterior)/100,
+          item_promotion_price:cp(it.item_promotion_price??it.promotion_price)/100,
+          item_promotion_stock:it.item_promotion_stock??null} :
+        {model_list:p.modelos.map(modeloConfirmado)})}};
+}
+const esperar = ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function adicionarExistente(t,params={},agora=()=>Math.floor(Date.now()/1000),pausa=esperar) {
   const produto=entradaItem(params);
   const discount_id=id(params.discount_id), nome=clean(params.nome), {ini,fim}=params;
   if (!discount_id || !nome || !Number.isSafeInteger(ini) || !Number.isSafeInteger(fim) || ini<=0 || fim<=ini || fim<=agora()) {
@@ -213,21 +244,26 @@ async function adicionarExistente(t,params={},agora=()=>Math.floor(Date.now()/10
   }
   const p={...produto,discount_id,nome,ini,fim};
   const [antes]=await Promise.all([consultarExistente(t,p,agora),conferirProduto(t,p)]);
-  if (antes.confirmado) return {ok:true,discount_id,ja_incluso:true};
+  if (antes.confirmado) return inclusaoConfirmada(p,antes,true);
   if (antes.incluso) throw new Error('Este anúncio já está na campanha. Use Editar desconto para alterar um preço existente.');
   const item=contratoItem(dados(await t('describe_action',{action_name:'shopee_add_discount_item'})),p);
   if (fim<=agora()) throw new Error('A campanha terminou antes do envio. Escolha outro desconto.');
   let recusa='',erro='';
   try {
     const r=dados(await t('shopee_add_discount_item',{shopId:p.shopId,discount_id,item_list:[item]}));
-    const e=r?.error_list?.[0] ?? r?.failure_list?.[0];
-    if (e) recusa=clean(e.fail_message||e.fail_error||e.message||e.error)||'A Shopee recusou a inclusão.';
+    const e=r?.error_list?.[0] ?? r?.failure_list?.[0] ?? r?.failed_items?.[0];
+    if (e) recusa=clean(e.fail_message||e.fail_error||e.err_msg||e.message||e.error)||'A Shopee recusou a inclusão.';
   } catch (e) { erro=clean(e.message); }
-  try {
-    const depois=await consultarExistente(t,p,agora);
-    if(depois.confirmado)return {ok:true,discount_id};
-    if(recusa && !depois.incluso)return {ok:false,recusado:true,mensagem:'A Shopee não incluiu o produto: '+recusa};
-  } catch(e) { erro=erro||clean(e.message); }
+  // Uma inclusão pode levar alguns segundos para aparecer. Só repete a
+  // leitura: repetir a escrita poderia sobrescrever uma tentativa anterior.
+  for (const atraso of recusa?[0]:[0,1000,2500]) {
+    if (atraso) await pausa(atraso);
+    try {
+      const depois=await consultarExistente(t,p,agora);
+      if(depois.confirmado)return inclusaoConfirmada(p,depois);
+      if(recusa && !depois.incluso)return {ok:false,recusado:true,mensagem:'A Shopee não incluiu o produto: '+recusa};
+    } catch(e) { erro=erro||clean(e.message); }
+  }
   return {ok:false,incerto:true,discount_id,mensagem:'Não consegui confirmar todos os preços na campanha nº '+discount_id+'. Atualize os descontos antes de tentar de novo. '+(recusa||erro)};
 }
 module.exports={criar,entrada,contrato,adicionarExistente};

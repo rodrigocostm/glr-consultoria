@@ -302,8 +302,8 @@ async function carregarContas() {
 // ── Carga ──
 function lerItemDesconto(it) {
   const modelos = Array.isArray(it.model_list) && it.model_list.length
-    ? it.model_list.map(m => ({ id:m.model_id, nome:m.model_name, orig:Number(m.model_original_price), promo:Number(m.model_promotion_price), estoque:m.model_promotion_stock ?? null }))
-    : [{ id:0, nome:'', orig:Number(it.item_original_price), promo:Number(it.item_promotion_price), estoque:it.item_promotion_stock ?? null }];
+    ? it.model_list.map(m => ({ id:m.model_id, nome:m.model_name, orig:Number(m.model_original_price ?? m.original_price), promo:Number(m.model_promotion_price ?? m.promotion_price), estoque:m.model_promotion_stock ?? null }))
+    : [{ id:0, nome:'', orig:Number(it.item_original_price ?? it.original_price), promo:Number(it.item_promotion_price ?? it.promotion_price), estoque:it.item_promotion_stock ?? null }];
   return { id:String(it.item_id), nome:it.item_name, limite:it.purchase_limit ?? null, modelos:modelos.filter(m=>m.promo>0) };
 }
 const temMaisDescontos = d => d?.more === true || d?.more === 1 || d?.more === 'true';
@@ -323,7 +323,8 @@ async function detalheDesconto(buscar, ds, vivo, confirmarId = false) {
     if (Number(d.end_time)>0) dados.fim=Number(d.end_time);
     if (d.status) dados.status=d.status;
     dados.itens.push(...itens.map(lerItemDesconto));
-    if (!temMaisDescontos(d)) return vivo() ? dados : null;
+    if (!temMaisDescontos(d) && !(Number(d.total_count)>dados.itens.length)) return vivo() ? dados : null;
+    if (!itens.length) break;
   }
   if (vivo()) throw new Error('A lista de produtos da campanha está incompleta.');
   return null;
@@ -607,7 +608,7 @@ function tabelaPromoItens(itens, chave, extraCols, desconto) {
           <small class="pms-ed-mobile-lucro" id="pms-ed-movel-${h(mid)}">${lucroMovel(met)}</small><small class="pm-mut pms-ed-base">Na Shopee: ${R(x.promo)}</small><small class="pms-ed-erro" id="pms-ed-aviso-${h(mid)}" aria-live="polite">${h(px?.erro||'')}</small>`
           :editando&&!sub&&temVariacao?precoTodasEdicao(edit.e,txt)
           :editavel&&!editando?precoEditavel(desconto,l,x,txt,sub):`<b>${txt}</b>`;
-        return `<tr${sub?' class="pm-subl"':''}${campo?' data-pms-inline="true"':''}>
+        return `<tr${sub?' class="pm-subl"':desconto?` id="pms-anuncio-${h(desconto.id)}-${h(l.id)}" tabindex="-1"`:''}${campo?' data-pms-inline="true"':''}>
           <td>${sub?`<span class="pm-mut">↳ ${h(x.nome||'variação')}</span>`:`${anuncioCel(l.id,l.nome,l.foto)}${temVariacao?`<button class="pm-link" onclick="window._pmsAbrir('${h(k)}')" ${editando?'disabled':''}>${editando?'Editando':aberto?'esconder':'ver'} ${l.ms.length} variações</button>${abaixo?` <span class="pm-mut" style="color:var(--yellow)">${abaixo} abaixo da margem</span>`:''}` : ''}`}</td>
           <td class="pm-n">${R(x.orig)}</td>
           <td class="pm-n">${preco}</td>
@@ -740,7 +741,9 @@ function htmlNovoDesconto() {
     <div class="pmc-glob"><label>Limite por comprador <input class="form-input" type="text" inputmode="numeric" placeholder="Sem limite" value="${h(e.limite)}" oninput="window._pmsCampoNovoDesconto('limite',this.value)" ${travado?'disabled':''}></label></div>
     <p class="pm-mut" id="pms-valida-novo-desconto" aria-live="polite">${h(v.avisos[0] || '')}</p>
     ${e.msg ? `<p role="status">${h(e.msg)}</p>` : ''}
-    <div class="pmc-rodape"><button class="btn btn-primary btn-sm" id="pms-enviar-novo-desconto" type="button" onclick="window._pmsEnviarNovoDesconto()" ${travado||v.avisos.length?'disabled':''}>${e.salvando?'Conferindo na Shopee…':e.campanha?'Revisar e adicionar':e.retomar?'Adicionar produto à campanha':'Revisar e criar'}</button><span class="pm-mut">${e.campanha?'Os preços só serão enviados depois da confirmação.':'A Shopee exige início com pelo menos 1 hora de antecedência.'}</span></div>
+    <div class="pmc-rodape">${e.exibirCampanha
+      ? '<button class="btn btn-primary btn-sm" type="button" onclick="window._pmsMostrarInclusao()">Ver anúncio na campanha</button>'
+      : `<button class="btn btn-primary btn-sm" id="pms-enviar-novo-desconto" type="button" onclick="window._pmsEnviarNovoDesconto()" ${travado||v.avisos.length?'disabled':''}>${e.salvando?'Conferindo na Shopee…':e.campanha?'Revisar e adicionar':e.retomar?'Adicionar produto à campanha':'Revisar e criar'}</button><span class="pm-mut">${e.campanha?'Os preços só serão enviados depois da confirmação.':'A Shopee exige início com pelo menos 1 hora de antecedência.'}</span>`}</div>
   </div>`;
 }
 function lerModeloDesconto(m,tiers=[]) {
@@ -860,6 +863,16 @@ window._pmsAplicarPrecoTodas = () => {
   for(const x of v.linhas)e.precos[x.id]=valor;
   render();
 };
+window._pmsMostrarInclusao = () => {
+  const e=st.nova;
+  if(!e?.ok || !e.exibirCampanha || e.conta!==st.conta) return;
+  st.abertos['d'+e.campanha+'|'+e.item]=true;
+  st.nova=null;
+  window._pmsAba('desc');
+  const linha=document.getElementById('pms-anuncio-'+e.campanha+'-'+e.item);
+  linha?.scrollIntoView?.({block:'nearest'});
+  linha?.focus?.({preventScroll:true});
+};
 window._pmsEnviarNovoDesconto = async () => {
   const v=calcNovoDesconto(), e=v.e;
   if (!e||e.salvando||e.incerto||e.ok||v.avisos.length||e.conta!==st.conta||st.edicao?.salvando||st.carregando||!['anuncio','desc'].includes(st.aba)) return;
@@ -883,8 +896,19 @@ window._pmsEnviarNovoDesconto = async () => {
     if(e!==st.nova||g!==geracao)return;
     if(r?.ok===true&&idDesconto(r.discount_id)){
       e.ok=true;
+      if(v.ds && String(r.discount_id)===String(v.ds.id) && String(r.item?.item_id)===String(e.item)){
+        const confirmado=lerItemDesconto(r.item);
+        if(confirmado.modelos.length && confirmado.modelos.length===v.linhas.length){
+          confirmado.nome=confirmado.nome||v.it.nome;
+          for(const m of confirmado.modelos) if(!m.nome && Number(m.id)>0) m.nome=v.linhas.find(x=>x.id===String(m.id))?.nome||'';
+          v.ds.itens=[...v.ds.itens.filter(x=>x.id!==confirmado.id),confirmado];
+          e.exibirCampanha=true;
+        }
+      }
       e.msg=v.ds
-        ? (r.ja_incluso?'O anúncio já estava com estes preços na campanha nº ':'Anúncio adicionado ao desconto nº ')+r.discount_id+' e confirmado na Shopee. Atualize a lista para ver o resultado.'
+        ? (r.ja_incluso?'O anúncio já estava com estes preços na campanha nº ':'Anúncio adicionado ao desconto nº ')+r.discount_id+' e confirmado na Shopee.'
+          +(v.ini>Date.now()/1000?' O preço entra em vigor no início da campanha.':'')
+          +(e.exibirCampanha?'':' Atualize a lista para ver o resultado.')
         : 'Desconto nº '+r.discount_id+' confirmado na Shopee. Veja a campanha em Descontos depois de atualizar.';
       GLR.avisar?.(e.msg,'sucesso');
     } else {
