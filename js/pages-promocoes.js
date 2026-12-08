@@ -418,7 +418,14 @@ const PM = (() => {
       await avaliar(it);
       return true;
     } catch (e) {
-      st.resultado[id] = { ok: false, txt: `Não aplicou: ${window.GLRPromoML.explicarErro(e.message, p, op.preco, R)}` };
+      let txt = `Não aplicou: ${window.GLRPromoML.explicarErro(e.message, p, op.preco, R)}`;
+      // Credibilidade no relâmpago: já deixa escolhida a opção no preço que o ML propõe
+      const proposto = parseFloat(p.price);
+      if (/CREDIBILITY/i.test(String(e.message)) && proposto > 0) {
+        const k = it.opcoes.findIndex(o => o.promo === p && Math.abs(o.preco - proposto) < 0.005);
+        if (k >= 0 && k !== st.escolha[id]) { st.escolha[id] = k; txt += ' Já deixei essa opção escolhida.'; }
+      }
+      st.resultado[id] = { ok: false, txt };
       return false;
     } finally { st.aplicando[id] = false; if (!silencioso) render(); }
   }
@@ -552,7 +559,9 @@ const PM = (() => {
   };
   window._pmFiltro = f => { st.filtro = f; render(); };
   window._pmAtualizar = () => carregar(true);
-  window._pmEscolha = (id, i) => { st.escolha[id] = parseInt(i); render(); };
+  // Trocar a opção apaga o resultado da tentativa anterior: senão o erro do preço antigo
+  // ficava na linha e parecia ser do preço novo (08/12, Rack Cantinho do Café).
+  window._pmEscolha = (id, i) => { st.escolha[id] = parseInt(i); delete st.resultado[id]; render(); };
   window._pmAplicar = async id => {
     const it = st.itens.find(x => x.id === id), op = it?.opcoes[st.escolha[id]];
     if (!op) return;
