@@ -74,3 +74,24 @@ test('desconto antigo igual ao de antes não conta como aplicado agora', () => {
   assert.equal(ML.entrou(velho, { type: 'PRICE_DISCOUNT' }, velho), null);
   assert.ok(ML.entrou([{ type: 'PRICE_DISCOUNT', status: 'started', price: 59.9 }], { type: 'PRICE_DISCOUNT' }, velho));
 });
+
+const relampago = { id: 'P-MLB18055120', type: 'SMART_LIGHTNING', ref_id: 'CANDIDATE-MLB7672928000-78030829967', price: 151.47,
+  flex_min_price: 36, flex_max_price: 162.45, stock: { min: 5, max: 87 } };
+
+test('relâmpago co-participado leva estoque, preço e candidatura (caso da Bancada Barbearia)', () => {
+  const p = ML.parametros(relampago, 'MLB7672928000', 156.06, '802228249', agora, { estoque: 78 });
+  assert.deepEqual(p, { meliUserId: '802228249', promotion_type: 'SMART_LIGHTNING', promotion_id: 'P-MLB18055120',
+    items: [{ id: 'MLB7672928000', deal_price: 156.06, stock: 78, offer_id: 'CANDIDATE-MLB7672928000-78030829967' }] });
+});
+
+test('estoque do relâmpago: limita ao máximo da oferta e recusa abaixo do mínimo', () => {
+  assert.equal(ML.estoqueRelampago(relampago, 120), 87);
+  assert.equal(ML.estoqueRelampago(relampago, 3), null);
+  assert.throws(() => ML.parametros(relampago, 'MLB1', 100, '9', agora, { estoque: 3 }), /abaixo do mínimo de 5/);
+});
+
+test('faixa de preço do relâmpago vem do flex; desconto próprio segue min/max', () => {
+  assert.deepEqual(ML.faixa({ type: 'SMART_LIGHTNING', flex_min_price: 242.46, flex_max_price: 271 }, 300), { min: 242.46, max: 271 });
+  assert.deepEqual(ML.faixa({ type: 'PRICE_DISCOUNT', min_discounted_price: 65.34, max_discounted_price: 171 }, 180), { min: 65.34, max: 171 });
+  assert.deepEqual(ML.faixa({ type: 'DEAL' }, 180), { min: 0, max: 180 });
+});

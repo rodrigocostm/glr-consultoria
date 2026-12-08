@@ -18,9 +18,34 @@
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']);
   const ehCupom = tipo => /COUPON/.test(String(tipo || ''));
 
+  // Oferta relâmpago (LIGHTNING e SMART_LIGHTNING, a co-participada) exige o estoque
+  // reservado para a oferta, entre stock.min e stock.max que o ML informa no candidato.
+  // Sem ele o ML recusa com bad_request (08/12: Bancada Barbearia MLB7672928000).
+  // Padrão: todo o estoque disponível do anúncio, até o máximo da oferta.
+  const ehRelampago = tipo => /LIGHTNING/.test(String(tipo || ''));
+  function estoqueRelampago(promo, disponivel) {
+    const mn = parseInt(promo?.stock?.min) || 1, mx = parseInt(promo?.stock?.max) || Infinity;
+    const q = Math.min(parseInt(disponivel) || 0, mx);
+    return q >= mn ? q : null;
+  }
+
+  // Faixa de preço que o ML aceita: desconto próprio usa min/max_discounted_price;
+  // as co-participadas com preço flexível (SMART_LIGHTNING) usam flex_min/flex_max_price.
+  function faixa(promo, precoCheio) {
+    const min = parseFloat(promo.min_discounted_price) || parseFloat(promo.flex_min_price) || 0;
+    const max = parseFloat(promo.max_discounted_price) || parseFloat(promo.flex_max_price) || precoCheio;
+    return { min, max };
+  }
+
   // agora: Date; datas sem fuso no horário de Brasília (UTC−3), início 5 min à frente
-  function parametros(promo, id, preco, meli, agora = new Date()) {
+  // extra.estoque: estoque disponível do anúncio (para oferta relâmpago)
+  function parametros(promo, id, preco, meli, agora = new Date(), extra = {}) {
     const base = { meliUserId: meli, promotion_type: promo.type };
+    if (ehRelampago(promo.type)) {
+      const stock = estoqueRelampago(promo, extra.estoque);
+      if (stock == null) throw new Error(`o anúncio tem ${parseInt(extra.estoque) || 0} unidade(s), abaixo do mínimo de ${promo.stock?.min} da oferta relâmpago`);
+      return { ...base, promotion_id: promo.id, items: [{ id, deal_price: preco, stock, ...(promo.ref_id ? { offer_id: promo.ref_id } : {}) }] };
+    }
     if (promo.type === 'PRICE_DISCOUNT') {
       const fmt = d => d.toISOString().slice(0, 19);
       const ini = new Date(agora.getTime() - 3 * 3600000 + 5 * 60000), fim = new Date(ini.getTime() + 13 * 86400000);
@@ -75,7 +100,7 @@
     throw new Error(erro);
   }
 
-  const api = { parametros, entrou, conferir, aplicarConferindo, ehCupom, PRECO_FIXO };
+  const api = { parametros, entrou, conferir, aplicarConferindo, ehCupom, ehRelampago, estoqueRelampago, faixa, PRECO_FIXO };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GLRPromoML = api;
 })(typeof window !== 'undefined' ? window : globalThis);
