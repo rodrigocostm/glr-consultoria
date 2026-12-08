@@ -414,9 +414,13 @@ async function _ressincronizarSeVoltou() {
   _ultimaRessincronia = Date.now();
   try {
     await Promise.all(Object.values(_filaSync)); // termina o que estiver gravando antes
+    const chavesTela = ['glr_tarefas', 'glr_acoes', 'glr_gestores', 'glr_clientes'];
+    const antes = chavesTela.map(k => localStorage.getItem(k)).join('\u0000');
     await sincronizarDoSupabase();
     if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
-    if (typeof Router !== 'undefined' && Router.currentPage && typeof Router.resolve === 'function' && ['relatorios', 'timeline', 'tarefas'].includes(Router.currentPage)) Router.resolve();
+    // Só redesenha se algo mudou de verdade: trocar de aba e voltar redesenhava a tela toda (piscava)
+    const mudou = chavesTela.map(k => localStorage.getItem(k)).join('\u0000') !== antes;
+    if (mudou && typeof Router !== 'undefined' && Router.currentPage && typeof Router.resolve === 'function' && ['relatorios', 'timeline', 'tarefas'].includes(Router.currentPage)) Router.resolve();
   } catch (e) { console.warn('[Supabase] Ressincronia falhou:', e.message); }
 }
 document.addEventListener('visibilitychange', _ressincronizarSeVoltou);

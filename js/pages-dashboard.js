@@ -337,17 +337,25 @@ async function _dashBuscarVendasPorDia() {
 
   const atualizadoEm = Date.now();
   const mesKey = `${ano}-${pad(mesN)}`;
-  localStorage.setItem(_dashChaveVD(foco), JSON.stringify({
+  const novoVD = {
     mesKey, carteiraExclusoes, ativosV2: true, atualizadoEm, lojasBase, lojasAPI, periodoAnt: { de: iniAnt, ate: fimAnt },
     dias: dias.map(d => ({ data: d, pedidos: porDia[d].pedidos, comissao: porDia[d].comissao, comissaoVariavel: porDia[d].comissaoVariavel || 0, fixoMensalRateado: porDia[d].fixoMensalRateado || 0, faturamento: porDia[d].faturamento })),
     canais: Object.keys(porCanal).map(nome => ({ nome, pedidos: porCanal[nome].pedidos, comissao: porCanal[nome].comissao, faturamento: porCanal[nome].faturamento, cmp: cmpCanal[nome] || null })),
-  }));
+  };
+  // Mesmos números da última busca: não redesenha a tela (a atualização automática
+  // a cada minuto redesenhava o Hoje inteiro e os gráficos piscavam à toa).
+  const semHora = o => { if (!o) return ''; const { atualizadoEm: _, ...r } = o; return JSON.stringify(r); };
+  let anteriorVD = null;
+  try { anteriorVD = JSON.parse(localStorage.getItem(_dashChaveVD(foco)) || 'null'); } catch(e) {}
+  const mudou = semHora(anteriorVD) !== semHora(novoVD);
+  localStorage.setItem(_dashChaveVD(foco), JSON.stringify(novoVD));
 
   window._dashBuscandoVendasDia = false;
   if (btn) { btn.disabled = false; btn.textContent = 'Atualizar'; }
+  if (!mudou && status) status.textContent = '';
   // Só redesenha se ainda estiver no Dashboard (a busca pode terminar depois
   // que o usuário já foi para outra tela — não pode redesenhar a tela dele).
-  if (Router.currentPage === 'dashboard') Router.resolve();
+  if (mudou && Router.currentPage === 'dashboard') Router.resolve();
 }
 
 // ── Atualização automática (sem clicar) ─────────────────────────────────────
