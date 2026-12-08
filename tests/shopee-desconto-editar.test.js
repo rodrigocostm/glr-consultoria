@@ -14,7 +14,7 @@ function ambiente(opts = {}) {
       return {status:200,data:{error:'',response:{discount_id:opts.outroDesconto ?? 20, end_time: Date.now()/1000 + (opts.terminou?-10:10000), item_list:pagina ? [] : [item()], more:pagina}}};
     }
     if (opts.rejeita) return {data:{response:{count:0,error_list:[{item_id:30,fail_message:'fora da regra'}]}}};
-    if (!opts.semConfirma) preco = p.item_list[0].model_list?.[0].model_promotion_price ?? p.item_list[0].item_promotion_price;
+    if (!opts.semConfirma) preco = p.item_list[0].model_list?.[0].model_promotion_price ?? p.item_list[0].promotion_price;
     if (opts.perdeEnvio) throw new Error('timeout');
     return {data:{error:'',response:{discount_id:20,count:1}}};
   }
@@ -24,8 +24,8 @@ test('edita um preço em centavos e verifica no mesmo desconto; não envia limit
  const {t,calls}=ambiente();
  assert.deepEqual(await editar(t,entrada),{ok:true,preco_centavos:8209});
  assert.equal(calls.length,3);
- assert.deepEqual(calls[1],{action:'shopee_update_discount_item',p:{shopId:10,discount_id:20,item_list:[{item_id:30,item_promotion_price:82.09}]}});
- assert.equal(calls[2].p.shopId,10);
+ assert.deepEqual(calls[1],{action:'shopee_update_discount_item',p:{shopId:'10',discount_id:20,item_list:[{item_id:30,promotion_price:82.09}]}});
+ assert.equal(calls[2].p.shopId,'10');
 });
 test('restringe a edição a uma única variação existente',async()=>{
  const a=ambiente({modelos:true});
@@ -73,7 +73,7 @@ test('localiza o produto também em uma página seguinte do desconto',async()=>{
 });
 const fs = require('node:fs');
 const vm = require('node:vm');
-async function tela({confirma = () => true, retorna, semLista = false, tipo = 'Discount Promotions', detalheId = 20} = {}) {
+async function tela({confirma = () => true, retorna, semLista = false, tipo = 'Discount Promotions', detalheId = 20, sinalSemCampanha = false} = {}) {
   const box = {innerHTML:''}, prev = {innerHTML:''}, botao = {};
   const toasts=[], writes=[], confs=[];
   const storage = new Map([['glr_pms_aba',JSON.stringify('desc')],['glr_vendas_custo_catalogo',JSON.stringify({'30':48})]]);
@@ -86,11 +86,12 @@ async function tela({confirma = () => true, retorna, semLista = false, tipo = 'D
     MarketplaceAPI:{
       listAccounts:async()=>[{marketplace:'shopee',external_id:'10',nickname:'Loja A'},{marketplace:'shopee',external_id:'11',nickname:'Loja B'}],
       call:async (a,p) => {
+        if (a==='shopee_get_discount_list' && sinalSemCampanha) return {data:{response:{more:false},error:''}};
         if (a==='shopee_get_discount_list') return {response:{discount_list:!semLista && p.discount_status==='ongoing' ? [{discount_id:20,discount_name:'Desconto A'}]:[],more:false}};
         if (a==='shopee_get_discount') return {response:{discount_id:detalheId,discount_name:'Desconto A',status:'ongoing',item_list:[{item_id:30,item_name:'Aparador',model_list:[{model_id:40,model_name:'Branco',model_promotion_price:89,model_original_price:100},{model_id:41,model_name:'Preto',model_promotion_price:69,model_original_price:95}]}]}};
         if (a==='shopee_list_items') return {response:{item:semLista?[{item_id:30}]:[]}};
-        if (a==='shopee_get_items_batch') return {response:{item_list:[{item_id:30,item_name:'Aparador',has_promotion:true,price_info:[{current_price:89,original_price:100}]}]}};
-        if (a==='shopee_get_item_promotion') return {response:{success_list:[{item_id:30,promotion:[{promotion_type:tipo,promotion_id:20,model_id:40,start_time:Date.now()/1000-3600,end_time:Date.now()/1000+3600}]}]}};
+        if (a==='shopee_get_items_batch') return {response:{item_list:[{item_id:30,item_name:'Aparador',has_promotion:true,price_info:[{current_price:sinalSemCampanha?100:89,original_price:100}]}]}};
+        if (a==='shopee_get_item_promotion') return {response:{success_list:[sinalSemCampanha?{item_id:30}:{item_id:30,promotion:[{promotion_type:tipo,promotion_id:20,model_id:40,start_time:Date.now()/1000-3600,end_time:Date.now()/1000+3600}]}]}};
         return {response:{}};
       },
       _call:async (a,p) => {writes.push([a,p]);return retorna ? retorna(a,p) : editar(origem.t,p);}
@@ -163,9 +164,21 @@ test('não habilita edição quando os detalhes não confirmam o mesmo desconto'
 test('lista inválida é erro, não uma lista vazia; origem só usa anúncios solicitados e campanhas vigentes',()=>{
  const {listaDescontos,origensDasPromocoes}=require('../js/promocoes-shopee');
  assert.deepEqual(listaDescontos({discount_list:[]}),[]);
+ assert.deepEqual(listaDescontos({more:false}),[]); // resposta real da D&G ASSIS, sem discount_list
+ assert.throws(()=>listaDescontos({more:true}),/lista de descontos reconhecida/);
+ assert.throws(()=>listaDescontos({more:false,message:'gateway'}),/lista de descontos reconhecida/);
  assert.throws(()=>listaDescontos({message:'gateway'}),/lista de descontos reconhecida/);
  const promo={promotion_type:'seller_discount',promotion_id:55,start_time:15,end_time:50};
  const x=origensDasPromocoes({success_list:[{item_id:32,promotion:[promo]},{item_id:31,promotion:[{...promo,end_time:25}]}]},[31],30);
  assert.equal(x.descontos.size,0);
- assert.equal(x.origens.size,0);
+ assert.deepEqual([...x.origens.keys()],['31']);
+ assert.equal(x.origens.get('31').size,0);
+});
+test('D&G ASSIS: more:false é uma lista vazia normal e a marca do catálogo não vira oferta ativa',async()=>{
+ const {ctx,box}=await tela({semLista:true,sinalSemCampanha:true});
+ assert.match(box.innerHTML,/Nenhum desconto da loja confirmado/);
+ assert.doesNotMatch(box.innerHTML,/não retornou uma lista de descontos reconhecida/);
+ ctx._pmsAba('anuncio');
+ assert.doesNotMatch(box.innerHTML,/promoção não confirmada|preço abaixo do original|Editar desconto/);
+ assert.match(box.innerHTML,/>nenhuma</);
 });
