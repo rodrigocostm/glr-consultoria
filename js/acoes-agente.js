@@ -33,9 +33,13 @@ window.GLRAcoes = (function () {
         params = { ...base, items: [d.item_id], deal_price: a.deal_price, start_date: fmt(ini), finish_date: fmt(new Date(ini.getTime() + (a.dias || 13) * 864e5)) };
       } else if (a.deal_price == null) params = { ...base, promotion_id: a.promotion_id, items: [{ id: d.item_id, offer_id: a.offer_id }] };
       else params = { ...base, promotion_id: a.promotion_id, items: [{ id: d.item_id, deal_price: a.deal_price, ...(a.offer_id ? { offer_id: a.offer_id } : {}) }] };
-      const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
-      const res = (r?.results || r?.data?.results || [])[0] || {};
-      if (res.error || res.erro) throw new Error(res.error || res.erro);
+      // relê o anúncio antes de dar erro: o ML/Tiops às vezes recusa com o desconto já aplicado
+      if (window.GLRPromoML) await window.GLRPromoML.aplicarConferindo((a, q) => MarketplaceAPI.call(a, q), params, { type: a.promotion_type, id: a.promotion_id });
+      else {
+        const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
+        const res = (r?.results || r?.data?.results || [])[0] || {};
+        if (res.error || res.erro) throw new Error(res.error || res.erro);
+      }
       await _sb.from('glr_agente_log').update({ resultado: 'executado' }).eq('id', l.id);
       await _sb.from('glr_agente_log').insert({ conta_id: l.conta_id, cliente_nome: clienteNome || l.cliente_nome || null, tipo: 'decisao',
         titulo: `Promoção aprovada — ${d.produto || d.item_id}`, explicacao: `Aprovada pelo analista. ${l.explicacao || ''}`, dados: { ...d, aplicado_em: new Date().toISOString() }, resultado: 'executado', origem: 'aprovacao_manual' });

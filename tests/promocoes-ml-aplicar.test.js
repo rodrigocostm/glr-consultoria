@@ -47,3 +47,30 @@ test('se nunca aparecer, devolve a última leitura e nenhum achado; erro de leit
   assert.equal(r.entrou, null);
   assert.equal(r.promos.length, 1);
 });
+
+test('erro do ML com o desconto já no anúncio vira aplicado (caso do Wok)', async () => {
+  const lidas = [[], [{ type: 'PRICE_DISCOUNT', status: 'started', price: 156.46 }]];
+  let n = 0;
+  const call = async (acao) => {
+    if (acao === 'ml_item_promotions') return { items: lidas[Math.min(n++, 1)] };
+    throw new Error('{"message":"Offer not found for item","error":"bad_request","cause":[]}');
+  };
+  const p = ML.parametros({ type: 'PRICE_DISCOUNT' }, 'MLB7189839694', 156.46, '3481398214', agora);
+  const res = await ML.aplicarConferindo(call, p, { type: 'PRICE_DISCOUNT' }, { esperas: [1], dormir: async () => {} });
+  assert.equal(res.conferido.price, 156.46);
+});
+
+test('erro do ML sem o desconto no anúncio continua erro, com a mensagem do ML', async () => {
+  const call = async (acao) => {
+    if (acao === 'ml_item_promotions') return { items: [{ type: 'PRICE_DISCOUNT', status: 'candidate', price: 0 }] };
+    return { results: [{ error: 'price not allowed' }] };
+  };
+  const p = ML.parametros({ type: 'PRICE_DISCOUNT' }, 'MLB1', 10, '9', agora);
+  await assert.rejects(ML.aplicarConferindo(call, p, { type: 'PRICE_DISCOUNT' }, { esperas: [1, 1], dormir: async () => {} }), /price not allowed/);
+});
+
+test('desconto antigo igual ao de antes não conta como aplicado agora', () => {
+  const velho = [{ type: 'PRICE_DISCOUNT', status: 'started', price: 62.22 }];
+  assert.equal(ML.entrou(velho, { type: 'PRICE_DISCOUNT' }, velho), null);
+  assert.ok(ML.entrou([{ type: 'PRICE_DISCOUNT', status: 'started', price: 59.9 }], { type: 'PRICE_DISCOUNT' }, velho));
+});

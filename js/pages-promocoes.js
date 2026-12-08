@@ -375,18 +375,25 @@ const PM = (() => {
     try {
       const ML = window.GLRPromoML;
       const params = ML.parametros(p, id, op.preco, st.meli);
-      const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
-      const res = (r?.results || r?.data?.results || [])[0] || {};
-      if (res.error || res.erro) throw new Error(res.error || res.erro);
+      const antes = (it.promos || []).map(x => ({ ...x }));
+      const reler = () => apiPromos({ acao: 'item', conta: st.meli, item_id: id }).then(l => Array.isArray(l?.promos) ? l.promos : null);
+      let res = {}, erroML = null;
+      try {
+        const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
+        res = (r?.results || r?.data?.results || [])[0] || {};
+        if (res.error || res.erro) erroML = String(res.error || res.erro);
+      } catch (e) { erroML = e.message || String(e); }
       let aplicado = parseFloat(res.aplicado?.price) || op.preco;
       const cupom = ML.ehCupom(p.type);
       const nomeCupom = cupom && p.fixed_percentage ? ` de ${p.fixed_percentage}% no carrinho` : '';
       // Relê no ML o que ficou no anúncio (e corrige o guardado da equipe: sem isso a tela
       // reabria com o estado de antes por até 6 h). O ML leva alguns segundos para mostrar
-      // a promoção, então relê algumas vezes antes de concluir.
-      st.resultado[id] = { ok: true, txt: 'Enviado ao ML, conferindo no anúncio…' }; if (!silencioso) render();
-      const conf = await ML.conferir(() => apiPromos({ acao: 'item', conta: st.meli, item_id: id }).then(l => Array.isArray(l?.promos) ? l.promos : null), p);
+      // a promoção, então relê algumas vezes antes de concluir. Mesmo com erro relê: o
+      // ML/Tiops às vezes devolve erro com o desconto já no anúncio.
+      st.resultado[id] = { ok: true, txt: erroML ? 'O ML devolveu um aviso, conferindo no anúncio…' : 'Enviado ao ML, conferindo no anúncio…' }; if (!silencioso) render();
+      const conf = await ML.conferir(reler, p, erroML ? [2000, 4000] : undefined, undefined, antes);
       if (Array.isArray(conf.promos)) it.promos = conf.promos;
+      if (erroML && !conf.entrou) throw new Error(erroML);
       let txt, aviso = false;
       if (conf.entrou) {
         const entrou = conf.entrou;
@@ -790,12 +797,13 @@ window._promoCriarDesconto = async function() {
   resDiv.innerHTML = '⏳ Aplicando desconto...';
   const meliId = contaAtual.param_to_use?.meliUserId || contaAtual.external_id;
   try {
-    const r = await MarketplaceAPI.call('ml_add_promotion_items', {
+    const res = await window.GLRPromoML.aplicarConferindo((a, q) => MarketplaceAPI.call(a, q), {
       meliUserId: meliId, promotion_type: 'PRICE_DISCOUNT',
       items: [item], deal_price: preco, start_date: inicio, finish_date: fim,
-    });
-    const res = r?.data?.results?.[0] || r?.results?.[0];
-    if (res?.aplicado) {
+    }, { type: 'PRICE_DISCOUNT' });
+    if (res?.conferido) {
+      resDiv.innerHTML = `<span style="color:var(--green);">✅ Desconto no anúncio — preço ${fmtR(res.conferido.price)}</span>`;
+    } else if (res?.aplicado) {
       resDiv.innerHTML = `<span style="color:var(--green);">✅ Desconto aplicado — preço efetivo: ${fmtR(res.aplicado.price)} (original ${fmtR(res.aplicado.original_price)})${res.atencao ? '<br><span style="color:var(--yellow);">⚠️ ' + res.atencao + '</span>' : ''}</span>`;
     } else {
       resDiv.innerHTML = `<span style="color:var(--green);">✅ Desconto enviado.</span>`;
@@ -951,10 +959,8 @@ Margem estimada ${paP(o.m)}. O valor exato (tarifa e frete no preço novo) apare
     } else {
       params = { ...base, promotion_id: o.id, items: [{ id, deal_price: o.preco, ...(o.ref ? { offer_id: o.ref } : {}) }] };
     }
-    const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
-    const res = (r?.results || r?.data?.results || [])[0] || {};
-    if (res.error || res.erro) throw new Error(res.error || res.erro);
-    const aplicado = parseFloat(res.aplicado?.price) || o.preco;
+    const res = await window.GLRPromoML.aplicarConferindo((a, q) => MarketplaceAPI.call(a, q), params, { type: o.tipo, id: o.id });
+    const aplicado = parseFloat(res.conferido?.price) || parseFloat(res.aplicado?.price) || o.preco;
     pa.feito[id] = { ok: true, txt: `Aplicado a ${paR(aplicado)}${res.atencao ? ` — ${res.atencao}` : ''}` };
     _sb.from('glr_agente_log').insert({ conta_id: String(d.conta), tipo: 'decisao', origem: 'analista', resultado: 'executado',
       titulo: `Promoção aplicada — ${x.n.slice(0, 70)}`, explicacao: `${o.rot}${o.nome ? ' "' + o.nome + '"' : ''} a ${paR(aplicado)} (${paP(o.desconto)} de desconto), sugerida pelo Agente de Promoções com margem estimada de ${paP(o.m)}.`,
