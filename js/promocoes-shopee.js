@@ -412,11 +412,13 @@ async function carregar() {
             if (!vivo()) return;
             for (const b of (d.item_list || [])) {
               const pi = b.price_info?.[0] || {};
-              const modelos = (b.models || []).map(m => ({ id: m.model_id, nome: m.model_name || (m.tier_index || []).join('/'), atual: parseFloat(m.price_info?.[0]?.current_price), orig: parseFloat(m.price_info?.[0]?.original_price), estoque: m.stock_info_v2?.summary_info?.total_available_stock ?? null })).filter(m => m.atual > 0);
+              const modelos = (Array.isArray(b.models)?b.models:[]).filter(m=>m?.model_status!=='MODEL_DELETED').map(m=>lerModeloDesconto(m||{},b.tier_variation)).filter(m=>m.atual>0);
+              const temModelos=[true,1,'true'].includes(b.has_model)||(Array.isArray(b.models)&&b.models.some(m=>m?.model_id&&m.model_status!=='MODEL_DELETED'));
               const atual = modelos.length ? Math.min(...modelos.map(m => m.atual)) : parseFloat(pi.current_price ?? b.price_min);
               const orig = modelos.length ? Math.min(...modelos.map(m => m.orig || m.atual)) : parseFloat(pi.original_price) || atual;
               const precoReduzido = modelos.length ? modelos.some(m=>m.orig > m.atual + .009) : orig > atual + .009;
-              st.itens[String(b.item_id)] = { id: String(b.item_id), nome: b.item_name, foto: b.image?.image_url_list?.[0] || '', atual, orig, modelos, precoReduzido, promo: b.has_promotion === true || (b.models || []).some(m => m.has_promotion === true) || precoReduzido, estoque: b.stock_info_v2?.summary_info?.total_available_stock ?? null, categoria: b.category_id ?? null };
+              const img=b.image?.image_url_list?.[0]||b.image?.image_id_list?.[0]||'';
+              st.itens[String(b.item_id)] = { id: String(b.item_id), nome: b.item_name, foto: foto(img), atual, orig, modelos, temModelos, precoReduzido, promo: b.has_promotion === true || (Array.isArray(b.models)&&b.models.some(m => m?.has_promotion === true)) || precoReduzido, estoque: b.stock_info_v2?.summary_info?.total_available_stock ?? null, categoria: b.category_id ?? null };
             }
           }
         } catch (e) { aviso('Anúncios', e); }
@@ -580,7 +582,7 @@ function tabelaPromoItens(itens, chave, extraCols, desconto) {
 const dataInputDesconto = ms => new Date(ms).toLocaleString('sv-SE',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(' ','T');
 const unixDesconto = s => /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(s) ? Math.floor(Date.parse(s+':00-03:00')/1000) : NaN;
 function modelosNovoDesconto(it) {
-  return it?.modelos?.length ? it.modelos : it ? [{id:0,nome:'',orig:it.orig,atual:it.atual,estoque:it.estoque}] : [];
+  return it?.modelos?.length ? it.modelos : it&&!it.temModelos ? [{id:0,nome:'',orig:it.orig,atual:it.atual,estoque:it.estoque}] : [];
 }
 function campanhasParaIncluir() {
   const agora=Date.now()/1000;
@@ -599,103 +601,217 @@ function selectCampanhaDesconto(e,travado) {
 }
 function calcNovoDesconto() {
   const e=st.nova, it=e && st.itens[e.item];
-  const m=modelosNovoDesconto(it).find(x=>String(x.id)===e?.modelo);
-  const cheio=Number(m?.orig ?? m?.atual), base=Math.round(cheio*100);
   const ds=e?.campanha ? campanhasParaIncluir().find(x=>String(x.id)===e.campanha) : null;
-  const n=precoDesconto(e?.preco), ini=e?.campanha?Number(ds?.ini):unixDesconto(e?.inicio), fim=e?.campanha?Number(ds?.fim):unixDesconto(e?.fim), limite=e?.limite==='' ? 0 : (/^\d{1,4}$/.test(e?.limite??'') ? Number(e.limite):NaN);
-  const preco = n ? n/100 : null, margem = preco && it && m ? avaliar(it.id,it.nome,preco,m.id).margem : null;
+  const ini=e?.campanha?Number(ds?.ini):unixDesconto(e?.inicio), fim=e?.campanha?Number(ds?.fim):unixDesconto(e?.fim);
+  const limite=e?.limite==='' ? 0 : (/^\d{1,4}$/.test(e?.limite??'') ? Number(e.limite):NaN);
+  const c=contextoMargemShopee(), base=String(it?.nome||'');
+  const linhas=(it&&e?.modelos||[]).map(m=>{
+    const id=String(m.id), nome=m.nome || (id==='0'?'Produto sem variações':'Variação '+id);
+    const cheio=m.orig>0?m.orig:m.atual, ref=Math.round(cheio*100), n=precoDesconto(e.precos[id]), valido=!!(n && ref>0 && n<ref && ref<=100000000);
+    const res=valido?avaliar(it.id,base,n/100,m.id,c):{};
+    return {m,id,nome,cheio,ref,n,valido,desconto:valido?(1-n/ref)*100:null,lucro:res.lucro,margem:res.margem,custo:res.custo};
+  });
   const avisos=[];
-  if(!it || !m) avisos.push('Selecione o anúncio e a variação.');
+  if(!it) avisos.push('Selecione um anúncio na lista.');
+  else if(e.carregaModelos) avisos.push('Buscando todas as variações na Shopee…');
+  else if(e.erroModelos || !linhas.length) avisos.push('A lista completa de variações não está disponível. Tente carregar de novo.');
+  else if(linhas.length>100) avisos.push('A integração não aceita mais de 100 variações em um envio.');
   if(e?.campanha) {
     if(!ds) avisos.push('Esta campanha não está mais disponível. Selecione outra.');
     else if(it && ds.itens.some(x=>x.id===it.id)) avisos.push('Este anúncio já está nesta campanha. Para mudar o preço, use Editar desconto.');
   } else if(!e?.nome.trim()||e.nome.trim().length<2) avisos.push('Informe um nome para a campanha.');
-  if(!n || !Number.isFinite(cheio) || n>=base) avisos.push('Informe um preço menor que o preço cheio.');
+  if(linhas.some(x=>!x.valido)) avisos.push('Informe um preço promocional menor que o preço cheio em todas as linhas.');
   if(!Number.isInteger(limite)) avisos.push('Informe um limite por comprador entre 0 e 9999.');
   if(!e?.campanha && (!(ini>=Math.floor(Date.now()/1000)+3600) || !(fim-ini>=3600) || !(fim-ini<180*86400))) avisos.push('O início deve ser daqui a pelo menos 1 hora. A duração mínima é 1 hora.');
-  const desconto = n && cheio>0 ? (1-preco/cheio)*100 : null;
-  return {e,ds,it,m,n,base,cheio,ini,fim,desconto,margem,limite,avisos};
+  return {e,ds,it,linhas,ini,fim,limite,avisos};
 }
-function htmlPreviaNovoDesconto(v) {
-  if (!v.it || !v.m) return 'Selecione um anúncio para ver o preço cheio.';
-  const txt = `Preço cheio: <b>${R(v.cheio)}</b>${v.n ? ` · Novo preço: <b>${R(v.n/100)}</b> · Desconto: <b>${P(v.desconto)}</b> · Margem estimada${adsAtual().pct==null?' antes de Ads':''}: ${chip(v.margem,margemMin())}` : ''}`;
-  return txt + (v.margem != null && v.margem<margemMin()?' · <b style="color:var(--yellow)">Abaixo da margem mínima</b>':'');
-}
+const fotoAnuncioDesconto = (x) => {
+  const src=/^https:\/\//i.test(String(x.foto||''))?x.foto:'';
+  return `<span class="pms-prod-foto" aria-hidden="true">▧${src?`<img src="${h(src)}" alt="" loading="lazy" onerror="this.remove()">`:''}</span>`;
+};
+const normalizaBuscaDesconto = v=>String(v||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
 function sugestoesNovoDesconto(e) {
-  const q = e.busca.trim().toLowerCase();
-  const selecionado=st.itens[e.item];
-  const lista=Object.values(st.itens).filter(i=>idDesconto(i.id)&&i.atual>0 && (!q || String(i.nome||'').toLowerCase().includes(q)||i.id.includes(q))).slice(0,150);
-  if(selecionado&&!lista.some(x=>x.id===selecionado.id))lista.unshift(selecionado);
-  return `<option value="">Selecione um anúncio ativo</option>`+lista.map(x=>`<option value="${h(x.id)}" ${x.id===e.item?'selected':''}>${h(x.nome || 'Anúncio '+x.id)} (${h(x.id)})</option>`).join('');
+  const q=normalizaBuscaDesconto(e.busca.trim());
+  const todos=Object.values(st.itens).filter(i=>idDesconto(i.id) && Number(i.id)>0 && (i.atual>0||i.temModelos) && (!q || normalizaBuscaDesconto(i.nome).includes(q)||i.id.includes(q)));
+  if(!todos.length) return '<p class="pm-mut pms-prod-tip">Nenhum anúncio encontrado.</p>';
+  return todos.slice(0,60).map(x=>`<button type="button" class="pms-prod-opcao" onclick="window._pmsItemNovoDesconto('${h(x.id)}')" ${x.id===e.item?'aria-current="true"':''}>
+    ${fotoAnuncioDesconto(x)}<span><b>${h(x.nome||'Anúncio '+x.id)}</b><small class="pm-mut">${h(x.id)}${x.atual>0?' · '+R(x.atual):''}</small></span></button>`).join('')+
+    (todos.length>60?'<p class="pm-mut pms-prod-tip">Mostrando 60 anúncios. Busque pelo nome ou código para filtrar.</p>':'');
+}
+function htmlProdutoDesconto(v,fixa) {
+  const {e,it}=v;
+  return `<div class="pms-prod-box">
+    ${it?`<div class="pms-prod-escolha">${fotoAnuncioDesconto(it)}<div><b>${h(it.nome||'Anúncio '+it.id)}</b><div class="pm-mut">Anúncio ${h(it.id)}</div></div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="window._pmsAbrirBuscaDesconto()" ${fixa?'disabled':''}>${e.escolhendo?'Fechar busca':'Trocar anúncio'}</button></div>`:''}
+    ${e.escolhendo||!it?`<label class="pms-prod-busca">Buscar anúncio <input class="form-input" id="pms-buscar-anuncio" value="${h(e.busca)}" oninput="window._pmsBuscaNovoDesconto(this.value)" ${fixa?'disabled':''} placeholder="Nome ou código" autocomplete="off"></label>
+      <div class="pms-prod-lista" id="pms-item-novo-desconto" role="group" aria-label="Anúncios da loja">${fixa?'':sugestoesNovoDesconto(e)}</div>`:''}
+  </div>`;
+}
+const bloqueiaNovo = e=>!e || e.salvando || e.incerto || e.ok;
+function textoMetricasDesconto(x) {
+  return `<span><small>Desconto</small><b>${x.desconto==null?'—':'−'+P(x.desconto)}</b></span>
+    <span><small>Custo</small><b>${x.valido&&x.custo==null?'Sem custo':R(x.custo)}</b></span>
+    <span><small>Lucro estimado</small><b style="color:${x.lucro==null?'inherit':x.lucro>=0?'var(--green)':'var(--red)'}">${R(x.lucro)}</b></span>
+    <span><small>Margem</small>${chip(x.margem,margemMin())}</span>`;
+}
+function htmlValoresDesconto(v,travado) {
+  const {e,it,linhas}=v;
+  if(!it) return '';
+  if(e.carregaModelos) return '<p role="status" class="pm-mut">Buscando todas as variações na Shopee…</p>';
+  if(e.erroModelos) return '<p role="status">Não consegui carregar todas as variações. <button type="button" class="btn btn-secondary btn-sm" onclick="window._pmsRecargaModelosDesconto()">Tentar de novo</button></p>';
+  if(!linhas.length) return '';
+  return `<div class="pms-precos">
+    <div class="pm-bloco-top"><div><b>${linhas[0].id==='0'?'Preço do anúncio':`Todas as variações · ${linhas.length}`}</b>
+      <div class="pm-mut">Sugestões da GLR quando houver margem. Você pode editar cada preço.${adsAtual().pct==null?' Estimativas antes de Ads, sem gasto disponível.':''}</div></div>
+      ${linhas.length>1?`<div class="pms-preco-todas"><label>Mesmo preço para todas (R$) <input class="form-input" id="pms-preco-todas-desconto" type="text" inputmode="decimal" value="${h(e.precoTodas||'')}" oninput="window._pmsPrecoTodasDesconto(this.value)" ${travado?'disabled':''}></label>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="window._pmsAplicarPrecoTodas()" ${travado?'disabled':''}>Aplicar a todas</button><small id="pms-aviso-preco-todas" class="pm-mut"></small></div>`:''}</div>
+    ${linhas.map(x=>{
+      const opcoes=!temDescOuPromocao(it.id)?sugestoesParaModelo(it,x.m):[];
+      return `<div class="pms-preco-linha">
+        <div class="pms-preco-identidade"><b>${h(x.nome)}</b><small class="pm-mut">Preço cheio: ${R(x.cheio)}</small></div>
+        <label>Preço promocional (R$)<input class="form-input" id="pms-preco-novo-desconto${x.id==='0'?'':'-'+h(x.id)}" type="text" inputmode="decimal" aria-label="Preço promocional de ${h(x.nome)}" value="${h(e.precos[x.id]||'')}" placeholder="0,00" oninput="window._pmsPrecoNovoModelo('${h(x.id)}',this.value)" ${travado?'disabled':''}></label>
+        <div class="pms-preco-metricas" id="pms-metricas-${h(x.id)}">${textoMetricasDesconto(x)}</div>
+        ${!travado&&opcoes.length?`<div class="pms-sug-opcoes" aria-label="Sugestões de ${h(x.nome)}">${opcoes.map(o=>`<button type="button" class="btn btn-secondary btn-sm" onclick="window._pmsAplicarSugestao(${o.faixa},'${h(x.id)}')">−${P(o.desconto)} · ${R(o.preco)}</button>`).join('')}</div>`:''}
+      </div>`;
+    }).join('')}
+  </div>`;
 }
 function htmlNovoDesconto() {
   const e=st.nova;
-  if (!e || e.conta!==st.conta) return '';
-  const v=calcNovoDesconto(), opcoes=modelosNovoDesconto(v.it);
-  const travado=e.salvando||e.incerto||e.ok, fixa=travado||e.retomar;
+  if(!e || e.conta!==st.conta) return '';
+  const v=calcNovoDesconto(), travado=bloqueiaNovo(e), fixa=travado||e.retomar;
   return `<div class="card pm-bloco pmc" id="pms-novo-desconto" role="region" aria-label="${e.campanha?'Adicionar anúncio a desconto existente':'Criar desconto comum na Shopee'}">
     <div class="pm-bloco-top"><div><b>${e.campanha?'Adicionar a desconto existente':e.retomar?'Completar desconto':'Criar desconto comum'}</b><div class="pm-mut">Loja: ${h(st.contas.find(x=>x.id===e.conta)?.nome || e.conta)} · horário de Brasília</div></div><button type="button" class="pm-link" onclick="window._pmsFecharNovoDesconto()" ${e.salvando?'disabled':''}>Fechar</button></div>
     ${e.retomar?'':selectCampanhaDesconto(e,travado)}
     ${e.campanha ? (v.ds ? `<p class="pm-mut">Período da campanha: ${dataBR(v.ini)} até ${dataBR(v.fim)}. O nome e as datas não serão alterados.</p>`:'') : `<div class="pmc-glob">
-      <label>Nome da campanha <input class="form-input" style="width:235px;text-align:left" maxlength="50" value="${h(e.nome)}" oninput="window._pmsCampoNovoDesconto('nome',this.value)" ${fixa?'disabled':''}></label>
+      <label>Nome da campanha <input class="form-input" style="width:min(235px,100%);text-align:left" maxlength="50" value="${h(e.nome)}" oninput="window._pmsCampoNovoDesconto('nome',this.value)" ${fixa?'disabled':''}></label>
       <label>Início <input class="form-input" type="datetime-local" style="width:auto;text-align:left" value="${h(e.inicio)}" onchange="window._pmsCampoNovoDesconto('inicio',this.value)" ${fixa?'disabled':''}></label>
       <label>Fim <input class="form-input" type="datetime-local" style="width:auto;text-align:left" value="${h(e.fim)}" onchange="window._pmsCampoNovoDesconto('fim',this.value)" ${fixa?'disabled':''}></label>
     </div>`}
-    <div class="pmc-glob">
-      <label>Buscar anúncio <input class="form-input" style="width:210px;text-align:left" value="${h(e.busca)}" oninput="window._pmsBuscaNovoDesconto(this.value)" ${fixa?'disabled':''} placeholder="Nome ou código"></label>
-      <label>Anúncio <select class="form-input" id="pms-item-novo-desconto" style="max-width:min(100%,470px)" onchange="window._pmsItemNovoDesconto(this.value)" ${fixa?'disabled':''}>${sugestoesNovoDesconto(e)}</select></label>
-      ${opcoes.some(m=>String(m.id)!=='0') ? `<label>Variação <select class="form-input" onchange="window._pmsModeloNovoDesconto(this.value)" ${fixa?'disabled':''}><option value="">Escolher variação</option>${opcoes.map(m=>`<option value="${h(m.id)}" ${String(m.id)===e.modelo?'selected':''}>${h(m.nome||'Variação '+m.id)}</option>`).join('')}</select></label>` : ''}
-      <label>Preço promocional (R$) <input id="pms-preco-novo-desconto" class="form-input" type="text" inputmode="decimal" value="${h(e.preco)}" oninput="window._pmsCampoNovoDesconto('preco',this.value)" ${travado?'disabled':''}></label>
-      <label>Limite por comprador <input class="form-input" type="text" inputmode="numeric" placeholder="Sem limite" value="${h(e.limite)}" oninput="window._pmsCampoNovoDesconto('limite',this.value)" ${travado?'disabled':''}></label>
-    </div>
-    ${htmlBotoesSugestaoShopee(v)}
-    <p id="pms-previa-novo-desconto" aria-live="polite">${htmlPreviaNovoDesconto(v)}</p>
-    <p class="pm-mut" id="pms-valida-novo-desconto">${h(v.avisos[0] || '')}</p>
+    ${htmlProdutoDesconto(v,fixa)}
+    ${htmlValoresDesconto(v,travado)}
+    <div class="pmc-glob"><label>Limite por comprador <input class="form-input" type="text" inputmode="numeric" placeholder="Sem limite" value="${h(e.limite)}" oninput="window._pmsCampoNovoDesconto('limite',this.value)" ${travado?'disabled':''}></label></div>
+    <p class="pm-mut" id="pms-valida-novo-desconto" aria-live="polite">${h(v.avisos[0] || '')}</p>
     ${e.msg ? `<p role="status">${h(e.msg)}</p>` : ''}
-    <div class="pmc-rodape"><button class="btn btn-primary btn-sm" id="pms-enviar-novo-desconto" type="button" onclick="window._pmsEnviarNovoDesconto()" ${travado||v.avisos.length?'disabled':''}>${e.salvando?'Conferindo na Shopee…':e.campanha?'Revisar e adicionar':e.retomar?'Adicionar produto à campanha':'Revisar e criar'}</button><span class="pm-mut">${e.campanha?'O produto só será enviado depois da confirmação.':'A Shopee exige início com pelo menos 1 hora de antecedência.'}</span></div>
+    <div class="pmc-rodape"><button class="btn btn-primary btn-sm" id="pms-enviar-novo-desconto" type="button" onclick="window._pmsEnviarNovoDesconto()" ${travado||v.avisos.length?'disabled':''}>${e.salvando?'Conferindo na Shopee…':e.campanha?'Revisar e adicionar':e.retomar?'Adicionar produto à campanha':'Revisar e criar'}</button><span class="pm-mut">${e.campanha?'Os preços só serão enviados depois da confirmação.':'A Shopee exige início com pelo menos 1 hora de antecedência.'}</span></div>
   </div>`;
 }
+function lerModeloDesconto(m,tiers=[]) {
+  const pi=m.price_info?.[0]||{};
+  const atual=Number(pi.current_price),orig=Number(pi.original_price);
+  return {id:m.model_id,originalInformado:orig>0,nome:m.model_name || (m.tier_index||[]).map((i,j)=>tiers[j]?.option_list?.[i]?.option).filter(Boolean).join(' / '),atual:atual>0?atual:orig,orig:orig>0?orig:atual,estoque:m.stock_info_v2?.summary_info?.total_available_stock??null};
+}
+function prepararPrecosDesconto(e,it,modelos,sug) {
+  e.modelos=modelos;
+  const c=contextoMargemShopee(), podeSugerir=!temDescOuPromocao(it.id);
+  for(const m of modelos){
+    const mid=String(m.id);
+    if(Object.prototype.hasOwnProperty.call(e.precos,mid)) continue;
+    const opcoes=podeSugerir?sugestoesParaModelo(it,m,c):[];
+    const o=(sug?.modelo===mid && opcoes.find(x=>x.faixa===sug.faixa)) || opcaoRecomendadaShopee(opcoes);
+    e.precos[mid]=o?o.preco.toFixed(2).replace('.',','):'';
+  }
+}
+async function carregarModelosDesconto(e,it,sug) {
+  const carga=Symbol();e.cargaModelos=carga;e.carregaModelos=true;e.erroModelos=false;render();
+  try {
+    const d=await call('shopee_get_models',{shopId:e.conta,item_id:Number(it.id)});
+    if(e!==st.nova||e.item!==it.id||e.conta!==st.conta||e.cargaModelos!==carga)return;
+    const ms=d?.model??d?.models;
+    const modelos=Array.isArray(ms)?ms.filter(m=>m?.model_status!=='MODEL_DELETED').map(m=>lerModeloDesconto(m||{},d.tier_variation)):[];
+    if((d.item_id!=null&&String(d.item_id)!==it.id)||temMaisDescontos({more:d.more??d.has_next_page})||!modelos.length||modelos.some(m=>!idDesconto(m.id)||Number(m.id)<1)||new Set(modelos.map(m=>Number(m.id))).size!==modelos.length){
+      throw new Error('Lista incompleta');
+    }
+    for (const m of modelos) {
+      const catalogo=it.modelos.find(x=>String(x.id)===String(m.id));
+      if(catalogo) {
+        if(!m.originalInformado && catalogo.originalInformado)m.orig=catalogo.orig;
+        if(!(m.atual>0))m.atual=catalogo.atual;
+        if(!m.nome)m.nome=catalogo.nome;
+        if(m.estoque==null)m.estoque=catalogo.estoque;
+      }
+    }
+    prepararPrecosDesconto(e,it,modelos,sug);
+  } catch (_) {
+    if(e===st.nova&&e.item===it.id&&e.cargaModelos===carga)e.erroModelos=true;
+  } finally {
+    if(e===st.nova&&e.item===it.id&&e.cargaModelos===carga){e.carregaModelos=false;render();}
+  }
+}
+function selecionarProdutoDesconto(e,it,sug=null) {
+  Object.assign(e,{item:it.id,modelos:[],precos:Object.create(null),precoTodas:'',escolhendo:false,erroModelos:false,carregaModelos:false,busca:'',msg:''});
+  if(it.temModelos || it.modelos?.length) return carregarModelosDesconto(e,it,sug);
+  prepararPrecosDesconto(e,it,modelosNovoDesconto(it),sug);render();
+}
 window._pmsNovoDesconto = (item='',sug=null,campanha='') => {
-  if (!st.conta || st.carregando || st.nova?.salvando || st.edicao?.salvando) return;
-  const ini=Date.now()+90*60000, it=st.itens[item];
-  if(campanha && !campanhasParaIncluir().some(d=>String(d.id)===campanha)) return;
-  st.nova={conta:st.conta,campanha,item:it?.id||'',modelo:sug?.modelo||(it?.modelos?.length?'':'0'),nome:sug?.nome||'',busca:'',preco:sug?.preco||'',limite:'',inicio:dataInputDesconto(ini),fim:dataInputDesconto(ini+86400000)};
-  render();
+  if(!st.conta||st.carregando||st.nova?.salvando||st.edicao?.salvando) return;
+  if(campanha&&!campanhasParaIncluir().some(d=>String(d.id)===campanha))return;
+  const ini=Date.now()+90*60000,it=st.itens[item];
+  const e=st.nova={conta:st.conta,campanha,item:'',modelos:[],precos:Object.create(null),nome:sug?.nome||'',busca:'',limite:'',inicio:dataInputDesconto(ini),fim:dataInputDesconto(ini+86400000)};
+  if(it) void selecionarProdutoDesconto(e,it,sug); else render();
   document.getElementById('pms-novo-desconto')?.scrollIntoView?.({block:'nearest'});
 };
 window._pmsSelecionarCampanha = id => {
   const e=st.nova;
-  if (!e || e.salvando || e.retomar || e.ok || e.incerto || id && !campanhasParaIncluir().some(d=>String(d.id)===id)) return;
-  Object.assign(e,{campanha:id,msg:''});
-  render();
-  document.getElementById('pms-campanha-desconto')?.focus();
+  if(bloqueiaNovo(e)||e.retomar||id&&!campanhasParaIncluir().some(d=>String(d.id)===id))return;
+  Object.assign(e,{campanha:id,msg:''});render();
+  document.getElementById('pms-campanha-desconto')?.focus?.();
 };
 window._pmsFecharNovoDesconto = () => { if(!st.nova?.salvando){st.nova=null;render();} };
+window._pmsAbrirBuscaDesconto = () => {
+  const e=st.nova;if(bloqueiaNovo(e)||e.retomar)return;
+  e.escolhendo=!e.escolhendo;e.busca='';render();
+  document.getElementById('pms-buscar-anuncio')?.focus?.();
+};
 window._pmsBuscaNovoDesconto = s => {
-  if (!st.nova||st.nova.salvando||st.nova.retomar||st.nova.incerto||st.nova.ok) return;
-  st.nova.busca=s;
+  const e=st.nova;if(bloqueiaNovo(e)||e.retomar)return;
+  e.busca=s;
   const el=document.getElementById('pms-item-novo-desconto');
-  if(el)el.innerHTML=sugestoesNovoDesconto(st.nova);
+  if(el)el.innerHTML=sugestoesNovoDesconto(e);
 };
 window._pmsItemNovoDesconto = id => {
-  const e=st.nova;
-  if(!e || e.salvando || e.retomar || e.incerto || e.ok || id && !st.itens[id]) return;
-  Object.assign(e,{item:id,modelo:st.itens[id]?.modelos?.length?'':'0',preco:''});
-  render();
+  const e=st.nova,it=idDesconto(id)&&st.itens[id];
+  if(bloqueiaNovo(e)||e.retomar||!it)return;
+  if(e.item===id){e.escolhendo=false;render();return;}
+  void selecionarProdutoDesconto(e,it);
 };
-window._pmsModeloNovoDesconto = id => {
-  const e=st.nova;
-  if (!e||e.salvando||e.retomar||e.incerto||e.ok) return;
-  if(id && !modelosNovoDesconto(st.itens[e.item]).some(m=>String(m.id)===id))return;
-  Object.assign(e,{modelo:id,preco:''});render();
+window._pmsRecargaModelosDesconto = () => {
+  const e=st.nova,it=e&&st.itens[e.item];
+  if(!bloqueiaNovo(e)&&it&&!e.carregaModelos)void carregarModelosDesconto(e,it);
 };
-window._pmsCampoNovoDesconto = (k,s) => {
-  const e=st.nova;if(!e||e.salvando||e.incerto||e.ok||!['nome','inicio','fim','preco','limite'].includes(k)||(e.retomar||e.campanha)&&!['preco','limite'].includes(k))return;
-  e[k]=s;
-  const v=calcNovoDesconto(), prev=document.getElementById('pms-previa-novo-desconto'), msg=document.getElementById('pms-valida-novo-desconto'), bt=document.getElementById('pms-enviar-novo-desconto');
-  if(prev)prev.innerHTML=htmlPreviaNovoDesconto(v);
+function atualizarPreviaDesconto(mid) {
+  const v=calcNovoDesconto();
+  if(mid!=null){
+    const x=v.linhas.find(l=>l.id===mid), el=document.getElementById('pms-metricas-'+mid);
+    if(x&&el)el.innerHTML=textoMetricasDesconto(x);
+  }
+  const msg=document.getElementById('pms-valida-novo-desconto'), bt=document.getElementById('pms-enviar-novo-desconto');
   if(msg)msg.textContent=v.avisos[0]||'';
   if(bt)bt.disabled=!!v.avisos.length;
+}
+window._pmsCampoNovoDesconto = (k,s) => {
+  const e=st.nova;
+  if(k==='preco'){window._pmsPrecoNovoModelo('0',s);return;}
+  if(bloqueiaNovo(e)||!['nome','inicio','fim','limite'].includes(k)||(e.retomar||e.campanha)&&k!=='limite')return;
+  e[k]=s;atualizarPreviaDesconto();
+};
+window._pmsPrecoNovoModelo = (id,valor) => {
+  const e=st.nova;
+  if(bloqueiaNovo(e)||!e.modelos.some(m=>String(m.id)===id))return;
+  e.precos[id]=valor;atualizarPreviaDesconto(id);
+};
+window._pmsPrecoTodasDesconto = valor => {const e=st.nova;if(!bloqueiaNovo(e))e.precoTodas=valor;};
+window._pmsAplicarPrecoTodas = () => {
+  const v=calcNovoDesconto(),e=v.e;
+  if(bloqueiaNovo(e)||v.linhas.length<2)return;
+  const n=precoDesconto(e.precoTodas), aviso=document.getElementById('pms-aviso-preco-todas');
+  if(!n||v.linhas.some(x=>!(x.ref>n))){
+    if(aviso)aviso.textContent='O valor precisa ser menor que o preço cheio de todas as variações.';
+    return;
+  }
+  const valor=(n/100).toFixed(2).replace('.',',');
+  for(const x of v.linhas)e.precos[x.id]=valor;
+  render();
 };
 window._pmsEnviarNovoDesconto = async () => {
   const v=calcNovoDesconto(), e=v.e;
@@ -703,13 +819,18 @@ window._pmsEnviarNovoDesconto = async () => {
   const g=geracao, loja=st.contas.find(x=>x.id===e.conta)?.nome||e.conta;
   e.salvando=true;render();
   const notaAds=adsAtual().pct==null?' (antes de Ads)':'';
-  const av=v.margem==null?'\nMargem não calculada. Confira o custo.':v.margem<margemMin()?'\nA margem estimada de '+P(v.margem)+notaAds+' está abaixo da mínima.':'\nMargem estimada: '+P(v.margem)+notaAds+'.';
   const nome=v.ds?String(v.ds.nome).trim():e.nome.trim(), campanha=v.ds?.id||e.retomar;
-  const msg=`Loja: ${loja} (${e.conta})\nCampanha: ${nome}${campanha?' · nº '+campanha:''}\nProduto: ${v.it.nome || v.it.id}${v.m.nome?' · '+v.m.nome:''}\nPreço: ${R(v.cheio)} → ${R(v.n/100)} (−${P(v.desconto)})\nPeríodo: ${dataBR(v.ini)} até ${dataBR(v.fim)} (Brasília)\nLimite por comprador: ${v.limite||'sem limite'}${av}`;
+  const usouAbaixo=v.linhas.some(x=>x.margem!=null&&x.margem<margemMin());
+  const semMargem=v.linhas.some(x=>x.margem==null);
+  const resumo=v.linhas.map(x=>`${x.nome}: ${R(x.cheio)} → ${R(x.n/100)} (−${P(x.desconto)}) · lucro ${R(x.lucro)} · margem ${P(x.margem)}`).join('\n');
+  const avisos=(usouAbaixo?'\nHá preços abaixo da margem mínima.':'')+(semMargem?'\nHá preços sem margem calculada. Confira os custos.':'');
+  const msg=`Loja: ${loja} (${e.conta})\nCampanha: ${nome}${campanha?' · nº '+campanha:''}\nProduto: ${v.it.nome || v.it.id}\nPeríodo: ${dataBR(v.ini)} até ${dataBR(v.fim)} (Brasília)\nLimite por comprador: ${v.limite||'sem limite'}\nPreços e estimativas${notaAds}:\n${resumo}${avisos}`;
   try {
     if(!(await GLR.confirmar(msg,{titulo:campanha?'Adicionar o produto ao desconto?':'Criar desconto comum na Shopee?',ok:campanha?'Adicionar na Shopee':'Criar na Shopee',perigo:true})))return;
     if(g!==geracao||e!==st.nova||e.conta!==st.conta||!['anuncio','desc'].includes(st.aba))return;
-    const params={shopId:e.conta,item_id:e.item,model_id:e.modelo,nome,ini:v.ini,fim:v.fim,preco_centavos:v.n,preco_cheio_centavos:v.base,limite:v.limite,confirmado:true};
+    const modelos=v.linhas.map(x=>({model_id:x.id,preco_centavos:x.n,preco_cheio_centavos:x.ref}));
+    const precos=modelos[0].model_id==='0'?modelos[0]:{modelos};
+    const params={shopId:e.conta,item_id:e.item,...precos,nome,ini:v.ini,fim:v.fim,limite:v.limite,confirmado:true};
     const r=v.ds
       ? await MarketplaceAPI._call('glr_shopee_adicionar_desconto',{...params,discount_id:String(v.ds.id)})
       : await MarketplaceAPI._call('glr_shopee_criar_desconto',{...params,retomar_id:e.retomar||null});
@@ -717,7 +838,7 @@ window._pmsEnviarNovoDesconto = async () => {
     if(r?.ok===true&&idDesconto(r.discount_id)){
       e.ok=true;
       e.msg=v.ds
-        ? (r.ja_incluso?'O anúncio já estava com este preço na campanha nº ':'Anúncio adicionado ao desconto nº ')+r.discount_id+' e confirmado na Shopee. Atualize a lista para ver o resultado.'
+        ? (r.ja_incluso?'O anúncio já estava com estes preços na campanha nº ':'Anúncio adicionado ao desconto nº ')+r.discount_id+' e confirmado na Shopee. Atualize a lista para ver o resultado.'
         : 'Desconto nº '+r.discount_id+' confirmado na Shopee. Veja a campanha em Descontos depois de atualizar.';
       GLR.avisar?.(e.msg,'sucesso');
     } else {
@@ -746,20 +867,15 @@ function sugestoesPorAnuncio(it,ctx) {
     .sort((a,b)=>(b.principal.faixa===10)-(a.principal.faixa===10) || b.principal.margem-a.principal.margem || String(a.m.id).localeCompare(String(b.m.id)));
 }
 const temDescOuPromocao = id => st.descontos.some(d=>d.itens.some(i=>i.id===id)) || st.flash.some(f=>f.itens.some(i=>i.id===id)) || (st.itens[id]?.promo && (st.itens[id].precoReduzido || !st.origensPromocoes[id] || st.origensPromocoes[id].length));
-function htmlBotoesSugestaoShopee(v) {
-  if (!v.it || !v.m || v.e.salvando || v.e.incerto || v.e.ok || v.e.retomar || temDescOuPromocao(v.it.id)) return '';
-  const opcoes=sugestoesParaModelo(v.it,v.m), escolhida=opcaoRecomendadaShopee(opcoes);
-  if (!opcoes.length) return '';
-  return `<div class="pms-sug-form"><b>Sugestões da GLR</b><span class="pm-mut"> Escolha uma opção ou digite seu preço. Nada é enviado nesta etapa.</span>
-    <div class="pms-sug-opcoes">${opcoes.map(x=>`<button type="button" class="btn btn-secondary btn-sm" onclick="window._pmsAplicarSugestao(${x.faixa})">${x===escolhida?'Sugestão · ':''}−${P(x.desconto)} · ${R(x.preco)} · margem ${P(x.margem)}</button>`).join('')}</div></div>`;
-}
-window._pmsAplicarSugestao = faixa => {
-  const v=calcNovoDesconto(), e=v.e;
-  if(!e || e.salvando || e.incerto || e.ok || e.retomar || !v.it || temDescOuPromocao(v.it.id))return;
-  const x=sugestoesParaModelo(v.it,v.m).find(x=>x.faixa===faixa); if(!x)return;
-  const campo=document.getElementById('pms-preco-novo-desconto'), valor=x.preco.toFixed(2).replace('.',',');
+window._pmsAplicarSugestao = (faixa,mid) => {
+  const v=calcNovoDesconto(),e=v.e;
+  if(bloqueiaNovo(e)||!v.it||temDescOuPromocao(v.it.id))return;
+  const m=v.linhas.find(x=>x.id===String(mid??v.linhas[0]?.id));
+  const x=m&&sugestoesParaModelo(v.it,m.m).find(o=>o.faixa===faixa);
+  if(!x)return;
+  const campo=document.getElementById('pms-preco-novo-desconto'+(m.id==='0'?'':'-'+m.id)), valor=x.preco.toFixed(2).replace('.',',');
   if(campo)campo.value=valor;
-  window._pmsCampoNovoDesconto('preco',valor);
+  window._pmsPrecoNovoModelo(m.id,valor);
 };
 function celulaSugestaoShopee(x) {
   const s=x.sugestoes[0], o=s?.principal;
@@ -774,7 +890,7 @@ window._pmsUsarSugestao = (item,modelo,faixa) => {
   const it=st.itens[item], m=modelosNovoDesconto(it).find(x=>String(x.id)===modelo);
   const sug=sugestoesParaModelo(it,m).find(x=>x.faixa===faixa);
   if(!sug)return;
-  window._pmsNovoDesconto(item,{modelo,preco:sug.preco.toFixed(2).replace('.',','),nome:('Desconto '+(it.nome||it.id)).slice(0,50)});
+  window._pmsNovoDesconto(item,{modelo,faixa,nome:('Desconto '+(it.nome||it.id)).slice(0,50)});
 };
 
 const botaoNovoDesconto=(item='')=>`<button class="btn btn-primary btn-sm" type="button" onclick="window._pmsNovoDesconto('${h(item)}')" ${st.carregando||st.nova?.salvando||st.edicao?.salvando?'disabled':''}>+ Criar desconto</button>`;
@@ -1248,8 +1364,29 @@ function render() {
       #pm-shopee .pms-sug-cel{min-width:180px;display:grid;gap:3px;justify-items:start}
       #pm-shopee .pms-campanha{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%}
       #pm-shopee .pms-campanha select{width:clamp(210px,65vw,520px);max-width:100%;min-width:0}
-      #pm-shopee .pms-sug-form{margin:10px 0;padding:10px 12px;background:var(--bg-card-hover);border-radius:9px}
-      #pm-shopee .pms-sug-opcoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+      #pm-shopee .pms-prod-box{margin:12px 0}
+      #pm-shopee .pms-prod-busca{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}
+      #pm-shopee .pms-prod-busca input{width:min(100%,340px)}
+      #pm-shopee .pms-prod-lista{max-height:250px;overflow:auto;border:1px solid var(--border);border-radius:9px}
+      #pm-shopee .pms-prod-opcao{display:flex;width:100%;align-items:center;gap:10px;border:0;border-bottom:1px solid var(--border);padding:7px 10px;text-align:left;background:var(--bg-card);color:var(--text-primary);font:inherit;cursor:pointer}
+      #pm-shopee .pms-prod-opcao:hover,#pm-shopee .pms-prod-opcao:focus-visible{background:var(--bg-card-hover);outline-offset:-2px}
+      #pm-shopee .pms-prod-opcao small,#pm-shopee .pms-preco-linha small{display:block}
+      #pm-shopee .pms-prod-tip{padding:0 10px}
+      #pm-shopee .pms-prod-foto{position:relative;display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;overflow:hidden;border-radius:8px;background:var(--bg-card-hover);color:var(--text-muted)}
+      #pm-shopee .pms-prod-foto img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+      #pm-shopee .pms-prod-escolha{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--border);border-radius:9px}
+      #pm-shopee .pms-prod-escolha>div{flex:1;min-width:120px}
+      #pm-shopee .pms-precos{margin:12px 0}
+      #pm-shopee .pms-preco-linha{display:grid;grid-template-columns:minmax(110px,1fr) 145px minmax(245px,2.5fr);gap:8px 12px;align-items:center;padding:9px 10px;border:1px solid var(--border);border-radius:9px;margin:6px 0}
+      #pm-shopee .pms-preco-linha label{font-size:12px}
+      #pm-shopee .pms-preco-linha input{display:block;width:100%;max-width:125px}
+      #pm-shopee .pms-preco-metricas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;font-size:12px}
+      #pm-shopee .pms-preco-metricas small{color:var(--text-muted)}
+      #pm-shopee .pms-preco-linha .pms-sug-opcoes{grid-column:1/-1;margin:0}
+      #pm-shopee .pms-preco-todas{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
+      #pm-shopee .pms-preco-todas input{width:96px}
+      @media(max-width:720px){#pm-shopee .pms-preco-linha{grid-template-columns:minmax(100px,1fr) minmax(100px,145px)}#pm-shopee .pms-preco-metricas{grid-column:1/-1}}
+      #pm-shopee .pms-sug-opcoes{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
       #pm-shopee .pm-bloco-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
     </style>`;
 }
