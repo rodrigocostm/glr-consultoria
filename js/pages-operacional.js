@@ -7,6 +7,18 @@ function salvarTarefas() {
   localStorage.setItem('glr_tarefas', JSON.stringify(GLR.tarefas));
 }
 
+// Gestor ligado ao login atual (e-mail do login = email ou loginEmail do gestor).
+// Sem correspondência devolve '' para não cair no primeiro gestor da lista.
+async function gestorDoLogin() {
+  try {
+    const { data } = await _sb.auth.getSession();
+    const email = String(data?.session?.user?.email || '').trim().toLowerCase();
+    if (!email) return '';
+    const g = (GLR.gestores || []).find(x => [x.email, x.loginEmail].some(e => e && String(e).trim().toLowerCase() === email));
+    return g ? g.nome : '';
+  } catch (e) { return ''; }
+}
+
 function hojeISO() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -32,6 +44,7 @@ Router.register('tarefas', (params, el) => {
   let filtroResp   = '';
   let filtroStatus = '';
   let semanaOffset = 0;
+  let recemCriada = null; // tarefa criada agora fica no topo até sair da página
   const hoje = hojeISO();
 
   function semanaRange(offset) {
@@ -50,6 +63,7 @@ Router.register('tarefas', (params, el) => {
       if (filtroStatus && (t.status || 'pendente') !== filtroStatus) return false;
       return true;
     }).sort((a, b) => {
+      if (a.id === recemCriada || b.id === recemCriada) return a.id === recemCriada ? -1 : 1;
       const ac = a.status === 'concluida', bc = b.status === 'concluida';
       if (ac !== bc) return ac ? 1 : -1;
       return (a.prazo || '9999-99-99').localeCompare(b.prazo || '9999-99-99');
@@ -219,16 +233,20 @@ Router.register('tarefas', (params, el) => {
     salvarTarefas();
     renderTudo();
   };
-  window._tarefaAdicionar = () => {
+  window._tarefaAdicionar = async () => {
+    const id = GLR.nextId(GLR.tarefas);
     GLR.tarefas.push({
-      id: GLR.nextId(GLR.tarefas),
+      id,
       titulo: 'Nova tarefa', cliente: 'Interno', clienteId: null,
-      responsavel: GLR.gestores[0]?.nome || '',
+      responsavel: (await gestorDoLogin()) || filtroResp || '',
       status: 'pendente', prioridade: 'media',
       prazo: hoje, categoria: 'Interno', notas: '',
     });
+    recemCriada = id;
     salvarTarefas();
     renderTudo();
+    const campo = document.querySelector(`#tarefas-tbody tr[data-id="${id}"] input:not([type])`);
+    if (campo) { campo.focus(); campo.select(); }
   };
   window._tarefaSemana = (delta) => { semanaOffset += delta; renderTudo(); };
   window._tarefaFiltrar = () => {
@@ -443,6 +461,7 @@ function openModalNovaTarefa(clienteId) {
   document.body.appendChild(overlay);
   overlay.addEventListener('click', e => { if (e.target === overlay) overlay.remove(); });
   setTimeout(() => document.getElementById('nt-titulo')?.focus(), 50);
+  gestorDoLogin().then(nome => { const sel = document.getElementById('nt-responsavel'); if (nome && sel) sel.value = nome; });
 }
 
 window._tarefaCriarDoModal = () => {

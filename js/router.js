@@ -132,11 +132,25 @@ const Router = {
     // Render page
     const content = document.getElementById('page-content');
     if (this.routes[path]) {
-      content.innerHTML = '';
       // Troca de tela: volta para o topo e entra com transição curta (a mesma tela
       // redesenhando — ex.: Router.resolve() depois de salvar — não anima de novo)
       const trocou = this._ultimaRenderizada !== path;
       this._ultimaRenderizada = path;
+      if (!trocou) {
+        // Mesma tela se redesenhando (atualização automática, volta para a aba):
+        // segura a altura para a página não encolher e pular, e desenha os gráficos
+        // sem a animação de "subir do zero", que fazia a tela piscar.
+        content.style.minHeight = content.offsetHeight + 'px';
+        clearTimeout(this._soltarAltura);
+        this._soltarAltura = setTimeout(() => { content.style.minHeight = ''; }, 1500);
+        if (window.Chart && Chart.defaults) {
+          if (this._animGraficos === undefined) this._animGraficos = Chart.defaults.animation;
+          Chart.defaults.animation = false;
+          clearTimeout(this._voltarAnim);
+          this._voltarAnim = setTimeout(() => { Chart.defaults.animation = this._animGraficos; this._animGraficos = undefined; }, 1500);
+        }
+      }
+      content.innerHTML = '';
       if (trocou) {
         window.scrollTo(0, 0); content.scrollTop = 0;
         content.classList.remove('pg-entra'); void content.offsetWidth; content.classList.add('pg-entra');
