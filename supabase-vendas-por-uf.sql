@@ -4,7 +4,8 @@
 --   null = ainda não consultado · '' = consultado, o marketplace não informou (Shein não manda endereço).
 alter table public.glr_pedidos add column if not exists uf text;
 alter table public.glr_pedidos drop constraint if exists glr_pedidos_uf_check;
-alter table public.glr_pedidos add constraint glr_pedidos_uf_check check (uf is null or uf ~ '^([A-Z]{2})?$');
+alter table public.glr_pedidos add constraint glr_pedidos_uf_check check (uf is null or uf ~ '^([A-Z]{2})?$') not valid;
+alter table public.glr_pedidos validate constraint glr_pedidos_uf_check; -- valida sem travar a gravação da sincronização
 
 -- Totais por marketplace e estado das contas pedidas, só pedido válido (mesma regra do faturamento).
 -- security invoker: as políticas de glr_pedidos valem (no portal, só as contas liberadas para o login).
