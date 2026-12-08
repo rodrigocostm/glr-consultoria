@@ -162,7 +162,7 @@ window._pmRecarregarContas = carregarContas;
 // consultado em cada preço avaliado. Sem média, sem estimativa.
 // ============================================================
 const PM = (() => {
-  const TIPO = { LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada', SELLER_COUPON_CAMPAIGN: 'Cupom do vendedor' };
+  const TIPO = { LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada', SELLER_COUPON_CAMPAIGN: 'Cupom do vendedor', SMART_LIGHTNING: 'Relâmpago co-participado' };
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']); // preço definido pelo ML
   let st = { conta: null, carregando: false, progresso: '', itens: [], erro: null, filtro: 'todos', escolha: {}, aplicando: {}, resultado: {}, emLote: false };
   let geracaoPM = 0;
@@ -271,7 +271,7 @@ const PM = (() => {
       return tx && fr != null ? conta(it, pr, tx, fr) : { preco: pr, tarifa: null, frete: null, recebe: null, custo: null, lucro: null, margem: null, margemAntesAds: null, adsValor: 0 };
     };
     for (const p of it.promos.filter(p => p.status === 'candidate')) {
-      const min = parseFloat(p.min_discounted_price) || 0, max = parseFloat(p.max_discounted_price) || it.preco;
+      const { min, max } = window.GLRPromoML.faixa(p, it.preco);
       const fixo = PRECO_FIXO.has(p.type) && parseFloat(p.price) > 0;
       if (/COUPON/.test(p.type)) {
         // Cupom: o preço do anúncio não muda; o comprador ganha o desconto no carrinho, sobre o
@@ -374,7 +374,7 @@ const PM = (() => {
     st.aplicando[id] = true; if (!silencioso) render();
     try {
       const ML = window.GLRPromoML;
-      const params = ML.parametros(p, id, op.preco, st.meli);
+      const params = ML.parametros(p, id, op.preco, st.meli, new Date(), { estoque: it.estoque });
       const antes = (it.promos || []).map(x => ({ ...x }));
       const reler = () => apiPromos({ acao: 'item', conta: st.meli, item_id: id }).then(l => Array.isArray(l?.promos) ? l.promos : null);
       let res = {}, erroML = null;
@@ -417,7 +417,7 @@ const PM = (() => {
   }
 
   async function aplicarLote() {
-    const alvo = st.itens.filter(it => { const op = it.opcoes?.[st.escolha[it.id]]; return op && op.bate && !it.ativa && op.promo.type !== 'LIGHTNING'; });
+    const alvo = st.itens.filter(it => { const op = it.opcoes?.[st.escolha[it.id]]; return op && op.bate && !it.ativa && !window.GLRPromoML.ehRelampago(op.promo.type); });
     if (!alvo.length) { GLR.avisar('Nenhum anúncio com promoção escolhida que bata a margem (relâmpago fica de fora do lote).', 'info'); return; }
     if (!(await GLR.confirmar(`Aplicar a promoção escolhida em ${alvo.length} anúncio(s) que batem a margem mínima de ${margemMin()}%?\n\n${alvo.slice(0, 12).map(it => `• ${it.titulo.slice(0, 45)} → ${R(it.opcoes[st.escolha[it.id]].preco)}`).join('\n')}${alvo.length > 12 ? `\n… e mais ${alvo.length - 12}` : ''}`))) return;
     st.emLote = true; let ok = 0;
@@ -550,7 +550,10 @@ const PM = (() => {
     const it = st.itens.find(x => x.id === id), op = it?.opcoes[st.escolha[id]];
     if (!op) return;
     const aviso = op.margem == null ? '\n\n⚠️ Sem custo cadastrado: a margem não foi calculada.' : !op.bate ? `\n\n⚠️ Margem de ${op.margem.toFixed(1)}% fica ABAIXO da mínima (${margemMin()}%).` : '';
-    if (!(await GLR.confirmar(`Aplicar ${TIPO[op.promo.type] || op.promo.type}${op.promo.name ? ' (' + op.promo.name + ')' : ''} em "${it.titulo.slice(0, 60)}" a ${R(op.preco)}?${aviso}`))) return;
+    const ML = window.GLRPromoML, relampago = ML.ehRelampago(op.promo.type), qtd = relampago ? ML.estoqueRelampago(op.promo, it.estoque) : null;
+    if (relampago && qtd == null) { GLR.avisar(`Este anúncio tem ${it.estoque || 0} unidade(s), abaixo do mínimo de ${op.promo.stock?.min} da oferta relâmpago.`, 'info'); return; }
+    const reserva = relampago ? `\n\nReserva ${qtd} unidade(s) para a oferta relâmpago (o ML aceita de ${op.promo.stock?.min ?? 1} a ${op.promo.stock?.max ?? qtd}); a oferta acaba quando elas venderem.` : '';
+    if (!(await GLR.confirmar(`Aplicar ${TIPO[op.promo.type] || op.promo.type}${op.promo.name ? ' (' + op.promo.name + ')' : ''} em "${it.titulo.slice(0, 60)}" a ${R(op.preco)}?${reserva}${aviso}`))) return;
     aplicar(id);
   };
   window._pmAplicarLote = aplicarLote;
