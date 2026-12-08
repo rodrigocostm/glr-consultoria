@@ -282,7 +282,8 @@ const PM = (() => {
         it.opcoes.push({ promo: p, preco: pago, ...rc, bate: rc.margem != null && rc.margem >= m - 0.01, motivo: 'cupom no carrinho, sobre o preço em vigor', desconto: it.preco > 0 ? (1 - pago / it.preco) * 100 : 0 });
         continue;
       }
-      const sug = fixo ? parseFloat(p.price) : (parseFloat(p.suggested_discounted_price) || parseFloat(p.price) || max);
+      // nunca acima do teto aceito (no relâmpago o sugerido pode passar do preço que o ML aceita)
+      const sug = fixo ? parseFloat(p.price) : Math.min(max, parseFloat(p.suggested_discounted_price) || parseFloat(p.price) || max);
       const avaliarEm = async pr => { if (semCusto) return doCache(pr); const { tx, fr } = await custosNoPreco(it, pr); return conta(it, pr, tx, fr); };
       let preco = sug, r = await avaliarEm(sug), motivo = 'preço sugerido pelo ML';
       if (!fixo && r.margem != null && r.margem < m) {
