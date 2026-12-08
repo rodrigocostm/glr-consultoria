@@ -563,6 +563,16 @@ function precoEditavel(ds,item,m,txt,sub) {
   const nome=sub?(m.nome||'Variação '+m.id):item.nome;
   return `<button type="button" class="pms-ed-preco-link" title="Editar desconto na própria linha" aria-label="Editar preço promocional de ${h(nome)}" onclick="window._pmsAbrirEdicao('${h(ds.id)}','${h(item.id)}','${sub?h(m.id):''}')" ${edicaoOcupada()?'disabled':''}><b>${txt}</b> <span aria-hidden="true">✎</span></button>`;
 }
+function precoTodasEdicao(e,atual) {
+  const trava=e.salvando||e.bloqueado;
+  return `<div class="pms-ed-todas">
+    <small class="pm-mut">Na Shopee: ${atual}</small>
+    <label for="pms-ed-valor-todas">Mesmo preço para todas (R$)</label>
+    <input id="pms-ed-valor-todas" class="form-input pms-ed-preco" type="text" inputmode="decimal" value="${h(e.precoTodas)}" autocomplete="off" placeholder="0,00" aria-describedby="pms-ed-aviso-todas" aria-invalid="${e.erroTodas?'true':'false'}" oninput="window._pmsCampoPrecoTodasEdicao(this.value)" ${trava?'disabled':''}>
+    <button type="button" class="btn btn-secondary btn-sm" title="Preenche os preços para revisar, sem enviar à Shopee" onclick="window._pmsAplicarPrecoTodasEdicao()" ${trava?'disabled':''}>Aplicar a todas</button>
+    <small id="pms-ed-aviso-todas" class="${e.erroTodas?'pms-ed-erro':'pm-mut'}" role="status">${h(e.avisoTodas||'')}</small>
+  </div>`;
+}
 function acoesPrecoEdicao(c) {
   const linhas=precosEmEdicao(c), erro=linhas.find(x=>x.erro);
   const mudou=linhas.filter(x=>x.mudou).length, {e}=c;
@@ -595,6 +605,7 @@ function tabelaPromoItens(itens, chave, extraCols, desconto) {
         const txt=!sub&&temVariacao&&pmin!==pmax?`${R(pmin)} a ${R(pmax)}`:R(x.promo);
         const preco=campo?`<input id="pms-ed-preco-${h(mid)}" class="form-input pms-ed-preco" type="text" inputmode="decimal" value="${h(edit.e.valores[mid])}" autocomplete="off" aria-label="Preço na promoção de ${h(sub?(x.nome||'Variação '+mid):(x.nome||l.nome))}" aria-describedby="pms-ed-aviso-${h(mid)}" aria-invalid="${px?.erro?'true':'false'}" oninput="window._pmsPrecoEdicao('${h(mid)}',this.value)" ${edit.e.salvando||edit.e.bloqueado?'disabled':''}>
           <small class="pms-ed-mobile-lucro" id="pms-ed-movel-${h(mid)}">${lucroMovel(met)}</small><small class="pm-mut pms-ed-base">Na Shopee: ${R(x.promo)}</small><small class="pms-ed-erro" id="pms-ed-aviso-${h(mid)}" aria-live="polite">${h(px?.erro||'')}</small>`
+          :editando&&!sub&&temVariacao?precoTodasEdicao(edit.e,txt)
           :editavel&&!editando?precoEditavel(desconto,l,x,txt,sub):`<b>${txt}</b>`;
         return `<tr${sub?' class="pm-subl"':''}${campo?' data-pms-inline="true"':''}>
           <td>${sub?`<span class="pm-mut">↳ ${h(x.nome||'variação')}</span>`:`${anuncioCel(l.id,l.nome,l.foto)}${temVariacao?`<button class="pm-link" onclick="window._pmsAbrir('${h(k)}')" ${editando?'disabled':''}>${editando?'Editando':aberto?'esconder':'ver'} ${l.ms.length} variações</button>${abaixo?` <span class="pm-mut" style="color:var(--yellow)">${abaixo} abaixo da margem</span>`:''}` : ''}`}</td>
@@ -998,10 +1009,13 @@ window._pmsAbrirEdicao = (desconto,item,modelo='') => {
   const ds=st.descontos.find(x=>String(x.id)===desconto);
   const it=ds?.itens.find(x=>x.id===item), modelos=it?.modelos;
   if(!modelos?.length||ds.erro||!idDesconto(desconto)||!idDesconto(item)||modelos.some(m=>!idDesconto(m.id))||ds.fim>0&&ds.fim<=Date.now()/1000)return;
-  st.edicao={conta:st.conta,desconto,item,valores:Object.fromEntries(modelos.map(m=>[String(m.id),precoDigitavel(m.promo)]))};
+  const valores=Object.fromEntries(modelos.map(m=>[String(m.id),precoDigitavel(m.promo)]));
+  const iguais=new Set(Object.values(valores)).size===1;
+  const clicado=modelos.some(m=>String(m.id)===modelo);
+  st.edicao={conta:st.conta,desconto,item,valores,precoTodas:clicado?valores[modelo]:iguais?valores[String(modelos[0].id)]:'',precoTodasManual:false};
   if(modelos.length>1)st.abertos['d'+desconto+'|'+item]=true;
   render();
-  document.getElementById('pms-ed-preco-'+(modelos.some(m=>String(m.id)===modelo)?modelo:modelos[0].id))?.focus?.();
+  document.getElementById('pms-ed-preco-'+(clicado?modelo:modelos[0].id))?.focus?.();
 };
 window._pmsEditarPorAnuncio = (desconto,item) => {
   if(st.carregando||edicaoOcupada())return;
@@ -1009,19 +1023,20 @@ window._pmsEditarPorAnuncio = (desconto,item) => {
   window._pmsAbrirEdicao(desconto,item);
 };
 window._pmsFecharEdicao = () => {if(!st.edicao?.salvando){st.edicao=null;render();}};
-window._pmsPrecoEdicao = (mid,valor) => {
-  const c=estadoEdicao(), m=c?.it.modelos.find(x=>String(x.id)===mid);
-  if(!m||c.e.salvando||c.e.bloqueado||c.e.ok)return;
-  c.e.valores[mid]=valor;
-  const v=checarPrecoEdicao(c,m), met=v.erro?{}:v;
-  const dom=(k)=>document.getElementById('pms-ed-'+k+'-'+mid);
-  const avisos=dom('aviso'),campo=dom('preco');
-  if(avisos)avisos.textContent=v.erro||'';
-  campo?.setAttribute?.('aria-invalid',v.erro?'true':'false');
-  for(const [k,html] of [['desc',descontoCel(met)],['taxa',taxaCel(met)],['lucro',lucroCel(met,true)],['movel',lucroMovel(met)],['margem',v.erro?'—':chip(v.margem,margemMin())]]){
-    const el=dom(k);if(el)el.innerHTML=html;
+function atualizarLinhasEdicao(c,mid=null,preencher=false) {
+  const ls=precosEmEdicao(c);
+  for(const v of ls){
+    if(mid!=null&&v.mid!==mid)continue;
+    const met=v.erro?{}:v, dom=k=>document.getElementById('pms-ed-'+k+'-'+v.mid);
+    const avisos=dom('aviso'),campo=dom('preco');
+    if(avisos)avisos.textContent=v.erro||'';
+    if(campo&&preencher)campo.value=c.e.valores[v.mid];
+    campo?.setAttribute?.('aria-invalid',v.erro?'true':'false');
+    for(const [k,html] of [['desc',descontoCel(met)],['taxa',taxaCel(met)],['lucro',lucroCel(met,true)],['movel',lucroMovel(met)],['margem',v.erro?'—':chip(v.margem,margemMin())]]){
+      const el=dom(k);if(el)el.innerHTML=html;
+    }
   }
-  const ls=precosEmEdicao(c),mudou=ls.filter(x=>x.mudou).length;
+  const mudou=ls.filter(x=>x.mudou).length;
   const btn=document.getElementById('pms-salvar-desconto'),contagem=document.getElementById('pms-ed-contagem');
   if(btn)btn.disabled=!mudou||ls.some(x=>x.erro);
   if(contagem)contagem.textContent=mudou?mudou+' preço(s) alterado(s)':'Nada alterado';
@@ -1030,6 +1045,48 @@ window._pmsPrecoEdicao = (mid,valor) => {
     outro.disabled=ocupado;
     outro.title=ocupado?'Revise ou cancele os preços em edição antes de abrir outro anúncio.':'Editar desconto na própria linha';
   }
+  return mudou;
+}
+function mostrarPrecoTodasEdicao(e,txt='',erro=false) {
+  Object.assign(e,{avisoTodas:txt,erroTodas:erro});
+  const aviso=document.getElementById('pms-ed-aviso-todas');
+  if(aviso){aviso.textContent=txt;aviso.className=erro?'pms-ed-erro':'pm-mut';}
+  document.getElementById('pms-ed-valor-todas')?.setAttribute?.('aria-invalid',erro?'true':'false');
+}
+const edicaoTemLote = c => c?.it.modelos.length>1&&!c.e.salvando&&!c.e.bloqueado&&!c.e.ok&&st.aba==='desc';
+window._pmsPrecoEdicao = (mid,valor) => {
+  const c=estadoEdicao(), m=c?.it.modelos.find(x=>String(x.id)===mid);
+  if(!m||c.e.salvando||c.e.bloqueado||c.e.ok)return;
+  c.e.valores[mid]=valor;
+  if(edicaoTemLote(c)) {
+    if(!c.e.precoTodasManual){
+      c.e.precoTodas=valor;
+      const campo=document.getElementById('pms-ed-valor-todas');
+      if(campo)campo.value=valor;
+    }
+    mostrarPrecoTodasEdicao(c.e);
+  }
+  atualizarLinhasEdicao(c,mid);
+};
+window._pmsCampoPrecoTodasEdicao = valor => {
+  const c=estadoEdicao();if(!edicaoTemLote(c))return;
+  c.e.precoTodas=valor;c.e.precoTodasManual=true;
+  mostrarPrecoTodasEdicao(c.e);
+};
+window._pmsAplicarPrecoTodasEdicao = () => {
+  const c=estadoEdicao();if(!edicaoTemLote(c))return;
+  const {e,it}=c,n=precoDesconto(e.precoTodas);
+  if(!n){mostrarPrecoTodasEdicao(e,'Informe um preço válido.',true);return;}
+  const menor=Math.min(...it.modelos.map(m=>Math.round(m.orig*100)));
+  if(!Number.isSafeInteger(menor)||menor<=0){mostrarPrecoTodasEdicao(e,'Preço cheio indisponível em uma variação. Atualize a campanha.',true);return;}
+  if(n>=menor){mostrarPrecoTodasEdicao(e,'Use um valor abaixo de '+R(menor/100)+', o menor preço cheio.',true);return;}
+  const valor=precoDigitavel(n/100);
+  e.precoTodas=valor;
+  const campo=document.getElementById('pms-ed-valor-todas');
+  if(campo)campo.value=valor;
+  for(const m of it.modelos)e.valores[String(m.id)]=valor;
+  const mudou=atualizarLinhasEdicao(c,null,true);
+  mostrarPrecoTodasEdicao(e,mudou?'Preço preenchido. Revise para salvar.':'As variações já têm esse preço.');
 };
 window._pmsSalvarEdicao = async () => {
   const c=estadoEdicao();
@@ -1404,6 +1461,10 @@ function render() {
       #pm-shopee tr[data-pms-inline]{background:var(--bg-card-hover)}
       #pm-shopee .pms-ed-base,#pm-shopee .pms-ed-erro,#pm-shopee .pms-ed-status,#pm-shopee .pms-ed-sinal{display:block;margin-top:3px}
       #pm-shopee .pms-ed-erro{color:var(--red);font-size:11px;white-space:normal}
+      #pm-shopee .pms-ed-todas{display:grid;justify-items:end;gap:4px;white-space:normal}
+      #pm-shopee .pms-ed-todas label{font-size:11px;color:var(--text-secondary)}
+      #pm-shopee .pms-ed-todas .btn{white-space:nowrap}
+      #pm-shopee .pms-ed-todas small{max-width:150px}
       #pm-shopee .pms-ed-acoes{display:flex;gap:5px;align-items:center;flex-wrap:wrap;min-width:115px}
       #pm-shopee .pms-ed-confirmado{font-size:11px;color:var(--green)}
       #pm-shopee .pms-ed-dica{margin-bottom:9px}
