@@ -73,7 +73,7 @@ test('localiza o produto também em uma página seguinte do desconto',async()=>{
 });
 const fs = require('node:fs');
 const vm = require('node:vm');
-async function tela({confirma = () => true, retorna} = {}) {
+async function tela({confirma = () => true, retorna, semLista = false, tipo = 'Discount Promotions', detalheId = 20} = {}) {
   const box = {innerHTML:''}, prev = {innerHTML:''}, botao = {};
   const toasts=[], writes=[], confs=[];
   const storage = new Map([['glr_pms_aba',JSON.stringify('desc')],['glr_vendas_custo_catalogo',JSON.stringify({'30':48})]]);
@@ -86,9 +86,11 @@ async function tela({confirma = () => true, retorna} = {}) {
     MarketplaceAPI:{
       listAccounts:async()=>[{marketplace:'shopee',external_id:'10',nickname:'Loja A'},{marketplace:'shopee',external_id:'11',nickname:'Loja B'}],
       call:async (a,p) => {
-        if (a==='shopee_get_discount_list') return {response:{discount_list:p.discount_status==='ongoing' ? [{discount_id:20,discount_name:'Desconto A'}]:[],more:false}};
-        if (a==='shopee_get_discount') return {response:{item_list:[{item_id:30,item_name:'Aparador',model_list:[{model_id:40,model_name:'Branco',model_promotion_price:89,model_original_price:100},{model_id:41,model_name:'Preto',model_promotion_price:69,model_original_price:95}]}]}};
-        if (a==='shopee_list_items') return {response:{item:[]}};
+        if (a==='shopee_get_discount_list') return {response:{discount_list:!semLista && p.discount_status==='ongoing' ? [{discount_id:20,discount_name:'Desconto A'}]:[],more:false}};
+        if (a==='shopee_get_discount') return {response:{discount_id:detalheId,discount_name:'Desconto A',status:'ongoing',item_list:[{item_id:30,item_name:'Aparador',model_list:[{model_id:40,model_name:'Branco',model_promotion_price:89,model_original_price:100},{model_id:41,model_name:'Preto',model_promotion_price:69,model_original_price:95}]}]}};
+        if (a==='shopee_list_items') return {response:{item:semLista?[{item_id:30}]:[]}};
+        if (a==='shopee_get_items_batch') return {response:{item_list:[{item_id:30,item_name:'Aparador',has_promotion:true,price_info:[{current_price:89,original_price:100}]}]}};
+        if (a==='shopee_get_item_promotion') return {response:{success_list:[{item_id:30,promotion:[{promotion_type:tipo,promotion_id:20,model_id:40,start_time:Date.now()/1000-3600,end_time:Date.now()/1000+3600}]}]}};
         return {response:{}};
       },
       _call:async (a,p) => {writes.push([a,p]);return retorna ? retorna(a,p) : editar(origem.t,p);}
@@ -136,4 +138,34 @@ test('estado pendente bloqueia outro envio sem atualização',async()=>{
  await ctx._pmsSalvarEdicao();await ctx._pmsSalvarEdicao();
  assert.match(box.innerHTML,/Atualize para conferir/);
  assert.equal(writes.length,1);
+});
+test('quando a lista da loja vem vazia, localiza desconto comum pelo anúncio e confirma os detalhes',async()=>{
+ const {ctx,box}=await tela({semLista:true});
+ assert.match(box.innerHTML,/Desconto A/);
+ assert.match(box.innerHTML,/Editar desconto/);
+ ctx._pmsAba('anuncio');
+ assert.match(box.innerHTML,/_pmsEditarPorAnuncio/);
+ ctx._pmsEditarPorAnuncio('20','30');
+ assert.match(box.innerHTML,/Preço cheio/);
+});
+test('quando é campanha da Shopee, não apresenta o preço do anúncio como desconto editável',async()=>{
+ const {ctx,box}=await tela({semLista:true,tipo:'platform_sale'});
+ assert.match(box.innerHTML,/Nenhum desconto da loja confirmado para edição/);
+ assert.doesNotMatch(box.innerHTML,/>Editar desconto</);
+ ctx._pmsAba('anuncio');
+ assert.match(box.innerHTML,/campanha da Shopee/);
+});
+test('não habilita edição quando os detalhes não confirmam o mesmo desconto',async()=>{
+ const {box}=await tela({semLista:true,detalheId:21});
+ assert.match(box.innerHTML,/Não foi possível confirmar a identidade do desconto/);
+ assert.doesNotMatch(box.innerHTML,/>Editar desconto</);
+});
+test('lista inválida é erro, não uma lista vazia; origem só usa anúncios solicitados e campanhas vigentes',()=>{
+ const {listaDescontos,origensDasPromocoes}=require('../js/promocoes-shopee');
+ assert.deepEqual(listaDescontos({discount_list:[]}),[]);
+ assert.throws(()=>listaDescontos({message:'gateway'}),/lista de descontos reconhecida/);
+ const promo={promotion_type:'seller_discount',promotion_id:55,start_time:15,end_time:50};
+ const x=origensDasPromocoes({success_list:[{item_id:32,promotion:[promo]},{item_id:31,promotion:[{...promo,end_time:25}]}]},[31],30);
+ assert.equal(x.descontos.size,0);
+ assert.equal(x.origens.size,0);
 });

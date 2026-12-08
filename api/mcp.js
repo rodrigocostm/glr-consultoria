@@ -52,7 +52,7 @@ const ACOES_EQUIPE = new Set([
   'shopee_init_variation','shopee_recommend_category','shopee_returns_list','shopee_sales_summary',
   'shopee_update_price','shopee_update_stock','shopee_upload_image',
   // Promoções da Shopee (js/promocoes-shopee.js): leitura
-  'shopee_get_discount_list','shopee_get_discount','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
+  'shopee_get_discount_list','shopee_get_discount','shopee_get_item_promotion','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
   'glr_shopee_editar_desconto', // preço promocional; apenas equipe e um produto/variação por confirmação
   // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
   'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
@@ -294,7 +294,15 @@ async function handler(req, res) {
   }
 
   if (!contasPermitidas && !ACOES_EQUIPE.has(action)) return res.status(403).json({ error: `Ação '${action}' não permitida via proxy` });
-  const p = params || {};
+  let p = params || {};
+  if (action === 'shopee_get_item_promotion') {
+    if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
+    const idValido = v => /^\d{1,16}$/.test(String(v ?? '')) && Number.isSafeInteger(Number(v)) && Number(v) > 0;
+    if (!idValido(p.shopId) || !Array.isArray(p.item_id_list) || !p.item_id_list.length || p.item_id_list.length > 50 || !p.item_id_list.every(idValido)) {
+      return res.status(400).json({ error: 'Informe a loja Shopee e até 50 anúncios válidos.' });
+    }
+    p = {shopId:Number(p.shopId),item_id_list:[...new Set(p.item_id_list.map(Number))]};
+  }
   if (action === 'glr_shopee_editar_desconto') {
     if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
     const editar = require('./_shopee-discount-edit').editar;

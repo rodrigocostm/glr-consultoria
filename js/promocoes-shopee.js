@@ -163,7 +163,36 @@ function numeroOferta(r) {
   return [d.flash_sale_id,r?.data?.flash_sale_id,r?.flash_sale_id].find(x => /^\d+$/.test(String(x ?? '')) && Number(x) > 0) || null;
 }
 
-const calc = { FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
+// Resposta não reconhecida não é lista vazia. O catálogo sinaliza promoção de
+// qualquer origem; só get_discount confirma que a campanha é da loja e editável.
+function listaDescontos(d) {
+  const a = Array.isArray(d) ? d : d?.discount_list ?? d?.discounts;
+  if (!Array.isArray(a)) throw new Error('A Shopee não retornou uma lista de descontos reconhecida.');
+  return a;
+}
+function origensDasPromocoes(d, ids, agora) {
+  if (!Array.isArray(d?.success_list)) throw new Error('A Shopee não identificou as promoções dos anúncios.');
+  const permitidos = new Set(ids.map(String)), descontos = new Map(), origens = new Map();
+  for (const item of d.success_list) {
+    const itemId = String(item.item_id ?? '');
+    if (!permitidos.has(itemId)) continue;
+    for (const p of (Array.isArray(item.promotion) ? item.promotion : [])) {
+      if (!p || !(Number(p.end_time) > agora) || !(Number(p.start_time) > 0)) continue;
+      const tipo = String(p.promotion_type || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+      if (!tipo) continue;
+      if (!origens.has(itemId)) origens.set(itemId, new Set());
+      origens.get(itemId).add(tipo);
+      const id = String(p.promotion_id ?? '');
+      if (/^(discount|discount_promotion|discount_promotions|seller_discount)$/.test(tipo) && /^\d{1,16}$/.test(id) && Number.isSafeInteger(Number(id)) && Number(id) > 0) {
+        if (!descontos.has(id)) descontos.set(id, {id:Number(id), ini:Number(p.start_time), fim:Number(p.end_time), status:Number(p.start_time)>agora?'upcoming':'ongoing', alvos:new Set()});
+        descontos.get(id).alvos.add(itemId);
+      }
+    }
+  }
+  return {descontos,origens};
+}
+
+const calc = { listaDescontos, origensDasPromocoes, FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
 if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
 // ── Tela ──
@@ -177,7 +206,7 @@ const foto = img => !img ? '' : /^https?:/.test(img) ? img : `https://down-br.im
 const st = {
   contas: [], conta: '', aba: lerJSON('glr_pms_aba', 'anuncio') || 'anuncio', filtro: 'todos', abertos: {},
   carregando: false, progresso: '', erro: null, avisos: [], buscadoEm: null,
-  itens: {}, sinais: {}, descontos: [], flash: [], cupons: [],
+  itens: {}, sinais: {}, descontos: [], flash: [], cupons: [], origensPromocoes: {},
   tacos: null, adsBuscando: false,
   edicao: null,
   cria: null, // painel "Criar oferta relâmpago" (null = fechado)
@@ -236,14 +265,75 @@ async function carregarContas() {
 }
 
 // ── Carga ──
+function lerItemDesconto(it) {
+  const modelos = Array.isArray(it.model_list) && it.model_list.length
+    ? it.model_list.map(m => ({ id:m.model_id, nome:m.model_name, orig:Number(m.model_original_price), promo:Number(m.model_promotion_price), estoque:m.model_promotion_stock ?? null }))
+    : [{ id:0, nome:'', orig:Number(it.item_original_price), promo:Number(it.item_promotion_price), estoque:it.item_promotion_stock ?? null }];
+  return { id:String(it.item_id), nome:it.item_name, limite:it.purchase_limit ?? null, modelos:modelos.filter(m=>m.promo>0) };
+}
+const temMaisDescontos = d => d?.more === true || d?.more === 1 || d?.more === 'true';
+async function detalheDesconto(buscar, ds, vivo, confirmarId = false) {
+  const dados = { ...ds, itens: [] };
+  for (let pg=1; pg<=50 && vivo(); pg++) {
+    const d = await buscar('shopee_get_discount', {discount_id:ds.id, page_no:pg, page_size:100});
+    if (!vivo()) return null;
+    if ((confirmarId || d.discount_id != null) && String(d.discount_id ?? '') !== String(ds.id)) {
+      throw new Error('Não foi possível confirmar a identidade do desconto.');
+    }
+    if (!Array.isArray(d.item_list)) throw new Error('A Shopee não retornou os produtos deste desconto.');
+    if (d.discount_name) dados.nome=d.discount_name;
+    if (Number(d.start_time)>0) dados.ini=Number(d.start_time);
+    if (Number(d.end_time)>0) dados.fim=Number(d.end_time);
+    if (d.status) dados.status=d.status;
+    dados.itens.push(...d.item_list.map(lerItemDesconto));
+    if (!temMaisDescontos(d)) break;
+  }
+  return vivo() ? dados : null;
+}
+async function localizarDescontosNosAnuncios(buscar, vivo, agora, aviso) {
+  const comuns = new Set(st.descontos.flatMap(ds=>ds.itens.map(i=>i.id)));
+  const ids = Object.values(st.itens).filter(x=>x.promo && !comuns.has(x.id) && idDesconto(x.id)).map(x=>Number(x.id)).slice(0,100);
+  if (!ids.length) return;
+  const candidatas = new Map(), origens = {};
+  for (let i=0; i<ids.length && vivo(); i+=50) {
+    try {
+      const lote=ids.slice(i,i+50);
+      const d = await buscar('shopee_get_item_promotion', {item_id_list:lote});
+      if (!vivo()) return;
+      const achou = origensDasPromocoes(d,lote,agora);
+      for (const [item,tipos] of achou.origens) origens[item]=Array.from(tipos);
+      for (const [k,dsc] of achou.descontos) {
+        const anterior=candidatas.get(k);
+        if (!anterior) candidatas.set(k,dsc);
+        else for (const item of dsc.alvos) anterior.alvos.add(item);
+      }
+    } catch (e) { aviso('Origem das promoções dos anúncios',e); break; }
+  }
+  if (!vivo()) return;
+  st.origensPromocoes=origens;
+  // A confirmação vem do desconto da mesma conta, não do preço do catálogo.
+  for (const [id,c] of Array.from(candidatas).slice(0,8)) {
+    if (!vivo()) return;
+    const idx=st.descontos.findIndex(ds=>String(ds.id)===id);
+    if (idx>=0 && !st.descontos[idx].erro) continue;
+    try {
+      const ds=await detalheDesconto(buscar,c,vivo,true);
+      if (!ds || !vivo()) return;
+      if (ds.fim <= agora || !['ongoing','upcoming'].includes(ds.status) || !ds.itens.some(x=>c.alvos.has(x.id) && x.modelos.length)) continue;
+      if (idx<0) st.descontos.push(ds); else st.descontos[idx]=ds;
+    } catch (e) { aviso('Confirmação de desconto por anúncio',e); }
+  }
+}
+
 async function carregar() {
   if (!st.conta) return;
   st.edicao = null;
   const minha = ++geracao, vivo = () => minha === geracao;
   const conta = st.conta;
-  Object.assign(st, { carregando: true, tacos: null, adsBuscando: true, erro: null, avisos: [], itens: {}, sinais: {}, descontos: [], flash: [], cupons: [], abertos: {} });
+  const buscar = (a, p) => call(a, {...p, shopId:conta});
+  Object.assign(st, { carregando: true, tacos: null, adsBuscando: true, erro: null, avisos: [], itens: {}, sinais: {}, descontos: [], flash: [], cupons: [], origensPromocoes:{}, abertos: {} });
   const prog = t => { if (vivo()) { st.progresso = t; render(); } };
-  const aviso = (o, e) => st.avisos.push(`${o}: ${String(e?.message || e).slice(0, 140)}`);
+  const aviso = (o, e) => { if (vivo()) st.avisos.push(`${o}: ${String(e?.message || e).slice(0, 140)}`); };
   render();
   const agora = Date.now() / 1000;
   void Promise.resolve(root.GLRPromoAds?.lerMes(root.BaseDados, 'shopee', [conta])).then(mes => {
@@ -255,7 +345,8 @@ async function carregar() {
   try {
     // taxa medida nas vendas (agente de Estoque/Margem)
     try {
-      const { data } = await _sb.from('glr_sync_estado').select('cursor').eq('marketplace', 'shopee').eq('conta_id', st.conta).eq('recurso', 'sinais').maybeSingle();
+      const { data } = await _sb.from('glr_sync_estado').select('cursor').eq('marketplace', 'shopee').eq('conta_id', conta).eq('recurso', 'sinais').maybeSingle();
+      if (!vivo()) return;
       st.sinais = data?.cursor?.itens || {};
     } catch (e) {}
 
@@ -265,14 +356,16 @@ async function carregar() {
         try {
           const ids = [];
           for (let off = 0; off < 20000;) {
-            const d = await call('shopee_list_items', { item_status: 'NORMAL', offset: off, page_size: 100 });
+            const d = await buscar('shopee_list_items', { item_status: 'NORMAL', offset: off, page_size: 100 });
+            if (!vivo()) return;
             (d.item || []).forEach(x => ids.push(Number(x.item_id)));
             if (!d.has_next_page || !(d.item || []).length) break;
             off = d.next_offset || off + 100;
           }
           for (let i = 0; i < ids.length && vivo(); i += 50) {
             prog(`anúncios ${Math.min(i + 50, ids.length)}/${ids.length}…`);
-            const d = await call('shopee_get_items_batch', { item_id_list: ids.slice(i, i + 50) });
+            const d = await buscar('shopee_get_items_batch', { item_id_list: ids.slice(i, i + 50) });
+            if (!vivo()) return;
             for (const b of (d.item_list || [])) {
               const pi = b.price_info?.[0] || {};
               const modelos = (b.models || []).map(m => ({ id: m.model_id, nome: m.model_name || (m.tier_index || []).join('/'), atual: parseFloat(m.price_info?.[0]?.current_price), orig: parseFloat(m.price_info?.[0]?.original_price), estoque: m.stock_info_v2?.summary_info?.total_available_stock ?? null })).filter(m => m.atual > 0);
@@ -283,40 +376,37 @@ async function carregar() {
           }
         } catch (e) { aviso('Anúncios', e); }
       })(),
-      // descontos da loja (em andamento e programados) com os itens de cada um
+      // Descontos da loja, separados de campanhas da plataforma.
       (async () => {
-        try {
-          for (const status of ['ongoing', 'upcoming']) {
-            for (let pg = 1; pg <= 20; pg++) {
-              const d = await call('shopee_get_discount_list', { discount_status: status, page_no: pg, page_size: 100 });
-              for (const x of (d.discount_list || [])) st.descontos.push({ id: x.discount_id, nome: x.discount_name, status, ini: x.start_time, fim: x.end_time, itens: [] });
-              if (!d.more) break;
+        const lista = new Map();
+        for (const status of ['ongoing','upcoming']) {
+          try {
+            for (let pg=1; pg<=20 && vivo(); pg++) {
+              const d=await buscar('shopee_get_discount_list',{discount_status:status,page_no:pg,page_size:100});
+              if (!vivo()) return;
+              for (const x of listaDescontos(d)) if (idDesconto(x?.discount_id) && Number(x.discount_id)>0) lista.set(String(x.discount_id),{id:x.discount_id,nome:x.discount_name,status,ini:x.start_time,fim:x.end_time,itens:[]});
+              if (!temMaisDescontos(d)) break;
             }
+          } catch (e) { aviso('Descontos '+(status==='ongoing'?'em andamento':'programados'),e); }
+        }
+        for (const ds of lista.values()) {
+          if (!vivo()) return;
+          prog(`descontos: ${ds.nome}…`);
+          try {
+            const detalhe=await detalheDesconto(buscar,ds,vivo);
+            if (detalhe && vivo()) st.descontos.push(detalhe);
+          } catch(e) {
+            if (vivo()) st.descontos.push({...ds,erro:String(e.message || e).slice(0,140)});
           }
-          for (const ds of st.descontos) {
-            if (!vivo()) return;
-            prog(`descontos: ${ds.nome}…`);
-            try {
-              for (let pg = 1; pg <= 50; pg++) {
-                const d = await call('shopee_get_discount', { discount_id: ds.id, page_no: pg, page_size: 100 });
-                for (const it of (d.item_list || [])) {
-                  const modelos = (it.model_list || []).length
-                    ? it.model_list.map(m => ({ id: m.model_id, nome: m.model_name, orig: parseFloat(m.model_original_price), promo: parseFloat(m.model_promotion_price), estoque: m.model_promotion_stock || null }))
-                    : [{ id: 0, nome: '', orig: parseFloat(it.item_original_price), promo: parseFloat(it.item_promotion_price), estoque: it.item_promotion_stock || null }];
-                  ds.itens.push({ id: String(it.item_id), nome: it.item_name, limite: it.purchase_limit || null, modelos: modelos.filter(m => m.promo > 0) });
-                }
-                if (!d.more) break;
-              }
-            } catch (e) { ds.erro = String(e.message || e).slice(0, 140); }
-          }
-        } catch (e) { aviso('Descontos', e); }
+        }
       })(),
       // oferta relâmpago: campanhas que ainda não acabaram
       (async () => {
         try {
           const camp = [];
           for (let off = 0; off <= 1000; off += 100) {
-            const d = await call('shopee_flash_sale_list', { type: 0, offset: off, limit: 100 });
+            const d = await buscar('shopee_flash_sale_list', { type: 0, offset: off, limit: 100 });
+            if (!vivo()) return;
             const l = d.flash_sale_list || [];
             for (const x of l) if (x.end_time > agora && x.status !== 0) camp.push(x);
             // a lista vem da mais nova para a mais antiga: parou de ter campanha viva, acabou
@@ -330,7 +420,8 @@ async function carregar() {
             try {
               const porItem = {};
               for (let off = 0; off < 2000; off += 100) {
-                const d = await call('shopee_flash_sale_items', { flash_sale_id: c.flash_sale_id, offset: off, limit: 100 });
+                const d = await buscar('shopee_flash_sale_items', { flash_sale_id: c.flash_sale_id, offset: off, limit: 100 });
+                if (!vivo()) return;
                 for (const i of (d.item_info || [])) porItem[i.item_id] = porItem[i.item_id] || { id: String(i.item_id), nome: i.item_name, foto: foto(i.image), modelos: [] };
                 const ms = d.models || d.item_list || [];
                 for (const m of ms) {
@@ -341,7 +432,7 @@ async function carregar() {
               }
               f.itens = Object.values(porItem);
             } catch (e) { f.erro = String(e.message || e).slice(0, 140); }
-            st.flash.push(f);
+            if (vivo()) st.flash.push(f);
           }
         } catch (e) { aviso('Oferta relâmpago', e); }
       })(),
@@ -350,7 +441,8 @@ async function carregar() {
         try {
           for (const status of ['ongoing', 'upcoming']) {
             for (let pg = 1; pg <= 20; pg++) {
-              const d = await call('shopee_get_voucher_list', { status, page_no: pg, page_size: 50 });
+              const d = await buscar('shopee_get_voucher_list', { status, page_no: pg, page_size: 50 });
+              if (!vivo()) return;
               for (const v of (d.voucher_list || [])) st.cupons.push({ ...v, _status: status });
               if (!d.more) break;
             }
@@ -358,6 +450,7 @@ async function carregar() {
         } catch (e) { aviso('Cupons', e); }
       })(),
     ]);
+    if (vivo()) await localizarDescontosNosAnuncios(buscar,vivo,agora,aviso);
   } catch (e) { if (vivo()) st.erro = e.message || String(e); }
   if (!vivo()) return;
   st.carregando = false; st.progresso = ''; st.buscadoEm = Date.now();
@@ -377,15 +470,21 @@ const situacao = (mg, m) => mg == null ? 'semcusto' : mg >= m ? 'bate' : 'abaixo
 
 function linhasAnuncio() {
   const m = margemMin(), d = despesas();
-  const emDesc = new Set(st.descontos.flatMap(x => x.itens.map(i => i.id)));
+  const emDesc = new Map();
+  for (const ds of st.descontos) if (!ds.erro && idDesconto(ds.id)) {
+    for (const i of ds.itens) if (i.modelos.length) {
+      const campanhas=emDesc.get(i.id)||[];
+      campanhas.push(String(ds.id)); emDesc.set(i.id,campanhas);
+    }
+  }
   const emFlash = new Set(st.flash.flatMap(x => x.itens.map(i => i.id)));
   return Object.values(st.itens).map(it => {
     const a = avaliar(it.id, it.nome, it.atual);
     const pMin = precoMinimo(a.custo, rzDe(it.id), d, m);
     const folga = pMin != null && it.atual > 0 ? Math.max(0, (1 - pMin / it.atual) * 100) : null;
     const onde = [emDesc.has(it.id) && 'desconto', emFlash.has(it.id) && 'relâmpago'].filter(Boolean);
-    if (!onde.length && it.promo) onde.push('com desconto');
-    return { ...it, ...a, pMin, folga, onde, sit: situacao(a.margem, m) };
+    if (!onde.length && it.promo) onde.push((st.origensPromocoes[it.id] || []).some(tipo=>/^(platform_|low_price|deep_discount)/.test(tipo)) ? 'campanha da Shopee' : 'preço promocional sem desconto da loja confirmado');
+    return { ...it, ...a, pMin, folga, onde, descontos:emDesc.get(it.id)||[], sit: situacao(a.margem, m) };
   });
 }
 
@@ -446,7 +545,7 @@ function htmlAnuncio() {
         <td class="pm-n">${x.custo == null ? '<span class="pm-mut" style="color:var(--red)">sem custo</span>' : R(x.custo)}</td>
         <td class="pm-n">${x.lucro == null ? '—' : `<span style="color:${x.lucro >= 0 ? 'var(--green)' : 'var(--red)'}">${R(x.lucro)}</span>`}</td>
         <td>${chip(x.margem, m)}</td>
-        <td>${x.onde.length ? x.onde.map(o => `<span class="pm-tag">${h(o)}</span>`).join(' ') : '<span class="pm-mut">nenhuma</span>'}</td>
+        <td>${x.onde.length ? x.onde.map(o => `<span class="pm-tag">${h(o)}</span>`).join(' ') : '<span class="pm-mut">nenhuma</span>'}${x.descontos.length === 1 && !st.carregando && idDesconto(x.id) ? `<div><button class="pm-link" type="button" onclick="window._pmsEditarPorAnuncio('${h(x.descontos[0])}','${h(x.id)}')">Editar desconto</button></div>` : ''}</td>
         <td class="pm-n">${x.custo == null ? '—' : x.pMin == null ? '<span class="pm-mut">nenhum preço fecha</span>' : x.folga < 0.5 ? '<span style="color:var(--yellow)">sem folga</span>' : `<b style="color:var(--green)">até −${P(Math.floor(x.folga))}</b><div class="pm-mut">piso ${R(x.pMin)}</div>`}</td>
       </tr>`).join('')}
     </tbody></table>${lista.length > 300 ? `<div class="pm-mut" style="padding:10px">Mostrando 300 de ${lista.length}. Use os filtros acima.</div>` : ''}</div>`;
@@ -507,6 +606,11 @@ window._pmsAbrirEdicao = (desconto, item) => {
   render();
   document.getElementById('pms-novo-preco')?.focus();
 };
+window._pmsEditarPorAnuncio = (desconto,item) => {
+  if (st.edicao?.salvando || st.carregando) return;
+  window._pmsAba('desc');
+  window._pmsAbrirEdicao(desconto,item);
+};
 window._pmsFecharEdicao = () => {if (!st.edicao?.salvando) {st.edicao = null; render();}};
 window._pmsVariacaoEdicao = modelo => {
   const c = estadoEdicao(), m = c?.it.modelos.find(x => String(x.id) === modelo);
@@ -552,7 +656,7 @@ window._pmsSalvarEdicao = async () => {
 };
 
 function htmlDescontos() {
-  if (!st.descontos.length) return `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando os descontos…' : 'Nenhum desconto da loja em andamento ou programado.'}</div>`;
+  if (!st.descontos.length) return `<div class="card pm-vazio">${st.carregando ? '⏳ Buscando os descontos…' : '<b>Nenhum desconto da loja confirmado para edição.</b><p>Um anúncio com preço promocional pode estar em Oferta relâmpago ou em campanha da Shopee. Só os descontos comuns identificados nesta loja aparecem aqui.</p>'}</div>`;
   const m = margemMin();
   const c = estadoEdicao();
   return st.descontos.map(ds => {
