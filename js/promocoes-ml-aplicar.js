@@ -10,6 +10,9 @@
 //    leva alguns segundos para mostrar (08/12/2026: Buffet MLB7813580182
 //    entrou certo, mas a releitura imediata não achou e a tela disse
 //    "Não aplicou").
+//    O Tiops/ML às vezes devolve erro ("... not found for item") mesmo com o
+//    desconto já no anúncio (08/12: Wok MLB7189839694). Por isso, depois de um
+//    erro, a tela também relê o anúncio antes de dizer que não aplicou.
 // ============================================================
 (function(root) {
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']);
@@ -28,27 +31,51 @@
     return { ...base, promotion_id: promo.id, items: [{ id, deal_price: preco, ...(promo.ref_id ? { offer_id: promo.ref_id } : {}) }] };
   }
 
-  function entrou(promos, promo) {
+  // antes: promoções do anúncio antes de aplicar. Uma do mesmo tipo que já estava lá,
+  // com o mesmo preço, não conta como "entrou agora".
+  function entrou(promos, promo, antes) {
     if (!Array.isArray(promos)) return null;
-    return promos.find(x => ['started', 'pending'].includes(x.status) && x.type === promo.type
-      && (ehCupom(promo.type) ? (!promo.id || x.id === promo.id) : parseFloat(x.price) > 0)) || null;
+    const ativa = x => ['started', 'pending'].includes(x.status) && x.type === promo.type
+      && (ehCupom(promo.type) ? (!promo.id || x.id === promo.id) : parseFloat(x.price) > 0);
+    const velhas = (Array.isArray(antes) ? antes : []).filter(ativa);
+    return promos.find(x => ativa(x) && !velhas.some(v => v.status === x.status && Math.abs((parseFloat(v.price) || 0) - (parseFloat(x.price) || 0)) < 0.005)) || null;
   }
 
   // reler(): promessa com a lista de promoções do anúncio (ou null se não deu para ler)
   // esperas em ms antes de cada releitura; total ~15 s
-  async function conferir(reler, promo, esperas = [1500, 2500, 4000, 7000], dormir = ms => new Promise(r => setTimeout(r, ms))) {
+  async function conferir(reler, promo, esperas = [1500, 2500, 4000, 7000], dormir = ms => new Promise(r => setTimeout(r, ms)), antes = null) {
     let ultima = null;
     for (const ms of esperas) {
       await dormir(ms);
       const promos = await reler().catch(() => null);
       if (Array.isArray(promos)) ultima = promos;
-      const achou = entrou(promos, promo);
+      const achou = entrou(promos, promo, antes);
       if (achou) return { promos, entrou: achou };
     }
     return { promos: ultima, entrou: null };
   }
 
-  const api = { parametros, entrou, conferir, ehCupom, PRECO_FIXO };
+  // Para telas que não têm a releitura do servidor: aplica e, se vier erro, relê o
+  // anúncio no ML antes de dar o erro. call = MarketplaceAPI.call. Devolve o resultado
+  // do item (results[0]) ou { conferido: promoção } quando o erro era falso.
+  async function aplicarConferindo(call, params, promo, opcoes = {}) {
+    const id = typeof params.items?.[0] === 'string' ? params.items[0] : params.items?.[0]?.id;
+    const ler = () => call('ml_item_promotions', { meliUserId: params.meliUserId, item_id: id })
+      .then(r => r?.items || r?.data?.items || (Array.isArray(r?.data) ? r.data : null));
+    const antes = await ler().catch(() => null);
+    let res = {}, erro = null;
+    try {
+      const r = await call('ml_add_promotion_items', params);
+      res = (r?.results || r?.data?.results || [])[0] || {};
+      if (res.error || res.erro) erro = String(res.error || res.erro);
+    } catch (e) { erro = e.message || String(e); }
+    if (!erro) return res;
+    const conf = await conferir(ler, promo, opcoes.esperas || [2000, 4000], opcoes.dormir, antes);
+    if (conf.entrou) return { ...res, conferido: conf.entrou };
+    throw new Error(erro);
+  }
+
+  const api = { parametros, entrou, conferir, aplicarConferindo, ehCupom, PRECO_FIXO };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GLRPromoML = api;
 })(typeof window !== 'undefined' ? window : globalThis);
