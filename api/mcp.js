@@ -52,7 +52,7 @@ const ACOES_EQUIPE = new Set([
   'shopee_init_variation','shopee_recommend_category','shopee_returns_list','shopee_sales_summary',
   'shopee_update_price','shopee_update_stock','shopee_upload_image',
   // Promoções da Shopee (js/promocoes-shopee.js): leitura
-  'shopee_get_discount_list','shopee_get_discount','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
+  'shopee_get_discount_list','shopee_get_discount','shopee_get_item_promotion','shopee_flash_sale_list','shopee_flash_sale_items','shopee_get_voucher_list',
   'glr_shopee_editar_desconto', // preço promocional; apenas equipe e um produto/variação por confirmação
   // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
   'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
