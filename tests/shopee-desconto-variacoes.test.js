@@ -42,7 +42,7 @@ function sim({nova=false,muda=[],itemId=30,shopId=10,parcial=false,ignoraSegundo
  return {t,calls,escritas};
 }
 test('uma inclusão reúne todas as variações num único item, com preço individual e sem criar nova campanha',async()=>{
- const a=sim();assert.deepEqual(await adicionarExistente(a.t,p,()=>agora),{ok:true,discount_id:20});
+ const a=sim();const r=await adicionarExistente(a.t,p,()=>agora);assert.equal(r.ok,true);assert.equal(r.discount_id,20);assert.deepEqual(r.item.model_list.map(m=>m.model_promotion_price),[197.9,199]);
  assert.deepEqual(a.escritas(),[['shopee_add_discount_item',{shopId:'10',discount_id:20,item_list:[{item_id:30,purchase_limit:0,model_list:[
    {model_id:41,model_promotion_price:197.9},{model_id:40,model_promotion_price:199}
  ]}]}]]);
@@ -74,7 +74,7 @@ test('preço cheio alterado em qualquer variação bloqueia inclusão e evita ca
 });
 test('preço faltando ou diferente na releitura nunca vira confirmado e a escrita não se repete',async()=>{
  for(const op of [{parcial:true},{ignoraSegundo:true}]){
-  const a=sim(op);const r=await adicionarExistente(a.t,p,()=>agora);
+  const a=sim(op);const r=await adicionarExistente(a.t,p,()=>agora,async()=>{});
   assert.equal(r.ok,false);assert.equal(r.incerto,true);assert.equal(a.escritas().length,1);
  }
 });
