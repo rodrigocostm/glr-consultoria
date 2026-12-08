@@ -29,7 +29,7 @@ const VendometroHistorico = (() => {
         for (const o of d.results) {
           const status = String(o.status || '').toLowerCase();
           const estorno = status === 'partially_refunded' ? (o.payments || []).reduce((s, p) => s + (Number(p.transaction_amount_refunded) || 0), 0) : 0;
-          guardar(o.id, o.date_created, Math.max(0, (Number(o.total_amount) || 0) - estorno), (o.order_items || []).map(i => ({ qtd: Number(i.quantity) || 1 })), !/cancel|invalid|^refunded$/.test(status));
+          guardar(o.id, o.date_created, Math.max(0, (Number(o.total_amount) || 0) - estorno), (o.order_items || []).map(i => ({ item_id: String(i.item?.id || ''), nome: i.item?.title || '', qtd: Number(i.quantity) || 1, preco: Number(i.unit_price) || 0 })), !/cancel|invalid|^refunded$/.test(status));
         }
         const total = Number(d.paging?.total);
         if (total > pagina * 50 + d.results.length && d.results.length < 50) throw Error('Página histórica incompleta.');
@@ -68,7 +68,7 @@ const VendometroHistorico = (() => {
       const recebidos = new Set(d.order_list.map(o => String(o.order_sn)));
       if (lote.some(id => !recebidos.has(id))) throw Error('Faltam detalhes de pedidos históricos.');
       for (const o of d.order_list) {
-        const itens = (o.item_list || []).map(i => ({ qtd: Number(i.model_quantity_purchased) || 1, preco: Number(i.model_discounted_price) || 0 }));
+        const itens = (o.item_list || []).map(i => ({ item_id: String(i.item_id || ''), nome: i.item_name || '', qtd: Number(i.model_quantity_purchased) || 1, preco: Number(i.model_discounted_price) || 0 }));
         const subtotal = itens.reduce((s, i) => s + i.qtd * i.preco, 0);
         guardar(o.order_sn, Number(o.create_time) * 1000, subtotal > 0 ? subtotal : Number(o.total_amount) || 0, itens, !/CANCEL|UNPAID|TO_RETURN|RETURNED/i.test(o.order_status || ''));
       }
