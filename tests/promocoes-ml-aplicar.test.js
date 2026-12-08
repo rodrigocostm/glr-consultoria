@@ -1,0 +1,49 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const ML = require('../js/promocoes-ml-aplicar');
+
+const agora = new Date('2026-12-08T20:30:00Z'); // 17:30 em Brasília
+const semEspera = { esperas: [1, 1, 1, 1], dormir: async () => {} };
+
+test('desconto próprio: preço e datas de Brasília, 13 dias, sem promotion_id', () => {
+  const p = ML.parametros({ type: 'PRICE_DISCOUNT' }, 'MLB7813580182', 626.96, '3481398214', agora);
+  assert.deepEqual(p, { meliUserId: '3481398214', promotion_type: 'PRICE_DISCOUNT', items: ['MLB7813580182'], deal_price: 626.96,
+    start_date: '2026-12-08T17:35:00', finish_date: '2026-12-21T17:35:00' });
+});
+
+test('cupom do vendedor entra só com promotion_id, sem preço no item', () => {
+  const p = ML.parametros({ type: 'SELLER_COUPON_CAMPAIGN', id: 'C-MLB6482935', price: 0 }, 'MLB7296018398', 69.92, '3481398214', agora);
+  assert.deepEqual(p, { meliUserId: '3481398214', promotion_type: 'SELLER_COUPON_CAMPAIGN', promotion_id: 'C-MLB6482935', items: [{ id: 'MLB7296018398' }] });
+});
+
+test('campanhas com candidatura e de preço livre mantêm o formato de antes', () => {
+  assert.deepEqual(ML.parametros({ type: 'SMART', id: 'P-1', ref_id: 'CANDIDATE-X' }, 'MLB1', 10, '9', agora).items, [{ id: 'MLB1', offer_id: 'CANDIDATE-X' }]);
+  assert.deepEqual(ML.parametros({ type: 'SELLER_CAMPAIGN', id: 'P-2' }, 'MLB1', 10, '9', agora).items, [{ id: 'MLB1', deal_price: 10 }]);
+});
+
+test('desconto que demora a aparecer no ML é achado nas releituras (caso do Buffet)', async () => {
+  const leituras = [
+    [{ type: 'SMART', status: 'candidate', price: 576.66 }],
+    [{ type: 'SMART', status: 'candidate', price: 576.66 }, { type: 'PRICE_DISCOUNT', status: 'started', price: 626.96 }],
+  ];
+  let n = 0;
+  const r = await ML.conferir(async () => leituras[Math.min(n++, 1)], { type: 'PRICE_DISCOUNT' }, semEspera.esperas, semEspera.dormir);
+  assert.equal(n, 2);
+  assert.equal(r.entrou.price, 626.96);
+});
+
+test('cupom aparece com preço 0 e conta como aplicado; candidato não conta', async () => {
+  const cupom = { type: 'SELLER_COUPON_CAMPAIGN', id: 'C-MLB6482935' };
+  assert.equal(ML.entrou([{ type: 'SELLER_COUPON_CAMPAIGN', id: 'C-MLB6482935', status: 'candidate', price: 0 }], cupom), null);
+  assert.ok(ML.entrou([{ type: 'SELLER_COUPON_CAMPAIGN', id: 'C-MLB6482935', status: 'started', price: 0 }], cupom));
+  assert.equal(ML.entrou([{ type: 'SELLER_COUPON_CAMPAIGN', id: 'C-OUTRO', status: 'started', price: 0 }], cupom), null);
+});
+
+test('se nunca aparecer, devolve a última leitura e nenhum achado; erro de leitura não derruba', async () => {
+  let n = 0;
+  const r = await ML.conferir(async () => { n++; if (n === 2) throw new Error('rede'); return [{ type: 'PRICE_DISCOUNT', status: 'candidate', price: 0 }]; },
+    { type: 'PRICE_DISCOUNT' }, semEspera.esperas, semEspera.dormir);
+  assert.equal(n, 4);
+  assert.equal(r.entrou, null);
+  assert.equal(r.promos.length, 1);
+});
