@@ -91,7 +91,7 @@ test('estoque do relâmpago: limita ao máximo da oferta e recusa abaixo do mín
 });
 
 test('faixa de preço do relâmpago vem do flex; desconto próprio segue min/max', () => {
-  assert.deepEqual(ML.faixa({ type: 'SMART_LIGHTNING', flex_min_price: 242.46, flex_max_price: 271 }, 300), { min: 242.46, max: 271 });
+  assert.deepEqual(ML.faixa({ type: 'SMART_LIGHTNING', price: 271, flex_min_price: 242.46, flex_max_price: 271 }, 300), { min: 242.46, max: 271 });
   assert.deepEqual(ML.faixa({ type: 'PRICE_DISCOUNT', min_discounted_price: 65.34, max_discounted_price: 171 }, 180), { min: 65.34, max: 171 });
   assert.deepEqual(ML.faixa({ type: 'DEAL' }, 180), { min: 0, max: 180 });
 });
@@ -104,4 +104,13 @@ test('erro de credibilidade vira explicação com o preço que o ML propõe para
   assert.match(t, /o ML propõe R\$ 144,68/);
   assert.match(ML.explicarErro(erro, { type: 'PRICE_DISCOUNT' }, 50), /Tente um preço mais baixo/);
   assert.equal(ML.explicarErro('outro erro', lgh, 169.15), 'outro erro');
+});
+
+test('relâmpago não oferece preço acima do que o ML propõe (caso do Rack Cantinho do Café)', () => {
+  const lgh = { type: 'LIGHTNING', price: 144.68, min_discounted_price: 39.8, max_discounted_price: 179.1, suggested_discounted_price: 169.15 };
+  assert.deepEqual(ML.faixa(lgh, 199), { min: 39.8, max: 144.68 });
+  const smart = { type: 'SMART_LIGHTNING', price: 151.47, flex_min_price: 36, flex_max_price: 162.45 };
+  assert.deepEqual(ML.faixa(smart, 180), { min: 36, max: 151.47 });
+  // desconto próprio não muda
+  assert.deepEqual(ML.faixa({ type: 'PRICE_DISCOUNT', price: 0, min_discounted_price: 58.86, max_discounted_price: 189.05 }, 199), { min: 58.86, max: 189.05 });
 });

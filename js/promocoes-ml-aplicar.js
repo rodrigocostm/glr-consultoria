@@ -31,9 +31,15 @@
 
   // Faixa de preço que o ML aceita: desconto próprio usa min/max_discounted_price;
   // as co-participadas com preço flexível (SMART_LIGHTNING) usam flex_min/flex_max_price.
+  // Relâmpago: o ML recusa por credibilidade preços acima do que ele mesmo propõe no
+  // candidato (price), mesmo dentro da faixa e até o "sugerido" (08/12: R$ 169,15 recusado,
+  // ML propunha R$ 144,68 no Rack Cantinho do Café). Então o teto do relâmpago é esse preço,
+  // e a tela não oferece o que o ML não vai aceitar.
   function faixa(promo, precoCheio) {
     const min = parseFloat(promo.min_discounted_price) || parseFloat(promo.flex_min_price) || 0;
-    const max = parseFloat(promo.max_discounted_price) || parseFloat(promo.flex_max_price) || precoCheio;
+    let max = parseFloat(promo.max_discounted_price) || parseFloat(promo.flex_max_price) || precoCheio;
+    const proposto = parseFloat(promo.price);
+    if (ehRelampago(promo.type) && proposto > 0 && proposto >= min) max = Math.min(max, proposto);
     return { min, max };
   }
 
