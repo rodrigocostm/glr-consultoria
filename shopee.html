@@ -103,10 +103,13 @@
   #lead-ok p { font-size: 13.5px; color: var(--text-sec); }
 
   footer { text-align: center; padding: 26px 0 20px; font-size: 11.5px; color: var(--text-mute); }
+  footer a { color: inherit; margin-left: 12px; }
+  .marketing-settings { margin-left: 12px; }
 </style>
 <link rel="stylesheet" href="/css/brand.css?v=20261115-2">
+<script src="/js/glr-pixel.js?v=1" data-pagina="/shopee.html" defer></script>
 </head>
-<body class="glr-shopee">
+<body class="glr-shopee" style="--glr-pixel-cor:#EE4D2D">
 
 <header>
   <div class="wrap">
@@ -219,7 +222,7 @@
   </div>
 </div>
 
-<footer>GLR Consultoria © 2026</footer>
+<footer>GLR Consultoria © 2026 <a href="/politica-de-privacidade">Política de privacidade</a><button class="marketing-settings" id="marketing-settings" type="button" hidden>Preferências de marketing</button></footer>
 
 <script>
   const WHATSAPP_NUMERO = '5517992117263';
@@ -326,6 +329,7 @@
 
     document.querySelectorAll('.lead-step').forEach(s => s.classList.remove('active'));
     document.getElementById('lead-ok').style.display = 'block';
+    window.glrMarketing?.lead();
     window.open(link, '_blank', 'noopener');
   });
 </script>

@@ -212,6 +212,7 @@ img{max-width:100%}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none !important;transition:none !important;scroll-behavior:auto !important}}
 </style>
+<script src="/js/glr-pixel.js?v=1" data-pagina="/landing.html" defer></script>
 <link rel="stylesheet" href="/css/brand.css?v=20261115-2">
 </head>
 <body class="glr-landing">
@@ -430,7 +431,7 @@ img{max-width:100%}
   <div class="wrap">
     <div><a class="marca" href="/landing.html" style="margin-bottom:14px"><img src="/img/brand/glr-consultoria-white.svg" alt="GLR Consultoria" width="72" height="36" style="height:36px"></a><p style="margin:0;max-width:380px">Gestão de lojas no Mercado Livre, Shopee, Amazon, TikTok Shop, Magalu e Shein, com gestor dedicado, agentes e portal próprio.</p></div>
     <div><h4>Navegue</h4><a href="#servicos">Serviços</a><a href="#como">Como funciona</a><a href="#cobranca">Investimento</a><a href="/blog">Notícias</a><a href="/calculadora.html">Calculadora de taxas</a></div>
-    <div><h4>Contato</h4><a data-wa href="#">WhatsApp</a><a href="/index.html?login=1">Área do cliente</a><a href="/politica-de-privacidade">Política de Privacidade</a></div>
+    <div><h4>Contato</h4><a data-wa href="#">WhatsApp</a><a href="/index.html?login=1">Área do cliente</a><a href="/politica-de-privacidade">Política de Privacidade</a><button class="marketing-settings" id="marketing-settings" type="button" hidden>Preferências de marketing</button></div>
     <div class="base">© <span id="ano"></span> GLR Consultoria</div>
   </div>
 </footer>
@@ -495,6 +496,7 @@ img{max-width:100%}
     if (n.length < 2 || t.replace(/\D/g, '').length < 10) { erro.style.display = 'block'; return; }
     erro.style.display = 'none'; enviar.disabled = true; enviar.textContent = 'Enviando…';
     if (sbLeads) { try { await sbLeads.from('glr_leads').insert({ nome: n, telefone: t, marketplace: resp.marketplace || null, faturamento: resp.faturamento || null, dificuldade: resp.dificuldade || null, utm_source: utmSource || null, utm_campaign: utmCampaign || null }); } catch (e) { console.warn('[GLR] lead não gravado; segue para o WhatsApp', e.message); } }
+    window.glrMarketing?.lead();
     window.open(waLink(`Olá! Sou ${n} e quero o diagnóstico gratuito da GLR.\n\nWhatsApp: ${t}\nMarketplace: ${resp.marketplace || '—'}\nFaturamento mensal: ${resp.faturamento || '—'}\nMaior dificuldade: ${resp.dificuldade || '—'}${origem}`), '_blank', 'noopener');
     enviar.textContent = 'Enviado — abrimos o WhatsApp para você';
   });
