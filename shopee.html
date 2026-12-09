@@ -103,6 +103,17 @@
   #lead-ok p { font-size: 13.5px; color: var(--text-sec); }
 
   footer { text-align: center; padding: 26px 0 20px; font-size: 11.5px; color: var(--text-mute); }
+  .marketing-consent[hidden], .marketing-settings[hidden] { display: none; }
+  .marketing-consent { position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 50; display: flex; align-items: center; justify-content: space-between; gap: 14px 24px; max-width: 960px; margin: 0 auto; padding: 14px 18px; background: var(--paper); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); font-size: 12.5px; line-height: 1.45; color: var(--text-sec); text-align: left; }
+  .marketing-consent h2 { font-size: 15px; color: var(--text); margin-bottom: 4px; }
+  .marketing-consent a { color: var(--orange); font-weight: 600; }
+  .marketing-actions { display: flex; gap: 8px; flex: none; }
+  .marketing-actions button { min-height: 44px; padding: 8px 14px; border-radius: 8px; font: inherit; font-weight: 700; cursor: pointer; border: 1px solid var(--border); background: var(--paper-soft); color: var(--text); }
+  #marketing-accept { background: var(--orange); border-color: var(--orange); color: #fff; }
+  .marketing-settings { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; margin-left: 12px; }
+  footer a { color: inherit; margin-left: 12px; }
+  .marketing-pixel { display: none; }
+  @media (max-width: 640px) { .marketing-consent { display: block; left: 10px; right: 10px; bottom: 10px; } .marketing-actions { margin-top: 10px; } .marketing-actions button { flex: 1; } }
 </style>
 <link rel="stylesheet" href="/css/brand.css?v=20261115-2">
 </head>
@@ -219,7 +230,89 @@
   </div>
 </div>
 
-<footer>GLR Consultoria © 2026</footer>
+<section class="marketing-consent" id="marketing-consent" aria-labelledby="marketing-consent-title" hidden>
+  <div>
+    <h2 id="marketing-consent-title">Medição de anúncios</h2>
+    <p>Se você aceitar, enviaremos à Meta uma visualização desta página e o aviso de que você enviou o formulário, para medir nossos anúncios. Não enviamos seu nome nem seu WhatsApp. A Meta pode receber dados técnicos do navegador e o identificador do clique no anúncio, quando presente. Sua escolha é lembrada neste navegador por até seis meses. Você pode alterá-la no rodapé.</p>
+    <a href="https://www.facebook.com/policies/cookies/" target="_blank" rel="noopener noreferrer">Como a Meta usa cookies <span aria-label="(abre em outra aba)">↗</span></a>
+  </div>
+  <div class="marketing-actions">
+    <button id="marketing-reject" type="button">Rejeitar marketing</button>
+    <button id="marketing-accept" type="button">Aceitar marketing</button>
+  </div>
+</section>
+
+<footer>GLR Consultoria © 2026 <a href="/politica-de-privacidade">Política de privacidade</a><button class="marketing-settings" id="marketing-settings" type="button" aria-controls="marketing-consent" aria-expanded="false" hidden>Preferências de marketing</button></footer>
+
+<script>
+  // Meta Pixel (mesmo pixel do /metodo-glr), só depois do aceite. Usa o pixel
+  // de imagem para não rodar JavaScript de terceiros no domínio do portal.
+  window.glrMarketing = (() => {
+    const PIXEL_ID = '441794228714622';
+    const key = 'glr-shopee-marketing-v1';
+    const sixMonths = 180*24*60*60*1000;
+    const panel = document.getElementById('marketing-consent');
+    const settings = document.getElementById('marketing-settings');
+    const reject = document.getElementById('marketing-reject');
+    const accept = document.getElementById('marketing-accept');
+    const sentEvents = new Set();
+    let reopened = false;
+    let leadPending = false;
+
+    function readChoice() {
+      try {
+        const value = JSON.parse(localStorage.getItem(key));
+        const age = Date.now()-value?.at;
+        if (age>=0 && age<sixMonths && ['accepted','rejected'].includes(value?.choice)) return value.choice;
+      } catch (_) { /* Sem storage, o marketing fica desligado. */ }
+      return null;
+    }
+
+    function send(ev) {
+      if (sentEvents.has(ev) || readChoice() !== 'accepted' || location.origin !== 'https://consultoriaglr.com.br' ||
+          !/^\/shopee(?:\.html)?$/.test(location.pathname)) return;
+      sentEvents.add(ev);
+      const landing = new URL('https://consultoriaglr.com.br/shopee.html');
+      const clickId = new URLSearchParams(location.search).get('fbclid');
+      // Mantém a atribuição do clique no anúncio sem mandar outros parâmetros da URL.
+      if (clickId && /^[a-zA-Z0-9._-]{1,512}$/.test(clickId)) landing.searchParams.set('fbclid',clickId);
+      const url = new URL('https://www.facebook.com/tr');
+      url.search = new URLSearchParams({ id:PIXEL_ID, ev, dl:landing.href, ts:String(Date.now()) });
+      const pixel = document.createElement('img');
+      pixel.hidden = true;
+      pixel.className = 'marketing-pixel';
+      pixel.alt = '';
+      pixel.width = 1;
+      pixel.height = 1;
+      pixel.referrerPolicy = 'no-referrer';
+      pixel.src = url.href;
+      document.body.append(pixel);
+    }
+
+    function display(visible) {
+      panel.hidden = !visible;
+      settings.setAttribute('aria-expanded',String(visible));
+    }
+
+    function choose(choice) {
+      try { localStorage.setItem(key,JSON.stringify({ choice, at:Date.now() })); } catch (_) {}
+      display(false);
+      if (reopened) settings.focus();
+      reopened = false;
+      if (choice === 'accepted') { send('PageView'); if (leadPending) send('Lead'); }
+    }
+
+    reject.addEventListener('click',() => choose('rejected'));
+    accept.addEventListener('click',() => choose('accepted'));
+    settings.addEventListener('click',() => { reopened = true; display(true); reject.focus(); });
+    settings.hidden = false;
+    const choice = readChoice();
+    display(choice === null);
+    if (choice === 'accepted') send('PageView');
+
+    return { lead() { leadPending = true; send('Lead'); } };
+  })();
+</script>
 
 <script>
   const WHATSAPP_NUMERO = '5517992117263';
@@ -326,6 +419,7 @@
 
     document.querySelectorAll('.lead-step').forEach(s => s.classList.remove('active'));
     document.getElementById('lead-ok').style.display = 'block';
+    window.glrMarketing?.lead();
     window.open(link, '_blank', 'noopener');
   });
 </script>
