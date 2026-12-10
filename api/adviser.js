@@ -1,6 +1,7 @@
 const {requireStaff}=require('./_auth');
 const {progresso,SYSTEM}=require('./_adviser');
-const {receitaProjecao}=require('./_adviser-revenue');
+const {receitaProjecao,contasTicket}=require('./_adviser-revenue');
+const {valido}=require('../js/status-pedido');
 const BASE='https://rrodqlejqyaoomutriiw.supabase.co/rest/v1';
 async function db(path,init={}) {
  const key=process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -9,6 +10,21 @@ async function db(path,init={}) {
  if(r.status===204)return null;
  if(typeof r.text!=='function')return r.json();
  const t=await r.text();return t?JSON.parse(t):null; // gravação (return=minimal) volta 201 sem corpo
+}
+// pedidos válidos do mês das contas com comissão por faixa de ticket (sem eles: undefined → ticket médio)
+async function pedidosTicket(contas,mes){
+ if(!contas.length)return [];
+ try{
+  const [a,m]=mes.split('-').map(Number),ini=new Date(Date.UTC(a,m-1,1,3)).toISOString(),fim=new Date(Date.UTC(a,m,1,3)).toISOString();
+  const ids=[...new Set(contas.map(c=>c.conta_id).filter(Boolean))].map(id=>`"${String(id).replace(/"/g,'')}"`).join(',');
+  const out=[];
+  for(let off=0;off<50000;off+=1000){
+   const rows=await db(`glr_pedidos?select=marketplace,conta_id,criado_em,valor_bruto,situacao,status_original&situacao=eq.valido&conta_id=in.(${encodeURIComponent(ids)})&criado_em=gte.${ini}&criado_em=lt.${fim}&order=pedido_id&limit=1000&offset=${off}`);
+   out.push(...(rows||[]).filter(p=>contas.some(c=>c.conta_id===String(p.conta_id)&&c.marketplace===String(p.marketplace).replace('meli','ml'))&&valido(p)));
+   if(!rows||rows.length<1000)break;
+  }
+  return out;
+ }catch(e){return undefined;}
 }
 async function ler(){const rows=await db('glr_storage?chave=eq.glr_adviser&select=dados');return rows[0]?.dados||{receitas:{},missoes:[]};}
 module.exports=async(req,res)=>{
@@ -21,7 +37,9 @@ module.exports=async(req,res)=>{
   if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(mes||''))return res.status(400).json({error:'Informe o mês de referência.'});
   const [storage,base]=await Promise.all([db('glr_storage?chave=in.(glr_clientes,glr_projecoes,glr_mc_vinculos,glr_comissao_contas)&select=chave,dados'),db('glr_sync_estado?recurso=in.(resumo,pedidos)&marketplace=neq.sistema&select=marketplace,conta_id,recurso,cursor,ultimo_sucesso&limit=1000')]);
   const valores=Object.fromEntries(storage.map(r=>[r.chave,r.dados]));
-  const receita=receitaProjecao({clientes:valores.glr_clientes,projecoes:valores.glr_projecoes,vinculos:valores.glr_mc_vinculos,excecoes:valores.glr_comissao_contas,base},mes);
+  const entrada={clientes:valores.glr_clientes,projecoes:valores.glr_projecoes,vinculos:valores.glr_mc_vinculos,excecoes:valores.glr_comissao_contas,base};
+  entrada.pedidosTicket=await pedidosTicket(contasTicket(entrada),mes);
+  const receita=receitaProjecao(entrada,mes);
   if(req.method==='POST'){
    const b=req.body||{};
    if(b.acao==='gerar'){
