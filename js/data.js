@@ -144,7 +144,10 @@ GLR.comissao = {
     if (!todos.length || parte.length >= todos.length) return GLR.comissao.fixoDoMes(m, todos.length);
     return GLR.comissao.fixoDoMes(m, todos.length) * parte.length / todos.length;
   },
+  // ticket: soma pedido a pedido pela faixa de cada um (valores = valor_bruto dos pedidos válidos)
+  dePedidos(c, valores) { return (valores || []).reduce((s, v) => s + GLR.comissao.dePedido(c, v, 1), 0); },
   // estimativa a partir de totais (Projeção, Gestores): vendas ≈ pedidos; ticket pelo ticket médio
+  // (só quando não há os pedidos: com eles, use dePedidos — o ticket médio esconde as faixas)
   estimar(c, vendas, faturamento) {
     const m = GLR.comissao.modelo(c), n = Math.round(vendas || 0);
     if (m.modelo === 'fixo') return GLR.comissao.fixoDoMes(m, n);

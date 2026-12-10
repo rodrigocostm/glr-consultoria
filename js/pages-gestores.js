@@ -76,13 +76,54 @@ Router.register('gestores', (params, el) => {
   }
   const mesOff = (mes, off) => { const [a, m] = mes.split('-').map(Number); return GLR.metasMes.mesDe(new Date(a, m - 1 - off, 1)); };
   const mesFechado = off => { const p = periodo(mesOff(mesSel, off)); return { de: p.de, ate: p.ate }; };
+  // Comissão por faixa de ticket: precisa do valor de cada pedido (o resumo diário só tem totais).
+  // { mes, porConta: { 'shopee:123': [{ dia, valor }] } } das contas comissão de clientes "ticket".
+  let ticketG = null, ticketCarregando = null;
+  function carregarTicket(mes, forcar) {
+    if (!window._sb || !window.BaseDados || !GLR.clientes.length || (!forcar && ticketG && ticketG.mes === mes) || ticketCarregando === mes) return;
+    let vinculos = {};
+    try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
+    const contas = [];
+    for (const c of GLR.clientes.filter(c => GLR.clienteNosTotais(c) && GLR.comissao.modelo(c).modelo === 'ticket'))
+      for (const ct of (vinculos[String(c.id)] || []).filter(ct => GLR.contaGeraComissao(ct))) {
+        const mkt = BaseDados.mktDe(ct.marketplace);
+        if (mkt) contas.push({ mkt, id: String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id) });
+      }
+    if (!contas.length) { ticketG = { mes, porConta: {} }; return; }
+    ticketCarregando = mes;
+    const P = periodo(mes);
+    const ini = new Date(`${P.de}T00:00:00-03:00`).toISOString(), fim = new Date(new Date(`${P.ate}T00:00:00-03:00`).getTime() + 864e5).toISOString();
+    (async () => {
+      const porConta = {};
+      for (const ct of contas) {
+        const lista = porConta[`${ct.mkt}:${ct.id}`] = [];
+        for (let off = 0; off < 50000; off += 1000) {
+          const { data, error } = await _sb.from('glr_pedidos').select('criado_em,valor_bruto,situacao,status_original').eq('marketplace', ct.mkt).eq('conta_id', ct.id).eq('situacao', 'valido')
+            .gte('criado_em', ini).lt('criado_em', fim).order('pedido_id').range(off, off + 999);
+          if (error) throw error;
+          for (const p of data || []) {
+            if (window.GLRStatusPedido && !GLRStatusPedido.valido(p)) continue;
+            lista.push({ dia: new Date(new Date(p.criado_em).getTime() - 3 * 3600e3).toISOString().slice(0, 10), valor: p.valor_bruto });
+          }
+          if (!data || data.length < 1000) break;
+        }
+      }
+      return porConta;
+    })().then(porConta => {
+      if (ticketCarregando !== mes) return;
+      ticketG = { mes, porConta }; ticketCarregando = null;
+      if (Router.currentPage === 'gestores' && el.isConnected) montar();
+    }).catch(e => { ticketCarregando = null; console.warn('[Gestores] pedidos da comissão por ticket indisponíveis:', e.message); });
+  }
+
   function baseDoCliente(c) {
     if (!baseG || !window.BaseDados) return null;
     const P = periodo(mesSel);
+    const ticket = GLR.comissao.modelo(c).modelo === 'ticket' && ticketG?.mes === mesSel ? ticketG.porConta : null;
     let vinculos = {};
     try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
     const contas = vinculos[String(c.id)] || [];
-    const r = { fat: 0, ads: 0, temAds: false, unid: 0, unidCom: 0, m: [0, 0, 0, 0], contas: contas.length, cobertas: 0, ids: new Set() };
+    const r = { fat: 0, ads: 0, temAds: false, unid: 0, unidCom: 0, m: [0, 0, 0, 0], contas: contas.length, cobertas: 0, ids: new Set(), comTicket: ticket ? 0 : null };
     for (const ct of contas) {
       const mkt = BaseDados.mktDe(ct.marketplace);
       const id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
@@ -91,7 +132,10 @@ Router.register('gestores', (params, el) => {
       r.cobertas++; r.ids.add(id);
       const t = P.diasDec ? BaseDados.somar(info, P.de, P.ate) : { faturamento: 0, unidades: 0, pedidos: 0, ads: 0 };
       r.fat += t.faturamento; r.unid += t.unidades || t.pedidos;
-      if (GLR.contaGeraComissao(ct)) r.unidCom += GLR.vendasComissao(ct, t.unidades, t.pedidos);
+      if (GLR.contaGeraComissao(ct)) {
+        r.unidCom += GLR.vendasComissao(ct, t.unidades, t.pedidos);
+        if (ticket) r.comTicket += GLR.comissao.dePedidos(c, (ticket[BaseDados.chave(mkt, id)] || []).filter(p => p.dia >= P.de && p.dia <= P.ate).map(p => p.valor));
+      }
       if (BaseDados.cobreAds(info, P.de)) { r.ads += t.ads; r.temAds = true; }
       for (const off of [1, 2, 3]) { const mf = mesFechado(off); if (BaseDados.cobre(info, mf.de)) r.m[off] += BaseDados.somar(info, mf.de, mf.ate).faturamento; }
     }
@@ -118,7 +162,7 @@ Router.register('gestores', (params, el) => {
     let adsProj  = plats.reduce((s,p)=>s+calcP(p.adsBase),0);
     let pctADS   = fatBase > 0 ? (adsBase/fatBase)*100 : 0;
     let pctADSProj = fatProj > 0 ? (adsProj/fatProj)*100 : 0;
-    let vendasProjBase = null, vendasComBase = null;
+    let vendasProjBase = null, vendasComBase = null, comTicketProj = null, vendasComFora = 0, vendasProjFora = 0, fatProjFora = 0;
 
     const dresMes = dres.filter(d =>
       parseInt(d.clienteId)===c.id &&
@@ -154,14 +198,15 @@ Router.register('gestores', (params, el) => {
       if (b.temAds) { adsBase = b.ads; adsProj = b.ads * fator; pctADS = b.fat > 0 ? b.ads / b.fat * 100 : 0; pctADSProj = pctADS; }
       vendasProjBase = b.unid * fator;
       vendasComBase = b.unidCom * fator;
+      if (b.comTicket != null) comTicketProj = b.comTicket * fator;
       // loja vinculada que a base ainda não cobre no mês (histórico incompleto, token vencido):
       // entra pelo valor salvo na Projeção em vez de contar zero
       for (const p of plats) {
         if (!p.contaId || b.ids.has(String(p.contaId))) continue;
         const f = parseFloat(p.fatBase) || 0, a = parseFloat(p.adsBase) || 0;
         fatMes += f; fatProj += calcP(f); adsProj += calcP(a);
-        vendasProjBase += calcP(p.vendasBase);
-        if (GLR.linhaGeraComissao(c.id, p)) vendasComBase += calcP(GLR.contaPorPedido(p.contaId) && p.pedidosBase != null ? p.pedidosBase : p.vendasBase);
+        vendasProjBase += calcP(p.vendasBase); vendasProjFora += calcP(p.vendasBase); fatProjFora += calcP(f);
+        if (GLR.linhaGeraComissao(c.id, p)) { const vc = calcP(GLR.contaPorPedido(p.contaId) && p.pedidosBase != null ? p.pedidosBase : p.vendasBase); vendasComBase += vc; vendasComFora += vc; }
       }
       if (b.temAds) pctADSProj = fatProj > 0 ? adsProj / fatProj * 100 : 0;
       if (b.m[1] > 0) fatM1 = b.m[1]; if (b.m[2] > 0) fatM2 = b.m[2]; if (b.m[3] > 0) fatM3 = b.m[3];
@@ -181,7 +226,10 @@ Router.register('gestores', (params, el) => {
     const vendasProj = vendasProjBase != null ? vendasProjBase : plats.reduce((s,p)=>s+calcP(p.vendasBase),0);
     const vendasCom = vendasComBase != null ? vendasComBase : plats.reduce((s,p)=>s+(GLR.linhaGeraComissao(c.id, p) ? calcP(GLR.contaPorPedido(p.contaId) && p.pedidosBase != null ? p.pedidosBase : p.vendasBase) : 0),0);
     // Comissão do mês escolhido (modelo do cliente; só contas que contam comissão)
-    const recGLR    = GLR.comissao.estimar(c, vendasCom, vendasProj > 0 ? fatProj * vendasCom / vendasProj : 0);
+    // Faixa de ticket com os pedidos carregados: pedido a pedido (projetado); loja fora da base, pelo ticket médio
+    const recGLR    = comTicketProj != null
+      ? comTicketProj + (vendasComFora > 0 ? GLR.comissao.estimar(c, vendasComFora, vendasProjFora > 0 ? fatProjFora * vendasComFora / vendasProjFora : 0) : 0)
+      : GLR.comissao.estimar(c, vendasCom, vendasProj > 0 ? fatProj * vendasCom / vendasProj : 0);
 
     return { fatBase, metaFinal, adsBase, pctADS, fatProj, adsProj, pctADSProj,
              fatReal: viaBase ? fatMes : fatReal, adsReal, fatM1, fatM2, fatM3, viaBase, semVinculo: !b,
@@ -321,7 +369,7 @@ Router.register('gestores', (params, el) => {
     if (P.fechado) return 'Mês fechado · comissão e meta pelo realizado do mês';
     return `Até ontem (${P.diasDec} de ${P.diasMes} dias) · comissão e meta pela projeção do mês`;
   }
-  window._gestMes = m => { if (/^\d{4}-\d\d$/.test(m)) { mesSel = m; montar(); } };
+  window._gestMes = m => { if (/^\d{4}-\d\d$/.test(m)) { mesSel = m; montar(); carregarTicket(m); } };
 
   // ── Render principal ───────────────────────────────────────────
   function montar() {
@@ -420,7 +468,7 @@ Router.register('gestores', (params, el) => {
   montar();
   // Base automática: carrega e redesenha; atualiza sozinha quando a base sincroniza
   if (window.BaseDados) {
-    const recarregar = forcar => BaseDados.carregar(forcar).then(b => { baseG = b; if (Router.currentPage === 'gestores' && el.isConnected) montar(); }).catch(e => console.warn('[Gestores] base indisponível:', e.message));
+    const recarregar = forcar => BaseDados.carregar(forcar).then(b => { baseG = b; if (Router.currentPage === 'gestores' && el.isConnected) montar(); carregarTicket(mesSel, forcar); }).catch(e => console.warn('[Gestores] base indisponível:', e.message));
     recarregar(false);
     const aoAtualizar = () => { if (!el.isConnected || Router.currentPage !== 'gestores') { window.removeEventListener('glr-base-atualizada', aoAtualizar); return; } recarregar(true); };
     window.addEventListener('glr-base-atualizada', aoAtualizar);

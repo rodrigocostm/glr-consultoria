@@ -12,7 +12,19 @@ const contaDe=ct=>String(ct?.param_to_use?.shopId||ct?.param_to_use?.meliUserId|
 const hojeBRT=()=>new Date(Date.now()-3*3600e3).toISOString().slice(0,10);
 const maisDias=(iso,d)=>{const x=new Date(iso+'T12:00:00Z');x.setUTCDate(x.getUTCDate()+d);return x.toISOString().slice(0,10)};
 const inicioDia=iso=>Date.parse(iso+'T00:00:00-03:00')/1000;
-function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=[]},mes,hoje=hojeBRT()){
+const idsCt=ct=>[ct?.external_id,ct?.param_to_use?.shopId,ct?.param_to_use?.meliUserId,ct?.param_to_use?.magalu_account_id,ct?.id];
+const geraCom=(ct,excecoes)=>!idsCt(ct).some(id=>id!=null&&excecoes[String(id)]===false);
+// contas comissão dos clientes ativos com comissão por faixa de ticket: precisam dos pedidos um a um
+function contasTicket({clientes=[],vinculos={},excecoes={}}){
+ const out=[];
+ for(const c of clientes.filter(c=>clienteNosTotais(c)&&comissao.modelo(c).modelo==='ticket'))
+  for(const ct of (vinculos[String(c.id)]||[]).filter(ct=>geraCom(ct,excecoes)))out.push({marketplace:mkt(ct.marketplace),conta_id:contaDe(ct)});
+ return out;
+}
+const diaBRT=ts=>new Date(Date.parse(ts)-3*3600e3).toISOString().slice(0,10);
+// pedidosTicket: [{marketplace,conta_id,criado_em,valor_bruto}] válidos do mês (só contas de contasTicket).
+// Sem a lista (undefined), o ticket cai na estimativa pelo ticket médio, como antes.
+function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=[],pedidosTicket},mes,hoje=hojeBRT()){
  const mapa=new Map(base.map(r=>[`${mkt(r.marketplace)}:${r.conta_id}:${r.recurso}`,r]));
  // a loja tem na base todos os pedidos desde `iso`?
  const cobre=(k,iso)=>{const resumo=mapa.get(k+':resumo'),ped=mapa.get(k+':pedidos');return resumo?.ultimo_sucesso&&ped?.cursor?.historico_ate&&ped.cursor.historico_ate<=inicioDia(iso)?resumo:null};
@@ -26,20 +38,25 @@ function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=
  const ativos=clientes.filter(c=>clienteNosTotais(c));
  for(const c of ativos){
   const vinculadas=vinculos[String(c.id)]||[];
-  const idsCt=ct=>[ct?.external_id,ct?.param_to_use?.shopId,ct?.param_to_use?.meliUserId,ct?.param_to_use?.magalu_account_id,ct?.id];
-  const gera=ct=>!idsCt(ct).some(id=>id!=null&&excecoes[String(id)]===false);
+  const gera=ct=>geraCom(ct,excecoes);
   const porPedido=ct=>idsCt(ct).some(id=>id!=null&&excecoes[String(id)]==='pedido');
   // 1) base automática das contas comissão
   if(dataBaseAuto){
    const dd=+dataBaseAuto.slice(8,10);
-   let fat=0,vendas=0,cobertas=0;
+   let fat=0,vendas=0,cobertas=0;const chaves=new Set();
    for(const ct of vinculadas.filter(gera)){
-    const k=`${mkt(ct.marketplace)}:${contaDe(ct)}`,resumo=cobre(k,mes+'-01');if(!resumo)continue;cobertas++;
+    const k=`${mkt(ct.marketplace)}:${contaDe(ct)}`,resumo=cobre(k,mes+'-01');if(!resumo)continue;cobertas++;chaves.add(k);
     const m=somar(resumo.cursor?.dias,mes+'-01',dataBaseAuto,porPedido(ct));fat+=m.fat;vendas+=m.vendas;
    }
    if(cobertas){
     const fatP=fat/dd*diasNoMes,vendasP=vendas/dd*diasNoMes;
-    detalhes.push({clienteId:String(c.id),cliente:c.nome,fonte:'base',dataBase:dataBaseAuto,dias:dd,receitaBase:comissao.estimar(c,vendas,fat),receitaProjetada:comissao.estimar(c,vendasP,fatP),gmvBase:Math.round(fat),gmvProjetado:Math.round(fatP)});
+    // faixa de ticket: comissão pedido a pedido até a data-base, projetada pelos dias do mês
+    let recBase=comissao.estimar(c,vendas,fat),recProj=comissao.estimar(c,vendasP,fatP);
+    if(comissao.modelo(c).modelo==='ticket'&&Array.isArray(pedidosTicket)){
+     const valores=pedidosTicket.filter(p=>chaves.has(`${mkt(p.marketplace)}:${p.conta_id}`)&&diaBRT(p.criado_em)>=mes+'-01'&&diaBRT(p.criado_em)<=dataBaseAuto).map(p=>p.valor_bruto);
+     recBase=comissao.dePedidos(c,valores);recProj=recBase/dd*diasNoMes;
+    }
+    detalhes.push({clienteId:String(c.id),cliente:c.nome,fonte:'base',dataBase:dataBaseAuto,dias:dd,receitaBase:recBase,receitaProjetada:recProj,gmvBase:Math.round(fat),gmvProjetado:Math.round(fatP)});
     continue;
    }
   }
@@ -74,4 +91,4 @@ function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=
  const defasados=dias==null?[]:detalhes.filter(d=>d.dias<dias).map(d=>({cliente:d.cliente,dataBase:d.dataBase,dias:d.dias}));
  return {fonte:'Projeção mensal (acumulado ÷ dias encerrados × dias do mês) · comissão GLR',mes,base:soma('receitaBase'),projetada:soma('receitaProjetada'),gmvBase:soma('gmvBase'),gmvProjetado:soma('gmvProjetado'),dias,instavel:dias!=null&&dias<3,parcial:faltantes.length>0,faltantes,defasados,detalhes};
 }
-module.exports={receitaProjecao};
+module.exports={receitaProjecao,contasTicket};
