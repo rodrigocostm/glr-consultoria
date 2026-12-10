@@ -297,6 +297,30 @@ async function handler(req, res) {
 
   if (!contasPermitidas && !ACOES_EQUIPE.has(action)) return res.status(403).json({ error: `Ação '${action}' não permitida via proxy` });
   let p = params || {};
+  // Produtos já chama esta ação em versões anteriores da página. No portal,
+  // mantenha compatibilidade sem herdar a resposta ampla do proxy da equipe.
+  if (contasPermitidas && action === 'shopee_get_models') {
+    res.setHeader?.('Cache-Control', 'private, no-store');
+    try {
+      const modelos = await require('./_portal-variacoes-shopee').carregar({
+        portal: identity.portal,
+        params: p,
+        consultar: (acao, args) => tiops(apiKey, acao, args, AbortSignal.timeout(6500)),
+        vinculosDoCliente: async clienteId => {
+          const url = 'glr_storage?chave=eq.glr_mc_vinculos&select=dados';
+          const r = await sbSvc(url, { signal: AbortSignal.timeout(3500) });
+          if (!r.ok) throw new Error('Vínculos indisponíveis.');
+          const rows = await r.json();
+          return Array.isArray(rows) ? rows[0]?.dados?.[clienteId] : [];
+        },
+      });
+      gravarConsumoTelas();
+      return res.status(200).json(modelos);
+    } catch (e) {
+      return Number.isInteger(e.status) ? res.status(e.status).json({ error: e.message })
+        : res.status(502).json({ error: 'Não foi possível consultar as variações na Shopee. Tente novamente.' });
+    }
+  }
   if (action === 'shopee_get_item_promotion') {
     if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
     const idValido = v => /^\d{1,16}$/.test(String(v ?? '')) && Number.isSafeInteger(Number(v)) && Number(v) > 0;
