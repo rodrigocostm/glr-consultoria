@@ -281,6 +281,18 @@ async function handler(req, res) {
   catch { return res.status(503).json({ error: 'Não foi possível verificar as permissões.' }); }
   if (!identity) return res.status(401).json({ error: 'Faça login para continuar.' });
   if (!['staff', 'portal'].includes(identity.role)) return res.status(403).json({ error: 'Acesso não autorizado.' });
+  const soMes = identity.role === 'portal' && require('../js/portal-periodo').restrito(identity.portal);
+  if (identity.role === 'portal') res.setHeader?.('Cache-Control', 'private, no-store');
+  if (action === 'glr_portal_resumo_mes') {
+    if (!soMes) return res.status(403).json({ error: 'Resumo mensal não disponível para este acesso.' });
+    try {
+      const contas = new Set((identity.portal?.contaIds || []).map(String));
+      return res.status(200).json({ lojas: await require('./_portal-faturamento').buscarResumo(sbSvc, contas) });
+    } catch { return res.status(503).json({ error: 'Base sincronizada indisponível.' }); }
+  }
+  if (soMes && (nativeMcp || action === 'get_ml_sales_ads_summary' || require('./_portal-faturamento').CONSULTAS_VENDAS.has(action))) {
+    return res.status(403).json({ error: 'Neste acesso, o faturamento é consultado pela base do mês atual.' });
+  }
   if (nativeMcp || action === 'get_ml_sales_ads_summary') {
     return require('./_ml-sales-ads.ts').handle(req, res, identity);
   }

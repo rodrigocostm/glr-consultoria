@@ -117,7 +117,8 @@ Router.register('financeiro', async (params, el) => {
   const aliquotas    = JSON.parse(localStorage.getItem('glr_aliquotas')||'{}');
 
   // Mês selecionado persiste entre recarregamentos (não volta sozinho pro mês atual)
-  let mesSel   = localStorage.getItem('glr_fin_mes') || `${hoje.getFullYear()}-${pad(hoje.getMonth()+1)}`;
+  const soMes = window.PortalPeriodo?.restrito(window._portalConfig) === true;
+  let mesSel   = soMes ? PortalPeriodo.mes().de.slice(0, 7) : localStorage.getItem('glr_fin_mes') || `${hoje.getFullYear()}-${pad(hoje.getMonth()+1)}`;
   // Empresa/conta escolhidas ficam lembradas: a tela já abre carregada da base.
   let empresaSel = window._portalConfig ? 'todas' : (localStorage.getItem('glr_fin_empresa') || 'todas');  // empresa/tag selecionada (portal: só as contas dele)
   let contaSel = localStorage.getItem('glr_fin_conta') || 'todas';      // conta individual selecionada
@@ -841,10 +842,10 @@ Router.register('financeiro', async (params, el) => {
   async function carregarDaBase(contasAlvo, primeiroDia, dataTo) {
     const out = { contas: [], pedidos: [], ads: {}, det: {} };
     if (!window.BaseDados) return out;
-    const base = await BaseDados.carregar(true);
+    const base = soMes ? {} : await BaseDados.carregar(true);
     for (const c of contasAlvo) {
       const mkt = BaseDados.mktDe(c.marketplace);
-      if (mkt && BaseDados.cobre(base[BaseDados.chave(mkt, idNaBase(c))], primeiroDia)) out.contas.push(c);
+      if (mkt && (soMes || BaseDados.cobre(base[BaseDados.chave(mkt, idNaBase(c))], primeiroDia))) out.contas.push(c);
     }
     if (!out.contas.length) return out;
     const ini = new Date(`${primeiroDia}T00:00:00-03:00`).toISOString();
@@ -894,7 +895,7 @@ Router.register('financeiro', async (params, el) => {
     // Verificar cache se não for reprocessamento
     console.log('[BUSCAR] Checando cache | !forceReprocess:', !forceReprocess, '| cache existe:', !!carregarCache());
     let tempoCache = null;
-    if (!forceReprocess && (tempoCache = carregarCache())) {
+    if (!soMes && !forceReprocess && (tempoCache = carregarCache())) {
       // ✅ OTIMIZAÇÃO: Mostrar cache IMEDIATAMENTE (sem esperar a busca nova)
       if (statusEl) {
         const cacheTime = new Date(tempoCache).toLocaleTimeString('pt-BR');
@@ -907,7 +908,7 @@ Router.register('financeiro', async (params, el) => {
 
     // IMPORTANTE: Guardar contaReprocess ANTES de resetar flags
     const contaReprocessLocal = contaReprocess;
-    const forcarAPI = forceReprocess; // Reprocessar = busca direto na API, ignorando a base
+    const forcarAPI = !soMes && forceReprocess; // Reprocessar = busca direto na API, ignorando a base
 
     forceReprocess = false; // reseta flag
     contaReprocess = null; // reseta conta a reprocessar
@@ -916,12 +917,13 @@ Router.register('financeiro', async (params, el) => {
     if (reprocessBtn) { reprocessBtn.disabled=true; reprocessBtn.textContent='⏳ Reprocessando...'; }
 
     try {
+      if (soMes) mesSel = PortalPeriodo.mes().de.slice(0, 7);
       const [ano, mes] = mesSel.split('-').map(Number);
       const primeiroDia = `${ano}-${pad(mes)}-01`;
       const ultimoDia   = new Date(ano, mes, 0).getDate();
       const ehMesAtual  = ano===hoje.getFullYear() && mes===hoje.getMonth()+1;
       // Mês atual: até HOJE (igual aos painéis ML/Shopee). Mês fechado: até o último dia.
-      const dataTo      = ehMesAtual
+      const dataTo      = soMes ? PortalPeriodo.mes().ate : ehMesAtual
         ? `${ano}-${pad(mes)}-${pad(hoje.getDate())}`
         : `${ano}-${pad(mes)}-${pad(ultimoDia)}`;
       const tsFrom = new Date(`${primeiroDia}T00:00:00`).getTime();
@@ -974,10 +976,10 @@ Router.register('financeiro', async (params, el) => {
       if (!forcarAPI) {
         if (statusEl) statusEl.textContent = 'Lendo a base automática...';
         try { viaBase = await carregarDaBase(contasParaBuscar, primeiroDia, dataTo); }
-        catch (eBase) { console.warn('[Financeiro] base indisponível, seguindo pela API:', eBase.message); }
+        catch (eBase) { if (soMes) throw eBase; console.warn('[Financeiro] base indisponível, seguindo pela API:', eBase.message); }
       }
       const idsDaBase = new Set(viaBase.contas.map(c => c.external_id));
-      contasParaBuscar = contasParaBuscar.filter(c => !idsDaBase.has(c.external_id));
+      contasParaBuscar = soMes ? [] : contasParaBuscar.filter(c => !idsDaBase.has(c.external_id));
       pedidos.push(...viaBase.pedidos);
       // ADS da base já entra antes do primeiro desenho: antes ficava o ADS antigo (cache/outro cliente)
       // na tela até o fim da busca (afiliados, payout, carteira Shopee), e o lucro saía sem o ADS certo.
@@ -985,6 +987,13 @@ Router.register('financeiro', async (params, el) => {
       adsDetalhados = { ...viaBase.det };
       ultimaBuscaSoBase = !forcarAPI && viaBase.contas.length > 0 && contasParaBuscar.length === 0;
       if (viaBase.pedidos.length) renderConteudo();
+
+      if (soMes) {
+        afiliados = {}; payout = {}; carteira = {};
+        if (statusEl) statusEl.textContent = 'Mês atual · base sincronizada. Repasses e ajustes externos não entram nesta visão.';
+        renderConteudo();
+        return;
+      }
 
       const errosConta = [];
       const log = [];
@@ -1627,7 +1636,7 @@ Router.register('financeiro', async (params, el) => {
         <select id="fin-sel-conta" class="form-input" style="border-radius:99px;padding:7px 14px;width:130px;">
           <option value="todas">Todas</option>
         </select>
-        <input type="month" id="fin-sel-mes" class="form-input" value="${mesSel}" style="border-radius:99px;padding:6px 14px;width:150px;">
+        <input type="month" id="fin-sel-mes" class="form-input" value="${mesSel}" ${soMes ? 'disabled aria-label="Faturamento do mês atual"' : ''} style="border-radius:99px;padding:6px 14px;width:150px;">
         <button id="fin-btn-atualizar" class="btn-primary" style="padding:7px 16px;border-radius:99px;">Atualizar</button>
         <button id="fin-btn-reprocessar" class="btn-primary" style="padding:7px 16px;border-radius:99px;background:rgba(249,115,22,0.15);border:1px solid rgba(249,115,22,0.3);color:var(--orange);" title="Força reprocessamento mesmo com dados em cache">Reprocessar</button>
       </div>
@@ -1796,6 +1805,7 @@ Router.register('financeiro', async (params, el) => {
   });
   document.getElementById('fin-sel-conta').addEventListener('change', e=>{ contaSel=e.target.value; localStorage.setItem('glr_fin_conta', contaSel); buscar(); });
   document.getElementById('fin-sel-mes').addEventListener('change', e=>{
+    if (soMes) return;
     mesSel = e.target.value;
     localStorage.setItem('glr_fin_mes', mesSel);
     buscar(); // sempre busca (mostra cache imediatamente se existir + atualiza ADS em background)

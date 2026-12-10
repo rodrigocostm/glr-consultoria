@@ -75,7 +75,7 @@
     graf[o.chave] = { W, L, passo, nDias, cur, prev, fmt: S.fmt, nomeCur: o.nomeCur, nomePrev: o.nomePrev };
     const ch = esc(o.chave);
     return `<div class="ar-graf">
-      <div class="ar-leg"><span><i class="ar-l1"></i>${esc(S.rot)} em ${esc(o.nomeCur)} (hoje parcial)</span><span><i class="ar-l2"></i>${esc(o.nomePrev)}</span>${meta != null ? `<span><i class="ar-l3"></i>${esc(S.metaRot || 'meta')} ${S.fmt(meta)}</span>` : ''}</div>
+      <div class="ar-leg"><span><i class="ar-l1"></i>${esc(S.rot)} em ${esc(o.nomeCur)} (hoje parcial)</span>${o.nomePrev ? `<span><i class="ar-l2"></i>${esc(o.nomePrev)}</span>` : ''}${meta != null ? `<span><i class="ar-l3"></i>${esc(S.metaRot || 'meta')} ${S.fmt(meta)}</span>` : ''}</div>
       <div class="ar-area">
         <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(S.rot)} por dia" onmousemove="window._arMove(event,this,'${ch}')" onmouseleave="window._arSai(this)">
           ${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" class="ar-grade"/><text x="${L - 8}" y="${Y(t) + 4}" text-anchor="end" class="ar-txt">${S.eixo(t)}</text>`).join('')}
@@ -111,7 +111,7 @@
     const dia = Math.min(g.nDias, Math.max(1, Math.round((x - g.L) / g.passo) + 1)), cx = g.L + (dia - 1) * g.passo;
     const guia = svgEl.querySelector('.ar-guia'); guia.setAttribute('x1', cx); guia.setAttribute('x2', cx); guia.style.opacity = 1;
     const tip = svgEl.parentNode.querySelector('.ar-tip'), v = g.cur[dia - 1], p = g.prev[dia - 1];
-    tip.innerHTML = `<b>Dia ${dia}</b><div><i class="ar-l1"></i>${esc(g.nomeCur)}: <b>${v == null ? '—' : g.fmt(v)}</b></div><div><i class="ar-l2"></i>${esc(g.nomePrev)}: <b>${p == null ? '—' : g.fmt(p)}</b></div>`;
+    tip.innerHTML = `<b>Dia ${dia}</b><div><i class="ar-l1"></i>${esc(g.nomeCur)}: <b>${v == null ? '—' : g.fmt(v)}</b></div>${g.nomePrev ? `<div><i class="ar-l2"></i>${esc(g.nomePrev)}: <b>${p == null ? '—' : g.fmt(p)}</b></div>` : ''}`;
     tip.style.left = `${Math.min(cx / g.W * box.width + 12, box.width - 170)}px`; tip.hidden = false;
   };
   window._arSai = svgEl => { svgEl.querySelector('.ar-guia').style.opacity = 0; svgEl.parentNode.querySelector('.ar-tip').hidden = true; };

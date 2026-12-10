@@ -22,21 +22,29 @@ Router.register('portal-admin', async (params, el) => {
 
 // O banco é a fonte da verdade: a cópia do navegador pode estar velha (ou não caber) e,
 // se fosse lida primeiro, o próximo salvamento gravaria a lista antiga por cima.
+const _versaoConfigs = new WeakMap();
 async function _lerConfigs() {
-  let erro;
-  try {
-    const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', 'glr_portal_configs').maybeSingle();
-    if (!error) return Array.isArray(data?.dados) ? data.dados : [];
-    erro = error;
-  } catch (e) { erro = e; }
-  try { const raw = localStorage.getItem('glr_portal_configs'); if (raw) return JSON.parse(raw); } catch (e) {}
-  throw new Error('Não consegui ler os acessos do portal: ' + (erro?.message || erro));
+  const { data, error } = await _sb.from('glr_storage').select('dados, atualizado_em').eq('chave', 'glr_portal_configs').maybeSingle();
+  if (error) throw new Error('Não consegui ler os acessos do portal: ' + error.message);
+  const configs = Array.isArray(data?.dados) ? data.dados : [];
+  _versaoConfigs.set(configs, { existe: !!data, em: data?.atualizado_em });
+  return configs;
 }
 
-async function _salvarConfigs(configs) {
-  const { error } = await _sb.from('glr_storage')
-    .upsert({ chave: 'glr_portal_configs', dados: configs, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
+async function _salvarConfigs(configs, origem = configs) {
+  const versao = _versaoConfigs.get(origem);
+  if (!versao) throw new Error('Reabra a lista antes de salvar o acesso.');
+  const atualizado_em = new Date().toISOString();
+  const tabela = _sb.from('glr_storage');
+  let cmd;
+  if (!versao.existe) cmd = tabela.insert({ chave: 'glr_portal_configs', dados: configs, atualizado_em });
+  else {
+    cmd = tabela.update({ dados: configs, atualizado_em }).eq('chave', 'glr_portal_configs');
+    cmd = versao.em == null ? cmd.is('atualizado_em', null) : cmd.eq('atualizado_em', versao.em);
+  }
+  const { data, error } = await cmd.select('atualizado_em').maybeSingle();
   if (error) throw new Error('Não foi possível salvar os dados do portal. ' + error.message);
+  if (!data) throw new Error('Outro membro da equipe alterou os acessos agora. Reabra o acesso e tente novamente.');
   // cópia no navegador é só conveniência: sem espaço, apaga a cópia velha em vez de falhar (o banco já salvou)
   try {
     const gravarLocal = typeof _localSetItem === 'function' ? _localSetItem : localStorage.setItem.bind(localStorage);
@@ -73,7 +81,7 @@ async function _renderPortalAdminLista() {
             <div>
               <div style="font-size:14px;font-weight:700;color:var(--text-primary);">${cfg.clienteNome||'—'}</div>
               <div style="font-size:12px;color:var(--text-secondary);">${cfg.email} · ${(cfg.contaIds||[]).length} conta(s)</div>
-              <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Criado em ${new Date(cfg.criadoEm||Date.now()).toLocaleDateString('pt-BR')}${cfg.atendimentoIA ? ` · <span style="color:var(--green);font-weight:600;">Atendimento com IA ligado</span><span id="pa-ia-uso-${cfg.id}"></span>` : ''}</div>
+              <div style="font-size:11px;color:var(--text-secondary);margin-top:2px;">Criado em ${new Date(cfg.criadoEm||Date.now()).toLocaleDateString('pt-BR')}${cfg.faturamentoSomenteMes === true ? ' · Faturamento: só mês atual' : ''}${cfg.atendimentoIA ? ` · <span style="color:var(--green);font-weight:600;">Atendimento com IA ligado</span><span id="pa-ia-uso-${cfg.id}"></span>` : ''}</div>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
@@ -176,6 +184,14 @@ function _abrirModal(cfg) {
         style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--bg-base);color:var(--text-primary);font-size:13px;margin-bottom:20px;box-sizing:border-box;">
 
       ${isEdit ? '<p style="font-size:12px;color:var(--text-secondary);margin:-8px 0 16px;">Ao preencher, a nova senha será aplicada ao login deste cliente.</p>' : ''}
+      <fieldset style="min-width:0;border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0 0 16px;">
+        <legend style="font-size:12px;font-weight:700;color:var(--text-primary);">Período do faturamento</legend>
+        <label for="pm-faturamento-mes" style="display:flex;align-items:flex-start;gap:8px;font-size:13px;cursor:pointer;">
+          <input id="pm-faturamento-mes" type="checkbox" ${cfg?.faturamentoSomenteMes === true ? 'checked' : ''} aria-describedby="pm-faturamento-ajuda" style="margin:2px 0 0;accent-color:var(--accent);">
+          Mostrar somente o mês atual
+        </label>
+        <p id="pm-faturamento-ajuda" style="margin:6px 0 0;font-size:12px;color:var(--text-secondary);">O cliente entra normalmente, mas não vê faturamento de meses anteriores. O histórico da equipe continua disponível.</p>
+      </fieldset>
       <div id="pm-msg" style="margin-bottom:12px;font-size:12px;text-align:center;"></div>
 
       <div style="display:flex;gap:10px;">
@@ -236,6 +252,7 @@ window._portalAdminSalvar = async function(editId) {
   const email = document.getElementById('pm-email')?.value?.trim();
   const senha = document.getElementById('pm-senha')?.value;
   const clienteId = document.getElementById('pm-cliente')?.value;
+  const faturamentoSomenteMes = document.getElementById('pm-faturamento-mes')?.checked === true;
   const checkboxes = document.querySelectorAll('#pm-contas input[type=checkbox]:checked');
   const contaIds = Array.from(checkboxes).map(cb => String(cb.value));
 
@@ -264,6 +281,10 @@ window._portalAdminSalvar = async function(editId) {
   _portalAdminSaving = true;
   try {
     const configs = await _lerConfigs();
+    if (faturamentoSomenteMes) {
+      const { data, error } = await _sb.rpc('glr_portal_restringe_faturamento');
+      if (error || data !== false) throw new Error('Não foi possível verificar o limite de faturamento. Nenhum acesso foi alterado.');
+    }
 
     if (editId) {
       // Edição: atualiza config, senha opcional
@@ -271,7 +292,7 @@ window._portalAdminSalvar = async function(editId) {
       if (idx < 0) throw new Error('Acesso não encontrado. Reabra o cadastro.');
       if (email.toLowerCase() !== String(configs[idx].email || '').toLowerCase()) throw new Error('O e-mail do login existente não pode ser alterado neste formulário.');
       if (idx >= 0) {
-        configs[idx] = { ...configs[idx], email, clienteId, clienteNome, contaIds, contas };
+        configs[idx] = { ...configs[idx], email, clienteId, clienteNome, contaIds, contas, faturamentoSomenteMes };
         if (configs[idx].projecao) { try { const metas = JSON.parse(localStorage.getItem('glr_metas') || '{}') || {}; const v = parseFloat(metas[clienteId] ?? metas[String(clienteId)]) || parseFloat(cliente?.metaMensal) || 0; if (v > 0) configs[idx].metaMes = v; } catch (e) {} } // meta atual do mês
       }
       if (senha) {
@@ -293,7 +314,7 @@ window._portalAdminSalvar = async function(editId) {
       try { await _loginPortalServidor({ tipo: 'criar', email, senha }); }
       catch (e) { msg.textContent = '❌ Erro ao criar usuário: ' + e.message; msg.style.color = 'var(--red)'; return; }
       const novoId = 'portal_' + Date.now();
-      configs.push({ id: novoId, email, clienteId, clienteNome, contaIds, contas, ativo: true, criadoEm: new Date().toISOString() });
+      configs.push({ id: novoId, email, clienteId, clienteNome, contaIds, contas, faturamentoSomenteMes, ativo: true, criadoEm: new Date().toISOString() });
     }
 
     await _salvarConfigs(configs);
@@ -313,7 +334,7 @@ window._portalAdminSalvar = async function(editId) {
 // do banco na hora para não sobrescrever com uma cópia velha do navegador.
 window._portalAdminIA = async function(id) {
   let configs;
-  try { const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', 'glr_portal_configs').single(); if (error) throw error; configs = Array.isArray(data?.dados) ? data.dados : []; }
+  try { configs = await _lerConfigs(); }
   catch (e) { GLR.avisar('Não consegui ler os acessos: ' + (e.message || e), 'erro'); return; }
   const cfg = configs.find(c => c.id === id); if (!cfg) return;
   const ligar = !cfg.atendimentoIA;
@@ -328,7 +349,7 @@ window._portalAdminIA = async function(id) {
 // Módulo Chat com IA no portal (pago à parte: cada pergunta gasta tokens)
 window._portalAdminChat = async function(id) {
   let configs;
-  try { const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', 'glr_portal_configs').single(); if (error) throw error; configs = Array.isArray(data?.dados) ? data.dados : []; }
+  try { configs = await _lerConfigs(); }
   catch (e) { GLR.avisar('Não consegui ler os acessos: ' + (e.message || e), 'erro'); return; }
   const cfg = configs.find(c => c.id === id); if (!cfg) return;
   const ligar = !cfg.chatIA;
@@ -341,7 +362,7 @@ window._portalAdminChat = async function(id) {
 };
 window._portalAdminChatTodos = async function() {
   let configs;
-  try { const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', 'glr_portal_configs').single(); if (error) throw error; configs = Array.isArray(data?.dados) ? data.dados : []; }
+  try { configs = await _lerConfigs(); }
   catch (e) { GLR.avisar('Não consegui ler os acessos: ' + (e.message || e), 'erro'); return; }
   const faltam = configs.filter(c => !c.chatIA && (c.contaIds || []).length);
   if (!faltam.length) { GLR.avisar('O Chat com IA já está ligado em todos os acessos com lojas.', 'info'); return; }
@@ -391,6 +412,6 @@ window._portalAdminToggle = async function(id) {
 window._portalAdminRemover = async function(id) {
   if (!(await GLR.confirmar('Remover este acesso? O usuário não conseguirá mais logar.', { perigo: true }))) return;
   const configs = await _lerConfigs();
-  await _salvarConfigs(configs.filter(c => c.id !== id));
+  await _salvarConfigs(configs.filter(c => c.id !== id), configs);
   await _renderPortalAdminLista();
 };

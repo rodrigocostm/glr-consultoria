@@ -4,6 +4,7 @@
 
 Router.register('vendas', async (params, el) => {
   const portal = Boolean(window._portalConfig);
+  const soMes = window.PortalPeriodo?.restrito(window._portalConfig) === true;
   const clienteFoco = portal ? '' : String(GLR.ctx?.cliente?.() || '');
   const clienteSelecionado = portal || (!!clienteFoco && (GLR.clientes || []).some(c => String(c.id) === clienteFoco));
   if (!clienteSelecionado) {
@@ -14,8 +15,9 @@ Router.register('vendas', async (params, el) => {
     return;
   }
   let raiz;
+  const portalVigente = window._portalConfig;
   const vigente = () => Boolean(raiz?.isConnected && el.contains(raiz) &&
-    (portal ? window._portalConfig : clienteFoco === String(GLR.ctx?.cliente?.() || '')));
+    (portal ? portalVigente === window._portalConfig : clienteFoco === String(GLR.ctx?.cliente?.() || '')));
   function contasPermitidas(lista) {
     const conectadas = lista.filter(c => !window.GLRContasInativas?.contaInativa(_inativasLocal(), c));
     if (portal) return conectadas; // list_accounts já vem limitado pelo acesso do portal
@@ -56,6 +58,7 @@ Router.register('vendas', async (params, el) => {
   const _MKT_DCB = { ml: { sigla: 'ML', nome: 'Mercado Livre', cor: '#d9a400', ordem: 0 }, shopee: { sigla: 'SH', nome: 'Shopee', cor: '#ee4d2d', ordem: 1 }, amazon: { sigla: 'AMZ', nome: 'Amazon', cor: '#232f3e', ordem: 2 }, tiktok: { sigla: 'TT', nome: 'TikTok Shop', cor: '#111111', ordem: 3 }, magalu: { sigla: 'MGL', nome: 'Magalu', cor: '#0086ff', ordem: 4 }, shein: { sigla: 'SHN', nome: 'Shein', cor: '#555555', ordem: 5 } };
   let customFrom    = fmtDate(ontem); // ontem
   let customTo      = fmtDate(ontem); // ontem
+  if (soMes) ({ de: customFrom, ate: customTo } = PortalPeriodo.mes());
   let expandido     = null;
   let abaAtiva      = 'dashboard'; // 'dashboard' | 'pedidos'
   let _semSelecao = false, _buscandoPedidos = false, _buscaCompleta = false, _recarregarDepois = null, _timerFiltro = null, _geracao = 0, _adsTok = 0;
@@ -87,7 +90,7 @@ Router.register('vendas', async (params, el) => {
     if (rawCache) {
       const cc = JSON.parse(rawCache);
       if (portal || cc.clienteId === clienteFoco) {
-        if (cc.dataFrom && cc.dataTo) { customFrom = cc.dataFrom; customTo = cc.dataTo; }
+        if (!soMes && cc.dataFrom && cc.dataTo) { customFrom = cc.dataFrom; customTo = cc.dataTo; }
         if (Array.isArray(cc.contasSel)) cc.contasSel.forEach(id => filtroContasSel.add(id));
       }
     }
@@ -96,6 +99,7 @@ Router.register('vendas', async (params, el) => {
   // Converte o preset de período selecionado em { dataFrom, dataTo } — usado tanto
   // na carga inicial quanto em toda busca disparada pelo filtro de data
   function _periodoParaDatas() {
+    if (soMes) { const { de, ate } = PortalPeriodo.restringir(customFrom, customTo); return { dataFrom: de, dataTo: ate }; }
     const y = hoje.getFullYear(), m = hoje.getMonth();
     switch (filtroPeriodo) {
       case 'hoje':  return { dataFrom: fmtDate(hoje),  dataTo: fmtDate(hoje) };
@@ -217,12 +221,14 @@ Router.register('vendas', async (params, el) => {
   }
 
   function salvarCache(dataFrom, dataTo) {
+    if (soMes) return;
     try {
       localStorage.setItem(STORAGE_PEDIDOS, JSON.stringify({ pedidos, dataFrom, dataTo, clienteId: clienteFoco, contasSel: [...filtroContasSel], at: Date.now() }));
     } catch(e) { console.warn('Cache pedidos: erro ao salvar', e); }
   }
 
   function carregarCache(dataFrom, dataTo) {
+    if (soMes) return false;
     try {
       const raw = localStorage.getItem(STORAGE_PEDIDOS);
       if (!raw) return false;
@@ -932,7 +938,8 @@ Router.register('vendas', async (params, el) => {
     try {
       const de = new Date(ontem); de.setDate(ontem.getDate() - NSEM * 7 + 1);
       const alvo = filtroContasSel.size ? contas.filter(c => filtroContasSel.has(c.external_id)) : contas;
-      const r = await carregarBaseVendas(alvo, fmtDate(de), fmtDate(ontem));
+      const periodo = soMes ? PortalPeriodo.mes() : { de: fmtDate(de), ate: fmtDate(ontem) };
+      const r = await carregarBaseVendas(alvo, periodo.de, periodo.ate);
       if (r.cobertas.size) semanal.pedidos = r.pedidos;
       else { semanal.pedidos = pedidos; semanal.viaBase = false; } // conta fora da base: usa o que já foi buscado
     } catch (e) { semanal.erro = e.message; semanal.pedidos = pedidos; semanal.viaBase = false; }
@@ -954,7 +961,8 @@ Router.register('vendas', async (params, el) => {
   }
 
   function calcularCurvaSemanal(lista) {
-    const fimOntem = new Date(ontem); fimOntem.setHours(23, 59, 59, 999);
+    const fimOntem = soMes ? new Date(PortalPeriodo.mes().ate + 'T23:59:59.999-03:00') : new Date(ontem);
+    if (!soMes) fimOntem.setHours(23, 59, 59, 999);
     const fimTs = fimOntem.getTime();
     const semDe = ts => Math.floor((fimTs - ts) / (7 * DIA_MS)); // 0 = últimos 7 dias
     const prods = new Map();
@@ -979,7 +987,7 @@ Router.register('vendas', async (params, el) => {
     }
     const lista2 = [...prods.values()];
     // Curva ABC — faturamento das últimas 4 semanas
-    for (const x of lista2) x.fat4 = x.rs.slice(0, 4).reduce((a, b) => a + b, 0);
+    for (const x of lista2) x.fat4 = x.rs.slice(0, soMes ? NSEM : 4).reduce((a, b) => a + b, 0);
     const total4 = lista2.reduce((a, x) => a + x.fat4, 0) || 1;
     let acum = 0;
     for (const x of [...lista2].sort((a, b) => b.fat4 - a.fat4)) {
@@ -1013,15 +1021,26 @@ Router.register('vendas', async (params, el) => {
     const chave = `${[...filtroContasSel].sort().join(',')}|${fmtDate(ontem)}|${contas.length}`;
     if (semanal.chave !== chave && !semanal.carregando) { carregarSemanal(chave); return; }
     if (semanal.carregando || !semanal.pedidos) {
-      sec.innerHTML = `<div class="card" style="padding:40px;text-align:center;color:var(--text-muted);">⏳ Montando a curva ABC das últimas ${NSEM} semanas…</div>`;
+      sec.innerHTML = `<div class="card" style="padding:40px;text-align:center;color:var(--text-muted);">⏳ Montando a curva ABC ${soMes ? 'do mês atual' : 'das últimas ' + NSEM + ' semanas'}…</div>`;
       return;
     }
     const { prods, total4, fimTs } = calcularCurvaSemanal(semanal.pedidos);
     if (!prods.length) {
-      sec.innerHTML = `<div class="card" style="padding:40px;text-align:center;color:var(--text-muted);">Nenhuma venda nas últimas ${NSEM} semanas para o filtro escolhido.</div>`;
+      sec.innerHTML = `<div class="card" style="padding:40px;text-align:center;color:var(--text-muted);">Nenhuma venda ${soMes ? 'no mês atual' : 'nas últimas ' + NSEM + ' semanas'} para o filtro escolhido.</div>`;
       return;
     }
     const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    if (soMes) {
+      const ordenar = prods.slice().sort((a, b) => b.fat4 - a.fat4);
+      sec.innerHTML = `<section class="card" style="padding:16px">
+        <h3>Curva ABC do mês atual</h3>
+        <p style="color:var(--text-muted)">Faturamento por produto desde o dia 1º, sem comparação com meses anteriores.</p>
+        <div style="overflow-x:auto"><table class="cs-tab"><thead><tr><th>Curva</th><th>Produto</th><th>Unidades</th><th>Faturamento</th></tr></thead>
+        <tbody>${ordenar.slice(0, semLimite).map(x => `<tr><td>${h(x.classe)}</td><td>${h(x.nome)} ${idsAnuncio(x)}</td><td>${x.un.reduce((a,b) => a+b, 0)}</td><td>${R$(x.fat4)}</td></tr>`).join('')}</tbody></table></div>
+        ${ordenar.length > semLimite ? '<button class="btn btn-secondary" type="button" onclick="window._csMais()">Mostrar mais produtos</button>' : ''}
+      </section>`;
+      return;
+    }
     const dm = ts => { const d = new Date(ts); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`; };
     const faixa = w => `${dm(fimTs - (w * 7 + 6) * DIA_MS)}–${dm(fimTs - w * 7 * DIA_MS)}`;
     const varTxt = v => v == null ? '—' : `${v > 0 ? '+' : ''}${Math.round(v)}%`;
@@ -2376,14 +2395,14 @@ Router.register('vendas', async (params, el) => {
   async function carregarBaseVendas(contasAlvo, dataFrom, dataTo, { forcar = false, ainda = () => true } = {}) {
     const out = { cobertas: new Set(), pedidos: [] };
     if (!vigente() || !contasAlvo.length || !window.BaseDados || typeof _sb === 'undefined') return out;
-    const base = await BaseDados.carregar();
-    const ok = contasAlvo.filter(c => { const m = BaseDados.mktDe(c.marketplace); return m && BaseDados.cobre(base[BaseDados.chave(m, idNaBase(c))], dataFrom); });
+    const base = soMes ? {} : await BaseDados.carregar();
+    const ok = contasAlvo.filter(c => { const m = BaseDados.mktDe(c.marketplace); return m && (soMes || BaseDados.cobre(base[BaseDados.chave(m, idNaBase(c))], dataFrom)); });
     if (!ok.length) return out;
     const ini = new Date(`${dataFrom}T00:00:00-03:00`).toISOString();
     const fim = new Date(new Date(`${dataTo}T00:00:00-03:00`).getTime() + 86400000).toISOString();
     const vistas = new Set(), falta = [];
     for (const c of ok) {
-      const mkt = BaseDados.mktDe(c.marketplace), idBase = idNaBase(c), k = `${mkt}:${idBase}|${dataFrom}|${dataTo}`;
+      const mkt = BaseDados.mktDe(c.marketplace), idBase = idNaBase(c), k = `${portal ? portalVigente?.id || portalVigente?.email : 'equipe'}|${soMes ? 'mes|' : ''}${mkt}:${idBase}|${dataFrom}|${dataTo}`;
       if (vistas.has(k)) { out.cobertas.add(c.external_id); continue; } // mesma loja duas vezes na lista
       vistas.add(k);
       const hit = !forcar && _baseCache.get(k);
@@ -2507,16 +2526,16 @@ Router.register('vendas', async (params, el) => {
           ainda: c => ger === _geracao || (!_semSelecao && doPeriodo() && (!filtroContasSel.size || filtroContasSel.has(c.external_id))),
         });
       }
-      catch (e) { console.warn('[Vendas] base indisponível, seguindo pela API:', e.message); }
+      catch (e) { if (soMes) throw e; console.warn('[Vendas] base indisponível, seguindo pela API:', e.message); }
       if (!vigente() || ger !== _geracao) return; // o filtro mudou enquanto lia: a leitura nova é que desenha
       // Pedidos de contas fora da base (Amazon/Magalu, vindos da API/cache) são mantidos
-      const deFora = pedidos.filter(p => !p._base && contaVisivel(p) && !viaBase.cobertas.has(p.contaId));
+      const deFora = soMes ? [] : pedidos.filter(p => !p._base && contaVisivel(p) && !viaBase.cobertas.has(p.contaId));
       pedidos = viaBase.pedidos;
 
       // Respeita filtro de conta/empresa selecionado — só busca na API o que está no filtro e não veio da base
       // soBase (abertura da tela / base atualizou): não dispara a API — mantém o que já havia das contas de fora
       if (opts.soBase) pedidos.push(...deFora);
-      const contasParaBuscar = opts.soBase ? [] : alvoBase.filter(c => (!portal || filtroContasSel.has(c.external_id)) && !viaBase.cobertas.has(c.external_id));
+      const contasParaBuscar = soMes || opts.soBase ? [] : alvoBase.filter(c => (!portal || filtroContasSel.has(c.external_id)) && !viaBase.cobertas.has(c.external_id));
       if (contasParaBuscar.length) { pedidos.sort((a,b)=>b.dataTs-a.dataTs); renderLista(); } // mostra a base já, enquanto o resto vem
 
       _diagMostrar('contas_para_buscar', 'lista', {
@@ -2980,7 +2999,7 @@ Router.register('vendas', async (params, el) => {
       if (statusEl) statusEl.innerHTML = status;
       renderLista();
       completarImagens();
-      avisoContas(dataFrom).catch(() => '').then(av => { if (av && ger === _geracao && statusEl?.isConnected) statusEl.innerHTML = status + av; });
+      if (!soMes) avisoContas(dataFrom).catch(() => '').then(av => { if (av && ger === _geracao && statusEl?.isConnected) statusEl.innerHTML = status + av; });
 
     } catch(e) {
       if (statusEl) statusEl.textContent=`Erro: ${e.message}`;
@@ -3123,7 +3142,7 @@ Router.register('vendas', async (params, el) => {
         <div id="vendas-status" style="font-size:var(--fs-2);color:var(--text-muted);margin-top:var(--space-1);">Carregando...</div>
       </div>
       <div id="vendas-filtros" style="display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;">
-        <select id="sel-periodo" class="form-input" style="width:155px;">
+        ${soMes ? '<span style="font-size:var(--fs-3);font-weight:600;">Mês atual</span>' : `<select id="sel-periodo" class="form-input" style="width:155px;">
           <option value="hoje">Hoje</option>
           <option value="ontem">Ontem</option>
           <option value="7">Últimos 7 dias</option>
@@ -3133,11 +3152,11 @@ Router.register('vendas', async (params, el) => {
           <option value="mes-passado">Mês passado</option>
           <option value="ano">Esse ano</option>
           <option value="custom" selected>Personalizado</option>
-        </select>
+        </select>`}
         <div id="custom-range" style="display:flex;align-items:center;gap:6px;">
-          <input type="date" id="inp-date-from" class="form-input" value="${customFrom}" style="width:140px;padding:7px 10px;">
+          <input type="date" id="inp-date-from" class="form-input" value="${customFrom}" ${soMes ? `min="${PortalPeriodo.mes().de}" max="${PortalPeriodo.mes().ate}" aria-label="Data inicial, dentro do mês atual"` : ''} style="width:140px;padding:7px 10px;">
           <span style="color:var(--text-secondary);">até</span>
-          <input type="date" id="inp-date-to" class="form-input" value="${customTo}" style="width:140px;padding:7px 10px;">
+          <input type="date" id="inp-date-to" class="form-input" value="${customTo}" ${soMes ? `min="${PortalPeriodo.mes().de}" max="${PortalPeriodo.mes().ate}" aria-label="Data final, dentro do mês atual"` : ''} style="width:140px;padding:7px 10px;">
         </div>
         <div id="filtro-empresa" ${portal ? '' : 'hidden'}></div>
         <div id="filtro-conta"></div>
@@ -3241,7 +3260,8 @@ Router.register('vendas', async (params, el) => {
   </style>`;
 
   raiz = el.querySelector('[data-vendas-raiz]');
-  document.getElementById('sel-periodo').addEventListener('change', e => {
+  document.getElementById('sel-periodo')?.addEventListener('change', e => {
+    if (soMes) return;
     filtroPeriodo=e.target.value;
     document.getElementById('custom-range').style.display=filtroPeriodo==='custom'?'flex':'none';
     // Presets têm data pronta na hora — busca já dispara, sem precisar clicar em "Atualizar".
@@ -3250,7 +3270,14 @@ Router.register('vendas', async (params, el) => {
   });
   document.getElementById('sel-plat').addEventListener('change', e => { filtroPlat=e.target.value; renderLista(); });
   // Portal (sem botão Atualizar): mudar as datas já carrega
-  const _datasMudaram = () => { if (window._portalConfig && customFrom && customTo && customFrom <= customTo) buscarPedidos({ soBase: true }); };
+  const _datasMudaram = () => {
+    if (soMes) {
+      ({ de: customFrom, ate: customTo } = PortalPeriodo.restringir(customFrom, customTo));
+      document.getElementById('inp-date-from').value = customFrom;
+      document.getElementById('inp-date-to').value = customTo;
+    }
+    if (window._portalConfig && customFrom && customTo && customFrom <= customTo) buscarPedidos({ soBase: true });
+  };
   document.getElementById('inp-date-from').addEventListener('change', e => { customFrom=e.target.value; _datasMudaram(); });
   document.getElementById('inp-date-to').addEventListener('change',   e => { customTo=e.target.value; _datasMudaram(); });
   document.getElementById('btn-buscar').addEventListener('click', () => buscarPedidos({ forcar: true })); // Atualizar = relê a base de verdade

@@ -19,6 +19,7 @@ function _portalCacheKey() {
 }
 
 function _portalCache() {
+  if (window.PortalPeriodo?.restrito(window._portalConfig)) return null;
   const key = _portalCacheKey();
   if (!key) return null;
   try { return JSON.parse(localStorage.getItem(key)||'null'); } catch(e) { return null; }
@@ -106,6 +107,7 @@ function _portalFiltroDefault() {
 }
 
 function _portalFiltroData() {
+  if (window.PortalPeriodo?.restrito(window._portalConfig)) return PortalPeriodo.mes();
   try {
     const f = JSON.parse(localStorage.getItem('glr_portal_filtro_data')||'null');
     if (f && f.de && f.ate) return f;
@@ -451,7 +453,7 @@ async function _portalShopeeSns(shopId, tsFrom, tsTo) {
 async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
   const cfg = window._portalConfig;
   const cacheKey = _portalCacheKey();
-  if (!cfg || !cacheKey) return;
+  if (!cfg || !cacheKey || window.PortalPeriodo?.restrito(cfg)) return; // portal restrito usa apenas a base mensal
 
   try {
     const contasResp = await _portalMcCall('list_accounts', {});
@@ -855,9 +857,39 @@ async function _portalBuscarAdsPeriodo(de, ate) {
 }
 
 // ── Inicializar portal cliente ────────────────────────────────
+let _portalMesCarregado = '', _checandoEscopoPortal = false;
+async function _portalRevalidarPeriodo() {
+  const anterior = window._portalConfig;
+  if (!anterior || document.visibilityState === 'hidden' || _checandoEscopoPortal || !window.PortalPeriodo) return;
+  _checandoEscopoPortal = true;
+  try {
+    const { data, error } = await _sb.rpc('glr_acesso');
+    if (error || window._portalConfig !== anterior) return;
+    const novo = data?.role === 'portal' ? data.portal : null;
+    if (!novo || novo.id !== anterior.id) return;
+    const mes = PortalPeriodo.mes().de, restrito = PortalPeriodo.restrito(novo);
+    const mudou = restrito !== PortalPeriodo.restrito(anterior) || (restrito && mes !== _portalMesCarregado);
+    if (mudou) {
+      window._portalConfig = novo;
+      _portalMesCarregado = mes;
+      if (typeof _abaDadosPortal !== 'undefined') _abaDadosPortal.clear();
+      window._vdBaseCache?.clear();
+      window._vdAdsCache?.clear();
+      window.BaseDados?.invalidar();
+      Router.resolve();
+      await _portalSincronizarCustos();
+      if (window._portalConfig === novo) window.dispatchEvent(new CustomEvent('glr-base-atualizada'));
+    } else if (restrito) {
+      window.BaseDados?.invalidar();
+      window.dispatchEvent(new CustomEvent('glr-base-atualizada'));
+    }
+  } catch (_) {} finally { _checandoEscopoPortal = false; }
+}
+document.addEventListener('visibilitychange', _portalRevalidarPeriodo);
 window._initPortalCliente = async function(cfg) {
   if (window._portalConfig !== cfg && typeof _limparDadosPortal === 'function') _limparDadosPortal();
   window._portalConfig = cfg;
+  _portalMesCarregado = window.PortalPeriodo?.mes().de || '';
   // Nada da equipe pode aparecer para o cliente: o seletor "Cliente" da barra de cima
   // pode ter sido montado antes de saber que é portal, e o navegador pode guardar o
   // cache de quem da equipe usou este computador (lista de clientes, vínculos, metas…).
@@ -891,7 +923,11 @@ window._initPortalCliente = async function(cfg) {
   }
   // custos lançados pela GLR chegam sozinhos (a cada 5 min)
   if (_portalAutoRefreshTimer) clearInterval(_portalAutoRefreshTimer);
-  _portalAutoRefreshTimer = setInterval(_portalSincronizarCustos, 5 * 60 * 1000);
+  let revisoes = 0;
+  _portalAutoRefreshTimer = setInterval(() => {
+    _portalRevalidarPeriodo();
+    if (++revisoes % 5 === 0) _portalSincronizarCustos();
+  }, 60 * 1000);
 };
 
 // Telas liberadas para o cliente do portal (o router bloqueia o resto)

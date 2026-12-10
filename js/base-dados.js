@@ -15,7 +15,7 @@
 // ============================================================
 const BaseDados = (() => {
   const TTL_MS = 60 * 1000;
-  let cache = null, cacheEm = 0, emAndamento = null, avisoTimer = null, canal = null;
+  let cache = null, cacheEm = 0, cacheEscopo = '', emAndamento = null, emEscopo = '', avisoTimer = null, canal = null;
 
   const mktDe = m => { m = String(m || '').toLowerCase(); return m === 'shopee' ? 'shopee' : ['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : m === 'amazon' ? 'amazon' : ['tiktok', 'tiktok_shop', 'tiktokshop'].includes(m) ? 'tiktok' : m === 'magalu' ? 'magalu' : m === 'shein' ? 'shein' : null; };
   const chave = (mkt, id) => `${mktDe(mkt)}:${id}`;
@@ -23,9 +23,19 @@ const BaseDados = (() => {
 
   // { "shopee:123": { dias: {AAAA-MM-DD: {...}}, historicoAte (unix), ultimoSucesso, erro, resumoEm } }
   async function carregar(forcar = false) {
-    if (!forcar && cache && Date.now() - cacheEm < TTL_MS) return cache;
-    if (emAndamento) return emAndamento;
-    emAndamento = (async () => {
+    const cfg = window._portalConfig, somenteMes = window.PortalPeriodo?.restrito(cfg);
+    const escopo = cfg ? 'portal:' + (cfg.id || cfg.email || '') + ':' + (somenteMes ? PortalPeriodo.mes().de : 'historico') : 'equipe';
+    if (!forcar && cache && cacheEscopo === escopo && Date.now() - cacheEm < TTL_MS) return cache;
+    if (emAndamento && emEscopo === escopo) return emAndamento;
+    emEscopo = escopo;
+    const req = (async () => {
+      if (somenteMes) {
+        const r = await window.glrApiFetch('/api/mcp', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'glr_portal_resumo_mes' }) });
+        const j = await r.json();
+        if (!r.ok || !j.lojas) throw new Error(j.error || 'Base sincronizada indisponível');
+        if (window._portalConfig === cfg) { cache = j.lojas; cacheEm = Date.now(); cacheEscopo = escopo; }
+        return j.lojas;
+      }
       const [res, ped, ads] = await Promise.all([
         _sb.from('glr_sync_estado').select('marketplace,conta_id,cursor,ultimo_sucesso').eq('recurso', 'resumo'),
         _sb.from('glr_sync_estado').select('marketplace,conta_id,cursor,ultimo_sucesso,ultimo_erro').eq('recurso', 'pedidos'),
@@ -48,10 +58,11 @@ const BaseDados = (() => {
         const k = `${e.marketplace}:${e.conta_id}`;
         if (mapa[k] && e.ultimo_sucesso) mapa[k].adsHistAte = e.cursor?.hist_ate || null;
       }
-      cache = mapa; cacheEm = Date.now();
+      if (window._portalConfig === cfg) { cache = mapa; cacheEm = Date.now(); cacheEscopo = escopo; }
       return mapa;
-    })().finally(() => { emAndamento = null; });
-    return emAndamento;
+    })().finally(() => { if (emAndamento === req) emAndamento = null; });
+    emAndamento = req;
+    return req;
   }
 
   // A loja tem na base TODOS os pedidos a partir do dia `desdeIso`?
