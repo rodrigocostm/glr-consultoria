@@ -710,8 +710,8 @@ Router.register('produtos', (params, el) => {
     return { lista, pendentes, erros };
   }
   function botaoVariacoes(r, idx) {
-    const { lista, pendentes } = variacoesDaLinha(r);
-    if (!lista.length && !pendentes) return '';
+    const { lista, pendentes, erros } = variacoesDaLinha(r);
+    if (!lista.length && !pendentes && !erros.length) return '';
     const aberto = varAbertas(r);
     const comCusto = lista.filter(v => (portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave])) > 0).length;
     const txt = lista.length ? `${lista.length} variaç${lista.length === 1 ? 'ão' : 'ões'}${comCusto ? ` · ${comCusto} com custo` : ''}${pendentes ? ' +' : ''}` : 'ver variações';
@@ -742,7 +742,8 @@ Router.register('produtos', (params, el) => {
     }).join('');
     return linhas
       + (pendentes ? aviso(`<a href="#" onclick="window._prVarCarregar(${idx});return false;">Ler as variações de ${pendentes} anúncio(s) da Shopee</a>`) : '')
-      + (erros.length ? aviso(`<span style="color:var(--yellow)">⚠ ${h(erros[0])}. A lista ficou incompleta; o custo do produto segue valendo.</span>`) : '')
+      + (erros.length ? aviso(`<span style="color:var(--yellow)">⚠ ${h(erros[0])}. A lista ficou incompleta; o custo do produto segue valendo.</span>
+        <button type="button" class="pr-var-btn" onclick="window._prVarCarregar(${idx}, true)">Tentar novamente</button>`) : '')
       + (!lista.length && !pendentes && !erros.length ? aviso('O marketplace não devolveu variações para este anúncio.') : '');
   }
   // Variações já lidas ficam guardadas (memória da aba + chave compacta própria): recarregar a tela não
@@ -770,13 +771,20 @@ Router.register('produtos', (params, el) => {
   }
   // Shopee: modelos de cada anúncio com variação (shopee_get_models). Sem dado = sem lista, nunca custo zero.
   const alvosVariacao = r => { const vivos = st.porChave || new Map(); return (r.anuncios || []).map(a => vivos.get(chaveAnuncio(a))).filter(a => a && a.mkt === 'shopee' && a.temVariacao && !a.variacoes && !a.varErro); };
-  async function carregarVariacoesShopee(r, silencioso) {
+  async function carregarVariacoesShopee(r, silencioso, tentarDeNovo = false) {
+    if (!silencioso && st.carregandoVar === r.id) return;
+    if (tentarDeNovo) {
+      for (const a0 of r.anuncios || []) {
+        const a = st.porChave?.get(chaveAnuncio(a0));
+        if (a?.mkt === 'shopee' && a.varErro) { delete a.varErro; delete a.variacoes; }
+      }
+    }
     const alvos = alvosVariacao(r);
     if (!alvos.length) return;
     if (!silencioso) { st.carregandoVar = r.id; render(); }
     for (const a of alvos) {
       try {
-        const resp = await tentar(() => MarketplaceAPI.call('shopee_get_models', { shopId: a.conta, item_id: Number(a.id) }));
+        const resp = await tentar(() => MarketplaceAPI.call('shopee_get_models', { shopId: a.conta, item_id: Number(a.id) }), portal ? 1 : 3);
         if(portal&&window._portalConfig!==cfgPortal)return;
         const d = resp?.data?.response || resp?.response || {};
         const tiers = d.tier_variation || [];
@@ -997,7 +1005,7 @@ Router.register('produtos', (params, el) => {
     st.abertos.add(r.id); render();
     if (variacoesDaLinha(r).pendentes) carregarVariacoesShopee(r);
   };
-  window._prVarCarregar = idx => { const r = linha(idx); if (r) carregarVariacoesShopee(r); };
+  window._prVarCarregar = (idx, retry = false) => { const r = linha(idx); if (r) carregarVariacoesShopee(r, false, retry); };
   // Custo da variação: vazio apaga (volta a usar o do produto). Salva sem redesenhar.
   window._prVarCusto = (idx, pos, inp) => {
     const r = linha(idx); if (!r) return;
