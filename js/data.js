@@ -313,6 +313,26 @@ GLR.nextId = (arr) => {
   return max + 1;
 };
 
+// Quando a tarefa foi inserida. Desde 17/10/2026 o id da tarefa é a data/hora de
+// criação em ms × 100 (GLR.nextId); ids antigos (pequenos) não guardam a data -> null.
+GLR.tarefaCriadaEm = (t) => {
+  const ms = Math.floor(Number(t && t.id) / 100);
+  return ms >= Date.UTC(2020, 0, 1) && ms <= Date.now() + 864e5 ? new Date(ms) : null;
+};
+GLR.tarefaInserida = (t, agora = new Date()) => {
+  const d = GLR.tarefaCriadaEm(t);
+  if (!d) return null;
+  const p = n => String(n).padStart(2, '0');
+  const dia = x => new Date(x.getFullYear(), x.getMonth(), x.getDate());
+  const dias = Math.round((dia(agora) - dia(d)) / 864e5);
+  return {
+    data: `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()}`,
+    hora: `${p(d.getHours())}:${p(d.getMinutes())}`,
+    dias,
+    quando: dias <= 0 ? 'hoje' : dias === 1 ? 'ontem' : `há ${dias} dias`,
+  };
+};
+
 // ---- Log de alterações (auditoria) ----
 // Registro genérico de "quem mudou o quê" — usado hoje pela tela de
 // Integrações (API key, vínculos, apelidos, alíquotas, importações), mas

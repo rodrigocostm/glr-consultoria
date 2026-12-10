@@ -81,6 +81,15 @@ Router.register('tarefas', (params, el) => {
       </select>`;
   }
 
+  function inseridaCell(t) {
+    const i = GLR.tarefaInserida(t);
+    if (!i) return `<span title="Tarefa antiga, sem data de inserção" style="color:var(--text-muted);font-size:12px;">—</span>`;
+    return `<div title="Inserida em ${i.data} às ${i.hora}" style="line-height:1.25;">
+        <div style="font-size:12px;font-weight:500;color:var(--text-secondary);">${i.data}</div>
+        <div style="font-size:10.5px;color:var(--text-muted);">${i.quando}</div>
+      </div>`;
+  }
+
   function renderLinha(t) {
     const st  = TAREFA_STATUS[t.status] || TAREFA_STATUS.pendente;
     const pr  = TAREFA_PRIORIDADE[t.prioridade] || TAREFA_PRIORIDADE.media;
@@ -104,6 +113,7 @@ Router.register('tarefas', (params, el) => {
           ${Object.entries(TAREFA_STATUS).map(([k,v]) => `<option value="${k}" ${(t.status||'pendente')===k?'selected':''}>${v.label}</option>`).join('')}
         </select>
       </td>
+      <td style="padding:8px 10px;white-space:nowrap;">${inseridaCell(t)}</td>
       <td style="padding:8px 10px;white-space:nowrap;">
         <div style="display:flex;align-items:center;gap:5px;">
           <span style="color:${atrasada?'var(--red)':'var(--text-muted)'};font-size:12px;">${atrasada ? '⏰' : '📅'}</span>
@@ -162,7 +172,7 @@ Router.register('tarefas', (params, el) => {
     const lista = tarefasFiltradas();
     document.getElementById('tarefas-tbody').innerHTML = lista.map(renderLinha).join('') + `
       <tr>
-        <td colspan="8" style="padding:10px 14px;">
+        <td colspan="9" style="padding:10px 14px;">
           <button onclick="_tarefaAdicionar()" style="background:none;border:none;color:var(--accent-light);font-size:12.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:6px;padding:6px 0;">
             <svg width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
             Adicionar tarefa
@@ -205,6 +215,7 @@ Router.register('tarefas', (params, el) => {
               <th>Tarefa</th>
               <th style="text-align:center;">Responsável</th>
               <th>Status</th>
+              <th>Inserida</th>
               <th>Prazo</th>
               <th>Prioridade</th>
               <th>Notas</th>
