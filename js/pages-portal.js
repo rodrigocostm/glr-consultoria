@@ -49,7 +49,7 @@ async function _portalSincronizarCustos() {
     for(const [k,v] of Object.entries(catalogo))if(k.startsWith('pv:')){
       const partes=k.split(':');
       if(!k.startsWith(prefixo)||partes.length!==5||!permitidas.has(partes[3])){delete catalogo[k];continue;}
-      const id=partes[4];
+      let id=partes[4]; try{id=decodeURIComponent(id);}catch(e){} // nome da Magalu vem codificado na chave
       if(!aliases.has(id))aliases.set(id,[]);
       aliases.get(id).push(v);
     }

@@ -25,15 +25,19 @@ Router.register('produtos', (params, el) => {
   const num = v => { const x = parseFloat(String(v ?? '').replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isNaN(x) ? 0 : x; };
   const dec = v => (num(v) > 0 ? num(v).toFixed(2).replace('.', ',') : '');
   const clone = o => JSON.parse(JSON.stringify(o));
-  const MKT = { ml: { nome: 'Mercado Livre', cor: '#d9a400', sigla: 'ML' }, shopee: { nome: 'Shopee', cor: '#eb6834', sigla: 'SH' }, tiktok: { nome: 'TikTok Shop', cor: '#111111', sigla: 'TT' } };
-  const mktDe = m => { m = String(m || '').toLowerCase(); return m.includes('shopee') ? 'shopee' : m.startsWith('tiktok') ? 'tiktok' : (['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : null); };
+  const MKT = { ml: { nome: 'Mercado Livre', cor: '#d9a400', sigla: 'ML' }, shopee: { nome: 'Shopee', cor: '#eb6834', sigla: 'SH' }, tiktok: { nome: 'TikTok Shop', cor: '#111111', sigla: 'TT' }, amazon: { nome: 'Amazon', cor: '#232f3e', sigla: 'AMZ' }, magalu: { nome: 'Magalu', cor: '#0086ff', sigla: 'MGL' } };
+  const mktDe = m => { m = String(m || '').toLowerCase(); return m.includes('shopee') ? 'shopee' : m.startsWith('tiktok') ? 'tiktok' : m.startsWith('amazon') ? 'amazon' : m.startsWith('magalu') ? 'magalu' : (['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : null); };
+  // Amazon e Magalu: a lista vem das vendas dos últimos 90 dias (não há lista de anúncios por aqui).
+  // Na Magalu o id do item muda a cada pedido, então o produto é o nome (o mesmo de Vendas/Financeiro).
+  const SO_VENDAS = new Set(['amazon', 'magalu']);
+  const idConta = c => String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.param_to_use?.amazon_account_id || c.param_to_use?.magalu_account_id || c.external_id);
   const POR_PAGINA = 25;
   const cfgPortal = window._portalConfig || null;
   const portal = !!cfgPortal;
   const contasPortal = new Set((cfgPortal?.contaIds||[]).map(String));
-  const camposCusto = {ml:'meliUserId',shopee:'shopId',tiktok:'open_id'};
+  const camposCusto = {ml:'meliUserId',shopee:'shopId',tiktok:'open_id',amazon:'amazon_account_id',magalu:'magalu_account_id'};
   const podeEditarCustoPortal = r => !!r?.anuncios?.length && r.anuncios.every(a => Object.hasOwn(camposCusto,a.mkt) && contasPortal.has(String(a.conta)));
-  const custoChave = a => 'pv:'+encodeURIComponent(String(st.cliente))+':'+a.mkt+':'+a.conta+':'+a.id;
+  const custoChave = a => 'pv:'+encodeURIComponent(String(st.cliente))+':'+a.mkt+':'+a.conta+':'+encodeURIComponent(String(a.id)); // id codificado: nome da Magalu pode ter ":"
 
   const st = {
     cliente: portal ? String(cfgPortal.clienteId) : (GLR.ctx?.cliente?.() || (() => { try { return localStorage.getItem('glr_prod_cliente') || ''; } catch (e) { return ''; } })()), // cliente em foco (barra de cima) primeiro
@@ -66,7 +70,7 @@ Router.register('produtos', (params, el) => {
   const novoId = () => Date.now() * 100 + Math.floor(Math.random() * 100);
 
   // Chaves do catálogo de custos para um anúncio (as que Vendas/Promoções procuram)
-  const chavesCatalogo = a => a.mkt === 'shopee' || a.mkt === 'tiktok' ? [String(a.id), a.nome].filter(Boolean) : [String(a.id)];
+  const chavesCatalogo = a => a.mkt === 'ml' ? [String(a.id)] : [...new Set([String(a.id), a.nome].filter(Boolean))];
   const custoTotal = p => (num(p.custo) + num(p.custoExtra));
   // Grava o custo do produto em cada anúncio associado; tira dos que saíram
   // (só se o valor ainda for o do produto — não apaga custo lançado à mão)
@@ -109,12 +113,12 @@ Router.register('produtos', (params, el) => {
       const ids = new Set((cfgPortal.contaIds || []).map(String));
       const lista = await MarketplaceAPI.listAccounts();
       return (lista || []).filter(c => ids.has(String(c.external_id))).map(c => ({
-        mkt: mktDe(c.marketplace), id: String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.external_id), nome: c.nickname || c.external_id,
+        mkt: mktDe(c.marketplace), id: idConta(c), nome: c.nickname || c.external_id,
       })).filter(c => c.mkt);
     }
     const vinc = lerJSON('glr_mc_vinculos', {});
     return (vinc[String(st.cliente)] || []).map(c => ({
-      mkt: mktDe(c.marketplace), id: String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.external_id), nome: c.tags?.[0]?.name || c.nickname || c.external_id,
+      mkt: mktDe(c.marketplace), id: idConta(c), nome: c.tags?.[0]?.name || c.nickname || c.external_id,
     })).filter(c => c.mkt);
   }
   async function tentar(fn, n = 3) {
@@ -122,6 +126,7 @@ Router.register('produtos', (params, el) => {
   }
   async function buscarAnunciosConta(c) {
     const out = [];
+    if (SO_VENDAS.has(c.mkt)) return out; // entram pelas vendas de 90 dias (somarVendidosSemAnuncio / carregarVendasPortal)
     if (c.mkt === 'ml') {
       for (let off = 0; off < 3000; off += 100) {
         st.progresso = `${c.nome}: anúncios ${off}…`; render();
@@ -185,9 +190,10 @@ Router.register('produtos', (params, el) => {
       for(const r of data){
         const conta=String(r.conta_id??''), mkt=String(r.marketplace??''), id=String(r.id??''), qtd=Number(r.unidades);
         if(!contasPortal.has(conta)||!Object.hasOwn(camposCusto,mkt)||!id||!(qtd>0))continue;
-        const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,vendidos90:qtd};
+        const soVendas=SO_VENDAS.has(mkt);
+        const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,...(soVendas?{soVendas:true}:{}),vendidos90:qtd};
         vendas.set(chaveVendaPortal(produto),qtd);
-        if(Array.isArray(r.variacoes))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
+        if(!soVendas&&Array.isArray(r.variacoes))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
 
         itens.push(produto);
       }
@@ -226,8 +232,9 @@ Router.register('produtos', (params, el) => {
           if (id) somaV(`${c.mkt}:${id}`, qtd);
           if (nome) somaV(`${c.mkt}:n:${nome.toLowerCase()}`, qtd);
           if ((id && temId.has(`${c.mkt}:${id}`)) || temNome.has(`${c.mkt}:${nome.toLowerCase()}`)) continue;
-          const k = `${c.mkt}:${c.mkt === 'shopee' ? nome.toLowerCase() : id || nome.toLowerCase()}`;
-          const e = extras.get(k) || { mkt: c.mkt, conta: c.id, contaNome: c.nome, id: id || nome, nome, sku: it.sku || '', imagem: '', preco: parseFloat(it.preco) || null, semAnuncio: true, vendidos90: 0 };
+          if (c.mkt === 'magalu' && !nome) continue;
+          const k = `${c.mkt}:${c.mkt === 'shopee' || c.mkt === 'magalu' ? nome.toLowerCase() : id || nome.toLowerCase()}`;
+          const e = extras.get(k) || { mkt: c.mkt, conta: c.id, contaNome: c.nome, id: c.mkt === 'magalu' ? nome : id || nome, nome, sku: it.sku || '', imagem: SO_VENDAS.has(c.mkt) ? String(it.imagem || '') : '', preco: parseFloat(it.preco) || null, semAnuncio: true, ...(SO_VENDAS.has(c.mkt) ? { soVendas: true } : {}), vendidos90: 0 };
           e.vendidos90 += parseInt(it.qtd) || 1;
           extras.set(k, e);
         }
@@ -237,7 +244,7 @@ Router.register('produtos', (params, el) => {
     }
     // foto: o anúncio pausado/encerrado ainda responde pelo id na conta do próprio vendedor
     const porConta = new Map();
-    for (const e of extras.values()) if (e.mkt !== 'tiktok' && e.id && /^\d|^MLB/i.test(e.id)) { const k = `${e.mkt}:${e.conta}`; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(e); }
+    for (const e of extras.values()) if ((e.mkt === 'ml' || e.mkt === 'shopee') && e.id && /^\d|^MLB/i.test(e.id)) { const k = `${e.mkt}:${e.conta}`; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(e); }
     for (const [k, es] of porConta) {
       const [mkt, conta] = k.split(':');
       try {
@@ -289,6 +296,7 @@ Router.register('produtos', (params, el) => {
     } catch (e) { if (minha === geracao) st.erro = e.message; }
     finally {
       if (minha === geracao) { st.carregando = false; st.progresso = ''; associarPeloSku(); render(); }
+      if (portal && minha === geracao && st.contas.some(c => SO_VENDAS.has(c.mkt))) void carregarVendasPortal();
       if (portal && minha === geracao && st.anuncios.length) {
         MarketplaceAPI.call('glr_portal_ncm', { itens: st.anuncios.map(a => ({ id: a.id, conta: a.conta, mkt: a.mkt })) }).then(r => { st.ncmPortal = r.ncm || {}; render(); }).catch(() => {});
       }
@@ -389,9 +397,10 @@ Router.register('produtos', (params, el) => {
     });
     const grupos = new Map();
     const fonte = [...st.anuncios];
-    if(portal && st.filtro==='comvenda'){
+    if(portal){
+      // Amazon e Magalu só existem pelas vendas: aparecem em qualquer filtro
       const presentes = new Set([...fonte,...prods.flatMap(p=>p.anuncios||[])].map(chaveVendaPortal));
-      for(const a of (st.itensVendidosPortal||[]))if(!presentes.has(chaveVendaPortal(a)))fonte.push(a);
+      for(const a of (st.itensVendidosPortal||[]))if((st.filtro==='comvenda'||a.soVendas)&&!presentes.has(chaveVendaPortal(a)))fonte.push(a);
     }
     for (const a of fonte) {
       if (assoc.has(chaveAgrupamento(a))) continue;
@@ -952,7 +961,7 @@ Router.register('produtos', (params, el) => {
           return `<tr>
             <td class="pr-sku">${h(r.sku || '—')}${r.virtual && !r.sku ? '<div class="pr-nota">anúncio sem SKU</div>' : ''}</td>
             <td>${r.imagem ? `<img class="pr-img" src="${h(r.imagem)}" alt="" loading="lazy">` : '<span class="pr-img"></span>'}</td>
-            <td class="pr-tit">${h(r.nome)}${qtdSemCusto && !(r.anuncios || []).every(a => a.semAnuncio) ? `<div class="pr-com-venda">sem custo · vendeu ${qtdSemCusto} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
+            <td class="pr-tit">${h(r.nome)}${qtdSemCusto && !(r.anuncios || []).every(a => a.semAnuncio) ? `<div class="pr-com-venda">sem custo · vendeu ${qtdSemCusto} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.soVendas) ? `<div class="pr-com-venda" title="Amazon e Magalu: a lista mostra os produtos que venderam nos últimos 90 dias. O custo lançado aqui vale para essas vendas em Vendas e no Financeiro.">vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : (r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
             <td class="pr-n">${celulaCusto(r, 'custo', i)}${nota}</td>
             ${portal ? '' : `<td class="pr-n">${celulaCusto(r, 'custoExtra', i)}</td>`}
             <td>${celulaNcm(r, i)}</td>
