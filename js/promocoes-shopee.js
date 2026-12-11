@@ -214,7 +214,20 @@ function opcoesDescontoShopee(modelo, custo, rz, d, minima) {
 }
 const opcaoRecomendadaShopee = opcoes => opcoes.find(x=>x.faixa===10) || opcoes.at(-1) || null;
 
-const calc = { opcoesDescontoShopee, opcaoRecomendadaShopee, listaDescontos, origensDasPromocoes, FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
+// O que ainda impede o envio, em palavras (11/12, MR Moveis: o botão ficava apagado sem dizer por quê)
+function faltasCria(c, l) {
+  const slot = (c.slots || []).find(s => String(s.timeslot_id) === c.slot);
+  const faltas = [];
+  if (!slot) faltas.push({ onde: 'pmc-janela', txt: c.slotsErro ? 'a Shopee não devolveu as janelas (passo 1)' : c.slots == null ? 'as janelas ainda estão carregando (passo 1)' : !c.slots.length ? 'a Shopee não tem janela nos próximos 7 dias' : 'escolha a janela no passo 1' });
+  if (!l.length) faltas.push({ onde: 'pmc-lista', txt: 'adicione ao menos um produto no passo 2' });
+  const comErro = l.filter(x => x.e.chk.bloqueios.length);
+  if (comErro.length) {
+    const x = comErro[0];
+    faltas.push({ onde: `pmc-${x.it.id}-${x.m.id}`, txt: `${comErro.length} variação(ões) com ✕: ${String(x.it.nome || x.it.id).slice(0, 40)}${x.m.nome ? ` (${x.m.nome})` : ''}: ${x.e.chk.bloqueios[0]}` });
+  }
+  return faltas;
+}
+const calc = { faltasCria, opcoesDescontoShopee, opcaoRecomendadaShopee, listaDescontos, origensDasPromocoes, FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
 if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
 // ── Tela ──
@@ -1271,11 +1284,10 @@ function celulasCalc(e) {
 }
 function htmlResumoCria() {
   const c = st.cria, l = selecionados();
-  const bloq = l.filter(x => x.e.chk.bloqueios.length).length, abaixo = l.filter(x => x.e.a.margem != null && x.e.a.margem < margemMin()).length;
-  const slot = (c.slots || []).find(s => String(s.timeslot_id) === c.slot);
-  const pode = slot && l.length && !bloq && !c.enviando;
-  return `<span class="pm-mut" style="flex:1">${l.length} variação(ões) em ${new Set(l.map(x => x.it.id)).size} produto(s)${bloq ? ` · <b style="color:var(--red)">${bloq} com erro para corrigir</b>` : ''}${abaixo ? ` · <b style="color:var(--yellow)">${abaixo} abaixo da margem</b>` : ''}${!slot ? ' · escolha a janela' : ''}</span>
-    <button class="btn btn-primary btn-sm" ${pode ? '' : 'disabled'} onclick="window._pmcCriar()">${c.enviando ? 'Enviando…' : 'Revisar e criar na Shopee'}</button>`;
+  const abaixo = l.filter(x => x.e.a.margem != null && x.e.a.margem < margemMin()).length;
+  const faltas = faltasCria(c, l);
+  return `<span class="pm-mut" style="flex:1">${l.length} variação(ões) em ${new Set(l.map(x => x.it.id)).size} produto(s)${abaixo ? ` · <b style="color:var(--yellow)">${abaixo} abaixo da margem</b>` : ''}${faltas.length ? `<span style="display:block;margin-top:3px;color:var(--red);font-weight:600">Falta para enviar: ${faltas.map(f => h(f.txt)).join(' · ')}</span>` : ''}</span>
+    <button class="btn btn-primary btn-sm" ${c.enviando ? 'disabled' : ''} onclick="window._pmcCriar()">${c.enviando ? 'Enviando…' : 'Revisar e criar na Shopee'}</button>`;
 }
 function htmlListaBusca() {
   const c = st.cria, q = c.busca.trim().toLowerCase();
@@ -1294,7 +1306,7 @@ function htmlCria() {
   return `<div class="card pm-bloco pmc">
     <div class="pm-bloco-top"><b>Criar oferta relâmpago</b><button class="pm-link" onclick="window._pmcFechar()">fechar</button></div>
     ${c.resultado ? `<div class="pmc-res" style="--c:${c.resultado.ok ? 'var(--green)' : 'var(--red)'}">${c.resultado.html}</div>` : ''}
-    <div class="pmc-passo"><span class="pmc-n">1</span><div style="flex:1"><b>Janela</b> <span class="pm-mut">A Shopee só aceita oferta relâmpago dentro das janelas dela, nos próximos dias.</span><div style="margin-top:6px">
+    <div class="pmc-passo" id="pmc-janela"><span class="pmc-n">1</span><div style="flex:1"><b>Janela</b> <span class="pm-mut">A Shopee só aceita oferta relâmpago dentro das janelas dela, nos próximos dias.</span><div style="margin-top:6px">
       ${c.slots == null ? '<span class="pm-mut">⏳ Buscando as janelas na Shopee…</span>' : c.slotsErro ? `<span style="color:var(--red);font-size:12.5px">${h(c.slotsErro)}</span> <button class="btn btn-secondary btn-sm" onclick="window._pmcTentarJanelas()">Tentar novamente</button>` : !c.slots.length ? '<span class="pm-mut">A Shopee não tem janela disponível nos próximos 7 dias para esta loja.</span>' : `
       <select class="form-input" style="max-width:420px" onchange="window._pmcSlot(this.value)"><option value="">— escolha a janela —</option>${c.slots.map(s => `<option value="${h(s.timeslot_id)}" ${String(s.timeslot_id) === c.slot ? 'selected' : ''}>${h(dataSlot(s.start_time))} até ${h(dataSlot(s.end_time))}${flashNaJanela(s) ? ' (já tem oferta)' : ''}</option>`).join('')}</select>
       ${existente ? '<div class="pm-mut" style="margin-top:4px">A loja já tem uma oferta relâmpago nessa janela: os produtos entram nela, sem criar outra.</div>' : ''}`}
@@ -1344,9 +1356,12 @@ async function criarFlash() {
   const c = st.cria; if (!c || c.enviando) return;
   const slot = (c.slots || []).find(s => String(s.timeslot_id) === c.slot);
   const l = selecionados();
-  if (!slot) return GLR.avisar('Escolha a janela da oferta.', 'info');
-  if (!l.length) return GLR.avisar('Adicione ao menos uma variação.', 'info');
-  if (l.some(x => x.e.chk.bloqueios.length)) return GLR.avisar('Corrija as linhas marcadas com ✕ antes de criar.', 'erro');
+  const faltas = faltasCria(c, l);
+  if (faltas.length) {
+    // o botão não fica apagado: o clique diz o que falta e leva até lá
+    document.getElementById(faltas[0].onde)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    return GLR.avisar(`Antes de enviar: ${faltas.map(f => f.txt).join('; ')}.`, 'erro');
+  }
   const existente = flashNaJanela(slot), conta = st.conta;
   const lim0 = num(c.limite);
   const porItem = {};

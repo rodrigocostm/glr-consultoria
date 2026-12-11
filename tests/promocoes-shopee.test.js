@@ -154,3 +154,18 @@ test('sugestão considera a taxa na nova faixa e não recomenda aumento, produto
  assert.deepEqual(calc.opcoesDescontoShopee({orig:102,atual:102,estoque:0},25,null,d,15),[]);
  assert.deepEqual(calc.opcoesDescontoShopee({orig:102,atual:102},null,null,d,15),[]);
 });
+
+test('oferta relâmpago: o que falta para enviar aparece em palavras, e o botão não fica apagado', () => {
+  const { faltasCria } = calc;
+  const slots = [{ timeslot_id: 531649205055659, start_time: 1, end_time: 2 }];
+  const ok = { it: { id: '58271153852', nome: 'Mesa' }, m: { id: 0, nome: '' }, e: { chk: { bloqueios: [] } } };
+  const erro = { it: { id: '22299875524', nome: 'Cadeira' }, m: { id: 7, nome: 'Preta' }, e: { chk: { bloqueios: ['informe o preço da oferta'] } } };
+  assert.deepEqual(faltasCria({ slots, slot: '531649205055659' }, [ok]), []);
+  assert.deepEqual(faltasCria({ slots, slot: '' }, [ok]).map(f => f.txt), ['escolha a janela no passo 1']);
+  assert.equal(faltasCria({ slots: null, slot: '' }, [ok])[0].txt, 'as janelas ainda estão carregando (passo 1)');
+  const f = faltasCria({ slots, slot: '531649205055659' }, [ok, erro]);
+  assert.equal(f[0].onde, 'pmc-22299875524-7');
+  assert.match(f[0].txt, /1 variação\(ões\) com ✕: Cadeira \(Preta\): informe o preço da oferta/);
+  const src = fs.readFileSync(path.join(__dirname, '../js/promocoes-shopee.js'), 'utf8');
+  assert.match(src, /\$\{c\.enviando \? 'disabled' : ''\} onclick="window\._pmcCriar\(\)"/);
+});
