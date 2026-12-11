@@ -751,6 +751,15 @@ async function _detectarPortalCliente(email) {
   if (!/^\/(index\.html)?$/.test(location.pathname)) return; // só o sistema (index.html)
   let minha = null; // lida depois da página carregar: os scripts abaixo deste ainda não existem agora
   let avisado = false, ultima = 0;
+  // Telas com trabalho ainda não enviado (oferta relâmpago montada, aplicação em massa no meio)
+  // se registram em window.glrTrabalhoAberto: a função devolve o que está aberto, ou nada.
+  // Enquanto houver, a contagem para (11/12/2026: a publicação do dia recarregou a aba e
+  // apagou a oferta relâmpago que estava sendo montada).
+  window.glrTrabalhoAberto = window.glrTrabalhoAberto || new Set();
+  function ocupado() {
+    for (const f of window.glrTrabalhoAberto) { try { const t = f(); if (t) return String(t); } catch (e) {} }
+    return null;
+  }
   async function recarregar() {
     try { await Promise.all(Object.values(_filaSync)); } catch (e) {} // termina de salvar antes
     if (_gravando > 0) { setTimeout(recarregar, 2000); return; }
@@ -766,9 +775,14 @@ async function _detectarPortalCliente(email) {
     el.querySelector('button').onclick = recarregar;
     document.body.appendChild(el);
     let s = 60;
+    const txt = el.querySelector('span');
     const t = setInterval(() => {
       // não recarrega no meio de um campo sendo digitado: espera sair dele
       const digitando = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      // nem com trabalho aberto na tela: espera terminar (o botão continua atualizando na hora)
+      const aberto = ocupado();
+      if (aberto) { s = 15; txt.textContent = `Nova versão do sistema. Atualizo quando você terminar: ${aberto}.`; return; }
+      if (!document.getElementById('glr-nv-seg')) txt.innerHTML = 'Nova versão do sistema. Atualizando em <b id="glr-nv-seg"></b>s…';
       if (!digitando) s--;
       const n = document.getElementById('glr-nv-seg'); if (n) n.textContent = Math.max(s, 0);
       if (s <= 0) { clearInterval(t); recarregar(); }

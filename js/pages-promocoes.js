@@ -687,6 +687,9 @@ const PM = (() => {
     if (!(await GLR.confirmar(`Aplicar ${TIPO[op.promo.type] || op.promo.type}${op.promo.name ? ' (' + op.promo.name + ')' : ''} em "${it.titulo.slice(0, 60)}" ${ML.ehPix(op.promo.type) ? '' : `a ${R(op.preco)}`}?${pixTxt}${reserva}${aviso}`))) return;
     aplicar(id);
   };
+  // Aplicação em massa no meio (conferência aberta ou enviando): a atualização automática espera
+  (window.glrTrabalhoAberto = window.glrTrabalhoAberto || new Set()).add(() =>
+    st.emLote ? 'a aplicação de promoções em massa' : ['calculando', 'conferir'].includes(st.massa?.etapa) ? 'a conferência das promoções em massa' : Object.values(st.aplicando).some(Boolean) ? 'a promoção sendo aplicada' : null);
   window._pmMarcar = (id, on) => { if (st.emLote) return; if (on) st.sel[id] = true; else delete st.sel[id]; render(); };
   window._pmMarcarTodos = on => {
     if (st.emLote) return;
