@@ -1388,6 +1388,13 @@ async function criarFlash() {
 }
 
 window._pmcAbrir = () => abrirCria();
+// Oferta relâmpago montada e ainda não enviada: a atualização automática do sistema espera
+// (sem isso, a publicação de uma versão nova recarregava a aba e apagava a oferta).
+(root.glrTrabalhoAberto = root.glrTrabalhoAberto || new Set()).add(() => {
+  const c = st.cria; if (!c) return null;
+  if (c.enviando) return 'o envio da oferta relâmpago';
+  return Object.keys(c.sel || {}).length ? 'a oferta relâmpago que está sendo montada' : null;
+});
 window._pmcTentarJanelas = () => { if (st.cria) { st.cria.slots = null; st.cria.slotsErro = null; render(); carregarSlots(); } };
 window._pmcFechar = () => { st.cria = null; render(); };
 window._pmcSlot = v => { st.cria.slot = String(v || ''); render(); };
