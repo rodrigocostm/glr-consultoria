@@ -13,7 +13,7 @@
 // pago (UNPAID) não entra — Vendas também não conta.
 // ============================================================
 const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
-const { conferirFreteCompartilhado, compradorNaOrdem } = require('./_ml-frete');
+const { conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador } = require('./_ml-frete');
 const { ratearFreteML, candidatosVendaDividida, grupoDoPack } = require('./_ml-rateio-frete');
 const { validarLote, auditarPedido } = require('./_ml-releitura-frete');
 const { waitUntil } = require('@vercel/functions');
@@ -389,7 +389,8 @@ function mapearPedidoML(contaId, o) {
     // Pedido pago com mais de um pagamento (saldo do Mercado Pago + cartão): o recebimento é a SOMA
     // dos pagamentos aprovados. Só o 1º virava "líquido" e o resto aparecia como frete (falso prejuízo).
     taxas: { tarifa_venda: r2(itens.reduce((s, i) => s + i.tarifa_venda * i.qtd, 0)), pack_id: o.pack_id || null, payment_id: o.payments?.[0]?.id || null,
-      ...(freteComprador > 0 && o.shipping?.id ? { ml_frete_comprador: freteComprador, ml_envio_id: String(o.shipping.id) } : {}),
+      ...(o.shipping?.id ? { ml_envio_id: String(o.shipping.id) } : {}),
+      ...(freteComprador > 0 && o.shipping?.id ? { ml_frete_comprador: freteComprador } : {}),
       ...(pagamentosAprovadosML(o).length > 1 ? { payment_ids: pagamentosAprovadosML(o) } : {}), ...(reembolsado > 0 ? { reembolsado } : {}),
       // venda que o ML dividiu em pacotes: o frete de todos vem num pedido só (ver _ml-rateio-frete)
       ...((o.tags || []).includes('splitted_order') ? { ml_dividido: true } : {}) },
@@ -419,6 +420,7 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
           if (tx.pag_ok === true) l.taxas.pag_ok = true;
           if (tx.ml_frete_conciliado) l.taxas.ml_frete_conciliado = tx.ml_frete_conciliado;
           if (tx.ml_frete_rateado) l.taxas.ml_frete_rateado = tx.ml_frete_rateado;
+          if (tx.ml_custos) l.taxas.ml_custos = tx.ml_custos;
         }
         if (tx?.ml_grupo_frete) l.taxas.ml_grupo_frete = tx.ml_grupo_frete;
       }
@@ -662,8 +664,64 @@ async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
     } catch (e) { falhas++; }
   }
   if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('ml', contaId, l.criado_em)); }
+  await conferirFreteCompradorML(apiKey, contaId, t, prazo).catch(e => console.warn('[sync-dados] frete do comprador ML', contaId, e.message));
   await ratearFretePorVendaML(apiKey, contaId, t, prazo).catch(e => console.warn('[sync-dados] rateio de frete ML', contaId, e.message));
   return linhas.length;
+}
+// Frete pago pelo comprador fora do pedido: o recebimento do produto vem com o envio
+// inteiro descontado e o frete aparecia maior do que o vendedor paga. Confere os pedidos
+// com frete no endpoint de custos do envio (mais novos primeiro, poucas consultas por
+// rodada) e marca cada um como conferido (taxas.ml_custos) para não reler.
+async function conferirFreteCompradorML(apiKey, contaId, t, prazo, limiteConsultas = 30) {
+  // Antigos: só abaixo de R$ 79 (onde o comprador paga o envio), para não gastar a
+  // integração; dos últimos 15 dias, todos com frete.
+  const recente = encodeURIComponent(new Date((t - 15 * DIA) * SEG).toISOString());
+  let rows = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&liquido=not.is.null&frete=gt.0&criado_em=gte.${desdeTaxas(t)}&or=(valor_bruto.lt.79,criado_em.gte.${recente})&taxas->>ml_custos=is.null&taxas->>ml_frete_conciliado=is.null&order=criado_em.desc,pedido_id&limit=300&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,liquido,frete,taxas`);
+  // lista cortada: tira o último segundo, que pode ter só parte de uma venda
+  if (rows.length === 300) { const ult = String(rows[rows.length - 1].criado_em).slice(0, 19); rows = rows.filter(p => String(p.criado_em).slice(0, 19) !== ult); }
+  // unidade = o grupo do rateio (frete já repartido entre pedidos), o carrinho ou o pedido
+  const unidades = new Map();
+  for (const p of rows) {
+    const tx = p.taxas || {};
+    const k = tx.ml_frete_rateado?.grupo ? 'r' + tx.ml_frete_rateado.grupo : tx.pack_id ? 'k' + tx.pack_id : 'p' + p.pedido_id;
+    if (!unidades.has(k)) unidades.set(k, []);
+    unidades.get(k).push(p);
+  }
+  const ler = path => mcpCall(apiKey, 'raw', { method: 'GET', path, meliUserId: contaId });
+  const linhas = [];
+  let consultas = 0;
+  for (const membros of unidades.values()) {
+    if (Date.now() > prazo || consultas >= limiteConsultas) break;
+    try {
+      // envio de cada pedido: gravado na leitura do pedido; nos antigos, relê o pedido
+      for (const p of membros) {
+        if (/^\d{1,20}$/.test(String(p.taxas?.ml_envio_id || ''))) continue;
+        consultas++;
+        const raw = await ler('/orders/' + p.pedido_id);
+        const o = raw?.data?.order || raw?.data || raw?.order || raw;
+        if (!o || String(o.id) !== String(p.pedido_id) || !/^\d{1,20}$/.test(String(o.shipping?.id || ''))) throw new Error('sem envio');
+        p.taxas = { ...(p.taxas || {}), ml_envio_id: String(o.shipping.id) };
+      }
+      const envios = [...new Set(membros.map(p => p.taxas.ml_envio_id))];
+      const custos = [];
+      for (const e of envios) {
+        consultas++;
+        const c = await ler('/shipments/' + e + '/costs');
+        custos.push(c?.data?.costs || c?.data || c?.costs || c);
+      }
+      const r = abaterFreteComprador(membros, custos, contaId);
+      if (!r) continue;
+      const porId = new Map(membros.map(p => [p.pedido_id, p]));
+      for (const l of r.linhas) {
+        const p = porId.get(l.pedido_id);
+        linhas.push({ marketplace: 'ml', conta_id: p.conta_id, pedido_id: p.pedido_id, criado_em: p.criado_em, situacao: p.situacao, valor_bruto: p.valor_bruto, liquido: l.liquido, frete: l.frete, taxas: l.taxas });
+      }
+    } catch (e) {
+      if (/limite|quota|429/i.test(e.message)) break;
+    }
+  }
+  if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('ml', contaId, l.criado_em)); }
+  return linhas.filter(l => l.taxas.ml_custos === 'corrigido').length;
 }
 // Carrinho ou venda dividida em pacotes: o ML tira o envio todo do recebimento de um
 // pedido só. Reparte o frete do grupo pelo valor de cada pedido (_ml-rateio-frete).
@@ -1935,6 +1993,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, brutoShopee, mapearPedidoTikTok };
+module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, conferirFreteCompradorML, brutoShopee, mapearPedidoTikTok };
 
 

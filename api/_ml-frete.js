@@ -53,4 +53,39 @@ function compradorNaOrdem(ordem) {
   const pago = centavos(ordem.paid_amount), bruto = centavos(ordem.total_amount);
   return pago != null && bruto != null && pago > bruto ? (pago - bruto) / 100 : null;
 }
-module.exports = { conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem };
+// Frete pago pelo comprador cobrado à parte: o pagamento do produto vem com o envio
+// inteiro descontado (o que o comprador pagou + o que cabe ao vendedor), e o que o
+// comprador pagou entra em outro pagamento, fora do pedido. O endpoint de custos do
+// envio diz quanto coube a cada lado. membros: pedidos que dividem esse frete (um
+// pedido, um carrinho, ou a venda dividida em pacotes); custos: um por envio.
+// Devolve { status, linhas } com liquido, frete e taxas novos de cada membro.
+function abaterFreteComprador(membros, custos, vendedorId) {
+  if (!Array.isArray(membros) || !membros.length || !Array.isArray(custos) || !custos.length) return null;
+  let comprador = 0, vendedor = 0;
+  for (const c of custos) {
+    const senders = c?.senders;
+    if (!Array.isArray(senders) || senders.length !== 1 || String(senders[0]?.user_id) !== String(vendedorId)) return null;
+    const rc = centavos(c?.receiver?.cost ?? 0), sc = centavos(senders[0].cost ?? 0);
+    if (rc == null || sc == null || rc < 0 || sc < 0) return null;
+    comprador += rc; vendedor += sc;
+  }
+  const lista = [...membros].sort((a, b) => String(a.pedido_id).localeCompare(String(b.pedido_id)));
+  if (lista.some(p => centavos(p.liquido) == null)) return null;
+  const fretes = lista.map(p => Math.max(0, centavos(p.frete) || 0));
+  const total = fretes.reduce((s, v) => s + v, 0);
+  const perto = (a, b) => Math.abs(a - b) <= 1;
+  const marcar = status => lista.map(p => ({ pedido_id: p.pedido_id, liquido: p.liquido, frete: p.frete, taxas: { ...(p.taxas || {}), ml_custos: status } }));
+  if (!(comprador > 0) || !perto(total, comprador + vendedor) || total <= 0)
+    return { status: perto(total, vendedor) ? 'ok' : 'nao_fechou', linhas: marcar(perto(total, vendedor) ? 'ok' : 'nao_fechou') };
+  // tira a parte do comprador do frete de cada membro, na proporção do frete de cada um
+  let resto = comprador;
+  const comprovacao = { fonte: 'custos_mercado_envios', frete_total: total / 100, frete_comprador: comprador / 100, frete_vendedor: vendedor / 100 };
+  const linhas = lista.map((p, i) => {
+    const tira = i === lista.length - 1 ? resto : Math.round(comprador * fretes[i] / total);
+    resto -= tira;
+    return { pedido_id: p.pedido_id, liquido: (centavos(p.liquido) + tira) / 100, frete: (fretes[i] - tira) / 100,
+      taxas: { ...(p.taxas || {}), ml_custos: 'corrigido', ml_frete_conciliado: { ...comprovacao, liquido_anterior: centavos(p.liquido) / 100 } } };
+  });
+  return { status: 'corrigido', linhas };
+}
+module.exports = { conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador };
