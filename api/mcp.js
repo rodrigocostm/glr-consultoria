@@ -38,6 +38,7 @@ const ACOES_EQUIPE = new Set([
   'amazon_get_order_items','amazon_list_financial_events','amazon_list_orders',
   'category_attributes','create_item','describe_action','get_description','get_shipment',
   'list_actions','magalu_list_orders',
+  'magalu_get_sku', // Produtos: nome (cor) das variações da Magalu — só leitura
   'ml_add_promotion_items','ml_ads_accounts','ml_ads_get_ad','ml_ads_items','ml_ads_metrics','ml_ads_update_campaign',
   'ml_affiliate_performance','ml_affiliate_report','ml_answer_question','ml_catalog_optin','ml_catalog_price_to_win',
   'ml_category_detail','ml_create_coupon','ml_list_promotions','ml_listing_fees','ml_promotion_items',
@@ -110,6 +111,8 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
   // Amazon (ASIN) e Magalu (nome do produto: o id do item muda a cada pedido) só se comprovam
   // pela venda registrada nesta loja; não têm variação.
   const soVendas = mkt==='amazon'||mkt==='magalu';
+  // Variação: número (ML/Shopee/TikTok) ou, na Magalu, o SKU de cada cor; a Amazon não tem.
+  const VARIACAO = mkt==='magalu' ? /^[A-Za-z0-9._-]{1,100}$/ : /^[0-9]{1,30}$/;
   const idValido = id => mkt==='ml' ? /^MLB[0-9]{1,30}$/.test(id) : mkt==='amazon' ? /^[A-Z0-9]{10}$/.test(id)
     : mkt==='magalu' ? id.length>0 && id.length<=200 && id===id.trim() && !/[\u0000-\u001f\u007f]/.test(id) : /^[0-9]{1,30}$/.test(id);
   const itens = Array.isArray(p.itens) ? p.itens : [];
@@ -117,7 +120,7 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
   const valorDe = new Map(), porAnuncio=new Map(), chaveGravada=new Map();
   for (const it of itens) {
     const id=String(it?.id??''), v=it?.valor, variacao=String(it?.variacaoId??'');
-    if(variacao&&(soVendas||!/^[0-9]{1,30}$/.test(variacao)))throw new Error('Variação inválida');
+    if(variacao&&(mkt==='amazon'||!VARIACAO.test(variacao)))throw new Error('Variação inválida');
     if (!idValido(id) || typeof v!=='number' || !Number.isFinite(v) || v<0.01 || v>1e6) throw new Error('Informe um custo válido e maior que zero');
     const chave=variacao?id+'#'+variacao:id;
     valorDe.set(chave, Math.round(v * 100) / 100);
@@ -187,7 +190,7 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
         const variants=confirmados.get(id)||new Set();
         for(const v of (Array.isArray(item.variacoes)?item.variacoes:[])){
           const variacao=String(v?.id??'');
-          if(/^[0-9]{1,30}$/.test(variacao)&&Number(v.unidades)>0)variants.add(variacao);
+          if(VARIACAO.test(variacao)&&Number(v.unidades)>0)variants.add(variacao);
         }
         confirmados.set(id,variants);
       }

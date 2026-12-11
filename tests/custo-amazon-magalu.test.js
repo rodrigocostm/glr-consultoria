@@ -89,11 +89,13 @@ test('sistema: Amazon e Magalu entram pelas vendas de 90 dias; Magalu agrupa pel
  const _sb={from:()=>{const q={mkt:'',select(){return q},eq(c,v){if(c==='marketplace')q.mkt=v;return q},in(){return q},gte(){return q},range:async()=>({data:pedidos[q.mkt]||[],error:null})};return q;}};
  const st={anuncios:[],contas:[{mkt:'amazon',id:'A1',nome:'Amazon'},{mkt:'magalu',id:'GENPUB.1',nome:'Magalu'}]};
  let raw=0;
- const somar=vm.runInNewContext(fn+';somarVendidosSemAnuncio',{portal:false,_sb,st,geracao:1,Map,Set,Date,MarketplaceAPI:{call:async()=>{raw++;return {}}},SO_VENDAS:new Set(['amazon','magalu'])});
+ const somar=vm.runInNewContext(fn+';somarVendidosSemAnuncio',{portal:false,_sb,st,geracao:1,Map,Set,Date,MarketplaceAPI:{call:async()=>{raw++;return {}}},SO_VENDAS:new Set(['amazon','magalu']),SKU_MAGALU:/^[A-Za-z0-9._-]{1,100}$/,nomearVariacoesMagalu:async l=>{for(const a of l)for(const v of a.variacoes)v.nome='Cor '+v.id;}});
  await somar(1);
  const amz=st.anuncios.find(a=>a.mkt==='amazon'), mgl=st.anuncios.filter(a=>a.mkt==='magalu');
  assert.equal(amz.id,'B0G3Y8W66P');assert.equal(amz.vendidos90,3);assert.equal(amz.soVendas,true);assert.equal(amz.imagem,'a.jpg');
  assert.equal(mgl.length,1);assert.equal(mgl[0].id,'Painel X');assert.equal(mgl[0].vendidos90,3);assert.equal(mgl[0].conta,'GENPUB.1');
+ assert.deepEqual(JSON.parse(JSON.stringify(mgl[0].variacoes)),[{id:'S2',sku:'S2',nome:'Cor S2',vendidos:2},{id:'S1',sku:'S1',nome:'Cor S1',vendidos:1}]);
+ assert.equal(amz.variacoes,undefined,'Amazon: cada cor já é um ASIN próprio');
  assert.equal(raw,0,'não busca foto no Mercado Livre com conta da Amazon');
 });
 

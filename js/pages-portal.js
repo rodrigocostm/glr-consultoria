@@ -70,7 +70,7 @@ function _portalCatalogoCusto() {
 // Custo dos produtos do pedido = custo unitário (lançado no pedido ou do catálogo) × quantidade, item a item
 function _portalCustoProdutos(p, custoManual) {
   const itens = (p.itens && p.itens.length ? p.itens : [{ nome: p.produto, qtd: p.qtd }])
-    .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', variacao_id: i.variacaoId || '', nome: i.nome, qtd: i.qtd }));
+    .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', variacao_id: i.variacaoId || '', nome: i.nome, qtd: i.qtd, sku: i.sku || '' }));
   if (window.BaseDados?.custoProdutosPedido)
     return BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itens, custoManual, _portalCatalogoCusto(), p.id);
   return (parseFloat(custoManual) || 0) * (parseInt(p.qtd) || 1);

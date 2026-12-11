@@ -1,6 +1,6 @@
 -- Retorna só totais por anúncio das contas do portal da sessão; não expõe pedidos.
 -- Amazon: anúncio = ASIN. Magalu: o id do item muda a cada pedido, então o produto é o nome
--- (o mesmo que Vendas/Financeiro usam para achar o custo).
+-- (o mesmo que Vendas/Financeiro usam para achar o custo), e cada cor (variação) é o SKU.
 create or replace function public.glr_portal_produtos_vendidos()
 returns jsonb
 language sql
@@ -16,7 +16,7 @@ as $$
       case when p.marketplace='magalu' then btrim(left(btrim(i.item->>'nome'),200)) else i.item->>'item_id' end as id,
       left(max(nullif(i.item->>'nome','')),200) as nome,
       left(max(nullif(i.item->>'sku','')),100) as sku,
-      case when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end as variacao_id,
+      case when p.marketplace='magalu' then (case when i.item->>'sku' ~ '^[A-Za-z0-9._-]{1,100}$' then i.item->>'sku' else '' end) when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end as variacao_id,
       left(max(nullif(i.item->>'variacao','')),120) as variacao_nome,
       case when p.marketplace='tiktok' and coalesce(i.item->>'variacao_id','')='' then left(coalesce(i.item->>'sku',''),100) else '' end as sku_historico,
       sum(case when i.item->>'qtd' ~ '^[1-9][0-9]{0,6}$' then (i.item->>'qtd')::bigint else 1 end) as unidades
@@ -34,7 +34,7 @@ as $$
         or (p.marketplace='magalu' and coalesce(btrim(i.item->>'nome'),'') <> '' and i.item->>'nome' !~ '[[:cntrl:]]'))
     group by p.marketplace,p.conta_id,
       case when p.marketplace='magalu' then btrim(left(btrim(i.item->>'nome'),200)) else i.item->>'item_id' end,
-      case when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end,
+      case when p.marketplace='magalu' then (case when i.item->>'sku' ~ '^[A-Za-z0-9._-]{1,100}$' then i.item->>'sku' else '' end) when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end,
       case when p.marketplace='tiktok' and coalesce(i.item->>'variacao_id','')='' then left(coalesce(i.item->>'sku',''),100) else '' end
   ), agrupado as (
     select marketplace,conta_id,id,max(nome) nome,max(sku) sku,sum(unidades) unidades,
