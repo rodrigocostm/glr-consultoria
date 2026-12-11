@@ -88,35 +88,44 @@ test('aplica uma campanha em massa só nos marcados que batem a margem, um por v
   assert.match(t.tela(), /Aplicado: Campanha ML a R\$\s*90,00/);
 });
 
-test('desconto próprio com % igual para todos e falha mostrada por anúncio', async () => {
+test('margem antes de Ads desejada: o sistema acha o preço de cada anúncio, e a falha aparece por anúncio', async () => {
+  // preço 100, tarifa 10%, sem frete, custo 50: para 30% de margem, 0,9p − 50 = 0,3p → p = R$ 83,34
   const t = montar({ custos: { MLB1: 50, MLB2: 50, MLB3: 50, MLB4: 50 }, falhar: new Set(['MLB2']) });
   await esperar(() => /Aplicar em massa/.test(t.tela()));
   t.ctx._pmMarcarTodos(true);
   t.ctx._pmMassaAlvo('PRICE_DISCOUNT');
-  assert.match(t.tela(), /placeholder="recomendado"/);
-  t.ctx._pmMassaPct('10');
+  assert.match(t.tela(), /Margem antes de Ads <input class="pm-pct"/);
+  assert.doesNotMatch(t.tela(), /Desconto <input/);
+  t.ctx._pmMassaMargem('30');
   t.ctx._pmMassaRevisar();
   await esperar(() => /Confira antes de enviar/.test(t.tela()));
-  assert.match(t.tela(), /com 10% de desconto/);
+  assert.match(t.tela(), /preço de cada anúncio para 30% de margem antes de Ads/);
   assert.match(t.tela(), /<b>4<\/b> vão receber/);
+  assert.match(t.tela(), /R\$\s*83,34<\/b> <span class="pm-mut">−17%/);
+  assert.match(t.tela(), />30,0%</);
   t.ctx._pmMassaEnviar();
   await esperar(() => /Resultado da aplicação em massa/.test(t.tela()));
-  assert.deepEqual(t.enviados.map(e => e.preco), [90, 90, 90, 90]);
+  assert.deepEqual(t.enviados.map(e => e.preco), [83.34, 83.34, 83.34, 83.34]);
   assert.match(t.tela(), /<b>1<\/b> falharam/);
   assert.match(t.tela(), /item not allowed/);
-  assert.match(t.tela(), /Revisar de novo os 1 que não entraram/);
 });
 
-test('desconto fora da faixa do ML fica de fora com o motivo', async () => {
-  const t = montar({ custos: { MLB1: 10 } });
+test('margem que nenhum preço permitido alcança fica de fora; margem abaixo da mínima nem calcula', async () => {
+  const t = montar({ custos: { MLB1: 85 } });
   await esperar(() => /Aplicar em massa/.test(t.tela()));
   t.ctx._pmMarcar('MLB1', true);
-  t.ctx._pmMassaAlvo('PRICE_DISCOUNT'); t.ctx._pmMassaPct('60');
+  t.ctx._pmMassaAlvo('PRICE_DISCOUNT'); t.ctx._pmMassaMargem('20');
   t.ctx._pmMassaRevisar();
   await esperar(() => /Confira antes de enviar/.test(t.tela()));
   assert.match(t.tela(), /<b>0<\/b> vão receber/);
   t.ctx._pmMassaVerFora();
-  assert.match(t.tela(), /o ML aceita de R\$\s*50,00 a R\$\s*99,00/);
+  // no maior preço aceito (R$ 99): (99 − 9,90 − 85) ÷ 99 = 4,1%
+  assert.match(t.tela(), /não chega a 20% nem com o menor desconto que o ML aceita \(R\$\s*99,00\): ali a margem é 4,1%/);
+  t.ctx._pmMassaMargem('10');
+  t.ctx._pmMassaRevisar();
+  await esperar(() => t.avisos.length > 0);
+  assert.match(t.avisos.at(-1), /abaixo da margem mínima da tela \(15%\)/);
+  assert.equal(t.enviados.length, 0);
 });
 
 test('Desconto no Pix: margem desconta a parte do vendedor e a adesão vai pela ação do servidor', async () => {
