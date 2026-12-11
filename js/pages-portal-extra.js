@@ -27,6 +27,7 @@
   const COR = { ml: '#d9a400', shopee: '#ee4d2d', amazon: '#ff9900', tiktok: '#06b6d4', magalu: '#0086ff', shein: '#6b7280' };
   const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
   const ehPortal = () => !!window._portalConfig;
+  const somenteMes = () => window.PortalPeriodo?.restrito(window._portalConfig) === true;
 
   // Lojas que o usuário pode ver: portal = as contas do acesso; equipe = o cliente em foco
   // opc.carteira: equipe sem cliente em foco vê todas as lojas da base
@@ -98,12 +99,12 @@
 
   // ── ADS (visão geral) ─────────────────────────────────────────
   Router.register('meus-ads', async (params, el) => {
-    const st = { per: (() => { try { return localStorage.getItem('glr_px_ads_per') || 'mes'; } catch (e) { return 'mes'; } })(), lojas: [] };
+    const st = { per: somenteMes() ? 'mes' : (() => { try { return localStorage.getItem('glr_px_ads_per') || 'mes'; } catch (e) { return 'mes'; } })(), lojas: [] };
     el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>ADS</h1><p>Quanto foi investido em anúncios pagos, quanto eles venderam e quanto pesam no faturamento das suas lojas.</p></div><div class="px-per" id="px-per"></div></div><div id="px-root"><div class="card px-vazio">Carregando…</div></div></div>`;
     try { st.lojas = await lojasDoAcesso(); } catch (e) { el.querySelector('#px-root').innerHTML = `<div class="card px-vazio">Não consegui ler os dados: ${h(e.message)}</div>`; return; }
     function render() {
       const root = el.querySelector('#px-root'); if (!root) return;
-      el.querySelector('#px-per').innerHTML = [['mes', 'Mês atual'], ['30', '30 dias'], ['7', '7 dias']].map(([k, t]) => `<button class="${st.per === k ? 'on' : ''}" onclick="window._pxAdsPer('${k}')">${t}</button>`).join('');
+      el.querySelector('#px-per').innerHTML = (somenteMes() ? [['mes', 'Mês atual']] : [['mes', 'Mês atual'], ['30', '30 dias'], ['7', '7 dias']]).map(([k, t]) => `<button class="${st.per === k ? 'on' : ''}" onclick="window._pxAdsPer('${k}')">${t}</button>`).join('');
       if (semCliente()) { root.innerHTML = vazioSemCliente(); return; }
       if (!st.lojas.length) { root.innerHTML = '<div class="card px-vazio">Nenhuma loja com dados ainda.</div>'; return; }
       const ate = hojeIso(), de = st.per === 'mes' ? ate.slice(0, 8) + '01' : somaDias(ate, -(parseInt(st.per) - 1));
@@ -114,12 +115,12 @@
       const diasMes = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate(), diasAnt = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
       const iso = (m, d) => new Date(Date.UTC(ano, mes + m, d, 12)).toISOString().slice(0, 10);
       const diaSoma = d => linhas.reduce((s, l) => { const v = l.info?.dias?.[d] || {}; return { ads: s.ads + (+v.ads || 0), gmv: s.gmv + (+v.ads_gmv || 0), fat: s.fat + (+v.faturamento || 0) }; }, { ads: 0, gmv: 0, fat: 0 });
-      const serie = f => ({ cur: Array.from({ length: diaH }, (_, i) => f(diaSoma(iso(0, i + 1)))), prev: Array.from({ length: diasAnt }, (_, i) => f(diaSoma(iso(-1, i + 1)))) });
+      const serie = f => ({ cur: Array.from({ length: diaH }, (_, i) => f(diaSoma(iso(0, i + 1)))), prev: somenteMes() ? [] : Array.from({ length: diasAnt }, (_, i) => f(diaSoma(iso(-1, i + 1)))) });
       const fin = v => v == null || !isFinite(v) ? null : v;
       const compR = v => v >= 1000 ? `R$ ${(v / 1000).toFixed(v >= 10000 ? 0 : 1).replace('.', ',')} mil` : `R$ ${Math.round(v)}`;
       const graf = window.AdsResumo ? AdsResumo.render({
-        chave: 'portal-ads', titulo: 'Por dia', sub: 'linha cheia = este mês · tracejada = mês passado', cor: 'var(--accent)', aoMudar: render,
-        nomeCur: hj.toLocaleString('pt-BR', { month: 'long', timeZone: 'UTC' }), nomePrev: new Date(Date.UTC(ano, mes - 1, 1)).toLocaleString('pt-BR', { month: 'long', timeZone: 'UTC' }), diasMes, diasAnt,
+        chave: 'portal-ads', titulo: 'Por dia', sub: somenteMes() ? 'mês atual' : 'linha cheia = este mês · tracejada = mês passado', cor: 'var(--accent)', aoMudar: render,
+        nomeCur: hj.toLocaleString('pt-BR', { month: 'long', timeZone: 'UTC' }), nomePrev: somenteMes() ? '' : new Date(Date.UTC(ano, mes - 1, 1)).toLocaleString('pt-BR', { month: 'long', timeZone: 'UTC' }), diasMes, diasAnt: somenteMes() ? 0 : diasAnt,
         mets: [{ k: 'invest', rot: 'Investimento', val: R$(T.ads) }, { k: 'vendas', rot: 'Vendas por ADS', val: R$(T.gmv) }, { k: 'acos', rot: 'ACOS', val: pct(acos) }, { k: 'roas', rot: 'ROAS', val: T.ads > 0 ? roasX(T.gmv / T.ads) : '—' }, { k: 'fat', rot: 'Faturamento', val: R$(T.fat) }, { k: 'tacos', rot: 'TACOS', val: pct(tacos) }],
         series: {
           invest: { rot: 'Investimento', fmt: R$, eixo: compR, ...serie(x => fin(x.ads)) },
@@ -145,7 +146,7 @@
           <tbody>${linhas.sort((a, b) => b.t.ads - a.t.ads).map(l => { const a = l.comAds ? l.t.ads : null, g = l.comAds ? l.t.ads_gmv : null; return `<tr><td><span class="px-tag" style="--c:${COR[l.mkt] || 'var(--accent)'}">${h(MKT[l.mkt] || l.mkt)}</span> ${h(l.nome)}</td><td class="num">${R$(a)}</td><td class="num">${R$(g)}</td><td class="num">${g > 0 ? pct(a / g * 100) : '—'}</td><td class="num">${a > 0 ? roasX(g / a) : '—'}</td><td class="num">${R$(l.t.faturamento)}</td><td class="num">${l.t.faturamento > 0 && a != null ? pct(a / l.t.faturamento * 100) : '—'}</td></tr>`; }).join('')}</tbody>
         </table></div><p class="px-nota">ADS da Shopee inclui o GMV Max. Os ajustes nas campanhas são feitos pela equipe da GLR.</p></section>`;
     }
-    window._pxAdsPer = k => { st.per = k; try { localStorage.setItem('glr_px_ads_per', k); } catch (e) {} render(); };
+    window._pxAdsPer = k => { if (somenteMes()) return; st.per = k; try { localStorage.setItem('glr_px_ads_per', k); } catch (e) {} render(); };
     render();
   });
 
@@ -196,7 +197,7 @@
   }
 
   function htmlUf(st, lojas) {
-    const pers = [['mes', 'Mês atual'], ['30', '30 dias'], ['90', '90 dias']];
+    const pers = somenteMes() ? [['mes', 'Mês atual']] : [['mes', 'Mês atual'], ['30', '30 dias'], ['90', '90 dias']];
     const mkts = [...new Set(lojas.map(l => l.mkt))].filter(Boolean);
     const botoes = `<div class="px-per">${pers.map(([k, t]) => `<button class="${st.per === k ? 'on' : ''}" onclick="window._pxUfPer('${k}')">${t}</button>`).join('')}</div>
       ${mkts.length > 1 ? `<div class="px-per" style="margin-top:6px">${[['todos', 'Todos'], ...mkts.map(m => [m, MKT[m] || m])].map(([k, t]) => `<button class="${st.mkt === k ? 'on' : ''}" onclick="window._pxUfMkt('${k}')">${h(t)}</button>`).join('')}</div>` : ''}`;
@@ -238,7 +239,7 @@
 
   async function montarUf(el, lojas) {
     const box = el.querySelector('#px-uf'); if (!box) return;
-    const st = { per: lerLS('glr_px_uf_per', '30'), mkt: lerLS('glr_px_uf_mkt', 'todos'), todos: false, linhas: null, erro: null };
+    const st = { per: somenteMes() ? 'mes' : lerLS('glr_px_uf_per', '30'), mkt: lerLS('glr_px_uf_mkt', 'todos'), todos: false, linhas: null, erro: null };
     if (st.mkt !== 'todos' && !lojas.some(l => l.mkt === st.mkt)) st.mkt = 'todos';
     const render = () => { const b = el.querySelector('#px-uf'); if (b) b.innerHTML = htmlUf(st, lojas); };
     let vez = 0;
@@ -257,7 +258,7 @@
       }
       render();
     }
-    window._pxUfPer = k => { st.per = k; gravarLS('glr_px_uf_per', k); carregar(); };
+    window._pxUfPer = k => { if (somenteMes()) return; st.per = k; gravarLS('glr_px_uf_per', k); carregar(); };
     window._pxUfMkt = k => { st.mkt = k; st.todos = false; gravarLS('glr_px_uf_mkt', k); render(); };
     window._pxUfTodos = () => { st.todos = !st.todos; render(); };
     await carregar();
@@ -265,7 +266,7 @@
 
   // ── Analítico ─────────────────────────────────────────────────
   Router.register('meu-analitico', async (params, el) => {
-    el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>Analítico</h1><p>Como as suas vendas estão evoluindo mês a mês, em cada marketplace, por dia da semana, e quanto foi cancelado ou devolvido.</p></div></div><div id="px-root"><div class="card px-vazio">Carregando…</div></div></div>`;
+    el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>Analítico</h1><p>${somenteMes() ? 'Faturamento, pedidos e devoluções do mês atual, por marketplace e dia da semana.' : 'Como as suas vendas estão evoluindo mês a mês, em cada marketplace, por dia da semana, e quanto foi cancelado ou devolvido.'}</p></div></div><div id="px-root"><div class="card px-vazio">Carregando…</div></div></div>`;
     let lojas;
     const carteira = !ehPortal() && !GLR.ctx?.cliente?.();
     try { lojas = await lojasDoAcesso({ carteira: true }); } catch (e) { el.querySelector('#px-root').innerHTML = `<div class="card px-vazio">Não consegui ler os dados: ${h(e.message)}</div>`; return; }
@@ -277,7 +278,8 @@
     const meses = {}, porMkt = {}, semana = Array.from({ length: 7 }, () => ({ fat: 0, ped: 0 }));
     let primeiroDia = null;
     for (const l of lojas) for (const [d, v] of Object.entries(l.info?.dias || {})) {
-      if (!BaseDados.cobre(l.info, d)) continue;
+      if (somenteMes() && !d.startsWith(hojeIso().slice(0, 7) + '-')) continue;
+      if (!somenteMes() && !BaseDados.cobre(l.info, d)) continue;
       primeiroDia = !primeiroDia || d < primeiroDia ? d : primeiroDia;
       const m = d.slice(0, 7), x = meses[m] || (meses[m] = { fat: 0, ped: 0, un: 0, ads: 0, canc: 0, dev: 0, liq: 0, comLiq: 0, mkt: {} });
       const fat = +v.faturamento || 0;
@@ -299,6 +301,7 @@
     // Por loja: mês atual × mesmo período do mês passado (dia 1 até hoje), ticket e perdas
     function porLoja() {
       if (lojas.length < 2) return '';
+      if (somenteMes()) return ''; // sem as colunas comparativas por loja
       const hoje = hojeIso(), ini = atual + '-01';
       const dA = new Date(`${ini}T12:00:00Z`); dA.setUTCMonth(dA.getUTCMonth() - 1);
       const iniAnt = dA.toISOString().slice(0, 10), diasAnt = new Date(Date.UTC(dA.getUTCFullYear(), dA.getUTCMonth() + 1, 0)).getUTCDate();
@@ -329,7 +332,7 @@
       <div class="px-grid">
         <section class="card px-card"><h3>Faturamento por mês</h3><div class="px-sub">sem cancelados e devoluções · mês atual parcial</div>${barras(ord.map(m => ({ rot: rotM(m), v: meses[m].fat })), { fmt: R0 })}</section>
         <section class="card px-card"><h3>Pedidos e unidades por mês</h3><div class="px-leg"><span><i style="background:var(--accent)"></i>pedidos</span><span><i style="background:#10b981"></i>unidades</span></div>${barras(ord.map(m => ({ rot: rotM(m), v: meses[m].ped, v2: meses[m].un })), { cor2: '#10b981' })}</section>
-        <section class="card px-card"><h3>Faturamento por marketplace</h3><div class="px-sub">mês a mês</div>
+        <section class="card px-card"><h3>Faturamento por marketplace</h3><div class="px-sub">${somenteMes() ? 'mês atual' : 'mês a mês'}</div>
           <div class="px-leg">${Object.keys(porMkt).map(k => `<span><i style="background:${COR[k] || '#888'}"></i>${h(MKT[k] || k)}</span>`).join('')}</div>
           ${ord.map(m => { const tot = meses[m].fat || 1; return `<div style="display:grid;grid-template-columns:48px 1fr 90px;gap:8px;align-items:center;margin:6px 0;font-size:12px"><span style="color:var(--text-muted)">${rotM(m)}</span><div class="px-barra">${Object.entries(meses[m].mkt).map(([k, v]) => `<i style="width:${v / tot * 100}%;background:${COR[k] || '#888'}" title="${h(MKT[k] || k)}: ${R0(v)}"></i>`).join('')}</div><span style="text-align:right;font-variant-numeric:tabular-nums">${R0(meses[m].fat)}</span></div>`; }).join('')}
           <div class="px-tab-w" style="margin-top:8px"><table class="px-tab" data-todas-colunas><thead><tr><th>Marketplace</th><th class="num">Contas</th><th class="num">Faturamento (período)</th><th class="num">% do total</th></tr></thead><tbody>${Object.entries(porMkt).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<tr><td><span class="px-tag" style="--c:${COR[k] || 'var(--accent)'}">${h(MKT[k] || k)}</span></td><td class="num">${contasMkt[k] ? N(contasMkt[k]) : '—'}</td><td class="num">${R$(v)}</td><td class="num">${pct(v / totMkt * 100)}</td></tr>`).join('')}</tbody></table></div></section>
@@ -341,7 +344,7 @@
           <tbody>${ord.slice().reverse().map(m => { const x = meses[m]; return `<tr><td>${rotM(m)}</td><td class="num">${R0(x.fat)}</td><td class="num">${N(x.ped)}</td><td class="num">${R$(tk(x))}</td><td class="num">${R0(x.ads)}</td><td class="num">${x.fat > 0 ? pct(x.ads / x.fat * 100) : '—'}</td><td class="num" title="o que cai na conta depois das taxas dos marketplaces (pedidos já conferidos)">${x.comLiq ? R0(x.liq) : '—'}</td></tr>`; }).join('')}</tbody></table></div></section>
         ${porLoja()}
       </div>
-      <p class="px-nota">Fonte: a base de vendas da GLR, desde ${primeiroDia ? primeiroDia.split('-').reverse().join('/') : '—'} (a base guarda os últimos ~3 meses). Faturamento sem cancelados e devoluções. Para lucro por produto, veja Financeiro.</p>`;
+      <p class="px-nota">Fonte: a base de vendas da GLR, desde ${primeiroDia ? primeiroDia.split('-').reverse().join('/') : '—'}  ${somenteMes() ? '(apenas mês atual)' : '(a base guarda os últimos ~3 meses)'}. Faturamento sem cancelados e devoluções. Para lucro por produto, veja Financeiro.</p>`;
     montarUf(el, lojas);
   });
 
@@ -351,15 +354,17 @@
   // copiada pela GLR ao liberar o módulo — o portal não lê as metas internas.
   Router.register('minha-projecao', async (params, el) => {
     const cfg = window._portalConfig || {};
-    el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>Projeção do mês</h1><p>Quanto as suas lojas devem faturar até o fim do mês no ritmo atual, contra o mês passado e a meta.</p></div></div><div id="px-root"><div class="card px-vazio">Carregando…</div></div></div>`;
+    el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>Projeção do mês</h1><p>${somenteMes() ? 'Projeção do mês atual e progresso da meta.' : 'Quanto as suas lojas devem faturar até o fim do mês no ritmo atual, contra o mês passado e a meta.'}</p></div></div><div id="px-root"><div class="card px-vazio">Carregando…</div></div></div>`;
     let lojas;
     try { lojas = await lojasDoAcesso(); } catch (e) { el.querySelector('#px-root').innerHTML = `<div class="card px-vazio">Não consegui ler os dados: ${h(e.message)}</div>`; return; }
     const root = el.querySelector('#px-root');
     if (semCliente()) { root.innerHTML = vazioSemCliente(); return; }
     if (!lojas.length) { root.innerHTML = '<div class="card px-vazio">Nenhuma loja com dados ainda.</div>'; return; }
     const hoje = hojeIso(), ontem = somaDias(hoje, -1);
-    const ano = +ontem.slice(0, 4), mes = +ontem.slice(5, 7), dd = +ontem.slice(8, 10);
-    const diasMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate(), mesIni = ontem.slice(0, 8) + '01';
+    const ref = somenteMes() ? hoje : ontem;
+    const ano = +ref.slice(0, 4), mes = +ref.slice(5, 7), mesIni = ref.slice(0, 8) + '01';
+    const dd = ontem < mesIni ? 0 : +ontem.slice(8, 10);
+    const diasMes = new Date(Date.UTC(ano, mes, 0)).getUTCDate();
     const antIni = new Date(Date.UTC(ano, mes - 2, 1)).toISOString().slice(0, 10), antFim = new Date(Date.UTC(ano, mes - 1, 0)).toISOString().slice(0, 10);
     const antDias = +antFim.slice(8, 10), antMesmo = antIni.slice(0, 8) + String(Math.min(dd, antDias)).padStart(2, '0');
     const soma = (de, ate) => lojas.reduce((t, l) => { const x = BaseDados.somar(l.info, de, ate); for (const k of Object.keys(x)) t[k] = (t[k] || 0) + x[k]; return t; }, {});
@@ -377,7 +382,7 @@
     const sinal = v => v == null ? '—' : `${v > 0 ? '+' : ''}${pct(v)}`;
     // ritmo: acumulado por dia (mês atual × mês passado) e a linha da projeção até o fim do mês
     const acum = (de, dias) => { let a = 0; return Array.from({ length: dias }, (_, i) => { const d = somaDias(de, i); a += soma(d, d).faturamento; return a; }); };
-    const atual = acum(mesIni, dd), passado = acum(antIni, antDias);
+    const atual = acum(mesIni, dd), passado = somenteMes() ? [] : acum(antIni, antDias);
     const W = 960, H = 260, P = 64, maxV = Math.max(1, proj || 0, ...passado, meta || 0) * 1.05;
     const X = i => P + (W - P - 8) * (i / Math.max(1, diasMes - 1)), Y = v => H - 22 - (H - 40) * (v / maxV);
     const linha = (arr, n) => arr.slice(0, n).map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
@@ -385,7 +390,7 @@
     const graf = `<div class="px-graf"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="faturamento acumulado do mês">
       ${marcas.map(v => `<line x1="${P}" x2="${W - 8}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--border)"/><text x="${P - 6}" y="${Y(v) + 4}" text-anchor="end" class="px-gx">${v >= 1e6 ? `${(v / 1e6).toFixed(1).replace('.', ',')} mi` : v >= 1000 ? `${Math.round(v / 1000)} mil` : Math.round(v)}</text>`).join('')}
       ${meta ? `<line x1="${P}" x2="${W - 8}" y1="${Y(meta)}" y2="${Y(meta)}" stroke="#f59e0b" stroke-dasharray="2 4"/><text x="${W - 10}" y="${Y(meta) - 4}" text-anchor="end" class="px-gt" style="fill:#f59e0b">meta</text>` : ''}
-      <path d="${linha(passado, Math.min(passado.length, diasMes))}" fill="none" stroke="var(--text-muted)" stroke-width="1.5"/>
+      ${somenteMes() ? '' : `<path d="${linha(passado, Math.min(passado.length, diasMes))}" fill="none" stroke="var(--text-muted)" stroke-width="1.5"/>`}
       <path d="${linha(atual, atual.length)}" fill="none" stroke="var(--accent)" stroke-width="2.5"/>
       ${proj && dd ? `<path d="M${X(dd - 1)},${Y(m.faturamento)} L${X(diasMes - 1)},${Y(proj)}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 5"/><circle cx="${X(diasMes - 1)}" cy="${Y(proj)}" r="4" fill="var(--accent)"/>` : ''}
       ${[1, 10, 20, diasMes].map(d => `<text x="${X(d - 1)}" y="${H - 6}" text-anchor="middle" class="px-gx">${d}</text>`).join('')}
@@ -393,12 +398,12 @@
     const porLoja = lojas.map(l => { const x = BaseDados.somar(l.info, mesIni, ontem); return { l, fat: x.faturamento, proj: fator ? x.faturamento * fator : null }; }).sort((a, b) => b.fat - a.fat);
     root.innerHTML = `
       <section class="card px-card" style="margin-bottom:14px">
-        <div class="px-sub">Projeção de ${['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][mes - 1]} · faturado até ${dm(ontem)} (dia ${dd} de ${diasMes})</div>
+        <div class="px-sub">Projeção de ${['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'][mes - 1]} · ${dd ? 'faturado até ' + dm(ontem) + ' (dia ' + dd + ' de ' + diasMes + ')' : 'aguardando o fechamento do primeiro dia'}</div>
         <div style="display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:flex-end">
           <div><div style="font-size:34px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums">${R0(proj)}</div><div class="px-sub" style="margin:0">Faturado até agora: <b style="color:var(--text-primary)">${R0(m.faturamento)}</b></div></div>
           <div class="px-kpis" style="margin:0;flex:1;max-width:620px">
-            ${kpi('vs mês passado', `<span style="color:${corV(vsAnt)}">${sinal(vsAnt)}</span>`, ant.faturamento ? `fechou em ${R0(ant.faturamento)}` : '')}
-            ${kpi('Mesmos dias do mês passado', `<span style="color:${corV(vsAntP)}">${sinal(vsAntP)}</span>`, `até o dia ${Math.min(dd, antDias)}: ${R0(antP.faturamento)}`)}
+            ${somenteMes() ? '' : kpi('vs mês passado', `<span style="color:${corV(vsAnt)}">${sinal(vsAnt)}</span>`, ant.faturamento ? `fechou em ${R0(ant.faturamento)}` : '')}
+            ${somenteMes() ? '' : kpi('Mesmos dias do mês passado', `<span style="color:${corV(vsAntP)}">${sinal(vsAntP)}</span>`, `até o dia ${Math.min(dd, antDias)}: ${R0(antP.faturamento)}`)}
             ${meta ? kpi('Da meta', `<span style="color:${pctMeta >= 100 ? 'var(--green)' : pctMeta >= 85 ? 'var(--yellow)' : 'var(--red)'}">${pct(pctMeta, 0)}</span>`, `meta ${R0(meta)}`) : ''}
           </div>
         </div>
@@ -406,10 +411,10 @@
       </section>
       <div class="px-kpis">
         ${kpi('Pedidos projetados', N(fator ? m.pedidos * fator : null), `${N(m.pedidos)} até agora · ticket ${R$(m.pedidos ? m.faturamento / m.pedidos : null)}`)}
-        ${kpi('Média por dia', R0(dd ? m.faturamento / dd : null), `mês passado ${R0(antDias ? ant.faturamento / antDias : null)}/dia`)}
+        ${kpi('Média por dia', R0(dd ? m.faturamento / dd : null), somenteMes() ? '' : `mês passado ${R0(antDias ? ant.faturamento / antDias : null)}/dia`)}
         ${temAds ? kpi('ADS projetado', R0(fator ? m.ads * fator : null), `${R0(m.ads)} até agora · TACOS ${pct(tacos)}`) : ''}
       </div>
-      <section class="card px-card" style="margin-bottom:14px"><h3>Ritmo do mês</h3><div class="px-leg"><span><i style="background:var(--accent)"></i>este mês (acumulado)</span><span><i style="background:var(--accent);opacity:.5"></i>projeção até o fim do mês</span><span><i style="background:var(--text-muted)"></i>mês passado</span>${meta ? '<span><i style="background:#f59e0b"></i>meta</span>' : ''}</div>${graf}</section>
+      <section class="card px-card" style="margin-bottom:14px"><h3>Ritmo do mês</h3><div class="px-leg"><span><i style="background:var(--accent)"></i>este mês (acumulado)</span><span><i style="background:var(--accent);opacity:.5"></i>projeção até o fim do mês</span>${somenteMes() ? '' : '<span><i style="background:var(--text-muted)"></i>mês passado</span>'}${meta ? '<span><i style="background:#f59e0b"></i>meta</span>' : ''}</div>${graf}</section>
       ${porLoja.length > 1 ? `<section class="card px-card"><h3>Por loja</h3><div class="px-tab-w"><table class="px-tab" data-todas-colunas><thead><tr><th>Loja</th><th class="num">Faturado</th><th class="num">Projeção</th><th class="num">Participação</th></tr></thead>
         <tbody>${porLoja.map(x => `<tr><td><span class="px-tag" style="--c:${COR[x.l.mkt] || 'var(--accent)'}">${h(MKT[x.l.mkt] || x.l.mkt)}</span> ${h(x.l.nome)}</td><td class="num">${R0(x.fat)}</td><td class="num">${R0(x.proj)}</td><td class="num">${m.faturamento > 0 ? pct(x.fat / m.faturamento * 100) : '—'}</td></tr>`).join('')}</tbody></table></div></section>` : ''}
       <p class="px-nota">Projeção = faturado até ontem ÷ dias decorridos × dias do mês. Faturamento sem cancelados e devoluções. Hoje fica de fora porque ainda está em andamento.</p>`;
@@ -425,7 +430,7 @@
         if (semCliente()) { st.dados = 'semcliente'; render(); return; }
         const lojas = await lojasDoAcesso();
         const ids = lojas.map(l => l.id), lojaDe = Object.fromEntries(lojas.map(l => [l.id, l]));
-        const desde = new Date(`${somaDias(hojeIso(), -(st.dias - 1))}T00:00:00-03:00`).toISOString();
+        const desde = new Date(`${somenteMes() ? PortalPeriodo.mes().de : somaDias(hojeIso(), -(st.dias - 1))}T00:00:00-03:00`).toISOString();
         const linhas = [];
         for (const id of ids) {
           for (let off = 0; off < 60000; off += 1000) {
@@ -451,7 +456,7 @@
       render();
     }
     function render() {
-      el.querySelector('#px-per').innerHTML = [30, 60, 90].map(d => `<button class="${st.dias === d ? 'on' : ''}" onclick="window._pxReembDias(${d})">${d} dias</button>`).join('');
+      el.querySelector('#px-per').innerHTML = somenteMes() ? '<span class="px-sub">Mês atual</span>' : [30, 60, 90].map(d => `<button class="${st.dias === d ? 'on' : ''}" onclick="window._pxReembDias(${d})">${d} dias</button>`).join('');
       const root = el.querySelector('#px-root'); if (!root) return;
       if (!st.dados) { root.innerHTML = '<div class="card px-vazio">Carregando os pedidos do período…</div>'; return; }
       if (st.dados === 'semcliente') { root.innerHTML = vazioSemCliente(); return; }
@@ -462,7 +467,7 @@
         <div class="px-kpis">
           ${kpi('Valor reembolsado', R$(d.valDev), `${N(d.pedDev)} pedido(s)`)}
           ${kpi('Taxa de reembolso', pct(d.valTot > 0 ? d.valDev / d.valTot * 100 : null), 'do valor vendido no período', d.valTot > 0 && d.valDev / d.valTot > 0.05 ? 'var(--red)' : null)}
-          ${kpi('Pedidos no período', N(d.pedTot), `últimos ${st.dias} dias`)}
+          ${kpi('Pedidos no período', N(d.pedTot), somenteMes() ? 'Mês atual' : `últimos ${st.dias} dias`)}
           ${kpi('Produtos com reembolso', N(d.lista.length), '')}
         </div>
         <section class="card px-card">
@@ -472,7 +477,7 @@
           <p class="px-nota">Reembolso = pedido devolvido ou com o dinheiro devolvido ao comprador (reclamação encerrada a favor dele, devolução aceita). Cancelamentos antes do envio não entram aqui. Valores pelo preço de venda dos itens.</p>
         </section>`;
     }
-    window._pxReembDias = n => { st.dias = n; try { localStorage.setItem('glr_px_reemb_dias', String(n)); } catch (e) {} carregar(); };
+    window._pxReembDias = n => { if (somenteMes()) return; st.dias = n; try { localStorage.setItem('glr_px_reemb_dias', String(n)); } catch (e) {} carregar(); };
     window._pxReembBusca = v => { st.busca = v; clearTimeout(window._pxReembT); window._pxReembT = setTimeout(() => { render(); const i = el.querySelector('#px-busca'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }, 300); };
     carregar();
   });
@@ -486,17 +491,17 @@
   // ── Chat com IA ───────────────────────────────────────────────
   Router.register('meu-chat', (params, el) => {
     const cfg = window._portalConfig;
-    const K = `glr_px_chat_${cfg?.id || 'equipe'}`;
+    const K = `glr_px_chat_${cfg?.id || 'equipe'}${somenteMes() ? '_atual_' + PortalPeriodo.mes().de.slice(0, 7) : ''}`;
     const st = { id: (() => { try { return localStorage.getItem(K) || null; } catch (e) { return null; } })(), msgs: [], enviando: false, erro: null, rascunho: '' };
     const md = t => (window.glrMarkdown ? window.glrMarkdown(t) : h(t).replace(/\n/g, '<br>'));
-    const SUG = ['Como estão as minhas vendas neste mês contra o mês passado?', 'Quais produtos mais caíram nas últimas semanas e por quê?', 'Meu ADS está valendo a pena? Qual o ACOS e o TACOS?', 'Quais produtos estão acabando o estoque?'];
+    const SUG = somenteMes() ? ['Quanto faturei neste mês?', 'Qual o ACOS e o TACOS do mês atual?'] : ['Como estão as minhas vendas neste mês contra o mês passado?', 'Quais produtos mais caíram nas últimas semanas e por quê?', 'Meu ADS está valendo a pena? Qual o ACOS e o TACOS?', 'Quais produtos estão acabando o estoque?'];
     async function api(corpo) {
       const r = await window.glrApiFetch('/api/portal-chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) });
       const j = await r.json().catch(() => ({ error: `Resposta inválida (HTTP ${r.status}).` }));
       if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`); return j;
     }
     el.innerHTML = `<div class="page px">${estilo}
-      <div class="px-head"><div><h1>Chat com IA</h1><p>Pergunte sobre as suas lojas: vendas, produtos, ADS, estoque. A IA lê os seus dados e responde na hora — ela não muda nada nas contas.</p></div><button class="btn btn-secondary btn-sm" onclick="window._pxChatNova()">Nova conversa</button></div>
+      <div class="px-head"><div><h1>Chat com IA</h1><p>${somenteMes() ? 'Pergunte sobre vendas e ADS do mês atual. A IA não muda nada nas contas.' : 'Pergunte sobre as suas lojas: vendas, produtos, ADS, estoque. A IA lê os seus dados e responde na hora — ela não muda nada nas contas.'}</p></div><button class="btn btn-secondary btn-sm" onclick="window._pxChatNova()">Nova conversa</button></div>
       <section class="card px-card" style="display:flex;flex-direction:column;min-height:60vh">
         <div id="px-msgs" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px 12px;max-height:calc(100vh - 330px)"></div>
         <form id="px-form" onsubmit="event.preventDefault();window._pxChatEnviar()" style="display:flex;gap:8px;align-items:flex-end;border-top:1px solid var(--border);padding-top:10px">

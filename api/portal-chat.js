@@ -20,6 +20,7 @@ const Anthropic = sdk.default || sdk;
 const { interno } = require('./chat-central');
 const { carregarCarteira, FERRAMENTAS, EXEC, lerConversa, salvarConversa, MODELO } = interno;
 
+const PortalPeriodo = require('../js/portal-periodo');
 const PERMITIDAS = ['vendas', 'produtos', 'curva_abc', 'ads', 'estoque_margem', 'campanhas_shopee', 'campanhas_ml'];
 const TOOLS = FERRAMENTAS.filter(f => PERMITIDAS.includes(f.name));
 const ORCAMENTO_MS = 200000, MAX_RODADAS = 10, LIMITE_RESULTADO = 16000;
@@ -29,9 +30,9 @@ const ID_COTA = 'portalcota'; // não passa no idOk (o usuário não abre nem ap
 const hojeBRT = () => new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
 const corta = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
-function sistema(cli) {
+function sistema(cli, soMes) {
   return `Você é o assistente de vendas do portal da GLR Consultoria. Conversa com o lojista ${cli.nome}, dono das lojas abaixo, em português do Brasil, de forma clara, direta e educada.
-Hoje é ${hojeBRT()} (horário de Brasília).
+Hoje é ${hojeBRT()} (horário de Brasília). ${soMes ? 'Neste acesso só estão disponíveis vendas e ADS do mês atual. Não informe nem estime valores de meses anteriores.' : ''}
 Lojas deste cliente: ${cli.lojas.map(l => `${l.nome} (${l.marketplace}, conta ${l.conta_id})`).join('; ')}.
 Nas ferramentas, use sempre o cliente "${cli.nome}".
 
@@ -54,19 +55,25 @@ module.exports = async function handler(req, res) {
   if (!identity || identity.role !== 'portal') return res.status(403).json({ error: 'Chat disponível só no portal do cliente.' });
   const cfg = identity.portal || {};
   if (!cfg.chatIA) return res.status(403).json({ error: 'O Chat com IA não está liberado para o seu acesso. Fale com a GLR.' });
+  const soMes = PortalPeriodo.restrito(cfg);
   const uid = identity.user?.id;
   const contas = new Set((cfg.contaIds || []).map(String));
   const { acao, conversa_id, mensagem } = req.body || {};
-  const idOk = v => /^portal[a-z0-9]{6,40}$/i.test(String(v || ''));
+  const periodoMes = PortalPeriodo.mes().de.slice(0, 7).replace('-', '');
+  const pref = 'portalmes' + periodoMes + 'x';
+  const convUid = soMes ? uid + ':mes:' + periodoMes : uid;
+  const permitidas = soMes ? ['vendas', 'ads'] : PERMITIDAS;
+  const ferramentas = soMes ? TOOLS.filter(f => permitidas.includes(f.name)) : TOOLS;
+  const idOk = v => /^portal[a-z0-9]{6,40}$/i.test(String(v || '')) && (!soMes || String(v).startsWith(pref));
 
   try {
     if (acao === 'abrir') {
-      const c = idOk(conversa_id) ? await lerConversa(uid, String(conversa_id)) : null;
+      const c = idOk(conversa_id) ? await lerConversa(convUid, String(conversa_id)) : null;
       return c ? res.status(200).json({ conversa: { titulo: c.titulo, msgs: (c.msgs || []).map(m => ({ r: m.r, t: m.t, em: m.em })) } }) : res.status(404).json({ error: 'Conversa não encontrada.' });
     }
     if (acao === 'apagar') {
       if (!idOk(conversa_id)) return res.status(400).json({ error: 'Conversa inválida.' });
-      await salvarConversa(uid, String(conversa_id), { titulo: 'Conversa apagada', criado: new Date().toISOString(), msgs: [], agente: 'portal', apagada: true });
+      await salvarConversa(convUid, String(conversa_id), { titulo: 'Conversa apagada', criado: new Date().toISOString(), msgs: [], agente: 'portal', apagada: true });
       return res.status(200).json({ ok: true });
     }
 
@@ -84,8 +91,8 @@ module.exports = async function handler(req, res) {
     const cli = { id: String(cfg.clienteId), nome: base.nome, gestor: '', lojas };
     const S = { carteira: [cli], mcKey: process.env.MCP_API_KEY, usuario: identity.user?.email || uid, criadas: 0 };
 
-    const id = idOk(conversa_id) ? String(conversa_id) : `portal${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-    const conv = (await lerConversa(uid, id)) || { titulo: corta(texto, 60), criado: new Date().toISOString(), msgs: [], agente: 'portal' };
+    const id = idOk(conversa_id) ? String(conversa_id) : `${soMes ? pref : 'portal'}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    const conv = (await lerConversa(convUid, id)) || { titulo: corta(texto, 60), criado: new Date().toISOString(), msgs: [], agente: 'portal' };
     const mensagens = (conv.msgs || []).slice(-16).map(m => ({ role: m.r, content: m.t })).filter(m => m.content);
     while (mensagens.length && mensagens[0].role !== 'user') mensagens.shift();
     mensagens.push({ role: 'user', content: texto });
@@ -94,15 +101,20 @@ module.exports = async function handler(req, res) {
     const inicio = Date.now(); let resposta = null;
     for (let rodada = 0; rodada < MAX_RODADAS + 1; rodada++) {
       const semTempo = Date.now() - inicio > ORCAMENTO_MS || rodada >= MAX_RODADAS;
-      resposta = await client.messages.create({ model: MODELO, max_tokens: 8000, system: sistema(cli), tools: TOOLS, tool_choice: semTempo ? { type: 'none' } : { type: 'auto' }, messages: require('./_ia-uso').cacheNaConversa(mensagens) });
+      resposta = await client.messages.create({ model: MODELO, max_tokens: 8000, system: sistema(cli, soMes), tools: ferramentas, tool_choice: semTempo ? { type: 'none' } : { type: 'auto' }, messages: require('./_ia-uso').cacheNaConversa(mensagens) });
       if (resposta.stop_reason === 'pause_turn') { mensagens.push({ role: 'assistant', content: resposta.content }); continue; }
       if (resposta.stop_reason !== 'tool_use') break;
       mensagens.push({ role: 'assistant', content: resposta.content });
       const resultados = [];
       for (const b of resposta.content.filter(x => x.type === 'tool_use')) {
         try {
-          if (!PERMITIDAS.includes(b.name)) throw new Error('Ferramenta não disponível no portal.');
-          let t = JSON.stringify(await EXEC[b.name](S, { ...(b.input || {}), cliente: cli.nome }));
+          if (!permitidas.includes(b.name)) throw new Error('Ferramenta não disponível no portal.');
+          let consulta = { ...(b.input || {}), cliente: cli.nome };
+          if (soMes) {
+            const { de, ate } = PortalPeriodo.restringir(consulta.inicio, consulta.fim);
+            consulta = { inicio: de, fim: ate, agrupar: consulta.agrupar, cliente: cli.nome };
+          }
+          let t = JSON.stringify(await EXEC[b.name](S, consulta));
           if (t.length > LIMITE_RESULTADO) t = t.slice(0, LIMITE_RESULTADO) + '… (resultado cortado)';
           resultados.push({ type: 'tool_result', tool_use_id: b.id, content: t });
         } catch (e) { resultados.push({ type: 'tool_result', tool_use_id: b.id, content: `Erro: ${e.message || e}`, is_error: true }); }
@@ -112,7 +124,7 @@ module.exports = async function handler(req, res) {
     const final = resposta.stop_reason === 'refusal' ? 'Não consegui responder a essa pergunta. Tente reformular.'
       : resposta.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim() || 'Sem resposta.';
     conv.msgs = [...(conv.msgs || []), { r: 'user', t: texto, em: new Date(inicio).toISOString() }, { r: 'assistant', t: final, em: new Date().toISOString() }].slice(-60);
-    await salvarConversa(uid, id, conv).catch(() => {});
+    await salvarConversa(convUid, id, conv).catch(() => {});
     await salvarConversa(uid, ID_COTA, { dia: hojeBRT(), n: usadas + 1, msgs: [], agente: 'portal-cota' }).catch(() => {});
     return res.status(200).json({ conversa_id: id, titulo: conv.titulo, resposta: final, restantes: Math.max(0, COTA_DIA - usadas - 1) });
   } catch (e) {

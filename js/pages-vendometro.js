@@ -136,16 +136,18 @@ Router.register('vendometro', (params, el) => {
   // Portal do cliente: só as contas dele (o banco e o /api/mcp já garantem), sem escolher cliente
   window._vmSt = st; // só a instância mais nova desenha (a antiga para os timers)
   const cfgPortal = window._portalConfig || null;
+  const soMes = window.PortalPeriodo?.restrito(cfgPortal) === true;
   if (cfgPortal) { st.cliente = String(cfgPortal.clienteId); if (st.conta && !st.conta.includes(':')) st.conta = ''; }
   else if (typeof GLR !== 'undefined' && GLR.ctx && GLR.ctx.cliente() !== st.cliente) { st.cliente = GLR.ctx.cliente(); st.conta = ''; } // cliente em foco
 
   const inicioDia = dia => new Date(`${dia}T00:00:00-03:00`).getTime();
   const diaAnterior = dia => isoDia(inicioDia(dia) - DIA);
-  const dataValida = dia => /^\d{4}-\d{2}-\d{2}$/.test(dia) && Number.isFinite(inicioDia(dia)) && isoDia(inicioDia(dia)) === dia && dia <= isoDia(Date.now());
+  const dataValida = dia => (!soMes || dia >= PortalPeriodo.mes().de) && /^\d{4}-\d{2}-\d{2}$/.test(dia) && Number.isFinite(inicioDia(dia)) && isoDia(inicioDia(dia)) === dia && dia <= isoDia(Date.now());
   const dataCurta = dia => dia.split('-').reverse().join('/');
   function periodo() {
-    const dia = st.filtroDia || isoDia(Date.now());
-    const comparar = st.compararDia || diaAnterior(dia);
+    const dia = st.filtroDia && dataValida(st.filtroDia) ? st.filtroDia : isoDia(Date.now());
+    const candidato = st.compararDia || diaAnterior(dia);
+    const comparar = soMes && !dataValida(candidato) ? dia : candidato;
     return { dia, comparar, aoVivo: dia === isoDia(Date.now()), inicio: inicioDia(dia), inicioComparar: inicioDia(comparar) };
   }
   const rotuloDia = dia => dia === isoDia(Date.now()) ? 'Hoje' : dia === diaAnterior(isoDia(Date.now())) ? 'Ontem' : dataCurta(dia);
@@ -164,7 +166,7 @@ Router.register('vendometro', (params, el) => {
   const cacheScope = cfgPortal ? 'portal:' + cfgPortal.clienteId : 'gestor:' + (GLR?.usuario?.id || GLR?.user?.id || 'local');
   const cachePrefix = 'glr_vm_dia_v4:' + cacheScope + ':';
   function lerCacheDia(dia) {
-    if (dia >= isoDia(Date.now())) return null;
+    if (soMes || dia >= isoDia(Date.now())) return null;
     try {
       const item = JSON.parse(localStorage.getItem(cachePrefix + dia) || 'null');
       if (!item || !Array.isArray(item.rows) || Date.now() - item.em > 24 * HORA) return null;
@@ -187,7 +189,7 @@ Router.register('vendometro', (params, el) => {
   }
   limparCacheDias();
   function salvarCacheDia(dia, rows) {
-    if (dia >= isoDia(Date.now()) || !Array.isArray(rows)) return;
+    if (soMes || dia >= isoDia(Date.now()) || !Array.isArray(rows)) return;
     const valor = JSON.stringify({ em: Date.now(), rows });
     try { localStorage.setItem(cachePrefix + dia, valor); }
     catch (e) { // sem espaço: tira os outros dias e tenta uma vez; se ainda não couber, segue consultando normalmente
@@ -232,7 +234,7 @@ Router.register('vendometro', (params, el) => {
       const comparar = periodo().comparar;
       const [rh, ro, ra, base] = await Promise.all([
         pedidosDaData(hoje, iniHoje, true),
-        pedidosDaData(comparar, iniOntem),
+        soMes && comparar === hoje ? [] : pedidosDaData(comparar, iniOntem),
         _sb.from('glr_ads_diario').select('marketplace,conta_id,gasto').eq('data', hoje),
         BaseDados.carregar ? BaseDados.carregar() : Promise.resolve({}),
       ]);
@@ -259,7 +261,7 @@ Router.register('vendometro', (params, el) => {
     return [...new Set([P.dia, P.comparar])].flatMap(dia => contasFiltradas().filter(([k]) => !cobertura(k, dia)).map(([k, conta]) => ({ dia, k, conta })));
   }
   async function carregarHistorico() {
-    if (st.carregando || st.historicoAtivo || st.erro || !st.dia || window._vmSt !== st) return;
+    if (soMes || st.carregando || st.historicoAtivo || st.erro || !st.dia || window._vmSt !== st) return;
     const fila = lacunas().filter(({dia, k}) => !st.historico.has(`${dia}|${k}`));
     if (!fila.length) { render(); return; }
     st.historicoAtivo = true; const geracao = st.geracao, total = fila.length; let feitas = 0;
@@ -384,7 +386,7 @@ Router.register('vendometro', (params, el) => {
     const root = document.getElementById('vm-root'); if (!root) return;
     montarSeletores();
     const P = periodo();
-    for (const id of ['vm-data', 'vm-comparar']) { const e = document.getElementById(id); if (e) { e.disabled = st.carregando; e.max = id === 'vm-comparar' ? P.dia : isoDia(Date.now()); } }
+    for (const id of ['vm-data', 'vm-comparar']) { const e = document.getElementById(id); if (e) { e.disabled = st.carregando || (soMes && id === 'vm-comparar' && P.dia === PortalPeriodo.mes().de); if (soMes) e.min = PortalPeriodo.mes().de; e.max = id === 'vm-comparar' ? P.dia : isoDia(Date.now()); } }
     const dataInput = document.getElementById('vm-data'); if (dataInput) dataInput.value = P.dia;
     const compararInput = document.getElementById('vm-comparar'); if (compararInput) compararInput.value = P.comparar;
     const hojeBtn = document.getElementById('vm-voltar-hoje'); if (hojeBtn) hojeBtn.disabled = st.carregando;
@@ -400,7 +402,7 @@ Router.register('vendometro', (params, el) => {
     if (big) contarAte(big, T.fat);
     const setTxt = (id, html) => { const e = document.getElementById(id); if (e) e.innerHTML = html; };
     // Comparativo compacto no destaque, mesmo quando o histórico ainda é parcial.
-    const comparacao = `vs ${h(rotuloDia(P.comparar).toLowerCase())}${P.aoVivo ? ' até esta hora' : ' · dia completo'}: ${R$(T.fatOntemAgora, 0)}`;
+    const comparacao = soMes && P.dia === P.comparar ? 'Mês atual · a comparação começa no segundo dia' : `vs ${h(rotuloDia(P.comparar).toLowerCase())}${P.aoVivo ? ' até esta hora' : ' · dia completo'}: ${R$(T.fatOntemAgora, 0)}`;
     setTxt('vm-var', varPct == null
       ? `${comparacao} · ${faltam.length ? 'histórico parcial, sem base para percentual' : 'sem base para percentual'}`
       : `<b class="${varPct >= 0 ? 'vm-up' : 'vm-down'}">${varPct >= 0 ? '▲' : '▼'} ${Math.abs(varPct).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</b> ${comparacao}${faltam.length ? ' <small>(variação parcial)</small>' : ''}`);
@@ -415,7 +417,7 @@ Router.register('vendometro', (params, el) => {
     setTxt('vm-graf-periodo', `por hora · ${h(rotuloDia(P.dia))} × ${h(rotuloDia(P.comparar))}`);
     setTxt('vm-rank-periodo', `vendas de ${h(rotuloDia(P.dia).toLowerCase())}`);
 
-    setTxt('vm-historico-status', st.historicoProg ? h(st.historicoProg) : faltam.length ? `Vendas encontradas em ${h(dataCurta(P.comparar))}${P.aoVivo ? ' até esta hora' : ''}: ${R$(T.fatOntemAgora)} (parcial). Histórico não carregado em ${faltam.length} contas/datas. Os valores disponíveis são parciais; isso não significa zero vendas. ${[...new Set(faltam.map(({dia,k}) => st.historico.get(`${dia}|${k}`)?.erro).filter(Boolean))].slice(0,2).map(h).join(' · ')} <button class="btn btn-secondary" onclick="window._vmRepetirHistorico()">Tentar novamente</button>` : '');
+    setTxt('vm-historico-status', soMes ? (faltam.length ? 'Parte das vendas do mês ainda está sincronizando.' : '') : st.historicoProg ? h(st.historicoProg) : faltam.length ? `Vendas encontradas em ${h(dataCurta(P.comparar))}${P.aoVivo ? ' até esta hora' : ''}: ${R$(T.fatOntemAgora)} (parcial). Histórico não carregado em ${faltam.length} contas/datas. Os valores disponíveis são parciais; isso não significa zero vendas. ${[...new Set(faltam.map(({dia,k}) => st.historico.get(`${dia}|${k}`)?.erro).filter(Boolean))].slice(0,2).map(h).join(' · ')} <button class="btn btn-secondary" onclick="window._vmRepetirHistorico()">Tentar novamente</button>` : '');
 
     const lista = st.todos ? T.clientes : T.clientes.slice(0, 10);
     const nomeVis = (c, i) => oculta('nomes') ? `${st.cliente ? 'Conta' : 'Cliente'} ${i + 1}` : c.nome;
@@ -530,7 +532,7 @@ Router.register('vendometro', (params, el) => {
     if (campo !== 'hoje' && !dataValida(valor)) { render(); return; }
     if (campo === 'hoje') { st.filtroDia = ''; st.compararDia = ''; }
     else if (campo === 'data') { st.filtroDia = valor; st.compararDia = ''; }
-    else if (campo === 'comparar') { if (valor > periodo().dia) { render(); return; } st.compararDia = valor; }
+    else if (campo === 'comparar') { if (valor > periodo().dia || (soMes && valor === periodo().dia)) { render(); return; } st.compararDia = valor; }
     else return;
     st.geracao++; st.historicoAtivo = false; st.historicoProg = '';
     st.hoje = []; st.ontem = []; st.ads = []; st.visitas = {}; st.visitasEm = 0; st.visitasProg = ''; st.dia = null; st.valorMostrado = 0;
