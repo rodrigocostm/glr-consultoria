@@ -38,23 +38,28 @@ async function _portalSincronizarCustos() {
   try {
     const { data, error } = await _sb.from('glr_cliente_colecao').select('colecao, dados').eq('cliente_id', cli);
     if (cfg !== window._portalConfig || error || !data) return;
-    const mapa = { custos: 'glr_vendas_custos', custo_catalogo: 'glr_vendas_custo_catalogo', aliquotas: 'glr_aliquotas', vendas_linhas: 'glr_vendas_linhas' };
+    const mapa = { custos: 'glr_vendas_custos', custo_catalogo: 'glr_vendas_custo_catalogo', custo_historico: 'glr_vendas_custo_historico', aliquotas: 'glr_aliquotas', vendas_linhas: 'glr_vendas_linhas' };
     const colecoes = Object.fromEntries(data.map(row => [row.colecao,row.dados]));
-    const catalogo = {...colecoes.custo_catalogo};
     // Somente os custos de anúncios deste cliente e das lojas do acesso atual.
     // O alias por id conserva compatibilidade com as telas antigas do portal.
+    // O histórico de custo (custo a partir de uma data) segue a mesma regra.
     const prefixo = 'pv:' + encodeURIComponent(cli) + ':';
     const permitidas = new Set((cfg.contaIds||[]).map(String));
-    const aliases = new Map();
-    for(const [k,v] of Object.entries(catalogo))if(k.startsWith('pv:')){
-      const partes=k.split(':');
-      if(!k.startsWith(prefixo)||partes.length!==5||!permitidas.has(partes[3])){delete catalogo[k];continue;}
-      let id=partes[4]; try{id=decodeURIComponent(id);}catch(e){} // nome da Magalu vem codificado na chave
-      if(!aliases.has(id))aliases.set(id,[]);
-      aliases.get(id).push(v);
-    }
-    for(const [id,valores] of aliases)if(valores.length===1)catalogo[id]=valores[0];
-    colecoes.custo_catalogo=catalogo;
+    const soDoCliente = origem => {
+      const mapaC = {...(origem && typeof origem === 'object' && !Array.isArray(origem) ? origem : {})};
+      const aliases = new Map();
+      for(const [k,v] of Object.entries(mapaC))if(k.startsWith('pv:')){
+        const partes=k.split(':');
+        if(!k.startsWith(prefixo)||partes.length!==5||!permitidas.has(partes[3])){delete mapaC[k];continue;}
+        let id=partes[4]; try{id=decodeURIComponent(id);}catch(e){} // nome da Magalu vem codificado na chave
+        if(!aliases.has(id))aliases.set(id,[]);
+        aliases.get(id).push(v);
+      }
+      for(const [id,valores] of aliases)if(valores.length===1)mapaC[id]=valores[0];
+      return mapaC;
+    };
+    colecoes.custo_catalogo=soDoCliente(colecoes.custo_catalogo);
+    colecoes.custo_historico=soDoCliente(colecoes.custo_historico);
     for(const [nome,chave] of Object.entries(mapa)) localStorage.setItem(chave,JSON.stringify(colecoes[nome] ?? (nome==='vendas_linhas'?[]:{})));
   } catch(e) {}
 }
@@ -72,7 +77,7 @@ function _portalCustoProdutos(p, custoManual) {
   const itens = (p.itens && p.itens.length ? p.itens : [{ nome: p.produto, qtd: p.qtd }])
     .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', variacao_id: i.variacaoId || '', nome: i.nome, qtd: i.qtd, sku: i.sku || '' }));
   if (window.BaseDados?.custoProdutosPedido)
-    return BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itens, custoManual, _portalCatalogoCusto(), p.id);
+    return BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itens, custoManual, _portalCatalogoCusto(), p.id, p.dataTs);
   return (parseFloat(custoManual) || 0) * (parseInt(p.qtd) || 1);
 }
 

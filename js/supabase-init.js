@@ -55,6 +55,7 @@ const GLR_KEYS = [
   'glr_mc_vinculos', 'glr_mc_nicknames', 'glr_portal_configs',
   'glr_vendas_custos',  // custo de produto lançado no admin — precisa chegar no portal do cliente
   'glr_vendas_custo_catalogo', // custo unitário fixo por produto (SKU/itemId) — aplica a pedidos antigos e novos
+  'glr_vendas_custo_historico', // custo a partir de uma data { chave: [[dia, valor]] } (js/custo-historico.js) — vale pela data da venda
   'glr_ncm_catalogo',   // NCM por anúncio (tela Produtos) — usado na emissão da nota fiscal
   'glr_aliquotas',      // % de imposto padrão por conta
   'glr_comissao_contas', // contas que NÃO contam comissão GLR ({ id: false })
@@ -105,7 +106,7 @@ const _localGetItem = localStorage.getItem.bind(localStorage);
 const _localRemoveItem = localStorage.removeItem.bind(localStorage);
 // Custos e pedidos do portal ficam apenas na aba autenticada. Nunca leem a cópia
 // persistente global da equipe nem ficam disponíveis depois de uma troca de login.
-const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalogo','glr_aliquotas','glr_vendas_linhas','glr_vendas_cache','glr_fin_cache']);
+const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalogo','glr_vendas_custo_historico','glr_aliquotas','glr_vendas_linhas','glr_vendas_cache','glr_fin_cache']);
 let _abaDadosPortal = new Map();
 const _chaveDadosPortal = k => _chavesDadosPortal.has(k) || /^(glr_portal_vendas_v|glr_prod_anuncios_|glr_prod_var_v|glr_vm_dia_v)/.test(String(k));
 function _limparDadosPortal(){
@@ -239,7 +240,7 @@ function _salvarMesclando(key, local, anterior) {
 // último a salvar subia a cópia dele e apagava o que o outro acabou de lançar (dez/2026: 432
 // custos de anúncio sumiram em uma semana). Agora: lê o mapa atual do banco, aplica só as chaves
 // que mudaram NESTE navegador (novas, alteradas, apagadas) e grava o resultado.
-const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custos', 'glr_ncm_catalogo', 'glr_sem_custo_venda'];
+const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custo_historico', 'glr_vendas_custos', 'glr_ncm_catalogo', 'glr_sem_custo_venda'];
 const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
 function _salvarMapaMesclando(key, local, anterior) {
   const meuSeq = _seqSync[key] = (_seqSync[key] || 0) + 1;

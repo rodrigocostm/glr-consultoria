@@ -8,18 +8,18 @@ function aplicarIds(cat, pares) {
   for (const [id, valor] of pares) {
     const chave = String(id || '');
     if (!chave) continue;
-    if (valor > 0) out[chave] = valor;
+    if (Array.isArray(valor) || valor > 0) out[chave] = valor; // histórico de custo: lista [[dia, valor]]
     else delete out[chave];
   }
   return out;
 }
 
-async function fundirCatalogo(pares) {
+async function fundirCatalogo(pares, chaveStorage = 'glr_vendas_custo_catalogo') {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key) throw new Error('Não consegui salvar o custo');
   const H = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
   for (let t = 0; t < 5; t++) {
-    const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?chave=eq.glr_vendas_custo_catalogo&select=dados,atualizado_em`, { headers: H, signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?chave=eq.${encodeURIComponent(chaveStorage)}&select=dados,atualizado_em`, { headers: H, signal: AbortSignal.timeout(10000) });
     if (!r.ok) throw new Error('Não consegui ler o catálogo de custos');
     const row = (await r.json())[0];
     const base = row?.dados && typeof row.dados === 'object' && !Array.isArray(row.dados) ? row.dados : {};
@@ -28,14 +28,14 @@ async function fundirCatalogo(pares) {
     if (!row) {
       const ins = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage`, {
         method: 'POST', headers: { ...H, Prefer: 'return=representation' },
-        body: JSON.stringify({ chave: 'glr_vendas_custo_catalogo', dados, atualizado_em: agora }),
+        body: JSON.stringify({ chave: chaveStorage, dados, atualizado_em: agora }),
         signal: AbortSignal.timeout(10000),
       });
       if (ins.status === 409) continue;
       if (!ins.ok) throw new Error('Não consegui salvar o custo');
       return dados;
     }
-    const filtro = `chave=eq.glr_vendas_custo_catalogo&atualizado_em=eq.${encodeURIComponent(row.atualizado_em)}`;
+    const filtro = `chave=eq.${encodeURIComponent(chaveStorage)}&atualizado_em=eq.${encodeURIComponent(row.atualizado_em)}`;
     const w = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?${filtro}`, {
       method: 'PATCH', headers: { ...H, Prefer: 'return=representation' },
       body: JSON.stringify({ dados, atualizado_em: agora }),
@@ -48,13 +48,13 @@ async function fundirCatalogo(pares) {
   throw new Error('Não consegui salvar o custo. Tente de novo.');
 }
 
-async function fundirColecao(clienteId, pares) {
+async function fundirColecao(clienteId, pares, colecao = 'custo_catalogo') {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key || !clienteId) throw new Error('Não consegui salvar o custo');
   const H = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
   const base = `${SUPABASE_URL}/rest/v1/glr_cliente_colecao`;
   for (let t = 0; t < 5; t++) {
-    const r = await fetch(`${base}?cliente_id=eq.${encodeURIComponent(clienteId)}&colecao=eq.custo_catalogo&select=dados,versao`, { headers: H, signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`${base}?cliente_id=eq.${encodeURIComponent(clienteId)}&colecao=eq.${encodeURIComponent(colecao)}&select=dados,versao`, { headers: H, signal: AbortSignal.timeout(10000) });
     if (!r.ok) throw new Error('Não consegui salvar o custo');
     const row = (await r.json())[0];
     const dados = aplicarIds(row?.dados, pares);
@@ -62,14 +62,14 @@ async function fundirColecao(clienteId, pares) {
     if (!row) {
       const ins = await fetch(base, {
         method: 'POST', headers: { ...H, Prefer: 'return=representation' },
-        body: JSON.stringify({ cliente_id: clienteId, colecao: 'custo_catalogo', dados, versao: 1, atualizado_em: agora }),
+        body: JSON.stringify({ cliente_id: clienteId, colecao, dados, versao: 1, atualizado_em: agora }),
         signal: AbortSignal.timeout(10000),
       });
       if (ins.status === 409) continue;
       if (!ins.ok) throw new Error('Não consegui salvar o custo');
       return dados;
     }
-    const w = await fetch(`${base}?cliente_id=eq.${encodeURIComponent(clienteId)}&colecao=eq.custo_catalogo&versao=eq.${encodeURIComponent(row.versao)}`, {
+    const w = await fetch(`${base}?cliente_id=eq.${encodeURIComponent(clienteId)}&colecao=eq.${encodeURIComponent(colecao)}&versao=eq.${encodeURIComponent(row.versao)}`, {
       method: 'PATCH', headers: { ...H, Prefer: 'return=representation' },
       body: JSON.stringify({ dados, versao: Number(row.versao) + 1, atualizado_em: agora }),
       signal: AbortSignal.timeout(10000),
@@ -81,4 +81,15 @@ async function fundirColecao(clienteId, pares) {
   throw new Error('Não consegui salvar o custo. Tente de novo.');
 }
 
-module.exports = { aplicarIds, fundirCatalogo, fundirColecao };
+// Coleção do cliente como está agora (para saber o custo que valia antes de uma mudança datada)
+async function lerColecao(clienteId, colecao) {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key || !clienteId) throw new Error('Não consegui ler o custo');
+  const H = { apikey: key, Authorization: `Bearer ${key}` };
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_cliente_colecao?cliente_id=eq.${encodeURIComponent(clienteId)}&colecao=eq.${encodeURIComponent(colecao)}&select=dados`, { headers: H, signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error('Não consegui ler o custo');
+  const d = (await r.json())[0]?.dados;
+  return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
+}
+
+module.exports = { aplicarIds, fundirCatalogo, fundirColecao, lerColecao };

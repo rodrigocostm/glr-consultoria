@@ -44,11 +44,11 @@ window.GLR_Margem = {
     const itensCusto = (p.itens && p.itens.length ? p.itens : [{ nome: p.produto, qtd: p.qtd }])
       .map(i => ({ item_id: i.itemId || i.shopeeItemId || '', variacao_id: i.variacaoId || i.variacao_id || '', nome: i.nome, qtd: i.qtd, sku: i.sku || '' }));
     const custoLegado = window.BaseDados?.custoProdutosPedido
-      ? BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itensCusto, custoPedido, catalogoCusto, p.id)
+      ? BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itensCusto, custoPedido, catalogoCusto, p.id, p.dataTs)
       : (custoPedido || custoCatalogo) * (parseInt(p.qtd) || 1);
     const mkt = ({'Mercado Livre':'ml','Shopee':'shopee','Amazon':'amazon','TikTok Shop':'tiktok','Magalu':'magalu','Shein':'shein'})[p.plataforma] || p.plataforma;
     const clienteId = contexto?.clienteId || (typeof GLR !== 'undefined' ? GLR.ctx?.clienteDaConta?.(mkt,String(p.contaId)) : null);
-    const resolvido = window.GLRProductCost?.resolve({itens:(p.itens?.length?p.itens:[{nome:p.produto,qtd:p.qtd}]).map(i=>({...i,item_id:i.itemId||i.shopeeItemId})),catalogo:catalogoCusto,produtos:contexto?.produtos||[],clienteId,mkt,contaId:p.contaId,manual:custoPedido});
+    const resolvido = window.GLRProductCost?.resolve({itens:(p.itens?.length?p.itens:[{nome:p.produto,qtd:p.qtd}]).map(i=>({...i,item_id:i.itemId||i.shopeeItemId})),catalogo:catalogoCusto,produtos:contexto?.produtos||[],clienteId,mkt,contaId:p.contaId,manual:custoPedido,dataTs:p.dataTs,historico:window.BaseDados?.historicoCusto?.()});
     const custo = resolvido?.total>0 ? resolvido.total : custoLegado;
     const custoCompleto = resolvido ? resolvido.completo || (resolvido.total===0 && custoLegado>0) : custo>0;
     const outros = parseFloat(c.outros) || 0;

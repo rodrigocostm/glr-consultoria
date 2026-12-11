@@ -164,14 +164,37 @@ const BaseDados = (() => {
     return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0;
   }
 
-  function custoProdutosPedido(mkt, itensBrutos, custoManual, catalogo, pedidoId) {
+  // Histórico de custo (custo a partir de uma data — js/custo-historico.js)
+  let _hRaw = null, _h = null;
+  function historicoCusto() {
+    let raw = null; try { raw = localStorage.getItem('glr_vendas_custo_historico'); } catch (e) {}
+    if (!raw) return null;
+    if (raw === _hRaw) return _h;
+    try { const h = JSON.parse(raw); _h = h && typeof h === 'object' && !Array.isArray(h) ? h : null; } catch (e) { _h = null; }
+    _hRaw = raw; return _h;
+  }
+  // dataTs (opcional): dia da venda. Chave com histórico usa o custo daquele dia.
+  function custoProdutosPedido(mkt, itensBrutos, custoManual, catalogo, pedidoId, dataTs) {
     const itens = Array.isArray(itensBrutos) ? itensBrutos : [];
     const qtdDe = i => parseInt(i?.qtd) || 1;
     const qtdTotal = itens.reduce((s, i) => s + qtdDe(i), 0) || 1;
     // custoManual (custo digitado no pedido) não conta mais: o custo vem só do cadastro de produtos
     const cat = catalogo || {};
     const prodMap = mapaCustoProdutos();
+    const hist = dataTs != null && window.GLRCustoHist ? historicoCusto() : null;
+    // Chave com histórico decide pelo dia da venda; antes dela, vale a chave mais específica com custo
+    const naData = keys => {
+      if (!hist || !keys.some(k => Array.isArray(hist[k]))) return undefined;
+      for (const k of keys) {
+        const h = GLRCustoHist.valorNaData(hist, k, dataTs);
+        if (h !== undefined) return h;
+        const v = (parseFloat(cat[k]) || 0) || (prodMap[k] || 0);
+        if (v > 0) return v;
+      }
+      return undefined;
+    };
     const unit = keys => {
+      const h = naData(keys); if (h !== undefined) return h;
       for (const k of keys) { const v = parseFloat(cat[k]) || 0; if (v > 0) return v; }
       for (const k of keys) { const v = prodMap[k] || 0; if (v > 0) return v; } // cadastro de Produtos (se o catálogo perdeu a chave)
       return 0;
@@ -183,7 +206,8 @@ const BaseDados = (() => {
       // Magalu: o id do item muda a cada pedido; a variação (cor) fica em "nome#SKU"
       const skuKey = !it.variacao_id && it.sku && it.nome ? `${String(it.nome).trim()}#${it.sku}` : '';
       const keys = [varKey, skuKey, ...(mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id])].filter(Boolean).map(String);
-      total += (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0) || (it.variacao_id ? 0 : mediaVariacoes(cat, prodMap, it.item_id))) * qtdDe(it); // variação vendida sem custo = sem custo (não usa a média)
+      const h = naData(keys); // dia sem custo no histórico = sem custo (não cai no custo de hoje)
+      total += (h !== undefined ? h : (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0) || (it.variacao_id ? 0 : mediaVariacoes(cat, prodMap, it.item_id)))) * qtdDe(it); // variação vendida sem custo = sem custo (não usa a média)
     }
     if (total > 0) return total;
     // Pedido sem itens, ou custo gravado só na chave do pedido inteiro ("Nome (+1)")
@@ -282,7 +306,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, recargaAdsDoRepasse, taxaMediaPorConta, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaMediaPorConta, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();

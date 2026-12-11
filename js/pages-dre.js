@@ -123,7 +123,7 @@ Router.register('dre', (params, el) => {
       const aliq = parseFloat(c.imposto) || parseFloat(aliquotas[p.contaId] || 0);
       imposto += (parseFloat(p.valor) || 0) * aliq / 100;
       // Custo unitário × quantidade, item a item — itensCusto vem gravado pelo Financeiro no cache (glr_fin_cache)
-      custoProd += BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', p.itensCusto, (custos[p.id] || {}).custo, catalogo, p.id);
+      custoProd += BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', p.itensCusto, (custos[p.id] || {}).custo, catalogo, p.id, p.dataTs);
       qtdTotal  += parseInt(p.qtd) || 1;
       if (GLR.contaGeraComissao(p.contaId)) { const qc = GLR.contaPorPedido(p.contaId) ? 1 : (parseInt(p.qtd) || 1); qtdComissao += qc; pedCom.push({ valor: parseFloat(p.valor) || 0, qtd: qc }); }
     }
@@ -191,7 +191,7 @@ Router.register('dre', (params, el) => {
         const pedidos = [];
         for (let off = 0; off < 200000; off += 1000) {
           const { data, error } = await _sb.from('glr_pedidos')
-            .select('pedido_id,situacao,status_original,valor_bruto,liquido,taxas,itens')
+            .select('pedido_id,situacao,status_original,valor_bruto,liquido,taxas,itens,criado_em')
             .eq('marketplace', mkt).eq('conta_id', id)
             .gte('criado_em', new Date(`${ini}T00:00:00-03:00`).toISOString())
             .lt('criado_em', new Date(new Date(`${fim}T00:00:00-03:00`).getTime() + 86400000).toISOString())
@@ -275,7 +275,7 @@ Router.register('dre', (params, el) => {
         else { liq += !(tarifa > 0) && taxaMedia != null ? valor * (1 - taxaMedia) : valor - tarifa; semTaxa++; }
         const cst = custos[p.pedido_id] || {};
         imposto += valor * (parseFloat(cst.imposto) || parseFloat(aliquotas[c.external_id] || 0)) / 100; // imposto do escrow Shopee já está no líquido
-        custoProd += BaseDados.custoProdutosPedido(d.mkt, p.itens, cst.custo, catalogo, p.pedido_id); // custo unitário × quantidade, item a item
+        custoProd += BaseDados.custoProdutosPedido(d.mkt, p.itens, cst.custo, catalogo, p.pedido_id, Date.parse(p.criado_em)); // custo unitário × quantidade, item a item
         const q = (p.itens || []).reduce((s, i) => s + (parseInt(i.qtd) || 1), 0) || 1;
         qtd += q; if (GLR.contaGeraComissao(c)) { const qc = GLR.contaPorPedido(c) ? 1 : q; qtdCom += qc; pedCom.push({ valor, qtd: qc }); }
       }
