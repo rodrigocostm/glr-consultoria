@@ -1,4 +1,6 @@
 -- Retorna só totais por anúncio das contas do portal da sessão; não expõe pedidos.
+-- Amazon: anúncio = ASIN. Magalu: o id do item muda a cada pedido, então o produto é o nome
+-- (o mesmo que Vendas/Financeiro usam para achar o custo).
 create or replace function public.glr_portal_produtos_vendidos()
 returns jsonb
 language sql
@@ -10,7 +12,8 @@ as $$
     select distinct unnest(public.glr_portal_contas()) as conta_id
     where public.glr_portal_ativo()
   ), por_variacao as (
-    select p.marketplace, p.conta_id, i.item->>'item_id' as id,
+    select p.marketplace, p.conta_id,
+      case when p.marketplace='magalu' then btrim(left(btrim(i.item->>'nome'),200)) else i.item->>'item_id' end as id,
       left(max(nullif(i.item->>'nome','')),200) as nome,
       left(max(nullif(i.item->>'sku','')),100) as sku,
       case when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end as variacao_id,
@@ -26,8 +29,11 @@ as $$
       and p.status_original <> ''
       and p.status_original !~* 'unpaid|pending|awaiting_payment|cancel|invalid|incomplete|on_hold'
       and ((p.marketplace='ml' and i.item->>'item_id' ~ '^MLB[0-9]{1,30}$')
-        or (p.marketplace in ('shopee','tiktok') and i.item->>'item_id' ~ '^[0-9]{1,30}$'))
-    group by p.marketplace,p.conta_id,i.item->>'item_id',
+        or (p.marketplace in ('shopee','tiktok') and i.item->>'item_id' ~ '^[0-9]{1,30}$')
+        or (p.marketplace='amazon' and i.item->>'item_id' ~ '^[A-Z0-9]{10}$')
+        or (p.marketplace='magalu' and coalesce(btrim(i.item->>'nome'),'') <> '' and i.item->>'nome' !~ '[[:cntrl:]]'))
+    group by p.marketplace,p.conta_id,
+      case when p.marketplace='magalu' then btrim(left(btrim(i.item->>'nome'),200)) else i.item->>'item_id' end,
       case when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end,
       case when p.marketplace='tiktok' and coalesce(i.item->>'variacao_id','')='' then left(coalesce(i.item->>'sku',''),100) else '' end
   ), agrupado as (

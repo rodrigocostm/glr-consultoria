@@ -102,19 +102,27 @@ async function tiops(apiKey, action, params, signal) {
 // Valida posse na origem e grava uma chave por cliente, plataforma, conta e anúncio.
 async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarVendidos) {
   if (!clienteId) throw new Error('Acesso sem cliente vinculado');
-  const selecao = [['ml',p.meliUserId],['shopee',p.shopId],['tiktok',p.open_id]].filter(([,id])=>id!=null&&id!=='');
+  const selecao = [['ml',p.meliUserId],['shopee',p.shopId],['tiktok',p.open_id],['amazon',p.amazon_account_id],['magalu',p.magalu_account_id]].filter(([,id])=>id!=null&&id!=='');
   if(selecao.length!==1)throw new Error('Informe uma única conta');
   const [mkt,entrada]=selecao[0], conta=String(entrada);
-  if(!/^[a-zA-Z0-9_-]{1,150}$/.test(conta)||!contasPermitidas.has(conta))throw new Error('Conta não vinculada ao seu acesso');
+  // Magalu: "GENPUB.<uuid>" (o ponto é parte do id da conta)
+  if(!/^[a-zA-Z0-9_-]{1,150}$/.test(conta)&&!(mkt==='magalu'&&/^[A-Za-z0-9]{1,20}\.[0-9a-fA-F-]{1,64}$/.test(conta))||!contasPermitidas.has(conta))throw new Error('Conta não vinculada ao seu acesso');
+  // Amazon (ASIN) e Magalu (nome do produto: o id do item muda a cada pedido) só se comprovam
+  // pela venda registrada nesta loja; não têm variação.
+  const soVendas = mkt==='amazon'||mkt==='magalu';
+  const idValido = id => mkt==='ml' ? /^MLB[0-9]{1,30}$/.test(id) : mkt==='amazon' ? /^[A-Z0-9]{10}$/.test(id)
+    : mkt==='magalu' ? id.length>0 && id.length<=200 && id===id.trim() && !/[\u0000-\u001f\u007f]/.test(id) : /^[0-9]{1,30}$/.test(id);
   const itens = Array.isArray(p.itens) ? p.itens : [];
   if (!itens.length || itens.length>100) throw new Error('Informe de 1 a 100 anúncios');
-  const valorDe = new Map(), porAnuncio=new Map();
+  const valorDe = new Map(), porAnuncio=new Map(), chaveGravada=new Map();
   for (const it of itens) {
     const id=String(it?.id??''), v=it?.valor, variacao=String(it?.variacaoId??'');
-    if(variacao&&!/^[0-9]{1,30}$/.test(variacao))throw new Error('Variação inválida');
-    if (!(mkt==='ml'?/^MLB[0-9]{1,30}$/:/^[0-9]{1,30}$/).test(id) || typeof v!=='number' || !Number.isFinite(v) || v<0.01 || v>1e6) throw new Error('Informe um custo válido e maior que zero');
+    if(variacao&&(soVendas||!/^[0-9]{1,30}$/.test(variacao)))throw new Error('Variação inválida');
+    if (!idValido(id) || typeof v!=='number' || !Number.isFinite(v) || v<0.01 || v>1e6) throw new Error('Informe um custo válido e maior que zero');
     const chave=variacao?id+'#'+variacao:id;
     valorDe.set(chave, Math.round(v * 100) / 100);
+    // id codificado na chave gravada (o nome da Magalu pode ter ":" ou "#"); ids numéricos/MLB/ASIN não mudam
+    chaveGravada.set(chave, encodeURIComponent(id)+(variacao?'#'+variacao:''));
     if(!porAnuncio.has(id))porAnuncio.set(id,new Set());
     if(variacao)porAnuncio.get(id).add(variacao);
   }
@@ -124,7 +132,9 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
     [...porAnuncio.get(id)].some(v=>!confirmados.get(id).has(v));
   let indisponivel=false;
   try {
-    if (mkt==='ml') {
+    if (soVendas) {
+      // sem consulta ao marketplace: a venda registrada (abaixo) é a prova de posse
+    } else if (mkt==='ml') {
       for (let i=0;i<ids.length;i+=20) {
         const lote=ids.slice(i,i+20);
         const r=await tiops(apiKey,'get_items',{meliUserId:conta,ids:lote,attributes:'id,seller_id,variations'});
@@ -189,7 +199,7 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
     throw new Error('Não foi possível confirmar esta variação na sua loja. Nenhum custo deste lote foi alterado.');
   }
   const prefixo='pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+conta+':';
-  const chaves=[...valorDe].map(([chave,valor])=>[prefixo+chave,valor]);
+  const chaves=[...valorDe].map(([chave,valor])=>[prefixo+chaveGravada.get(chave),valor]);
   const custosCliente=require('./_custos-cliente');
   // A cópia geral, restrita à equipe, mantém a chave composta para a rotina
   // que recompõe cada coleção. A coleção do cliente é a resposta do portal.
