@@ -581,8 +581,51 @@ Router.register('produtos', (params, el) => {
   }
 
   // ── Telas ──
+  // ── Custo a partir de uma data (js/custo-historico.js) ──
+  // As vendas antes da data continuam com o custo anterior; o custo sem data (campo da tabela) vale para todas.
+  const HIST_CUSTO = 'glr_vendas_custo_historico';
+  const Hist = () => window.GLRCustoHist;
+  const diaBR = d => d ? d.split('-').reverse().join('/') : '';
+  // Chaves que a mudança datada cobre: as do produto (todos os anúncios) ou a da variação
+  function chavesCustoData(r, v) {
+    if (v) return [portal ? custoChave(v.a) + '#' + v.id : v.chave];
+    return (r.anuncios || []).flatMap(a => portal ? [custoChave(a)] : chavesCatalogo(a));
+  }
+  function historicoDe(r, v) {
+    const hist = lerJSON(HIST_CUSTO, {});
+    for (const k of chavesCustoData(r, v)) if (Array.isArray(hist[k]) && hist[k].length) return hist[k];
+    return null;
+  }
+  // "desde 15/12: R$ 226 · antes: R$ 200" (as duas últimas faixas)
+  function notaHistorico(r, v) {
+    const l = historicoDe(r, v); if (!l) return '';
+    const ult = l.slice(-2).reverse().map(([d, val]) => `${d ? 'desde ' + diaBR(d) : 'antes'}: ${num(val) > 0 ? R$(val) : 'sem custo'}`);
+    return `<div class="pr-nota pr-hist" title="Custo por data: cada venda usa o custo do dia em que foi feita">${h(ult.join(' · '))}</div>`;
+  }
+  const botaoCustoData = (idx, pos) => `<button type="button" class="pr-data-btn" title="Mudar o custo a partir de uma data (as vendas de antes mantêm o custo anterior)" onclick="window._prCustoData(${idx},${pos})">📅 a partir de uma data</button>`;
+  function renderCustoData(m) {
+    const r = linha(m.idx); if (!r) return '';
+    const v = m.pos >= 0 ? variacoesDaLinha(r).lista[m.pos] : null;
+    const l = historicoDe(r, v) || [];
+    const extra = !portal && num(r.custoExtra) > 0 ? num(r.custoExtra) : 0;
+    return `<div class="pr-fundo" onclick="if(event.target===this)window._prFechar()"><div class="pr-modal">
+      <div class="pr-modal-t">Custo a partir de uma data</div>
+      <div class="pr-mut">${h(r.nome)}${v ? ' · ' + h(v.nome || v.sku || 'variação') : ''}</div>
+      <div class="pr-campos">
+        <label>${portal ? 'Novo custo (R$)' : 'Novo custo do produto (R$)'}<input id="pr-cd-valor" inputmode="decimal" placeholder="0,00" value="${h(m.valor || '')}"></label>
+        <label>A partir de<input id="pr-cd-dia" type="date" value="${h(m.dia || Hist().dia(Date.now()))}" max="${h(Hist().dia(Date.now() + 365 * 864e5))}"></label>
+      </div>
+      ${extra ? `<div class="pr-mut">O custo extra de ${R$(extra)} continua somado.</div>` : ''}
+      <div class="pr-mut">As vendas antes dessa data continuam com o custo anterior. Para mudar o custo de todas as vendas, use o campo de custo da tabela.</div>
+      ${l.length ? `<div class="pr-mut"><b>Custo por data</b><br>${l.map(([d, val]) => `${d ? 'desde ' + diaBR(d) : 'antes'}: ${num(val) > 0 ? R$(val) : 'sem custo'}`).map(h).join('<br>')}</div>` : ''}
+      ${m.erro ? `<div class="pr-mut" style="color:var(--red)">${h(m.erro)}</div>` : ''}
+      <div class="pr-modal-b"><button class="btn btn-secondary" onclick="window._prFechar()">Cancelar</button><button class="btn btn-primary" ${m.salvando ? 'disabled' : ''} onclick="window._prSalvarCustoData()">${m.salvando ? 'Salvando…' : 'Salvar'}</button></div>
+    </div></div>`;
+  }
+
   function renderModal() {
     const m = st.modal; if (!m) return '';
+    if (m.tipo === 'custoData') return renderCustoData(m);
     if (m.tipo === 'editar') {
       const p = m.prod;
       return `<div class="pr-fundo" onclick="if(event.target===this)window._prFechar()"><div class="pr-modal">
@@ -718,7 +761,11 @@ Router.register('produtos', (params, el) => {
     const temVar = campo === 'custo' && !(num(r.custo) > 0) && Object.values(r.custosVariacao || {}).some(x => num(x) > 0);
     const soVar = temVar && temCusto(r); // todas as variações com custo: o pai não precisa
     const faltam = temVar && !soVar ? (() => { const { lista } = variacoesDaLinha(r); return lista.filter(v => !(num(r.custosVariacao?.[v.chave]) > 0)).length; })() : 0;
-    if(portal)return campoConfirmarCusto(r,null,v,soVar?'por variação':faltam?`faltam ${faltam} var.`:'sem custo');
+    if(portal)return campoConfirmarCusto(r,null,v,soVar?'por variação':faltam?`faltam ${faltam} var.`:'sem custo')+notaHistorico(r,null)+botaoCustoData(st.rows.indexOf(r),-1);
+    if(campo==='custo')return celulaCustoInterna(r,campo,i,v,soVar,faltam)+notaHistorico(r,null)+botaoCustoData(st.rows.indexOf(r),-1);
+    return celulaCustoInterna(r,campo,i,v,soVar,faltam);
+  }
+  function celulaCustoInterna(r,campo,i,v,soVar,faltam){
     return `<input class="pr-in ${campo === 'custo' && !temCusto(r) ? 'vazio' : ''}" id="pr-${campo}-${i}" inputmode="decimal" placeholder="${campo === 'custo' ? (soVar ? 'por variação' : faltam ? `faltam ${faltam} var.` : 'sem custo') : '0,00'}" title="${soVar ? 'O custo está nas variações — não precisa preencher o do produto' : faltam ? `${faltam} variação(ões) sem custo: preencha nelas ou coloque o custo do produto (vale para as que faltam)` : ''}" value="${dec(v)}"
       onchange="window._prCusto(${st.rows.indexOf(r)},'${campo}',this)" onkeydown="if(event.key==='Enter')this.blur()">`;
   }
@@ -784,7 +831,7 @@ Router.register('produtos', (params, el) => {
         <td class="pr-tit"><span class="pr-mut">↳</span> ${h(v.nome || 'Variação sem nome')}${qtd?` <span class="pr-mut">· vendeu ${qtd} un.</span>`:''}<div class="pr-nota">${MKT[v.a.mkt].sigla} ${h(v.a.id)} · var. ${h(v.id)}${multiConta ? ' · ' + h(v.a.contaNome || v.a.conta) : ''}</div></td>
         <td class="pr-n">${portal?campoConfirmarCusto(r,v,c,base>0?'usa custo do produto':'sem custo'):`<input class="pr-in" inputmode="decimal" placeholder="${base > 0 ? '= produto' : 'sem custo'}" value="${dec(c)}"
           title="Vazio = usa o custo do produto" onchange="window._prVarCusto(${idx},${pos},this)" onkeydown="if(event.key==='Enter')this.blur()">`}
-          <div class="pr-nota" id="pr-vn-${h(v.chave.replace('#', '-'))}">${c > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : ''}</div></td>
+          <div class="pr-nota" id="pr-vn-${h(v.chave.replace('#', '-'))}">${c > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : ''}</div>${notaHistorico(r, v)}${botaoCustoData(idx, pos)}</td>
         <td></td><td></td>${portal?'':'<td></td><td></td>'}</tr>`;
     }).join('');
     return linhas
@@ -1072,6 +1119,54 @@ Router.register('produtos', (params, el) => {
     if (nota) nota.textContent = v > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : '';
     const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
   };
+  window._prCustoData = (idx, pos) => {
+    const r = linha(idx); if (!r) return;
+    if (portal && !podeEditarCustoPortal(r) && pos < 0) { GLR.avisar('Vincule um anúncio para editar.', 'info'); return; }
+    st.modal = { tipo: 'custoData', idx, pos }; render();
+  };
+  // Grava "a partir do dia X custa Y". Sistema: histórico local (sincroniza) e, se a data já chegou,
+  // o custo de hoje do produto/variação. Portal: o servidor confere e grava.
+  window._prSalvarCustoData = async () => {
+    const m = st.modal; if (!m || m.tipo !== 'custoData' || m.salvando) return;
+    const r = linha(m.idx); if (!r) return;
+    const v = m.pos >= 0 ? variacoesDaLinha(r).lista[m.pos] : null;
+    m.valor = document.getElementById('pr-cd-valor')?.value || ''; m.dia = document.getElementById('pr-cd-dia')?.value || '';
+    const valor = valorCustoDigitado(m.valor), dia = m.dia, hoje = Hist().dia(Date.now());
+    if (!valor) { m.erro = 'Informe o novo custo.'; render(); return; }
+    if (!Hist().DIA.test(dia) || dia < '2020-01-01' || Date.parse(dia + 'T12:00:00Z') > Date.now() + 366 * 864e5) { m.erro = 'Informe a data a partir da qual vale o novo custo.'; render(); return; }
+    m.erro = '';
+    if (portal) {
+      m.salvando = true; render();
+      try { if (await gravarCustoConfirmado(r, v, valor, dia)) { st.modal = null; GLR.avisar(dia > hoje ? `Custo salvo para valer a partir de ${diaBR(dia)}.` : `Custo salvo a partir de ${diaBR(dia)}.`, 'sucesso'); } }
+      catch (e) { m.erro = e.message; }
+      finally { if (st.modal === m) m.salvando = false; render(); }
+      return;
+    }
+    const extra = num(r.custoExtra), total = Math.round((valor + extra) * 100) / 100;
+    const cat = lerJSON('glr_vendas_custo_catalogo', {}), hist = lerJSON(HIST_CUSTO, {});
+    const base = num(r.custo) + extra;
+    const custoVar = v ? num(r.custosVariacao?.[v.chave]) : 0;
+    for (const k of chavesCustoData(r, v)) {
+      const agora = Hist().valorHoje(hist, k);
+      const anterior = agora !== undefined ? agora : (num(cat[k]) || (custoVar ? custoVar + extra : base));
+      Hist().registrar(hist, k, dia, total, anterior);
+    }
+    localStorage.setItem(HIST_CUSTO, JSON.stringify(hist)); // sincroniza (supabase-init)
+    // A data já chegou: o custo de hoje do produto também muda (preço, promoções e telas sem data)
+    const hojeVale = Hist().valorHoje(hist, chavesCustoData(r, v)[0]);
+    if (hojeVale !== undefined && dia <= hoje) {
+      const { p, ant } = produtoDaLinha(r);
+      if (!ant || !(custoTotal(ant) > 0)) { p.custo = r.custo; p.custoExtra = r.custoExtra; }
+      const proprio = Math.max(0, Math.round((hojeVale - extra) * 100) / 100);
+      if (v) { p.custosVariacao = { ...(p.custosVariacao || {}) }; if (proprio > 0) p.custosVariacao[v.chave] = proprio; else delete p.custosVariacao[v.chave]; r.custosVariacao = { ...p.custosVariacao }; }
+      else { p.custo = proprio; r.custo = proprio; r.origem = 'produto'; r.diverge = false; }
+      salvarProduto(p, ant);
+      if (r.virtual) st.materializados[r.id] = p.id;
+    }
+    st.modal = null;
+    GLR.avisar(dia > hoje ? `Custo salvo para valer a partir de ${diaBR(dia)}.` : `Custo salvo a partir de ${diaBR(dia)}. As vendas de antes mantêm o custo anterior.`, 'sucesso');
+    render();
+  };
   window._prRascunhoCusto = inp => {
     if(!portal||window._portalConfig!==cfgPortal)return;
     const caixa=inp.closest('.pr-confirma-custo');
@@ -1112,7 +1207,7 @@ Router.register('produtos', (params, el) => {
     }
   };
   // Portal: só aplica a mudança após o servidor confirmar as chaves esperadas.
-  async function gravarCustoConfirmado(r,v,valor){
+  async function gravarCustoConfirmado(r,v,valor,aPartirDe){
     if(!v&&!podeEditarCustoPortal(r))throw new Error('Vincule um anúncio para editar.');
     const alvos=v?[v.a]:r.anuncios;
     const porConta=new Map();
@@ -1129,9 +1224,12 @@ Router.register('produtos', (params, el) => {
     try{
       for(const {a,itens,chaves} of porConta.values()){
         if(window._portalConfig!==cfgPortal)return false;
-        const resp=await MarketplaceAPI.call('glr_portal_salvar_custo',{[camposCusto[a.mkt]]:a.conta,itens});
-        if(!resp?.ok||!chaves.every(k=>Object.hasOwn(resp.chaves||{},k)&&Number(resp.chaves[k])===valor))throw new Error(resp?.error||'Gravação não confirmada.');
-        for(const k of chaves)chavesSalvas[k]=resp.chaves[k];
+        const resp=await MarketplaceAPI.call('glr_portal_salvar_custo',{[camposCusto[a.mkt]]:a.conta,itens,...(aPartirDe?{aPartirDe}:{})});
+        const conferido=resp?.futuro
+          ? chaves.every(k=>Array.isArray(resp.historico?.[k])&&resp.historico[k].some(([d,x])=>d===aPartirDe&&Number(x)===valor))
+          : chaves.every(k=>Object.hasOwn(resp.chaves||{},k)&&Number(resp.chaves[k])===valor);
+        if(!resp?.ok||!conferido)throw new Error(resp?.error||'Gravação não confirmada.');
+        for(const k of chaves)if(Object.hasOwn(resp.chaves||{},k))chavesSalvas[k]=resp.chaves[k];
         salvas++;
       }
     }catch(e){
@@ -1201,6 +1299,9 @@ Router.register('produtos', (params, el) => {
     .pr-sku{font-family:ui-monospace,monospace;font-size:12px;color:var(--text-primary)!important;white-space:nowrap}
     .pr-img{width:40px;height:40px;border-radius:8px;object-fit:cover;display:block;background:var(--bg-card-hover)}
     .pr-tit{color:var(--text-primary)!important;font-weight:600;min-width:240px}
+    .pr-data-btn{display:block;margin-top:4px;background:none;border:0;padding:0;font-size:11px;color:var(--text-muted);cursor:pointer;text-decoration:underline dotted}
+    .pr-data-btn:hover{color:var(--accent-light,var(--text-primary))}
+    .pr-hist{color:var(--text-secondary)}
     .pr-sem-an{display:inline-block;margin-top:4px;font-size:11px;font-weight:600;color:var(--yellow);background:color-mix(in srgb,var(--yellow) 12%,transparent);border-radius:5px;padding:1px 7px}
     .pr-var-btn{display:block;margin-top:4px;background:none;border:0;padding:0;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer}
     .pr-var td{background:var(--bg-card-hover);padding-top:6px!important;padding-bottom:6px!important}

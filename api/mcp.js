@@ -117,6 +117,13 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
     : mkt==='magalu' ? id.length>0 && id.length<=200 && id===id.trim() && !/[\u0000-\u001f\u007f]/.test(id) : /^[0-9]{1,30}$/.test(id);
   const itens = Array.isArray(p.itens) ? p.itens : [];
   if (!itens.length || itens.length>100) throw new Error('Informe de 1 a 100 anúncios');
+  // Custo a partir de uma data (js/custo-historico.js): vendas antes dela mantêm o custo anterior
+  const Hist = require('../js/custo-historico.js');
+  const aPartirDe = p.aPartirDe == null || p.aPartirDe === '' ? '' : String(p.aPartirDe);
+  if (aPartirDe) {
+    const t = Date.parse(aPartirDe + 'T12:00:00Z');
+    if (!Hist.DIA.test(aPartirDe) || !Number.isFinite(t) || aPartirDe < '2020-01-01' || t > Date.now() + 366 * 864e5) throw new Error('Informe uma data válida para o novo custo');
+  }
   const valorDe = new Map(), porAnuncio=new Map(), chaveGravada=new Map();
   for (const it of itens) {
     const id=String(it?.id??''), v=it?.valor, variacao=String(it?.variacaoId??'');
@@ -204,11 +211,27 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
   const prefixo='pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+conta+':';
   const chaves=[...valorDe].map(([chave,valor])=>[prefixo+chaveGravada.get(chave),valor]);
   const custosCliente=require('./_custos-cliente');
+  let historico=null, futuro=false;
+  if(aPartirDe){
+    // O custo que valia até a data fica guardado: as vendas de antes continuam com ele.
+    const [catCli,histCli]=await Promise.all([custosCliente.lerColecao(clienteId,'custo_catalogo'),custosCliente.lerColecao(clienteId,'custo_historico')]);
+    const vale=k=>{const h=Hist.valorHoje(histCli,k);return h!==undefined?h:(Number(catCli[k])>0?Number(catCli[k]):undefined);};
+    const pares=chaves.map(([chave,valor])=>{
+      const i=chave.lastIndexOf('#'), produto=i>chave.lastIndexOf(':')?chave.slice(0,i):null;
+      const anterior=vale(chave)??(produto?vale(produto):undefined)??0;
+      return [chave,Hist.registrar(histCli,chave,aPartirDe,valor,anterior)];
+    });
+    await custosCliente.fundirCatalogo(pares,'glr_vendas_custo_historico');
+    await custosCliente.fundirColecao(clienteId,pares,'custo_historico');
+    historico=Object.fromEntries(pares);
+    futuro=aPartirDe>Hist.dia(Date.now()); // data ainda não chegou: o custo de hoje não muda
+  }
+  if(futuro)return {ok:true,chaves:{},historico,futuro:true};
   // A cópia geral, restrita à equipe, mantém a chave composta para a rotina
   // que recompõe cada coleção. A coleção do cliente é a resposta do portal.
   await custosCliente.fundirCatalogo(chaves);
   await custosCliente.fundirColecao(clienteId,chaves);
-  return {ok:true,chaves:Object.fromEntries(chaves)};
+  return {ok:true,chaves:Object.fromEntries(chaves),...(historico?{historico}:{})};
 }
 
 // ── Login de cliente do portal pelo servidor (só a equipe, glr_staff) ──
