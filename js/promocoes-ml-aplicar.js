@@ -17,6 +17,14 @@
 (function(root) {
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']);
   const ehCupom = tipo => /COUPON/.test(String(tipo || ''));
+  // Desconto no Pix (BANK, co-participada): o preço do anúncio não muda; quem paga no Pix
+  // ganha meli_percentage + seller_percentage de desconto, e o vendedor banca o seller_percentage.
+  // A adesão exige os dois percentuais do candidato (11/12, Mais Casa: o ML recusou com
+  // PIX_OPTIN_PERCENTAGE_NULL_ERROR). Vai pela ação do servidor glr_ml_aderir_pix, que relê o
+  // candidato no ML e manda os percentuais dele (nunca os do navegador).
+  const ehPix = tipo => String(tipo || '') === 'BANK';
+  const pctPix = promo => ({ meli: parseFloat(promo?.meli_percentage) || 0, vendedor: parseFloat(promo?.seller_percentage) || 0 });
+  const acao = promo => ehPix(promo?.type) ? 'glr_ml_aderir_pix' : 'ml_add_promotion_items';
 
   // Oferta relâmpago (LIGHTNING e SMART_LIGHTNING, a co-participada) exige o estoque
   // reservado para a oferta, entre stock.min e stock.max que o ML informa no candidato.
@@ -58,6 +66,7 @@
       return { ...base, items: [id], deal_price: preco, start_date: fmt(ini), finish_date: fmt(fim) };
     }
     if (ehCupom(promo.type)) return { ...base, promotion_id: promo.id, items: [{ id }] };
+    if (ehPix(promo.type)) return { meliUserId: meli, item_id: id, promotion_id: promo.id };
     if (PRECO_FIXO.has(promo.type)) return { ...base, promotion_id: promo.id, items: [{ id, offer_id: promo.ref_id }] };
     return { ...base, promotion_id: promo.id, items: [{ id, deal_price: preco, ...(promo.ref_id ? { offer_id: promo.ref_id } : {}) }] };
   }
@@ -67,7 +76,7 @@
   function entrou(promos, promo, antes) {
     if (!Array.isArray(promos)) return null;
     const ativa = x => ['started', 'pending'].includes(x.status) && x.type === promo.type
-      && (ehCupom(promo.type) ? (!promo.id || x.id === promo.id) : parseFloat(x.price) > 0);
+      && (ehCupom(promo.type) || ehPix(promo.type) ? (!promo.id || x.id === promo.id) : parseFloat(x.price) > 0);
     const velhas = (Array.isArray(antes) ? antes : []).filter(ativa);
     return promos.find(x => ativa(x) && !velhas.some(v => v.status === x.status && Math.abs((parseFloat(v.price) || 0) - (parseFloat(x.price) || 0)) < 0.005)) || null;
   }
@@ -90,13 +99,13 @@
   // anúncio no ML antes de dar o erro. call = MarketplaceAPI.call. Devolve o resultado
   // do item (results[0]) ou { conferido: promoção } quando o erro era falso.
   async function aplicarConferindo(call, params, promo, opcoes = {}) {
-    const id = typeof params.items?.[0] === 'string' ? params.items[0] : params.items?.[0]?.id;
+    const id = params.item_id || (typeof params.items?.[0] === 'string' ? params.items[0] : params.items?.[0]?.id);
     const ler = () => call('ml_item_promotions', { meliUserId: params.meliUserId, item_id: id })
       .then(r => r?.items || r?.data?.items || (Array.isArray(r?.data) ? r.data : null));
     const antes = await ler().catch(() => null);
     let res = {}, erro = null;
     try {
-      const r = await call('ml_add_promotion_items', params);
+      const r = await call(acao(promo), params);
       res = (r?.results || r?.data?.results || [])[0] || {};
       if (res.error || res.erro) erro = String(res.error || res.erro);
     } catch (e) { erro = e.message || String(e); }
@@ -122,7 +131,7 @@
     return texto;
   }
 
-  const api = { explicarErro, parametros, entrou, conferir, aplicarConferindo, ehCupom, ehRelampago, estoqueRelampago, faixa, PRECO_FIXO };
+  const api = { explicarErro, parametros, entrou, conferir, aplicarConferindo, ehCupom, ehPix, pctPix, acao, ehRelampago, estoqueRelampago, faixa, PRECO_FIXO };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GLRPromoML = api;
 })(typeof window !== 'undefined' ? window : globalThis);

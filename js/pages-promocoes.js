@@ -162,9 +162,9 @@ window._pmRecarregarContas = carregarContas;
 // consultado em cada preço avaliado. Sem média, sem estimativa.
 // ============================================================
 const PM = (() => {
-  const TIPO = { LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada', SELLER_COUPON_CAMPAIGN: 'Cupom do vendedor', SMART_LIGHTNING: 'Relâmpago co-participado' };
+  const TIPO = { LIGHTNING: 'Relâmpago', PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', MARKETPLACE_CAMPAIGN: 'Campanha ML', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada', SELLER_COUPON_CAMPAIGN: 'Cupom do vendedor', SMART_LIGHTNING: 'Relâmpago co-participado', BANK: 'Desconto no Pix' };
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']); // preço definido pelo ML
-  let st = { conta: null, carregando: false, progresso: '', itens: [], erro: null, filtro: 'todos', escolha: {}, aplicando: {}, resultado: {}, emLote: false };
+  let st = { conta: null, carregando: false, progresso: '', itens: [], erro: null, filtro: 'todos', escolha: {}, aplicando: {}, resultado: {}, emLote: false, sel: {}, massaAlvo: 'escolhida', massaPct: '', massa: null };
   let geracaoPM = 0;
   const taxaCache = {}; // `${cat}|${tipo}|${preço<79 ? preço : 'pct'}` → { pct, fixo }
   const freteCache = {}; // `${item}|${preço}` → custo do frete para o vendedor
@@ -276,6 +276,24 @@ const PM = (() => {
         it.opcoes.push({ promo: p, preco: pago, ...rc, bate: rc.margem != null && rc.margem >= m - 0.01, motivo: 'cupom no carrinho, sobre o preço em vigor', desconto: it.preco > 0 ? (1 - pago / it.preco) * 100 : 0 });
         continue;
       }
+      if (window.GLRPromoML.ehPix(p.type)) {
+        // Desconto no Pix: o anúncio segue no mesmo preço; no Pix o comprador ganha meli% + vendedor%
+        // e o vendedor banca a parte dele. A margem é a da venda no Pix: o preço em vigor menos
+        // tarifa e frete nesse preço, menos a parte do vendedor (11/12, Mais Casa: 12,6% do vendedor
+        // e a tela mostrava a margem como se o desconto fosse de graça).
+        const vigente = Math.min(it.preco, ...it.promos.filter(x => x.status === 'started' && parseFloat(x.price) > 0).map(x => parseFloat(x.price)));
+        const { meli, vendedor } = window.GLRPromoML.pctPix(p);
+        const rc = await (semCusto ? doCache(vigente) : custosNoPreco(it, vigente).then(({ tx, fr }) => conta(it, vigente, tx, fr)));
+        const parte = Math.round(vigente * vendedor) / 100;
+        const r = { ...rc };
+        if (r.recebe != null) r.recebe -= parte;
+        if (r.lucro != null) { r.lucro -= parte; r.margem = vigente > 0 ? r.lucro / vigente * 100 : null; }
+        const noPix = Math.round(vigente * (1 - (meli + vendedor) / 100) * 100) / 100;
+        const pc = v => String(Math.round(v * 100) / 100).replace('.', ',');
+        it.opcoes.push({ promo: p, ...r, preco: noPix, precoAnuncio: vigente, partePix: parte, bate: r.margem != null && r.margem >= m - 0.01,
+          motivo: `no Pix o comprador ganha ${pc(meli + vendedor)}%: o ML paga ${pc(meli)}% e você ${pc(vendedor)}% (${R(parte)} por venda no Pix)`, desconto: meli + vendedor });
+        continue;
+      }
       // nunca acima do teto aceito (no relâmpago o sugerido pode passar do preço que o ML aceita)
       const sug = fixo ? parseFloat(p.price) : Math.min(max, parseFloat(p.suggested_discounted_price) || parseFloat(p.price) || max);
       const avaliarEm = async pr => { if (semCusto) return doCache(pr); const { tx, fr } = await custosNoPreco(it, pr); return conta(it, pr, tx, fr); };
@@ -322,6 +340,7 @@ const PM = (() => {
     if (!contaAtual) return;
     const meli = meliDe(contaAtual);
     if (!forcar && st.conta === meli && (st.carregando || (st.buscadoEm && !st.erro))) return;
+    if (st.emLote && st.conta === meli) return; // não troca a lista no meio da aplicação em massa
     const minha = ++geracaoPM;
     const atual = () => minha === geracaoPM && contaAtual && meliDe(contaAtual) === meli;
     const quem = (await _sb.auth.getSession().catch(() => null))?.data?.session?.user?.id || 'anon';
@@ -332,7 +351,7 @@ const PM = (() => {
     if (!forcar) {
       const c = lerJSON(chave, null);
       if (c && Array.isArray(c.itens) && Date.now() - c.em < 30 * 60000 && st.conta !== meli) {
-        Object.assign(st, { conta: meli, meli, itens: c.itens, erro: null, escolha: {}, resultado: {} });
+        Object.assign(st, { conta: meli, meli, itens: c.itens, erro: null, escolha: {}, resultado: {}, sel: {}, massa: null });
         if (!atual()) return;
         Object.assign(taxaCache, c.taxas || {}); Object.assign(freteCache, c.fretes || {});
         await mapLimit(st.itens, 4, async it => { if (!atual()) return; try { await avaliar(it); } catch (e) { it.erroPromo = e.message; it.opcoes = []; } });
@@ -340,7 +359,7 @@ const PM = (() => {
         return;
       }
     }
-    Object.assign(st, { conta: meli, meli, carregando: true, erro: null, itens: [], escolha: {}, resultado: {}, progresso: 'listando anúncios ativos…' });
+    Object.assign(st, { conta: meli, meli, carregando: true, erro: null, itens: [], escolha: {}, resultado: {}, sel: {}, massa: null, progresso: 'listando anúncios ativos…' });
     render();
 
     try {
@@ -362,9 +381,11 @@ const PM = (() => {
   }
 
   // Aplica a promoção escolhida de um anúncio
-  async function aplicar(id, silencioso) {
+  // opDireto: opção vinda da aplicação em massa (pode não ser a escolhida na linha).
+  // esperas: releituras no ML depois de enviar (no lote, menos e mais curtas).
+  async function aplicar(id, silencioso, opDireto, esperas) {
     const it = st.itens.find(x => x.id === id); if (!it) return false;
-    const op = it.opcoes[st.escolha[id]]; if (!op) return false;
+    const op = opDireto || it.opcoes[st.escolha[id]]; if (!op) return false;
     const p = op.promo;
     st.aplicando[id] = true; if (!silencioso) render();
     try {
@@ -374,19 +395,19 @@ const PM = (() => {
       const reler = () => apiPromos({ acao: 'item', conta: st.meli, item_id: id }).then(l => Array.isArray(l?.promos) ? l.promos : null);
       let res = {}, erroML = null;
       try {
-        const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
+        const r = await MarketplaceAPI.call(ML.acao(p), params);
         res = (r?.results || r?.data?.results || [])[0] || {};
         if (res.error || res.erro) erroML = String(res.error || res.erro);
       } catch (e) { erroML = e.message || String(e); }
       let aplicado = parseFloat(res.aplicado?.price) || op.preco;
-      const cupom = ML.ehCupom(p.type);
-      const nomeCupom = cupom && p.fixed_percentage ? ` de ${p.fixed_percentage}% no carrinho` : '';
+      const pix = ML.ehPix(p.type), cupom = ML.ehCupom(p.type) || pix;
+      const nomeCupom = pix ? ` (${String(Math.round(op.desconto * 100) / 100).replace('.', ',')}% no Pix, você paga ${R(op.partePix)} por venda no Pix)` : cupom && p.fixed_percentage ? ` de ${p.fixed_percentage}% no carrinho` : '';
       // Relê no ML o que ficou no anúncio (e corrige o guardado da equipe: sem isso a tela
       // reabria com o estado de antes por até 6 h). O ML leva alguns segundos para mostrar
       // a promoção, então relê algumas vezes antes de concluir. Mesmo com erro relê: o
       // ML/Tiops às vezes devolve erro com o desconto já no anúncio.
       st.resultado[id] = { ok: true, txt: erroML ? 'O ML devolveu um aviso, conferindo no anúncio…' : 'Enviado ao ML, conferindo no anúncio…' }; if (!silencioso) render();
-      const conf = await ML.conferir(reler, p, erroML ? [2000, 4000] : undefined, undefined, antes);
+      const conf = await ML.conferir(reler, p, erroML ? [2000, 4000] : esperas, undefined, antes);
       if (Array.isArray(conf.promos)) it.promos = conf.promos;
       if (erroML && !conf.entrou) throw new Error(erroML);
       let txt, aviso = false;
@@ -418,15 +439,110 @@ const PM = (() => {
     } finally { st.aplicando[id] = false; if (!silencioso) render(); }
   }
 
-  async function aplicarLote() {
-    const alvo = st.itens.filter(it => { const op = it.opcoes?.[st.escolha[it.id]]; return op && op.bate && !it.ativa && !window.GLRPromoML.ehRelampago(op.promo.type); });
-    if (!alvo.length) { GLR.avisar('Nenhum anúncio com promoção escolhida que bata a margem (relâmpago fica de fora do lote).', 'info'); return; }
-    if (!(await GLR.confirmar(`Aplicar a promoção escolhida em ${alvo.length} anúncio(s) que batem a margem mínima de ${margemMin()}% antes de Ads?\n\n${alvo.slice(0, 12).map(it => `• ${it.titulo.slice(0, 45)} → ${R(it.opcoes[st.escolha[it.id]].preco)}`).join('\n')}${alvo.length > 12 ? `\n… e mais ${alvo.length - 12}` : ''}`))) return;
-    st.emLote = true; let ok = 0;
-    for (let i = 0; i < alvo.length; i++) { st.progresso = `aplicando ${i + 1}/${alvo.length}…`; render(); if (await aplicar(alvo[i].id, true)) ok++; }
-    st.emLote = false; st.progresso = '';
+  // ── Aplicar em massa (11/12/2026) ──
+  // Marca os anúncios na lista, escolhe a promoção (a escolhida em cada linha, Desconto
+  // próprio ou uma campanha do ML, com % opcional), revisa o que vai e o que fica de fora
+  // (margem mínima, sem custo, já em promoção, relâmpago) e só então envia, um por vez.
+  const Lote = () => window.GLRPromoLote;
+  async function revisarMassa() {
+    const marcados = st.itens.filter(it => st.sel[it.id]);
+    if (!marcados.length) { GLR.avisar('Marque na lista os anúncios que vão receber a promoção.', 'info'); return; }
+    const chave = st.massaAlvo || 'escolhida', m = margemMin();
+    const alvo = Lote().alvos(marcados).find(a => a.chave === chave) || { chave: 'escolhida' };
+    const pct = alvo.pct ? parseFloat(String(st.massaPct || '').replace(',', '.')) : NaN;
+    const minha = geracaoPM;
+    const ops = new Map();
+    if (pct > 0) {
+      // preço com o % em cada anúncio, com a tarifa e o frete do ML naquele preço
+      const calc = marcados.filter(it => !it.ativa && !it.erroPromo);
+      let feitos = 0;
+      st.massa = { etapa: 'calculando', chave, pct, txt: `calculando a margem de cada anúncio com ${String(pct).replace('.', ',')}% de desconto (0/${calc.length})…` }; render();
+      await mapLimit(calc, 4, async it => {
+        if (minha !== geracaoPM) return;
+        const cand = (it.promos || []).find(p => p.status === 'candidate' && Lote().chaveDe(p) === chave);
+        if (cand) {
+          const pr = Lote().precoComDesconto(it.preco, pct, window.GLRPromoML.faixa(cand, it.preco));
+          if (pr.erro) ops.set(it.id, { erro: pr.erro, tipoErro: 'faixa', promo: cand });
+          else if (custoDe(it.id) == null) ops.set(it.id, { promo: cand, preco: pr.preco, margem: null });
+          else {
+            try { const { tx, fr } = await custosNoPreco(it, pr.preco); const c = conta(it, pr.preco, tx, fr); ops.set(it.id, { promo: cand, ...c, bate: c.margem != null && c.margem >= m - 0.01, motivo: `${String(pct).replace('.', ',')}% de desconto`, desconto: pct }); }
+            catch (e) { ops.set(it.id, { erro: `não deu para calcular o frete/tarifa: ${e.message}`, tipoErro: 'erro', promo: cand }); }
+          }
+        }
+        feitos++; if (st.massa?.etapa === 'calculando') { st.massa.txt = `calculando a margem de cada anúncio com ${String(pct).replace('.', ',')}% de desconto (${feitos}/${calc.length})…`; render(); }
+      });
+      if (minha !== geracaoPM) return;
+    }
+    const opcaoDe = it => pct > 0 ? ops.get(it.id) || null : Lote().opcaoDoAlvo(it, chave, st.escolha[it.id]);
+    const { vai, fora } = Lote().conferencia(marcados, chave, opcaoDe, m);
+    st.massa = { etapa: 'conferir', chave, pct: pct > 0 ? pct : null, rot: alvo.rot || '', vai, fora, verFora: false };
     render();
-    GLR.avisar(`${ok} de ${alvo.length} promoção(ões) aplicada(s). Veja o resultado em cada linha.`, 'sucesso');
+    document.getElementById('pm-massa-conf')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }
+  async function enviarMassa() {
+    const ms = st.massa; if (!ms || ms.etapa !== 'conferir' || !ms.vai.length || st.emLote) return;
+    const minha = geracaoPM;
+    ms.etapa = 'enviando'; ms.parar = false; ms.prog = { i: 0, n: ms.vai.length, ok: 0, av: 0, f: 0 }; st.emLote = true; render();
+    const r = await Lote().rodar(ms.vai, async ({ it, op }) => {
+      const ok = await aplicar(it.id, true, op, [2500, 5000]);
+      const res = st.resultado[it.id] || {};
+      return { ok, aviso: !!res.aviso, txt: res.txt };
+    }, { pausaMs: 1200, maxFalhasSeguidas: 5, parar: () => ms.parar || minha !== geracaoPM,
+      onProgresso: (i, n, rr) => { ms.prog = { i, n, ok: rr.aplicados.length, av: rr.avisos.length, f: rr.falhas.length }; if (minha === geracaoPM) render(); } });
+    st.emLote = false;
+    if (minha !== geracaoPM) return;
+    ms.etapa = 'fim'; ms.res = r;
+    for (const x of [...r.aplicados, ...r.avisos]) delete st.sel[x.it.id];
+    render();
+  }
+  function htmlMassa(itens, lista, batem) {
+    const L = Lote(); if (!L) return '';
+    const marcados = itens.filter(it => st.sel[it.id]), n = marcados.length;
+    const alvos = L.alvos(n ? marcados : itens);
+    if (!alvos.some(a => a.chave === st.massaAlvo)) st.massaAlvo = 'escolhida';
+    const alvo = alvos.find(a => a.chave === st.massaAlvo);
+    const ocupado = st.carregando || st.emLote || st.massa?.etapa === 'calculando';
+    const ms = st.massa;
+    let conf = '';
+    if (ms?.etapa === 'calculando') conf = `<div class="pm-prog">⏳ ${h(ms.txt)}</div>`;
+    else if (ms && ['conferir', 'enviando', 'fim'].includes(ms.etapa)) {
+      const res = ms.res, prog = ms.prog;
+      const grupos = L.resumoFora(ms.fora);
+      const linhaVai = ({ it, op }) => `<tr><td>${h(it.titulo.slice(0, 70))}<div class="pm-mut">${h(it.id)} · hoje ${R(it.preco)}</div></td><td>${h(TIPO[op.promo.type] || op.promo.type)}${op.promo.name ? ' · ' + h(op.promo.name) : ''}</td><td class="pm-n"><b>${R(op.preco)}</b> <span class="pm-mut">−${(it.preco > 0 ? (1 - op.preco / it.preco) * 100 : 0).toFixed(0)}%</span></td><td class="pm-n" style="color:var(--green)">${op.margem.toFixed(1).replace('.', ',')}%</td></tr>`;
+      conf = `<div class="card pm-conf" id="pm-massa-conf">
+        <div class="pm-conf-top"><b>${ms.etapa === 'fim' ? 'Resultado da aplicação em massa' : ms.etapa === 'enviando' ? 'Aplicando em massa…' : 'Confira antes de enviar ao Mercado Livre'}</b>
+          ${ms.etapa !== 'enviando' ? `<button class="pm-link" onclick="window._pmMassaFechar()">fechar</button>` : ''}</div>
+        <div class="pm-mut" style="margin:2px 0 8px">${h(ms.pct ? `${ms.rot} com ${String(ms.pct).replace('.', ',')}% de desconto` : ms.rot)} · margem mínima ${margemMin()}% antes de Ads</div>
+        ${ms.etapa === 'conferir' ? `
+          <div class="pm-conf-num"><span style="--c:var(--green)"><b>${ms.vai.length}</b> vão receber</span>${ms.fora.length ? `<span style="--c:var(--yellow)"><b>${ms.fora.length}</b> ficam de fora: ${grupos.map(g => `${g.n} ${h(g.rot)}`).join(' · ')}</span>` : ''}</div>
+          ${ms.vai.length ? `<div class="pm-conf-lista"><table class="pm-tab"><thead><tr><th>Anúncio</th><th>Promoção</th><th class="pm-n">Preço na promoção</th><th class="pm-n">Margem antes de Ads</th></tr></thead><tbody>${ms.vai.map(linhaVai).join('')}</tbody></table></div>` : '<div class="pm-mut" style="padding:10px 0">Nenhum dos anúncios marcados bate a margem nessa promoção.</div>'}
+          ${ms.fora.length ? `<button class="pm-link" style="padding:6px 0" onclick="window._pmMassaVerFora()">${ms.verFora ? 'esconder' : 'ver'} os que ficam de fora e por quê</button>${ms.verFora ? `<div class="pm-conf-lista">${ms.fora.map(f => `<div class="pm-fora"><span>${h(f.it.titulo.slice(0, 60))} <span class="pm-mut">${h(f.it.id)}</span></span><span class="pm-mut">${h(f.txt)}</span></div>`).join('')}</div>` : ''}` : ''}
+          <div class="pm-conf-pe"><span class="pm-mut">Envia um anúncio por vez, com pausa entre eles, e confere no ML se entrou. Para sozinho se 5 seguidos falharem.</span>
+            <button class="btn btn-secondary btn-sm" onclick="window._pmMassaFechar()">Voltar</button>
+            <button class="btn btn-primary btn-sm" ${ms.vai.length ? '' : 'disabled'} onclick="window._pmMassaEnviar()">Aplicar em ${ms.vai.length} anúncio(s)</button></div>`
+        : ms.etapa === 'enviando' ? `
+          <div class="pm-barra"><i style="width:${prog.n ? Math.round(prog.i / prog.n * 100) : 0}%"></i></div>
+          <div class="pm-conf-pe"><span>⏳ ${prog.i} de ${prog.n} · <b style="color:var(--green)">${prog.ok} aplicados</b>${prog.av ? ` · <b style="color:var(--yellow)">${prog.av} enviados, ainda não aparecem</b>` : ''}${prog.f ? ` · <b style="color:var(--red)">${prog.f} falharam</b>` : ''}</span>
+            <button class="btn btn-secondary btn-sm" ${ms.parar ? 'disabled' : ''} onclick="window._pmMassaParar()">${ms.parar ? 'Parando depois deste…' : 'Parar'}</button></div>`
+        : `
+          <div class="pm-conf-num"><span style="--c:var(--green)"><b>${res.aplicados.length}</b> aplicados</span>${res.avisos.length ? `<span style="--c:var(--yellow)"><b>${res.avisos.length}</b> enviados, ainda não aparecem no anúncio (confira com Atualizar)</span>` : ''}${res.falhas.length ? `<span style="--c:var(--red)"><b>${res.falhas.length}</b> falharam</span>` : ''}${res.pendentes.length ? `<span style="--c:var(--text-muted)"><b>${res.pendentes.length}</b> não enviados</span>` : ''}</div>
+          ${res.parouPor === 'falhas' ? '<div style="color:var(--red);font-size:12.5px;margin-bottom:6px">Parei depois de 5 falhas seguidas: pode ser limite do Mercado Livre ou um problema na conta. Veja o motivo abaixo antes de tentar de novo.</div>' : res.parouPor === 'voce' ? '<div class="pm-mut" style="margin-bottom:6px">Parado por você.</div>' : ''}
+          ${res.falhas.length ? `<div class="pm-conf-lista">${res.falhas.map(f => `<div class="pm-fora"><span>${h(f.it.titulo.slice(0, 60))} <span class="pm-mut">${h(f.it.id)}</span></span><span style="color:var(--red);font-size:11.5px">${h(f.txt)}</span></div>`).join('')}</div>` : ''}
+          ${ms.fora.length ? `<div class="pm-mut" style="margin-top:6px">${ms.fora.length} ficaram de fora na conferência (${grupos.map(g => `${g.n} ${h(g.rot)}`).join(' · ')}).</div>` : ''}
+          ${res.falhas.length || res.pendentes.length ? `<div class="pm-conf-pe"><span></span><button class="btn btn-secondary btn-sm" onclick="window._pmMassaDeNovo()">Revisar de novo os ${res.falhas.length + res.pendentes.length} que não entraram</button></div>` : ''}`}
+      </div>`;
+    }
+    return `<div class="card pm-massa">
+        <b>Aplicar em massa</b>
+        <span class="pm-mut">${n ? `<b style="color:var(--text-primary)">${n}</b> anúncio(s) marcado(s)` : 'marque os anúncios na lista (a caixa do topo marca todos deste filtro)'}</span>
+        ${batem.length ? `<button class="pm-link" ${ocupado ? 'disabled' : ''} onclick="window._pmMassaMarcarBatem()">marcar os ${batem.length} que batem a margem</button>` : ''}
+        ${n ? `<button class="pm-link" ${ocupado ? 'disabled' : ''} onclick="window._pmMassaLimpar()">desmarcar</button>` : ''}
+        <span style="flex:1"></span>
+        <label class="pm-mut">Promoção <select class="pm-sel" ${ocupado ? 'disabled' : ''} onchange="window._pmMassaAlvo(this.value)">${alvos.map(a => `<option value="${h(a.chave)}" ${a.chave === st.massaAlvo ? 'selected' : ''}>${h(a.rot)}${a.chave !== 'escolhida' && n ? ` — ${a.n} de ${n}` : ''}</option>`).join('')}</select></label>
+        ${alvo?.pct ? `<label class="pm-mut">Desconto <input class="pm-pct" inputmode="decimal" placeholder="recomendado" value="${h(st.massaPct)}" ${ocupado ? 'disabled' : ''} onchange="window._pmMassaPct(this.value)">%</label>` : ''}
+        <button class="btn btn-primary btn-sm" ${!n || ocupado ? 'disabled' : ''} onclick="window._pmMassaRevisar()">Revisar ${n || ''} anúncio(s)</button>
+        ${alvo?.pct ? `<div class="pm-mut" style="flex-basis:100%">Sem %, cada anúncio vai no preço recomendado da linha (o menor que bate a margem). Com %, o mesmo desconto em todos; quem não bate a margem fica de fora.</div>` : ''}
+      </div>${conf}`;
   }
 
   function salvarCusto(id, valor) {
@@ -461,7 +577,7 @@ const PM = (() => {
         <label>Margem mínima <input id="pm-mmin" type="number" step="0.5" value="${m}" onchange="window._pmMargem(this.value)">%</label>
         <span class="pm-mut">Imposto da conta: <b>${d.imp ? d.imp.toString().replace('.', ',') + '%' : 'não definido'}</b>${d.extraPct || d.extraFixo ? ` · despesas extras de Vendas: ${d.extraPct ? d.extraPct + '%' : ''}${d.extraPct && d.extraFixo ? ' + ' : ''}${d.extraFixo ? R(d.extraFixo) + '/pedido' : ''}` : ''}</span>
         <span class="pm-mut" style="flex:1">Margem antes de Ads = (preço − tarifa ML − frete do ML naquele preço − custo − imposto − despesas) ÷ preço</span>
-        <button class="btn btn-secondary btn-sm" ${st.carregando ? 'disabled' : ''} onclick="window._pmAtualizar()" title="Busca de novo no Mercado Livre todos os anúncios e as promoções de cada um">Atualizar</button>
+        <button class="btn btn-secondary btn-sm" ${st.carregando || st.emLote ? 'disabled' : ''} onclick="window._pmAtualizar()" title="Busca de novo no Mercado Livre todos os anúncios e as promoções de cada um">Atualizar</button>
       </div>
       ${st.carregando || st.emLote ? `<div class="pm-prog">⏳ ${h(st.progresso)}${st.progresso.startsWith('buscando') ? ' (pode levar até 1 minuto em contas grandes)' : ''}</div>` : st.buscadoEm ? `<div class="pm-mut" style="margin:-4px 0 10px">Promoções buscadas no ML ${(() => { const m = Math.round((Date.now() - st.buscadoEm) / 60000); return m < 1 ? 'agora' : m < 60 ? `há ${m} min` : `há ${Math.round(m / 60)} h`; })()}${st.guardado ? ' (guardadas para a equipe — abre na hora)' : st.tempoBusca ? ` em ${st.tempoBusca} s` : ''}${st.falhas ? ` · ${st.falhas} anúncio(s) sem resposta do ML: clique em Atualizar para tentar de novo` : ''}. Atualizar busca de novo.</div>` : ''}
       ${itens.length ? `
@@ -472,16 +588,17 @@ const PM = (() => {
         ${card('semcusto', 'Sem custo', semCusto.length, 'cadastre para ver a margem', 'var(--red)')}
         ${card('ativa', 'Em promoção', emPromo.length, 'promoção em vigor', 'var(--text-muted)')}
       </div>
+      ${htmlMassa(itens, lista, batem)}
       <div class="pm-acoes">
         <span class="pm-mut">${lista.length} anúncio(s) · ordenado por vendas</span>
-        <button class="btn btn-primary btn-sm" ${st.carregando || st.emLote || !batem.length ? 'disabled' : ''} onclick="window._pmAplicarLote()">Aplicar em todos que batem a margem (${batem.length})</button>
       </div>
       <div class="card" style="padding:0;overflow:hidden;"><div style="overflow-x:auto;">
         <table class="pm-tab">
-          <thead><tr><th>Anúncio</th><th>Custo do produto</th><th>Em vigor</th><th>Promoção (preço recomendado)</th><th class="pm-n">Você recebe</th><th class="pm-n">Margem antes de Ads</th><th></th></tr></thead>
+          <thead><tr><th class="pm-ck"><input type="checkbox" title="Marcar todos deste filtro" ${lista.length && lista.every(it => st.sel[it.id]) ? 'checked' : ''} ${st.emLote ? 'disabled' : ''} onchange="window._pmMarcarTodos(this.checked)"></th><th>Anúncio</th><th>Custo do produto</th><th>Em vigor</th><th>Promoção (preço recomendado)</th><th class="pm-n">Você recebe</th><th class="pm-n">Margem antes de Ads</th><th></th></tr></thead>
           <tbody>${lista.map(it => {
             const custo = custoDe(it.id), op = it.opcoes?.[st.escolha[it.id]], res = st.resultado[it.id];
-            return `<tr>
+            return `<tr class="${st.sel[it.id] ? 'pm-on' : ''}">
+              <td class="pm-ck"><input type="checkbox" ${st.sel[it.id] ? 'checked' : ''} ${st.emLote ? 'disabled' : ''} onchange="window._pmMarcar('${it.id}',this.checked)"></td>
               <td class="pm-anuncio"><img src="${h(it.foto)}" alt="" loading="lazy"><div><a href="${h(it.link)}" target="_blank" rel="noopener">${h(it.titulo)}</a>
                 <div class="pm-mut">${h(it.id)} · ${R(it.preco)} · ${it.estoque ?? '—'} em estoque · ${it.vendidos || 0} vendidos</div>
                 <div class="pm-mut">${it.mercadoEnvios ? 'Frete: valor exato do ML no preço da promoção' : 'Fora do Mercado Envios: sem frete do ML'}</div></div></td>
@@ -490,13 +607,13 @@ const PM = (() => {
                 : window._portalConfig ? `<div class="pm-sem">⚠️ sem custo</div><div class="pm-mut">peça para a GLR cadastrar</div>`
                 : `<div class="pm-sem">⚠️ sem custo<input class="pm-inp" placeholder="R$ custo" onkeydown="if(event.key==='Enter')window._pmCusto('${it.id}',this.value)" onchange="window._pmCusto('${it.id}',this.value)"></div><div class="pm-mut">salva também em Vendas</div>`}</td>
               <td>${it.ativa ? `<div class="pm-mut">${h(TIPO[it.ativa.promo.type] || it.ativa.promo.type)}</div><b>${R(it.ativa.preco)}</b> ${chipM(it.ativa.margem)}` : '<span class="pm-mut">—</span>'}</td>
-              <td>${it.erroPromo ? `<span class="pm-mut" style="color:var(--red)">erro ao buscar: ${h(it.erroPromo)}</span>` : it.opcoes?.length ? `<select class="pm-sel" onchange="window._pmEscolha('${it.id}',this.value)">${it.opcoes.map((o, i) => `<option value="${i}" ${i === st.escolha[it.id] ? 'selected' : ''}>${o.bate ? '✅' : o.margem == null ? '•' : '⚠️'} ${h(TIPO[o.promo.type] || o.promo.type)}${o.promo.name ? ' · ' + h(o.promo.name) : ''} — ${R(o.preco)} (−${o.desconto.toFixed(0)}%)</option>`).join('')}</select>${op ? `<div class="pm-mut">${h(op.motivo)}${op.promo.finish_date ? ` · até ${new Date(op.promo.finish_date).toLocaleDateString('pt-BR')}` : ''}</div>` : ''}` : '<span class="pm-mut">sem promoção disponível</span>'}</td>
-              <td class="pm-n">${op && op.recebe != null ? `<b>${R(op.recebe)}</b><div class="pm-mut">tarifa ${R(op.tarifa)}${op.frete ? ` · frete ${R(op.frete)}` : ''}</div>` : '—'}</td>
+              <td>${it.erroPromo ? `<span class="pm-mut" style="color:var(--red)">erro ao buscar: ${h(it.erroPromo)}</span>` : it.opcoes?.length ? `<select class="pm-sel" onchange="window._pmEscolha('${it.id}',this.value)">${it.opcoes.map((o, i) => `<option value="${i}" ${i === st.escolha[it.id] ? 'selected' : ''}>${o.bate ? '✅' : o.margem == null ? '•' : '⚠️'} ${h(TIPO[o.promo.type] || o.promo.type)}${o.promo.name && o.promo.name !== TIPO[o.promo.type] ? ' · ' + h(o.promo.name) : ''} — ${R(o.preco)} (−${o.desconto.toFixed(0)}%)</option>`).join('')}</select>${op ? `<div class="pm-mut">${h(op.motivo)}${op.promo.finish_date ? ` · até ${new Date(op.promo.finish_date).toLocaleDateString('pt-BR')}` : ''}</div>` : ''}` : '<span class="pm-mut">sem promoção disponível</span>'}</td>
+              <td class="pm-n">${op && op.recebe != null ? `<b>${R(op.recebe)}</b><div class="pm-mut">tarifa ${R(op.tarifa)}${op.frete ? ` · frete ${R(op.frete)}` : ''}${op.partePix ? ` · sua parte no Pix ${R(op.partePix)}` : ''}</div>` : '—'}</td>
               <td class="pm-n">${op ? chipM(op.margem) + (op.lucro != null ? `<div class="pm-mut">lucro ${R(op.lucro)}</div>` : '') : '—'}</td>
               <td>${op ? `<button class="btn btn-sm ${op.bate ? 'btn-primary' : 'btn-secondary'}" ${st.aplicando[it.id] || st.emLote ? 'disabled' : ''} onclick="window._pmAplicar('${it.id}')" title="${op.bate ? 'Bate a margem mínima' : 'Fica abaixo da margem mínima'}">${st.aplicando[it.id] ? '⏳' : 'Aplicar'}</button>` : ''}
                 ${res ? `<div class="pm-res" style="color:${!res.ok ? 'var(--red)' : res.aviso ? 'var(--yellow)' : 'var(--green)'}">${h(res.txt)}</div>` : ''}</td>
             </tr>`;
-          }).join('') || '<tr><td colspan="7" class="pm-mut" style="padding:24px;text-align:center">Nada neste filtro.</td></tr>'}</tbody>
+          }).join('') || '<tr><td colspan="8" class="pm-mut" style="padding:24px;text-align:center">Nada neste filtro.</td></tr>'}</tbody>
         </table>
       </div></div>` : st.carregando ? '' : '<div class="card pm-mut" style="padding:30px;text-align:center">Nenhum anúncio ativo encontrado.</div>'}
       <style>
@@ -529,6 +646,17 @@ const PM = (() => {
         .pm-sel{max-width:330px;background:var(--bg-card-hover);border:1px solid var(--border);border-radius:8px;color:var(--text-primary);padding:6px 8px;font-size:12px;}
         .pm-res{font-size:11.5px;margin-top:4px;max-width:200px;}
         .pm-link{background:none;border:none;color:var(--accent);font-size:12px;font-weight:600;cursor:pointer;padding:0 0 0 4px;text-decoration:underline;}
+        .pm-massa{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;margin-bottom:12px;font-size:13px;}
+        .pm-pct{width:84px;margin:0 4px;background:var(--bg-card-hover);border:1px solid var(--border);border-radius:7px;color:var(--text-primary);padding:5px 7px;font-weight:700;}
+        .pm-ck{width:28px;text-align:center !important;} .pm-ck input{width:16px;height:16px;cursor:pointer;}
+        .pm-tab tr.pm-on td{background:color-mix(in srgb,var(--accent) 6%,transparent);}
+        .pm-conf{padding:14px 16px;margin-bottom:12px;border-left:4px solid var(--accent);}
+        .pm-conf-top{display:flex;justify-content:space-between;align-items:center;font-size:14px;}
+        .pm-conf-num{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;margin-bottom:8px;} .pm-conf-num span{color:var(--c);} .pm-conf-num b{font-size:18px;}
+        .pm-conf-lista{max-height:300px;overflow:auto;border:1px solid var(--border);border-radius:8px;margin-bottom:8px;}
+        .pm-fora{display:flex;justify-content:space-between;gap:12px;padding:6px 10px;border-bottom:1px solid var(--border);font-size:12px;color:var(--text-secondary);}
+        .pm-conf-pe{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:8px;} .pm-conf-pe > span:first-child{flex:1;font-size:12.5px;}
+        .pm-barra{height:8px;background:var(--bg-card-hover);border-radius:99px;overflow:hidden;margin:6px 0;} .pm-barra i{display:block;height:100%;background:var(--accent);transition:width .3s;}
       </style>`;
   }
 
@@ -555,10 +683,27 @@ const PM = (() => {
     const ML = window.GLRPromoML, relampago = ML.ehRelampago(op.promo.type), qtd = relampago ? ML.estoqueRelampago(op.promo, it.estoque) : null;
     if (relampago && qtd == null) { GLR.avisar(`Este anúncio tem ${it.estoque || 0} unidade(s), abaixo do mínimo de ${op.promo.stock?.min} da oferta relâmpago.`, 'info'); return; }
     const reserva = relampago ? `\n\nReserva ${qtd} unidade(s) para a oferta relâmpago (o ML aceita de ${op.promo.stock?.min ?? 1} a ${op.promo.stock?.max ?? qtd}); a oferta acaba quando elas venderem.` : '';
-    if (!(await GLR.confirmar(`Aplicar ${TIPO[op.promo.type] || op.promo.type}${op.promo.name ? ' (' + op.promo.name + ')' : ''} em "${it.titulo.slice(0, 60)}" a ${R(op.preco)}?${reserva}${aviso}`))) return;
+    const pixTxt = ML.ehPix(op.promo.type) ? `\n\nO anúncio continua a ${R(op.precoAnuncio)}. Quem pagar no Pix paga ${R(op.preco)}; você banca ${R(op.partePix)} de cada venda no Pix e o ML banca o resto.` : '';
+    if (!(await GLR.confirmar(`Aplicar ${TIPO[op.promo.type] || op.promo.type}${op.promo.name ? ' (' + op.promo.name + ')' : ''} em "${it.titulo.slice(0, 60)}" ${ML.ehPix(op.promo.type) ? '' : `a ${R(op.preco)}`}?${pixTxt}${reserva}${aviso}`))) return;
     aplicar(id);
   };
-  window._pmAplicarLote = aplicarLote;
+  window._pmMarcar = (id, on) => { if (st.emLote) return; if (on) st.sel[id] = true; else delete st.sel[id]; render(); };
+  window._pmMarcarTodos = on => {
+    if (st.emLote) return;
+    const F = { batem: it => it.melhor?.bate && !it.ativa, abaixo: it => custoDe(it.id) != null && it.opcoes?.length && !it.melhor?.bate, semcusto: it => custoDe(it.id) == null, ativa: it => it.ativa };
+    for (const it of st.itens.filter(F[st.filtro] || (() => true))) { if (on) st.sel[it.id] = true; else delete st.sel[it.id]; }
+    render();
+  };
+  window._pmMassaMarcarBatem = () => { if (st.emLote) return; for (const it of st.itens) if (it.melhor?.bate && !it.ativa) st.sel[it.id] = true; render(); };
+  window._pmMassaLimpar = () => { if (st.emLote) return; st.sel = {}; if (st.massa?.etapa !== 'fim') st.massa = null; render(); };
+  window._pmMassaAlvo = v => { st.massaAlvo = v; st.massa = null; render(); };
+  window._pmMassaPct = v => { st.massaPct = String(v || '').trim(); st.massa = null; render(); };
+  window._pmMassaRevisar = () => { if (!st.emLote) revisarMassa().catch(e => { st.massa = null; render(); GLR.avisar(`Não deu para montar a conferência: ${e.message}`, 'erro'); }); };
+  window._pmMassaEnviar = () => enviarMassa();
+  window._pmMassaParar = () => { if (st.massa) { st.massa.parar = true; render(); } };
+  window._pmMassaFechar = () => { if (st.emLote) return; st.massa = null; render(); };
+  window._pmMassaVerFora = () => { if (st.massa) { st.massa.verFora = !st.massa.verFora; render(); } };
+  window._pmMassaDeNovo = () => { const r = st.massa?.res; if (!r || st.emLote) return; st.sel = {}; for (const x of [...r.falhas, ...r.pendentes]) st.sel[x.it.id] = true; window._pmMassaRevisar(); };
   window._pmCusto = (id, v) => salvarCusto(id, v);
   window._pmEditarCusto = async id => { const atual = custoDe(id); const v = (await GLR.perguntar('Custo do produto (R$) — salva também em Vendas:', { valor: atual != null ? String(atual).replace('.', ',') : '' })); if (v != null) salvarCusto(id, v); };
   window._pmMargem = v => {
@@ -566,7 +711,7 @@ const PM = (() => {
     localStorage.setItem('glr_promo_margem_min', JSON.stringify(mm));
     mapLimit(st.itens, 4, it => avaliar(it).catch(e => { it.erroPromo = e.message; })).then(render);
   };
-  return { carregar, limpar: () => { geracaoPM++; Object.assign(st, { conta:null, meli:null, itens:[], erro:null, buscadoEm:null, carregando:false, escolha:{}, resultado:{} }); render(); } };
+  return { carregar, limpar: () => { geracaoPM++; Object.assign(st, { conta:null, meli:null, itens:[], erro:null, buscadoEm:null, carregando:false, escolha:{}, resultado:{}, sel:{}, massa:null, emLote:false }); render(); } };
 })();
 
 function renderVazio() {
