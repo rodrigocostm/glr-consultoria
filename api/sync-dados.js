@@ -664,9 +664,11 @@ async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
     } catch (e) { falhas++; }
   }
   if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('ml', contaId, l.criado_em)); }
-  await conferirFreteCompradorML(apiKey, contaId, t, prazo).catch(e => console.warn('[sync-dados] frete do comprador ML', contaId, e.message));
+  const frete = await conferirFreteCompradorML(apiKey, contaId, t, prazo).catch(e => { console.warn('[sync-dados] frete do comprador ML', contaId, e.message); return null; });
   await ratearFretePorVendaML(apiKey, contaId, t, prazo).catch(e => console.warn('[sync-dados] rateio de frete ML', contaId, e.message));
-  return linhas.length;
+  // pedidos conferidos contam como trabalho feito: com fila, as taxas rodam de novo na
+  // próxima rodada em vez de esperar 2 h
+  return linhas.length + (frete?.conferidos || 0);
 }
 // Frete pago pelo comprador fora do pedido: o recebimento do produto vem com o envio
 // inteiro descontado e o frete aparecia maior do que o vendedor paga. Confere os pedidos
@@ -721,7 +723,7 @@ async function conferirFreteCompradorML(apiKey, contaId, t, prazo, limiteConsult
     }
   }
   if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('ml', contaId, l.criado_em)); }
-  return linhas.filter(l => l.taxas.ml_custos === 'corrigido').length;
+  return { corrigidos: linhas.filter(l => l.taxas.ml_custos === 'corrigido').length, conferidos: linhas.length };
 }
 // Carrinho ou venda dividida em pacotes: o ML tira o envio todo do recebimento de um
 // pedido só. Reparte o frete do grupo pelo valor de cada pedido (_ml-rateio-frete).

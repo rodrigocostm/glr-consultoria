@@ -58,7 +58,7 @@ test('sincronização: relê o envio dos pedidos antigos, confere os custos e gr
     return ok([]);
   };
   const n = await S.conferirFreteCompradorML('mock', '116070881', Math.floor(Date.now() / 1000), Date.now() + 60000);
-  assert.equal(n, 1);
+  assert.deepEqual(n, { corrigidos: 1, conferidos: 2 });
   assert.deepEqual(paths, ['/orders/2000020130144880', '/shipments/48795073064/costs', '/shipments/48492618490/costs']);
   const g = Object.fromEntries(gravados.map(x => [x.pedido_id, x]));
   assert.deepEqual([g['2000020130144880'].liquido, g['2000020130144880'].frete, g['2000020130144880'].taxas.ml_envio_id], [15.19, 6.85, '48795073064']);
@@ -77,4 +77,15 @@ test('pedido lido do ML guarda o envio mesmo sem frete do comprador; releitura m
   };
   await S.gravarPedidosML('mock', '1', '2026-10-20', '2026-10-20', Date.now() + 60000);
   assert.equal(gravados[0].taxas.ml_custos, 'ok');
+});
+
+test('taxas do ML contam os pedidos conferidos, para rodar de novo enquanto houver fila', async () => {
+  global.fetch = async (url, init = {}) => {
+    if (url.includes('mcp.tiops.com.br')) return ok({ data: { receiver: { cost: 0 }, senders: [{ user_id: 9, cost: 6.85 }] } });
+    if (init.method === 'POST') return ok(null);
+    if (url.includes('frete=gt.0')) return ok([{ marketplace: 'ml', conta_id: '9', pedido_id: '1', criado_em: '2026-12-01T10:00:00Z', situacao: 'valido', valor_bruto: 30, liquido: 20, frete: 6.85, taxas: { ml_envio_id: '5' } }]);
+    return ok([]);
+  };
+  const n = await S.enriquecerTaxasML('mock', '9', Math.floor(Date.now() / 1000), Date.now() + 60000, { ml_liq_v2: true });
+  assert.equal(n, 1);
 });
