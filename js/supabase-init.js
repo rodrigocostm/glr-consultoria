@@ -592,19 +592,34 @@ window.salvarNovaSenha = async function() {
   const { error } = await _sb.auth.updateUser({ password: a });
   if (error) { mostrarNovaSenha('Não consegui salvar: ' + error.message); return; }
   document.getElementById('glr-nova-senha')?.remove();
-  await _sairDaSessaoGLR();
+  await _sairDaSessaoGLR('global'); // senha nova: encerra o login em todos os aparelhos
   mostrarLogin('Senha alterada. Entre com a nova senha.');
 };
 async function _sincronizarPushDaSessao(sessao) {
   if (typeof PushNotif === 'undefined') return;
   try { await _comPrazo(PushNotif.sincronizarSessao(sessao?.user?.id), 2500); } catch (e) {}
 }
-async function _sairDaSessaoGLR() {
+// Sair encerra só este aparelho. O mesmo login (ex.: cliente do portal usado pela
+// equipe e pela loja) seguia aberto em outros aparelhos e o signOut padrão (global)
+// derrubava todos — a loja via "Faça login para continuar" ao confirmar custo (Expresso 11/12/2026).
+async function _sairDaSessaoGLR(escopo = 'local') {
   if (typeof PushNotif !== 'undefined') {
     try { await _comPrazo(PushNotif.desativar(), 3500); } catch (e) {}
   }
-  return _sb.auth.signOut();
+  return _sb.auth.signOut({ scope: escopo });
 }
+// O servidor recusou a sessão (encerrada em outro aparelho ou expirada): volta ao login
+// com aviso, em vez de deixar a tela aberta respondendo "Faça login" a cada clique.
+window.glrSessaoEncerrada = async function() {
+  if (window._glrSessaoEncerrando) return;
+  window._glrSessaoEncerrando = true;
+  try {
+    window._portalConfig = null;
+    _limparDadosPortal();
+    try { await _sb.auth.signOut({ scope: 'local' }); } catch (e) {}
+    mostrarLogin('Sua sessão foi encerrada. Entre novamente para continuar.');
+  } finally { window._glrSessaoEncerrando = false; }
+};
 _sb.auth.onAuthStateChange(ev => {
   if (ev === 'PASSWORD_RECOVERY') mostrarNovaSenha();
   // Também limpa o dispositivo quando a sessão é encerrada em outra aba.
