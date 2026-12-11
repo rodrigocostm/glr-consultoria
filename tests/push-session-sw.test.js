@@ -37,6 +37,6 @@ test('clique só abre a central quando o destinatário ainda é o mesmo',async()
 });
 test('rotinas de saída limpam o push antes de encerrar a sessão',()=>{
  const auth=fs.readFileSync(require.resolve('../js/supabase-init.js'),'utf8');
- assert.match(auth,/async function _sairDaSessaoGLR\(\)[\s\S]*?PushNotif\.desativar\(\)[\s\S]*?return _sb\.auth\.signOut\(\)/);
+ assert.match(auth,/async function _sairDaSessaoGLR\(escopo = 'local'\)[\s\S]*?PushNotif\.desativar\(\)[\s\S]*?return _sb\.auth\.signOut\(\{ scope: escopo \}\)/);
  assert.match(auth,/if \(ev === 'SIGNED_OUT'\) void _sincronizarPushDaSessao\(null\)/);
 });

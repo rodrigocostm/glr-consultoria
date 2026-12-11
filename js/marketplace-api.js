@@ -26,6 +26,10 @@ const MarketplaceAPI = {
       const causas = Array.isArray(j?.cause) ? j.cause.map(c => c.message).filter(Boolean).join(' | ') : '';
       return causas || j?.data?.error || j?.data?.message || j?.message || j?.error || '';
     };
+    if (res.status === 401) { // sessão encerrada em outro aparelho ou expirada
+      window.glrSessaoEncerrada?.();
+      throw new Error('Sua sessão foi encerrada. Entre novamente para continuar.');
+    }
     if (!res.ok) throw new Error(detalhe(json) || `HTTP ${res.status}`);
     // raw (e outras ações "cruas") devolve HTTP 200 com o erro real só em json.error
     if (json.status && json.status !== 200) throw new Error(detalhe(json) || 'Erro na API');
