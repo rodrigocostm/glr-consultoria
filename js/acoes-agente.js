@@ -31,12 +31,13 @@ window.GLRAcoes = (function () {
       if (a.promotion_type === 'PRICE_DISCOUNT') {
         const fmt = x => x.toISOString().slice(0, 19), ini = new Date(Date.now() - 3 * 3600e3 + 5 * 60e3);
         params = { ...base, items: [d.item_id], deal_price: a.deal_price, start_date: fmt(ini), finish_date: fmt(new Date(ini.getTime() + (a.dias || 13) * 864e5)) };
-      } else if (a.deal_price == null) params = { ...base, promotion_id: a.promotion_id, items: [{ id: d.item_id, offer_id: a.offer_id }] };
+      } else if (a.promotion_type === 'BANK') params = { meliUserId: l.conta_id, item_id: d.item_id, promotion_id: a.promotion_id };
+      else if (a.deal_price == null) params = { ...base, promotion_id: a.promotion_id, items: [{ id: d.item_id, offer_id: a.offer_id }] };
       else params = { ...base, promotion_id: a.promotion_id, items: [{ id: d.item_id, deal_price: a.deal_price, ...(a.offer_id ? { offer_id: a.offer_id } : {}) }] };
       // relê o anúncio antes de dar erro: o ML/Tiops às vezes recusa com o desconto já aplicado
       if (window.GLRPromoML) await window.GLRPromoML.aplicarConferindo((a, q) => MarketplaceAPI.call(a, q), params, { type: a.promotion_type, id: a.promotion_id });
       else {
-        const r = await MarketplaceAPI.call('ml_add_promotion_items', params);
+        const r = await MarketplaceAPI.call(a.promotion_type === 'BANK' ? 'glr_ml_aderir_pix' : 'ml_add_promotion_items', params);
         const res = (r?.results || r?.data?.results || [])[0] || {};
         if (res.error || res.erro) throw new Error(res.error || res.erro);
       }

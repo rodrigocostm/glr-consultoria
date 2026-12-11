@@ -18,7 +18,7 @@
   const PRECO_FIXO = new Set(['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK']);
   const ehRelampago = tipo => /LIGHTNING/.test(String(tipo || ''));
   const ehCupom = tipo => /COUPON/.test(String(tipo || ''));
-  const TIPO = { PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha do ML', MARKETPLACE_CAMPAIGN: 'Campanha do ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada', SELLER_COUPON_CAMPAIGN: 'Cupom do vendedor' };
+  const TIPO = { PRICE_DISCOUNT: 'Desconto próprio', DEAL: 'Campanha do ML', MARKETPLACE_CAMPAIGN: 'Campanha do ML', SELLER_CAMPAIGN: 'Campanha própria', SMART: 'Oferta inteligente', PRICE_MATCHING: 'Preço competitivo', DOD: 'Oferta do dia', UNHEALTHY_STOCK: 'Estoque parado', VOLUME: 'Desconto por volume', PRE_NEGOTIATED: 'Pré-negociada', SELLER_COUPON_CAMPAIGN: 'Cupom do vendedor', BANK: 'Desconto no Pix' };
   const fmtR = v => 'R$ ' + (Number(v) || 0).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
   const fmtP = v => (Number(v) || 0).toFixed(1).replace('.', ',') + '%';
 
@@ -26,7 +26,7 @@
   const chaveDe = p => p.type === 'PRICE_DISCOUNT' ? 'PRICE_DISCOUNT' : String(p.id || p.type);
   const mesma = (p, chave) => chaveDe(p) === chave;
   // % de desconto só vale onde o preço é do vendedor (não no preço fixo do ML nem no cupom)
-  const aceitaPct = p => !!p && !PRECO_FIXO.has(p.type) && !ehCupom(p.type) && !ehRelampago(p.type);
+  const aceitaPct = p => !!p && !PRECO_FIXO.has(p.type) && !ehCupom(p.type) && !ehRelampago(p.type) && p.type !== 'BANK';
 
   // Promoções disponíveis nos anúncios marcados, mais usadas primeiro
   function alvos(itens) {
@@ -36,7 +36,7 @@
       if (!mapa.has(k)) {
         const fim = p.finish_date ? new Date(p.finish_date) : null;
         const ate = fim && !isNaN(fim) ? ` (até ${fim.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })})` : '';
-        mapa.set(k, { chave: k, rot: `${TIPO[p.type] || p.type}${p.name ? ' · ' + p.name : ''}${ate}`, pct: aceitaPct(p), n: 0 });
+        mapa.set(k, { chave: k, rot: `${TIPO[p.type] || p.type}${p.name && p.name !== TIPO[p.type] ? ' · ' + p.name : ''}${ate}`, pct: aceitaPct(p), n: 0 });
       }
       mapa.get(k).n++;
     }
