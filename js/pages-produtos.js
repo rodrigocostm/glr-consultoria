@@ -98,7 +98,7 @@ Router.register('produtos', (params, el) => {
   // Só variações de anúncios ainda associados ao produto
   function custosVarCatalogo(p) {
     const ids = new Set((p.anuncios || []).map(a => String(a.id))), out = {};
-    for (const [k, v] of Object.entries(p.custosVariacao || {})) if (num(v) > 0 && ids.has(k.split('#')[0])) out[k] = Math.round((num(v) + num(p.custoExtra)) * 100) / 100;
+    for (const [k, v] of Object.entries(p.custosVariacao || {})) if (num(v) > 0 && ids.has(k.slice(0, k.lastIndexOf('#')))) out[k] = Math.round((num(v) + num(p.custoExtra)) * 100) / 100;
     return out;
   }
   // Variações do anúncio do ML (vêm no próprio list_items). Sem o dado, fica sem lista.
@@ -193,12 +193,15 @@ Router.register('produtos', (params, el) => {
         const soVendas=SO_VENDAS.has(mkt);
         const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,...(soVendas?{soVendas:true}:{}),vendidos90:qtd};
         vendas.set(chaveVendaPortal(produto),qtd);
-        if(!soVendas&&Array.isArray(r.variacoes))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
+        if(mkt!=='amazon'&&Array.isArray(r.variacoes)&&(mkt!=='magalu'||r.variacoes.length>1))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
 
         itens.push(produto);
       }
       st.itensVendidosPortal=itens;
       st.vendasVariacoesPortal=vendasVariacoes;
+      // Magalu: nome da cor de cada SKU vendido
+      const mgl=itens.filter(a=>a.mkt==='magalu'&&vendasVariacoes.has(chaveVendaPortal(a))).map(a=>({conta:a.conta,variacoes:vendasVariacoes.get(chaveVendaPortal(a))}));
+      if(mgl.length)void nomearVariacoesMagalu(mgl).then(()=>{if(window._portalConfig===cfgPortal&&el.isConnected)render();});
       st.vendas90=vendas;
     } catch(e) {
       if(window._portalConfig===cfgPortal) st.erroVendasPortal=e.message;
@@ -206,6 +209,28 @@ Router.register('produtos', (params, el) => {
       st.carregandoVendasPortal=false;
       if(window._portalConfig===cfgPortal&&el.isConnected)render();
     }
+  }
+
+  // Magalu: o nome da cor de cada SKU vem do cadastro do SKU (magalu_get_sku), guardado por 30 dias.
+  const SKU_MAGALU = /^[A-Za-z0-9._-]{1,100}$/;
+  const COR_LS = 'glr_prod_mgl_cor_v1';
+  async function nomearVariacoesMagalu(anuncios) {
+    const cache = lerJSON(COR_LS, {}), lim = Date.now() - 30 * 864e5, fila = [];
+    for (const a of anuncios || []) for (const v of a.variacoes || []) {
+      const k = a.conta + '|' + v.id, c = cache[k];
+      if (c?.em > lim) v.nome = c.cor; else fila.push({ a, v, k });
+    }
+    let mudou = false;
+    const uma = async ({ a, v, k }) => {
+      try {
+        const r = await MarketplaceAPI.call('magalu_get_sku', { magalu_account_id: a.conta, sku: v.id });
+        const d = r?.data || r || {};
+        const cor = [...(d.attributes || []), ...(d.datasheet || [])].find(x => /^(color|cor)$/i.test(String(x?.name || '')))?.value;
+        v.nome = String(cor || '').slice(0, 60); cache[k] = { em: Date.now(), cor: v.nome }; mudou = true;
+      } catch (e) { /* sem o nome da cor a variação aparece pelo SKU */ }
+    };
+    for (let i = 0; i < fila.length; i += 4) await Promise.all(fila.slice(i, i + 4).map(uma));
+    if (mudou) try { localStorage.setItem(COR_LS, JSON.stringify(cache)); } catch (e) {}
   }
 
   // Produto que VENDEU nos últimos 90 dias mas não tem mais anúncio ativo (pausado, excluído ou com outro
@@ -236,6 +261,11 @@ Router.register('produtos', (params, el) => {
           const k = `${c.mkt}:${c.mkt === 'shopee' || c.mkt === 'magalu' ? nome.toLowerCase() : id || nome.toLowerCase()}`;
           const e = extras.get(k) || { mkt: c.mkt, conta: c.id, contaNome: c.nome, id: c.mkt === 'magalu' ? nome : id || nome, nome, sku: it.sku || '', imagem: SO_VENDAS.has(c.mkt) ? String(it.imagem || '') : '', preco: parseFloat(it.preco) || null, semAnuncio: true, ...(SO_VENDAS.has(c.mkt) ? { soVendas: true } : {}), vendidos90: 0 };
           e.vendidos90 += parseInt(it.qtd) || 1;
+          if (c.mkt === 'magalu' && SKU_MAGALU.test(String(it.sku || ''))) { // cada cor é um SKU
+            e._skus = e._skus || new Map();
+            const v = e._skus.get(it.sku) || { id: String(it.sku), sku: String(it.sku), nome: '', vendidos: 0 };
+            v.vendidos += qtd; e._skus.set(it.sku, v);
+          }
           extras.set(k, e);
         }
         if (data.length < 1000) break;
@@ -266,6 +296,13 @@ Router.register('produtos', (params, el) => {
       } catch (err) { /* sem foto não impede lançar o custo */ }
       if (minha !== geracao) return;
     }
+    const magalu = [];
+    for (const e of extras.values()) {
+      if (e._skus?.size > 1) { e.variacoes = [...e._skus.values()].sort((a, b) => b.vendidos - a.vendidos); magalu.push(e); }
+      delete e._skus;
+    }
+    await nomearVariacoesMagalu(magalu);
+    if (minha !== geracao) return;
     st.vendas90 = vendas;
     for (const a of [...st.anuncios, ...extras.values()]) if (!a.imagem && fotos.has(`${a.mkt}:${a.id}`)) a.imagem = fotos.get(`${a.mkt}:${a.id}`);
     st.anuncios = [...st.anuncios, ...extras.values()];
@@ -692,6 +729,7 @@ Router.register('produtos', (params, el) => {
     return num(cat[custoChave(a)+'#'+id]) || num(r.custosVariacao?.[a.id+'#'+id]);
   }
   function resolverVariacaoVendida(a,v){
+    if(a.mkt==='magalu')return SKU_MAGALU.test(String(v.id||''))?String(v.id):'';
     if(/^[0-9]{1,30}$/.test(String(v.id||'')))return String(v.id);
     if(a.mkt!=='tiktok'||!v.sku)return '';
     const vivo=st.porChave?.get(chaveAnuncio(a))||a;
@@ -739,7 +777,7 @@ Router.register('produtos', (params, el) => {
       : lista;
     const linhas = visiveis.map(v => {
       const c = portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave]);
-      const qtd = portal?qtdVariacao(v.a,v.id):0;
+      const qtd = portal?qtdVariacao(v.a,v.id):(Number(v.vendidos)||0);
       const pos = lista.indexOf(v);
       return `<tr class="pr-var">
         <td class="pr-sku">${h(v.sku || '—')}</td><td></td>

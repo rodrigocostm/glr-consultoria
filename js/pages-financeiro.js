@@ -108,7 +108,7 @@ Router.register('financeiro', async (params, el) => {
   // do mesmo produto. Sem ele, só os pedidos com custo lançado um a um entravam no cálculo.
   const catalogoCusto = JSON.parse(localStorage.getItem('glr_vendas_custo_catalogo')||'{}');
   // Itens do pedido no formato da base ({item_id, nome, qtd}) — guardados em cada pedido para o custo
-  const itensDeCusto = itens => (Array.isArray(itens) ? itens : []).map(i => ({ item_id: i.item_id != null ? String(i.item_id) : '', variacao_id: i.variacao_id ? String(i.variacao_id) : '', nome: i.nome || '', qtd: parseInt(i.qtd) || 1 }));
+  const itensDeCusto = itens => (Array.isArray(itens) ? itens : []).map(i => ({ item_id: i.item_id != null ? String(i.item_id) : '', variacao_id: i.variacao_id ? String(i.variacao_id) : '', nome: i.nome || '', qtd: parseInt(i.qtd) || 1, sku: i.sku || '' }));
   // Custo dos produtos = custo unitário (lançado no pedido ou do catálogo) × quantidade, item a item
   const custoPedido = p => window.BaseDados?.custoProdutosPedido
     ? BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', p.itensCusto, custosVendas[p.id]?.custo, catalogoCusto, p.id)
