@@ -3,7 +3,8 @@
 // ============================================================
 
 Router.register('vendas', async (params, el) => {
-  const portal = Boolean(window._portalConfig);
+  const portalConfig = window._portalConfig;
+  const portal = Boolean(portalConfig);
   const clienteFoco = portal ? '' : String(GLR.ctx?.cliente?.() || '');
   const clienteSelecionado = portal || (!!clienteFoco && (GLR.clientes || []).some(c => String(c.id) === clienteFoco));
   if (!clienteSelecionado) {
@@ -15,7 +16,7 @@ Router.register('vendas', async (params, el) => {
   }
   let raiz;
   const vigente = () => Boolean(raiz?.isConnected && el.contains(raiz) &&
-    (portal ? window._portalConfig : clienteFoco === String(GLR.ctx?.cliente?.() || '')));
+    (portal ? window._portalConfig === portalConfig : !window._portalConfig && clienteFoco === String(GLR.ctx?.cliente?.() || '')));
   function contasPermitidas(lista) {
     const conectadas = lista.filter(c => !window.GLRContasInativas?.contaInativa(_inativasLocal(), c));
     if (portal) return conectadas; // list_accounts já vem limitado pelo acesso do portal
@@ -58,10 +59,12 @@ Router.register('vendas', async (params, el) => {
   let customTo      = fmtDate(ontem); // ontem
   let expandido     = null;
   let abaAtiva      = 'dashboard'; // 'dashboard' | 'pedidos'
+  let buscaPedido   = null; // só afeta a lista, nunca os KPIs ou o cache do período
   let _semSelecao = false, _buscandoPedidos = false, _buscaCompleta = false, _recarregarDepois = null, _timerFiltro = null, _geracao = 0, _adsTok = 0;
   // Filtro de empresa/conta: relê a base sozinho (leitura rápida), sem precisar clicar em Atualizar
   function _filtroMudou() {
     clearTimeout(_timerFiltro);
+    cancelarBuscaPedido();
     // Tirou toda a seleção: não puxa "todas as contas" — fica parado até marcar algo de novo
     // (ver todas = link "ver todas" ou botão Atualizar)
     if (!filtroContasSel.size && !filtroEmpresas.size) { _pararSemSelecao(); return; }
@@ -1938,10 +1941,21 @@ Router.register('vendas', async (params, el) => {
 
   function renderPedidos() {
     renderKPIs();
-    renderFiltroStatus();
-    const lista = pedidosDaLista();
+    const chips = document.getElementById('vendas-filtro-status');
+    if (chips) chips.style.display = buscaPedido ? 'none' : 'flex';
+    const config = document.getElementById('vendas-config-custo');
+    if (config) config.hidden = !!buscaPedido; // a aplicação em massa continua sendo do período
+    if (!buscaPedido) renderFiltroStatus();
+    const lista = buscaPedido ? buscaPedido.resultados : pedidosDaLista();
     const cont  = document.getElementById('vendas-lista');
     if (!cont) return;
+    const estado = document.getElementById('vendas-busca-estado');
+    if (estado) estado.textContent = buscaPedido ? (buscaPedido.mensagem ||
+      (lista.length ? (lista.length === 1 ? '1 pedido encontrado.' : `${lista.length} pedidos encontrados.`) :
+        `Nenhum pedido encontrado ${portal ? 'nas contas e no período selecionados' : 'no histórico sincronizado das contas selecionadas'}.`)) : '';
+    cont.parentElement.hidden = !!buscaPedido && lista.length === 0;
+    cont.setAttribute('aria-busy', Boolean(buscaPedido?.pendente));
+    if (cont.parentElement.hidden) { cont.innerHTML = ''; return; }
 
     if (!lista.length) {
       cont.innerHTML = `<div style="text-align:center;padding:48px;color:var(--text-muted);">
@@ -2288,6 +2302,84 @@ Router.register('vendas', async (params, el) => {
   let thumbs = (() => { try { return JSON.parse(localStorage.getItem(STORAGE_THUMBS) || '{}'); } catch (e) { return {}; } })();
   const idNaBase = c => String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.param_to_use?.amazon_account_id || c.param_to_use?.magalu_account_id || c.param_to_use?.shein_supplier_id || c.external_id);
   const diaBR = ts => new Date(ts).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const CAMPOS_PEDIDO = 'conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,valor_itens,frete,liquido,taxas,itens';
+
+  function cancelarBuscaPedido() {
+    if (!buscaPedido) return;
+    buscaPedido = null;
+    expandido = null;
+    if (abaAtiva === 'pedidos' && vigente()) renderPedidos();
+  }
+
+  async function buscarPedidoPorId(valor) {
+    if (!vigente()) return;
+    const id = valor.trim().replace(/^#\s*/, '');
+    if (!id) { cancelarBuscaPedido(); return; }
+    const estado = buscaPedido = { resultados: [], pendente: false, mensagem: '' };
+    expandido = null;
+    const atualizar = () => { if (abaAtiva === 'pedidos') renderPedidos(); };
+    const atual = () => vigente() && buscaPedido === estado;
+    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(id)) {
+      estado.mensagem = 'Cole somente o ID do pedido, sem o link.';
+      atualizar();
+      return;
+    }
+    estado.pendente = true;
+    estado.mensagem = 'Buscando pedido…';
+    atualizar();
+    try {
+      const carregadas = await contasIniciais;
+      if (!atual()) return;
+      if (!carregadas && !contas.length) throw new Error('Contas indisponíveis');
+      const fora = contasForaDoAgregado();
+      const escopo = new Map(); // marketplace → ID na base → ID usado pela tela
+      const lojas = new Set();
+      for (const conta of _semSelecao ? [] : contasPermitidas(contas)) {
+        const mkt = BaseDados.mktDe(conta.marketplace);
+        if (!mkt || (filtroPlat !== 'todas' && PLAT_MKT[filtroPlat] !== mkt)) continue;
+        if (filtroContasSel.size && !filtroContasSel.has(conta.external_id)) continue;
+        const baseId = idNaBase(conta);
+        if (fora?.size && [baseId, conta.external_id].some(v => fora.has(GLR.chaveContaRelatorio(mkt, v)))) continue;
+        if (!escopo.has(mkt)) escopo.set(mkt, new Map());
+        escopo.get(mkt).set(baseId, conta.external_id);
+        lojas.add(`${mkt}:${conta.external_id}`);
+      }
+      if (!escopo.size) { estado.mensagem = 'Nenhuma conta disponível para esta busca. Revise os filtros.'; return; }
+      let ini, fim;
+      if (portal) {
+        const { dataFrom, dataTo } = _periodoParaDatas();
+        if (!dataFrom || !dataTo || dataFrom > dataTo) { estado.mensagem = 'Selecione um período válido para pesquisar.'; return; }
+        ini = `${dataFrom}T00:00:00-03:00`;
+        fim = new Date(Date.parse(`${dataTo}T00:00:00-03:00`) + 86400000).toISOString();
+      }
+      const casa = v => String(v).toUpperCase() === id.toUpperCase();
+      const noPeriodo = ts => !portal || (ts >= Date.parse(ini) && ts < Date.parse(fim));
+      estado.resultados = pedidos.filter(p => casa(p.id) && noPeriodo(p.dataTs) && lojas.has(`${PLAT_MKT[p.plataforma]}:${p.contaId}`));
+      if (estado.resultados.length) { estado.mensagem = ''; return; }
+      // Consulta exata pela chave da base. Não amplia o escopo, não chama
+      // marketplaces e nunca incorpora o pedido aos totais do período.
+      if (typeof _sb === 'undefined') throw new Error('Base indisponível');
+      const ids = [...new Set([id, id.toUpperCase(), id.toLowerCase()])];
+      const porPlataforma = await Promise.all([...escopo].map(async ([mkt, porConta]) => {
+        let q = _sb.from('glr_pedidos').select(CAMPOS_PEDIDO).eq('marketplace', mkt)
+          .in('conta_id', [...porConta.keys()]).in('pedido_id', ids);
+        if (portal) q = q.gte('criado_em', ini).lt('criado_em', fim);
+        const { data, error } = await q;
+        if (error) throw error;
+        if (!atual()) return [];
+        return (data || []).filter(r => porConta.has(String(r.conta_id)) && casa(r.pedido_id) && noPeriodo(Date.parse(r.criado_em)))
+          .map(r => pedidoDaBaseVendas(mkt, r, porConta.get(String(r.conta_id))));
+      }));
+      if (!atual()) return;
+      estado.resultados = porPlataforma.flat().sort((a, b) => b.dataTs - a.dataTs);
+      estado.mensagem = '';
+    } catch (e) {
+      estado.mensagem = 'Não foi possível consultar o pedido agora. Tente novamente.';
+    } finally {
+      estado.pendente = false;
+      if (atual()) atualizar();
+    }
+  }
 
   function pedidoDaBaseVendas(mkt, r, contaId) {
     const valor = parseFloat(r.valor_bruto) || 0;
@@ -2362,7 +2454,7 @@ Router.register('vendas', async (params, el) => {
     for (let off = 0; off < 200000; off += 1000) {
       if (!vigente()) throw new Error('Escopo de Vendas alterado');
       const { data, error } = await _sb.from('glr_pedidos')
-        .select('conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,valor_itens,frete,liquido,taxas,itens')
+        .select(CAMPOS_PEDIDO)
         .eq('marketplace', mkt).eq('conta_id', idBase).gte('criado_em', ini).lt('criado_em', fim)
         .order('criado_em').order('pedido_id').range(off, off + 999);
       if (error) throw error;
@@ -3012,6 +3104,7 @@ Router.register('vendas', async (params, el) => {
     const imp=parseFloat(document.getElementById('inp-global-imposto')?.value)||0;
     const out=parseFloat(document.getElementById('inp-global-outros')?.value)||0;
     if (!imp&&!out){ GLR.avisar('Preencha ao menos um valor.', 'info'); return; }
+    if (buscaPedido) return;
     for (const p of pedidosFiltrados()) {
       if (!custos[p.id]) custos[p.id]={};
       if (imp)   custos[p.id].imposto=imp;
@@ -3222,6 +3315,19 @@ Router.register('vendas', async (params, el) => {
         </div>
       </details>
 
+      <form id="vendas-busca-pedido" role="search" aria-label="Buscar pedido" style="margin-bottom:var(--space-3);">
+        <label for="vendas-pedido-id" style="display:block;font-weight:600;margin-bottom:var(--space-1);">Buscar pelo ID do pedido</label>
+        <div class="vd-busca-campos" style="display:flex;gap:var(--space-2);flex-wrap:wrap;align-items:center;">
+          <input id="vendas-pedido-id" type="search" class="form-input" placeholder="Cole o ID do pedido" maxlength="66" required
+            autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="vendas-busca-ajuda">
+          <button type="submit" class="btn btn-primary">Buscar</button>
+          <button id="vendas-busca-limpar" type="button" class="btn btn-secondary">Limpar</button>
+        </div>
+        <div id="vendas-busca-ajuda" style="font-size:var(--fs-1);color:var(--text-muted);margin-top:var(--space-1);">
+          ${portal ? 'Busca nas contas e no período selecionados.' : 'Busca no histórico sincronizado do cliente selecionado, sem mudar o período dos totais.'}
+        </div>
+      </form>
+      <div id="vendas-busca-estado" role="status" aria-live="polite" style="color:var(--text-muted);font-size:var(--fs-2);"></div>
       <div id="vendas-filtro-status" role="group" aria-label="Status dos pedidos" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:var(--space-3);"></div>
       <div class="card" style="padding:0;overflow:hidden;">
         <div id="vendas-lista" style="padding:var(--space-6);text-align:center;color:var(--text-muted);">Carregando pedidos...</div>
@@ -3229,6 +3335,11 @@ Router.register('vendas', async (params, el) => {
     </div>
   </div>
   <style>
+    .vd-busca-campos input { flex:0 1 250px; min-width:0; max-width:100%; font-size:max(var(--fs-3),1rem); }
+    @media (max-width:640px) {
+      #main:has([data-vendas-raiz]) { min-width:0; }
+      .vd-busca-campos input { flex:0 1 100%; width:100%; }
+    }
     .vg-card{padding:20px 22px 14px;}
     .vg-topo{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--space-3);flex-wrap:wrap;margin-bottom:10px;}
     .vg-titulo{font-size:var(--fs-4);font-weight:700;color:var(--text-primary);}
@@ -3241,16 +3352,28 @@ Router.register('vendas', async (params, el) => {
   </style>`;
 
   raiz = el.querySelector('[data-vendas-raiz]');
+  const campoIdPedido = document.getElementById('vendas-pedido-id');
+  document.getElementById('vendas-busca-pedido').addEventListener('submit', e => {
+    e.preventDefault();
+    buscarPedidoPorId(campoIdPedido.value);
+  });
+  campoIdPedido.addEventListener('input', cancelarBuscaPedido);
+  document.getElementById('vendas-busca-limpar').addEventListener('click', () => {
+    campoIdPedido.value = '';
+    cancelarBuscaPedido();
+    campoIdPedido.focus();
+  });
   document.getElementById('sel-periodo').addEventListener('change', e => {
     filtroPeriodo=e.target.value;
+    cancelarBuscaPedido();
     document.getElementById('custom-range').style.display=filtroPeriodo==='custom'?'flex':'none';
     // Presets têm data pronta na hora — busca já dispara, sem precisar clicar em "Atualizar".
     // Só "Personalizado" espera o usuário preencher as datas e clicar no botão.
     if (filtroPeriodo !== 'custom') buscarPedidos();
   });
-  document.getElementById('sel-plat').addEventListener('change', e => { filtroPlat=e.target.value; renderLista(); });
+  document.getElementById('sel-plat').addEventListener('change', e => { filtroPlat=e.target.value; cancelarBuscaPedido(); renderLista(); });
   // Portal (sem botão Atualizar): mudar as datas já carrega
-  const _datasMudaram = () => { if (window._portalConfig && customFrom && customTo && customFrom <= customTo) buscarPedidos({ soBase: true }); };
+  const _datasMudaram = () => { cancelarBuscaPedido(); if (window._portalConfig && customFrom && customTo && customFrom <= customTo) buscarPedidos({ soBase: true }); };
   document.getElementById('inp-date-from').addEventListener('change', e => { customFrom=e.target.value; _datasMudaram(); });
   document.getElementById('inp-date-to').addEventListener('change',   e => { customTo=e.target.value; _datasMudaram(); });
   document.getElementById('btn-buscar').addEventListener('click', () => buscarPedidos({ forcar: true })); // Atualizar = relê a base de verdade
@@ -3265,18 +3388,21 @@ Router.register('vendas', async (params, el) => {
   if (params?.aba && ['dashboard', 'pedidos', 'oportunidades', 'semanal', ...(window._portalConfig ? [] : ['funil'])].includes(params.aba)) setAba(params.aba);
 
   // Ao abrir a página: busca contas para popular filtros, depois usa cache de pedidos se existir
-  (async () => {
+  const contasIniciais = (async () => {
     // Busca contas sempre para popular empresa/conta — independente de cache de pedidos
     try {
       const r = await MarketplaceAPI.call('list_accounts');
-      if (!vigente()) return;
+      if (!vigente()) return false;
       contas = contasPermitidas(r.data?.accounts || []);
       if (!portal) {
         filtroContasSel = new Set(contas.filter(c => filtroContasSel.has(c.external_id)).map(c => c.external_id));
       }
       renderFiltroEmpresaConta();
-    } catch(e) { console.warn('[Vendas] Falha ao carregar contas:', e.message); }
-
+      return true;
+    } catch(e) { console.warn('[Vendas] Falha ao carregar contas:', e.message); return false; }
+  })();
+  (async () => {
+    await contasIniciais;
     if (!vigente()) return;
     const { dataFrom, dataTo } = _periodoParaDatas();
     const at = carregarCache(dataFrom, dataTo);
