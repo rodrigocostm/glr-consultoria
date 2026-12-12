@@ -9,7 +9,9 @@
 //  • meu-analitico   — mês a mês (~3 meses da base), marketplace, dia da semana,
 //                      ticket, cancelamentos, devoluções e vendas por estado
 //  • meus-reembolsos — produtos devolvidos/reembolsados no período, com a %
-//  • calculadora     — a Calculadora GLR (calculadora.html) dentro do portal
+//  • calculadora     — a Calculadora GLR (calculadora.html) no portal e no sistema
+//                      da equipe (menu ADS e preços). O vercel.json deixa só
+//                      essa página abrir dentro do próprio site (SAMEORIGIN).
 //  • meu-chat        — conversa com a IA sobre as lojas (api/portal-chat.js),
 //                      só quando a GLR libera o módulo (cfg.chatIA)
 // ============================================================
@@ -480,7 +482,7 @@
   // ── Calculadora de precificação ───────────────────────────────
   Router.register('calculadora', (params, el) => {
     el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>Calculadora de precificação</h1><p>Preço mínimo, preço sugerido pela margem que você quer e quanto sobra de verdade, com as taxas de cada marketplace, ADS, imposto e rebate.</p></div><a class="btn btn-secondary btn-sm" href="calculadora.html" target="_blank" rel="noopener">Abrir em outra aba</a></div>
-      <iframe src="calculadora.html?embed=1" title="Calculadora GLR" style="width:100%;height:calc(100vh - 170px);min-height:900px;border:1px solid var(--border);border-radius:14px;background:#0b0d14"></iframe></div>`;
+      <iframe src="calculadora.html?embed=1&v=20261212" title="Calculadora GLR" style="width:100%;height:calc(100vh - 170px);min-height:900px;border:1px solid var(--border);border-radius:14px;background:#0b0d14"></iframe></div>`;
   });
 
   // ── Chat com IA ───────────────────────────────────────────────
