@@ -33,16 +33,46 @@ window.GLRVendometro = (() => {
     }
     return mapa;
   }
-  async function pedidos(de, ate) {
+  // Pedidos de um dia inteiro, lidos uma vez e depois SÓ o que mudou: a cada nova leitura vêm
+  // apenas os pedidos gravados pela sincronização desde a última (sincronizado_em). Antes cada
+  // usuário baixava de novo todos os pedidos de hoje e de ontem da carteira, de 1.000 em 1.000,
+  // a cada 1–2 minutos (Vendômetro, Dashboard e letreiro).
+  const dias = new Map(); // `${escopo}|${inicio}|${itens}` → { rows: Map, marca, p }
+  const FOLGA_MS = 2 * 60e3; // relê um pouco antes da marca: gravações que terminam fora de ordem
+  const chavePed = p => `${p.marketplace}:${p.conta_id}:${p.pedido_id}`;
+  async function lerPaginas(q) {
     const out = [];
     for (let off = 0; off < 30000; off += 1000) {
-      const { data, error } = await _sb.from('glr_pedidos').select('marketplace,conta_id,pedido_id,criado_em,situacao,status_original,valor_bruto')
-        .gte('criado_em', new Date(de).toISOString()).lt('criado_em', new Date(ate).toISOString()).order('criado_em').range(off, off + 999);
+      const { data, error } = await q().range(off, off + 999);
       if (error) throw new Error(error.message);
       out.push(...(data || []));
       if (!data || data.length < 1000) break;
     }
     return out;
+  }
+  function diaIncremental(inicio, incluirItens = false) {
+    const escopo = window._portalConfig ? 'portal:' + window._portalConfig.clienteId : 'equipe';
+    const k = `${escopo}|${inicio}|${incluirItens ? 1 : 0}`;
+    let c = dias.get(k);
+    if (!c) { c = { rows: new Map(), marca: null, p: null }; dias.set(k, c); }
+    if (c.p) return c.p; // leitura em andamento: todos esperam a mesma
+    const campos = 'marketplace,conta_id,pedido_id,criado_em,situacao,status_original,valor_bruto,sincronizado_em' + (incluirItens ? ',itens' : '');
+    const desde = c.marca ? new Date(Date.parse(c.marca) - FOLGA_MS).toISOString() : null;
+    c.p = lerPaginas(() => {
+      let q = _sb.from('glr_pedidos').select(campos)
+        .gte('criado_em', new Date(inicio).toISOString()).lt('criado_em', new Date(inicio + DIA).toISOString());
+      if (desde) q = q.gte('sincronizado_em', desde);
+      return q.order('criado_em').order('pedido_id');
+    }).then(novos => {
+      for (const p of novos) {
+        c.rows.set(chavePed(p), p);
+        if (p.sincronizado_em && (!c.marca || p.sincronizado_em > c.marca)) c.marca = p.sincronizado_em;
+      }
+      return [...c.rows.values()];
+    }).finally(() => { c.p = null; });
+    // limpa dias velhos (mais de 3 dias atrás) para a memória não crescer
+    for (const key of dias.keys()) { const ini = Number(key.split('|')[1]); if (ini < Date.now() - 3 * DIA) dias.delete(key); }
+    return c.p;
   }
   // Pedidos de hoje e de ontem até esta hora: uma leitura serve o Dashboard e o
   // letreiro do topo; relê no máximo a cada minuto (pedidos em curso são compartilhados).
@@ -51,7 +81,9 @@ window.GLRVendometro = (() => {
     const agora = Date.now(), dia = isoDia(agora);
     if (base && base.dia === dia && agora - base.em < 60e3) return base.p;
     const ini = new Date(`${dia}T00:00:00-03:00`).getTime();
-    const p = Promise.all([pedidos(ini, ini + DIA), pedidos(ini - DIA, agora - DIA + 1)]).then(([rh, ro]) => ({ dia, em: agora, rh, ro }));
+    const limiteOntem = agora - DIA + 1;
+    const p = Promise.all([diaIncremental(ini), diaIncremental(ini - DIA)])
+      .then(([rh, ontem]) => ({ dia, em: agora, rh, ro: ontem.filter(x => Date.parse(x.criado_em) < limiteOntem) }));
     base = { dia, em: agora, p };
     p.catch(() => { if (base && base.p === p) base = null; });
     return p;
@@ -109,7 +141,7 @@ window.GLRVendometro = (() => {
     const lista = [...por.values()].map(x => ({ ...x, nome: x.nome || (x.id ? `Anúncio ${x.id}` : 'Produto sem nome') }));
     return { lista, semItens };
   }
-  return { contasVinculadas, hoje, hojePorCliente, produtosMaisVendidos };
+  return { contasVinculadas, hoje, hojePorCliente, produtosMaisVendidos, diaIncremental };
 })();
 
 Router.register('vendometro', (params, el) => {
@@ -196,6 +228,8 @@ Router.register('vendometro', (params, el) => {
     }
   }
   async function pedidosDaData(dia, inicio, incluirItens = false) {
+    // Hoje (e qualquer dia ainda aberto): lê uma vez e depois só o que mudou
+    if (dia >= isoDia(Date.now())) return window.GLRVendometro.diaIncremental(inicio, incluirItens);
     const cached = lerCacheDia(dia);
     if (cached && (!incluirItens || !cached.length || cached.some(p => Array.isArray(p.itens)))) return cached;
     const campos = 'marketplace,conta_id,pedido_id,criado_em,situacao,status_original,valor_bruto' + (incluirItens ? ',itens' : '');
