@@ -538,6 +538,10 @@ module.exports = async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
   const isVercelCron = require('./_auth').cronAuthorized(req);
   if (!isVercelCron && !await require('./_auth').requireStaff(req, res)) return;
+  const somenteSugestoes = req.query?.somente_sugestoes === '1';
+  if (somenteSugestoes && (!/^\d{1,20}$/.test(String(req.query?.conta_id || '')) || req.query.rodada || req.query.fundo)) {
+    return res.status(400).json({ error: 'Para gerar sugestões, informe uma única conta do Mercado Livre.' });
+  }
 
   const mcApiKey = process.env.MCP_API_KEY;
   if (!mcApiKey) {
@@ -867,7 +871,7 @@ module.exports = async function handler(req, res) {
     // parâmetro, comportamento normal do cron: todas as contas ativo=true.
     // ?conta_id=X&rodada=acompanhamento roda só o acompanhamento do dia.
     const configs = contaIdFiltro
-      ? await sbSelect('glr_agente_config', `conta_id=eq.${encodeURIComponent(contaIdFiltro)}`)
+      ? await sbSelect('glr_agente_config', `conta_id=eq.${encodeURIComponent(contaIdFiltro)}${somenteSugestoes ? '&marketplace=eq.ml' : ''}`)
       : await sbSelect('glr_agente_config', 'ativo=eq.true');
     if (!configs.length) {
       return res.status(200).json({ ok: true, skip: contaIdFiltro ? `conta ${contaIdFiltro} não tem configuração salva` : 'nenhuma conta piloto ativa em glr_agente_config' });
@@ -887,7 +891,8 @@ module.exports = async function handler(req, res) {
     // Contas em paralelo — sequencial estourava os 60s do plano com mais de
     // 1 conta ativa (cada conta já faz vários round-trips pra Tiops).
     const resultados = await Promise.all(configs.map(cfg => {
-      if (ehML(cfg)) return comTetoML(cfg).then(c => processarContaML(c, mcApiKey, ajudantesML(), { simular: req.query?.simular === '1' }));
+      if (ehML(cfg)) return comTetoML(cfg).then(c => processarContaML(c, mcApiKey, ajudantesML(), { simular: req.query?.simular === '1', somenteSugestoes }));
+      if (somenteSugestoes) return { conta_id: cfg.conta_id, erro: 'A conta não é do Mercado Livre.' };
       if (req.query?.rodada === 'acompanhamento') return processarAcompanhamento(cfg, mcApiKey);
       const inicioJanela = dataBRT(Math.max(1, cfg.regra_pausa_dias || 3));
       return processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela);

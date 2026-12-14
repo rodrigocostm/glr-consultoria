@@ -274,7 +274,8 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   async function logar(tipo, titulo, explicacao, dados, resultado) {
     try {
       await sbInsert('glr_agente_log', { conta_id: contaId, cliente_nome: cfg.cliente_nome || null, tipo, titulo, explicacao, dados: { marketplace: 'ml', ...(dados || {}) }, resultado: resultado || 'executado', origem: 'cron' });
-    } catch (e) {}
+      return true;
+    } catch (e) { return false; }
   }
   const instrucao = ' Aplique no painel do Mercado Livre (Publicidade → Product Ads) e marque "Já apliquei" aqui — o ML não libera essa alteração por integração.';
   // Escrita no Mercado Ads: null = ainda não tentou nesta rodada; true = ML aceitou;
@@ -284,6 +285,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   const naoAplicadas = []; // escrita pela Adman: só conta com modo autônomo em execução (glr_ads_autonomo)
   const aplicadas = [];
   async function tentarAplicar(d) {
+    if (opc.somenteSugestoes) return { ok: false };
     // Decisão do dono (29/11/2026): no Mercado Livre o agente só sugere. Não tenta aplicar sozinho,
     // mesmo que o ML libere a escrita por integração; quem aplica é a equipe, no painel.
     // Exceção (01/12/2026): conta com o modo autônomo da Adman em EXECUÇÃO aplica as próprias recomendações pela Adman.
@@ -345,7 +347,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     // aplicadas (medir o resultado) e as recentes (não repetir)
     const logs = await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(contaId)}&tipo=eq.alerta&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 45 * 86400000).toISOString())}&select=id,titulo,resultado,criado_em,dados&order=criado_em.desc&limit=800`).catch(() => []);
     // Modo autônomo da Adman em EXECUÇÃO nesta conta → o agente aplica as próprias recomendações pela Adman
-    if (!opc.simular && !opc.soMomento) {
+    if (!opc.somenteSugestoes && !opc.simular && !opc.soMomento) {
       const auto = (await sbSelect('glr_ads_autonomo', `conta_id=eq.${encodeURIComponent(contaId)}&ligado=eq.true&modo=eq.execucao&select=*`).catch(() => []))[0];
       if (auto && process.env.ADS_AUTONOMO_DESLIGADO !== '1') {
         try {
@@ -413,7 +415,10 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
         } else await logar('alerta', `Aviso: ${titulo.replace(/^Sugestão:\s*/, '')}`, explicacao, { chave, ...dados, informativo: true }, 'informativo'); // não pede ação (fica no registro)
         return true;
       }
-      await logar('alerta', titulo, explicacao + (exec.motivo ? ` ${exec.motivo}` : '') + instrucao, { chave, ...dados }, 'so_alerta');
+      // Não anuncie uma sugestão se o banco recusou salvá-la para o gestor.
+      if (!await logar('alerta', titulo, explicacao + (exec.motivo ? ` ${exec.motivo}` : '') + instrucao, { chave, ...dados }, 'so_alerta')) {
+        throw new Error('Não foi possível salvar todas as sugestões desta análise. Tente novamente em alguns instantes.');
+      }
       sugestoes.push(titulo);
       return true;
     }
