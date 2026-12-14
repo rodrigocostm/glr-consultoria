@@ -175,6 +175,32 @@ Router.register('conciliacao', async (params, el) => {
     });
   }
 
+  // Mesmos status que a listagem da API traz (MarketplaceAPI.shopeeListOrderSns)
+  const STATUS_LISTA_SHOPEE = new Set(['COMPLETED','READY_TO_SHIP','PROCESSED','SHIPPED','INVOICE_PENDING','CANCELLED','IN_CANCEL','TO_RETURN']);
+  async function _pedidosShopeeDaBase(shopId, dataFrom, dataTo) {
+    if (!window.BaseDados || typeof _sb === 'undefined') return null;
+    const base = await BaseDados.carregar();
+    if (!BaseDados.cobre(base[BaseDados.chave('shopee', shopId)], dataFrom)) return null;
+    const ini = new Date(`${dataFrom}T00:00:00-03:00`).toISOString();
+    const fim = new Date(new Date(`${dataTo}T00:00:00-03:00`).getTime() + 86400000).toISOString();
+    const out = { sns: [], subtotal: {}, data: {} };
+    for (let off = 0; off < 200000; off += 1000) {
+      const { data, error } = await _sb.from('glr_pedidos').select('pedido_id,criado_em,status_original,valor_bruto,valor_itens')
+        .eq('marketplace', 'shopee').eq('conta_id', String(shopId)).gte('criado_em', ini).lt('criado_em', fim)
+        .order('criado_em').order('pedido_id').range(off, off + 999);
+      if (error) throw error;
+      for (const r of (data || [])) {
+        const st = String(r.status_original || '').toUpperCase();
+        if (!STATUS_LISTA_SHOPEE.has(st)) continue;
+        out.sns.push({ sn: r.pedido_id, status: st });
+        out.subtotal[r.pedido_id] = parseFloat(r.valor_itens) > 0 ? parseFloat(r.valor_itens) : (parseFloat(r.valor_bruto) || 0); // = subtotal dos itens, como no detalhe da API
+        out.data[r.pedido_id] = new Date(r.criado_em).toLocaleDateString('pt-BR');
+      }
+      if (!data || data.length < 1000) break;
+    }
+    return out;
+  }
+
   // ── Shopee: bruto, taxas conhecidas (comissão+serviço+frete+cartão), líquido
   // real do escrow, data/hora de liberação (escrow_release_time) ──
   async function conciliarShopee(conta) {
@@ -182,14 +208,17 @@ Router.register('conciliacao', async (params, el) => {
     const { dataFrom, dataTo } = _periodoParaDatas();
     const tsFrom = Math.floor(new Date(`${dataFrom}T00:00:00`).getTime()/1000);
     const tsTo   = Math.floor(new Date(`${dataTo}T23:59:59`).getTime()/1000);
-    const snsList = await MarketplaceAPI.shopeeListOrderSns(shopId, tsFrom, tsTo);
-    const completed = snsList; // já filtra por status relevante dentro do helper
-
     // Bruto = subtotal dos itens (mesma convenção já validada no Financeiro/Vendas) —
     // NÃO usa buyer_total_amount do escrow, que inclui frete pago pelo comprador e
     // faria a conta "não bater" mesmo com todas as taxas certas.
     const subtotalMap = {}, dataMap = {};
-    for (let i=0; i<completed.length; i+=50) {
+    // Pedidos do período: da base automática quando ela já cobre o período (sem gastar
+    // a Tiops listando e detalhando pedido por pedido); senão, pela API como antes.
+    // O que só a Shopee sabe (repasse e taxas reais) continua vindo do escrow, abaixo.
+    const daBase = await _pedidosShopeeDaBase(shopId, dataFrom, dataTo).catch(e => { console.warn('[Conciliação] base indisponível:', e.message); return null; });
+    const completed = daBase ? daBase.sns : await MarketplaceAPI.shopeeListOrderSns(shopId, tsFrom, tsTo); // já filtra por status relevante dentro do helper
+    if (daBase) { Object.assign(subtotalMap, daBase.subtotal); Object.assign(dataMap, daBase.data); }
+    for (let i=0; !daBase && i<completed.length; i+=50) {
       const lote = completed.slice(i,i+50).map(o=>o.sn);
       try {
         const rd = await MarketplaceAPI.call('shopee_get_order_detail', { shopId, order_sn_list: lote });

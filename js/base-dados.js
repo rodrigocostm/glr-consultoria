@@ -59,6 +59,19 @@ const BaseDados = (() => {
     return !!(info && info.historicoAte && info.resumoEm && info.historicoAte <= inicioDiaBRT(desdeIso));
   }
 
+  // Loja desconectada no conector (a sincronização gravou o erro de conexão e não tem
+  // histórico): as telas não devem tentar buscá-la pela API — cada tentativa gasta
+  // ações da Tiops e volta com erro. Lê só o cache já carregado (sem esperar a rede).
+  const ERRO_DESCONECTADA = /desconectad|renovar token|refresh_token|reconect/i;
+  function desconectada(id) {
+    if (!cache || id == null || id === '') return false;
+    const fim = ':' + String(id);
+    for (const [k, info] of Object.entries(cache)) {
+      if (k.endsWith(fim) && info && !info.historicoAte && ERRO_DESCONECTADA.test(String(info.erro || ''))) return true;
+    }
+    return false;
+  }
+
   // O ADS por dia da loja (Shopee: ADS + GMV Max) cobre a partir de `desdeIso`?
   function cobreAds(info, desdeIso) {
     return !!(info && info.adsHistAte && info.resumoEm && info.adsHistAte <= inicioDiaBRT(desdeIso));
@@ -315,7 +328,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaMediaPorConta, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaMediaPorConta, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();

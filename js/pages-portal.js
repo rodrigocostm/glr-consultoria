@@ -306,6 +306,7 @@ window._portalAplicarFiltroUI = function() {
 // Chama o proxy serverless /api/mcp — API key fica no servidor, nunca no browser do cliente
 // Timeout garante que uma chamada travada não trava a busca inteira para sempre
 async function _portalMcCall(action, params = {}, timeoutMs = 20000) {
+  if (typeof MarketplaceAPI !== 'undefined') MarketplaceAPI._recusarDesconectada(params); // loja desconectada: não gasta ação
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -453,6 +454,117 @@ async function _portalShopeeSns(shopId, tsFrom, tsTo) {
 // ── Busca real na API (ML + Shopee), via proxy — API key nunca chega ao browser do cliente ──
 // incremental=true: mescla novos pedidos ao cache existente (não substitui tudo)
 // incremental=false: substitui o cache completamente (full refresh)
+// ── Pedidos da base automática (glr_pedidos), no mesmo formato da busca pela API ──
+// O acesso do portal só enxerga as contas dele (regra do banco). Imagens dos produtos
+// não ficam na base: vêm do cache local e são completadas em segundo plano.
+const PORTAL_THUMBS = 'glr_portal_thumbs';
+function _portalThumbs() { try { return JSON.parse(localStorage.getItem(PORTAL_THUMBS) || '{}') || {}; } catch (e) { return {}; } }
+const _portalChaveThumb = (plataforma, it) => plataforma === 'Shopee' ? (it.shopeeItemId ? `s:${it.shopeeItemId}` : '') : (it.itemId || '');
+
+function _portalPedidoDaBase(mkt, r, contaId, thumbs) {
+  const ts = Date.parse(r.criado_em);
+  const valor = parseFloat(r.valor_bruto) || 0;
+  const liq = r.liquido != null ? parseFloat(r.liquido) : null;
+  const status = r.situacao === 'devolvido' ? 'devolvido' : (r.status_original || '');
+  const brutos = Array.isArray(r.itens) ? r.itens : [];
+  const data = Number.isFinite(ts) ? new Date(ts).toLocaleDateString('pt-BR') : '—';
+  if (mkt === 'shopee') {
+    const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, shopeeItemId: i.item_id, variacaoId: i.variacao_id ? String(i.variacao_id) : '',
+      preco: parseFloat(i.preco) || 0, imagem: thumbs[`s:${i.item_id}`] || '' }));
+    return { id: String(r.pedido_id), plataforma: 'Shopee', contaId, data, dataTs: ts || 0,
+      produto: itens.length > 1 ? `${itens[0].nome} (+${itens.length - 1})` : (itens[0]?.nome || String(r.pedido_id)), imagem: itens[0]?.imagem || '',
+      qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status, itens,
+      taxas: liq != null && r.taxas ? { ...r.taxas, liquido: liq } : null, _base: true };
+  }
+  const tarifa = parseFloat(r.taxas?.tarifa_venda) || 0;
+  const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: thumbs[i.item_id] || '',
+    itemId: i.item_id || '', variacaoId: i.variacao_id ? String(i.variacao_id) : '' }));
+  return { id: String(r.pedido_id), plataforma: 'Mercado Livre', contaId, data, dataTs: ts || 0,
+    produto: itens[0]?.nome || '—', imagem: itens[0]?.imagem || '', qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status,
+    paymentId: r.taxas?.payment_id || null, itens,
+    // sem recebimento ainda: líquido estimado = valor − tarifa (mesma regra da tela Vendas da equipe)
+    taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0 },
+    _base: true };
+}
+
+async function _portalPedidosDaBase(mkt, idBase, contaId, dataFrom, dataTo) {
+  const ini = new Date(`${dataFrom}T00:00:00-03:00`).toISOString();
+  const fim = new Date(new Date(`${dataTo}T00:00:00-03:00`).getTime() + 86400000).toISOString();
+  const thumbs = _portalThumbs(), lista = [];
+  for (let off = 0; off < 200000; off += 1000) {
+    const { data, error } = await _sb.from('glr_pedidos')
+      .select('pedido_id,criado_em,status_original,situacao,valor_bruto,frete,liquido,taxas,itens')
+      .eq('marketplace', mkt).eq('conta_id', idBase).gte('criado_em', ini).lt('criado_em', fim)
+      .order('criado_em').order('pedido_id').range(off, off + 999);
+    if (error) throw error;
+    for (const r of (data || [])) lista.push(_portalPedidoDaBase(mkt, r, contaId, thumbs));
+    if (!data || data.length < 1000) break;
+  }
+  return lista;
+}
+
+// Imagens que faltam nos pedidos vindos da base: busca só as que nunca foram buscadas
+// (as mais vendidas primeiro, até 200), guarda no aparelho e redesenha a tela.
+let _portalBuscandoImagens = false;
+async function _portalCompletarImagens(cacheKey, cfg, contas) {
+  if (_portalBuscandoImagens) return;
+  const cache = _portalCache();
+  if (!cache?.pedidos || window._portalConfig !== cfg) return;
+  const thumbs = _portalThumbs(), falta = new Map();
+  const contaDe = Object.fromEntries((contas || []).map(c => [String(c.external_id), c]));
+  for (const p of cache.pedidos) {
+    if (!p._base) continue;
+    const conta = contaDe[String(p.contaId)];
+    if (!conta) continue;
+    for (const it of (p.itens || [])) {
+      const k = _portalChaveThumb(p.plataforma, it);
+      if (!k || thumbs[k] !== undefined) continue;
+      const f = falta.get(k) || { plataforma: p.plataforma, conta, id: p.plataforma === 'Shopee' ? it.shopeeItemId : it.itemId, fat: 0 };
+      f.fat += (it.preco || 0) * (it.qtd || 1); falta.set(k, f);
+    }
+  }
+  if (!falta.size) return;
+  _portalBuscandoImagens = true;
+  try {
+    const grupos = {};
+    for (const [k, f] of [...falta.entries()].sort((a, b) => b[1].fat - a[1].fat).slice(0, 200)) (grupos[`${f.plataforma}|${f.conta.external_id}`] = grupos[`${f.plataforma}|${f.conta.external_id}`] || []).push([k, f]);
+    for (const itens of Object.values(grupos)) {
+      const { plataforma, conta } = itens[0][1];
+      const tam = plataforma === 'Shopee' ? 50 : 20;
+      for (let i = 0; i < itens.length; i += tam) {
+        if (window._portalConfig !== cfg) return;
+        const lote = itens.slice(i, i + tam);
+        try {
+          if (plataforma === 'Shopee') {
+            const rd = await _portalMcCall('shopee_get_items_batch', { shopId: conta.param_to_use?.shopId || conta.external_id, item_id_list: lote.map(([, f]) => f.id) });
+            const det = rd?.data?.response?.item_list || rd?.data?.item_list || [];
+            const porId = Object.fromEntries(det.map(d => [String(d.item_id), d.image?.image_url_list?.[0] || '']));
+            lote.forEach(([k, f]) => { thumbs[k] = porId[String(f.id)] || ''; });
+          } else {
+            const r = await _portalMcCall('get_items', { meliUserId: conta.param_to_use?.meliUserId || conta.external_id, ids: lote.map(([, f]) => f.id) });
+            const arr = Array.isArray(r?.data) ? r.data : (Array.isArray(r) ? r : []);
+            const porId = {};
+            arr.forEach(e => { const b = e?.body || e; if (b?.id) porId[b.id] = (b.secure_thumbnail || b.thumbnail || b.pictures?.[0]?.secure_url || '').replace(/^http:/, 'https:'); });
+            lote.forEach(([k, f]) => { thumbs[k] = porId[f.id] || ''; });
+          }
+        } catch (e) { /* tenta de novo numa próxima abertura */ }
+      }
+    }
+    try { localStorage.setItem(PORTAL_THUMBS, JSON.stringify(thumbs)); } catch (e) {}
+    const atual = _portalCache();
+    if (!atual?.pedidos || window._portalConfig !== cfg || _portalCacheKey() !== cacheKey) return;
+    for (const p of atual.pedidos) {
+      if (!p._base) continue;
+      (p.itens || []).forEach(it => { const k = _portalChaveThumb(p.plataforma, it); if (k && thumbs[k]) it.imagem = thumbs[k]; });
+      p.imagem = p.itens?.[0]?.imagem || p.imagem || '';
+    }
+    try { localStorage.setItem(cacheKey, JSON.stringify(atual)); } catch (e) {}
+    const foco = document.activeElement; // não redesenha por cima de quem está digitando
+    if (foco && /^(INPUT|TEXTAREA|SELECT)$/.test(foco.tagName)) return;
+    if (typeof Router !== 'undefined' && Array.isArray(window.PORTAL_ROTAS) && window.PORTAL_ROTAS.includes(Router.currentPage)) Router.resolve();
+  } finally { _portalBuscandoImagens = false; }
+}
+
 async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
   const cfg = window._portalConfig;
   const cacheKey = _portalCacheKey();
@@ -490,8 +602,25 @@ async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
       };
     });
 
+    // Base automática primeiro: conta cujo histórico já cobre o período vem do banco
+    // (instantâneo, sem gastar a Tiops). Só o que a base não cobre segue pela API.
+    let baseInfo = null;
+    try { baseInfo = window.BaseDados ? await BaseDados.carregar() : null; } catch (e) { console.warn('[Portal] base indisponível:', e.message); }
+    let viaBase = 0;
+
     for (const conta of contas) {
       const mpLower = (conta.marketplace||'').toLowerCase();
+      const mktBase = window.BaseDados ? BaseDados.mktDe(mpLower) : null;
+      const idBase = String(conta.param_to_use?.shopId || conta.param_to_use?.meliUserId || conta.external_id);
+      if (baseInfo && (mktBase === 'shopee' || mktBase === 'ml') && BaseDados.cobre(baseInfo[BaseDados.chave(mktBase, idBase)], dataFrom)) {
+        try {
+          const lista = await _portalPedidosDaBase(mktBase, idBase, String(conta.external_id), dataFrom, dataTo);
+          novosPedidos.push(...lista);
+          resumoContas.push({ mp: mktBase === 'shopee' ? 'Shopee' : 'Mercado Livre', qtd: lista.length });
+          viaBase++;
+          continue;
+        } catch (e) { console.warn('[Portal] base falhou para a conta, seguindo pela API:', e.message); }
+      }
       // ── Mercado Livre ──
       if (!mpLower.includes('shopee')) {
         const meliId = conta.param_to_use?.meliUserId || conta.external_id;
@@ -682,6 +811,7 @@ async function _portalBuscarVendas(dataFrom, dataTo, incremental = false) {
     // Dispara em segundo plano — não trava o retorno da função nem o render.
     // Quando terminar, atualiza o cache com valores precisos e re-renderiza.
     pendenciasTaxasML.forEach(job => _portalEnriquecerTaxasML(job.mlPedidos, job.meliId, job.concorrencia, cacheKey, cfg));
+    if (viaBase) _portalCompletarImagens(cacheKey, cfg, contas);
   } catch(e) {
     console.warn('[Portal] Erro ao buscar vendas:', e.message);
     if(window._portalConfig!==cfg)return;

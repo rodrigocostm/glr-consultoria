@@ -427,6 +427,36 @@ Router.register('analytics-conteudo', async (params, el) => {
       return mapa;
     }
 
+    // Base automática: loja cujo histórico cobre o mês vem do banco (sem gastar a Tiops
+    // listando e detalhando pedido por pedido). Só pedidos válidos, como no Mercado Livre.
+    let baseQueda = null;
+    try { baseQueda = window.BaseDados ? await BaseDados.carregar() : null; } catch(e) { console.warn('[Analytics] base indisponível:', e.message); }
+    const iniBase = new Date(`${primeiroDia}T00:00:00-03:00`).toISOString();
+    const fimBase = new Date(new Date(`${dataTo}T00:00:00-03:00`).getTime() + 864e5).toISOString();
+    async function unidadesPorSemanaDaBase(mkt, idBase) {
+      if (!baseQueda || !BaseDados.cobre(baseQueda[BaseDados.chave(mkt, idBase)], primeiroDia) || typeof _sb === 'undefined') return null;
+      const mapa = {};
+      for (let off = 0; off < 200000; off += 1000) {
+        const { data, error } = await _sb.from('glr_pedidos').select('criado_em,situacao,status_original,itens')
+          .eq('marketplace', mkt).eq('conta_id', String(idBase)).eq('situacao', 'valido').gte('criado_em', iniBase).lt('criado_em', fimBase)
+          .order('criado_em').order('pedido_id').range(off, off + 999);
+        if (error) throw error;
+        for (const r of (data || [])) {
+          if (!GLRStatusPedido.valido(r)) continue;
+          const dia = new Date(Date.parse(r.criado_em) - 3 * 3600e3).getUTCDate(); // dia do mês no horário de Brasília
+          const sem = _semanaDoDia(dia, semanas);
+          for (const it of (Array.isArray(r.itens) ? r.itens : [])) {
+            const nome = it.nome || '—';
+            const key = it.item_id || nome;
+            if (!mapa[key]) mapa[key] = { nome, semanas:[0,0,0,0] };
+            mapa[key].semanas[sem] += parseInt(it.qtd) || 1;
+          }
+        }
+        if (!data || data.length < 1000) break;
+      }
+      return mapa;
+    }
+
     const clientesComConta = GLR.clientes.filter(c => (vinculos[String(c.id)]||[]).length>0);
     const resultado = [];
     let doneN = 0;
@@ -442,10 +472,10 @@ Router.register('analytics-conteudo', async (params, el) => {
           let mapa = null;
           if (['meli','ml','mercadolivre'].includes(mkt)) {
             const meliId = conta.param_to_use?.meliUserId || conta.external_id;
-            mapa = await unidadesPorSemanaML(meliId);
+            mapa = await unidadesPorSemanaDaBase('ml', meliId).catch(() => null) || await unidadesPorSemanaML(meliId);
           } else if (mkt === 'shopee') {
             const shopId = conta.param_to_use?.shopId || conta.external_id;
-            mapa = await unidadesPorSemanaShopee(shopId);
+            mapa = await unidadesPorSemanaDaBase('shopee', shopId).catch(() => null) || await unidadesPorSemanaShopee(shopId);
           }
           if (!mapa) return;
           for (const k in mapa) {
