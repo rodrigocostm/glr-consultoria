@@ -31,6 +31,13 @@
     for (const e of eixos) out = out.flatMap(c => e.valores.map(v => [...c, v]));
     return out.map(vs => ({ chave: vs.join(' | '), valores: vs, eixos: eixos.map(e => e.nome), ...(st.vars.linhas?.[vs.join(' | ')] || {}) }));
   }
+  // Foto de cada opção do 1º eixo (ex.: cada cor): índice em st.fotos ou null.
+  // Shopee e TikTok mostram uma foto por opção do 1º eixo; o ML usa a foto de cada variação.
+  function fotosDoEixo(st) {
+    const cs = combos(st); if (!cs.length) return [];
+    const e0 = st.vars.eixos.find(e => String(e.nome || '').trim() && e.valores.length);
+    return e0.valores.map(v => { const c = cs.find(x => x.valores[0] === v && x.foto != null && x.foto !== '' && st.fotos[parseInt(x.foto)]); return { valor: v, foto: c ? parseInt(c.foto) : null }; });
+  }
   const estoqueTotal = st => { const cs = combos(st); return cs.length ? cs.reduce((s, c) => s + (parseInt(c.estoque) || 0), 0) : parseInt(st.p.estoque) || 0; };
   const preenchido = (cn, a) => { const v = cn.vals?.[a.id]; if (v == null || v === '') return false; if (Array.isArray(v)) return v.length > 0; if (typeof v === 'object') return !!v.num; return true; };
   const nomeOpcao = (a, x) => (a.opcoes || []).find(o => String(o.id) === String(x))?.nome || String(x);
@@ -100,6 +107,10 @@
       if (!(num(cn.preco) > 0)) out.push({ passo: 4, t: `${M.nome}: informe o preço` });
       if (m === 'ml' && cn.cat && cs.length && st.vars.eixos.some((e, i) => e.valores.length && !cn.mapaEixo?.[i])) out.push({ passo: 3, t: 'Mercado Livre: ligue cada variação a um campo do ML (ex.: Cor → Cor)' });
       if (m === 'shopee' && cn.cat && cn.marcaObrig && !cn.marcaId) out.push({ passo: 3, t: 'Shopee: escolha a marca (obrigatória nessa categoria)' });
+      if (m === 'tiktok' || m === 'shopee') {
+        const fe = fotosDoEixo(st), com = fe.filter(x => x.foto != null).length;
+        if (com && com < fe.length) out.push({ passo: 2, t: `${M.nome}: ponha foto em todas as opções de ${st.vars.eixos[0].nome} ou em nenhuma (faltam ${fe.length - com}); senão as fotos das opções não vão`, leve: true });
+      }
       if ((m === 'tiktok' || m === 'shopee') && !med) out.push({ passo: 1, t: `${M.nome}: peso e medidas da embalagem são obrigatórios` });
     }
     return out;
@@ -236,7 +247,20 @@
       }
       if (!imagens.length) throw new Error('nenhuma foto foi aceita');
       const gtin = String(st.p.gtin || '').trim();
-      const sku = (c, preco, q) => ({ seller_sku: c?.sku || st.p.sku || undefined, price: { amount: String(preco), currency: 'BRL' }, inventory: [{ warehouse_id: wh, quantity: q }], ...(gtin && !c ? { identifier_code: { code: gtin } } : {}), ...(c ? { sales_attributes: c.valores.map((v, i) => ({ name: c.eixos[i], value_name: v })) } : {}) });
+      // foto de cada opção do 1º eixo (sku_img): o TikTok quer em todas as opções ou em nenhuma
+      const imgOpcao = {};
+      const fe = fotosDoEixo(st);
+      if (fe.length && fe.every(x => x.foto != null)) {
+        const porUrl = {};
+        for (const x of fe) {
+          const u = st.fotos[x.foto]?.pub; if (!u) continue;
+          if (!porUrl[u]) porUrl[u] = await d.call('tiktok_upload_image', { open_id: conta, image_url: u, use_case: 'ATTRIBUTE_IMAGE' }).then(dado).catch(() => null);
+          if (porUrl[u]?.uri) imgOpcao[x.valor] = porUrl[u].uri;
+        }
+        if (Object.keys(imgOpcao).length !== fe.length) for (const k of Object.keys(imgOpcao)) delete imgOpcao[k];
+      }
+      const sku = (c, preco, q) => ({ seller_sku: c?.sku || st.p.sku || undefined, price: { amount: String(preco), currency: 'BRL' }, inventory: [{ warehouse_id: wh, quantity: q }], ...(gtin && !c ? { identifier_code: { code: gtin } } : {}),
+        ...(c ? { sales_attributes: c.valores.map((v, i) => ({ name: c.eixos[i], value_name: v, ...(i === 0 && imgOpcao[v] ? { sku_img: { uri: imgOpcao[v] } } : {}) })) } : {}) });
       const body = { title: tituloDe(st, 'tiktok'), description: h(st.p.descricao).replace(/\n/g, '<br>'), category_id: cn.cat.id, main_images: imagens,
         package_weight: { value: String(num(st.p.peso) || 0), unit: 'KILOGRAM' }, package_dimensions: { length: String(num(st.p.compr) || 0), width: String(num(st.p.larg) || 0), height: String(num(st.p.alt) || 0), unit: 'CENTIMETER' },
         skus: cs.length ? cs.map(c => sku(c, precoVar(st, 'tiktok', c), parseInt(c.estoque) || 0)) : [sku(null, num(cn.preco), parseInt(st.p.estoque) || 0)] };
@@ -253,7 +277,7 @@
     return PUB[m](st, String(conta), { call: (a, p) => raiz.MarketplaceAPI.call(a, p), ...deps });
   }
 
-  const api = { MKTS, ficha, combos, estoqueTotal, preenchido, nomeOpcao, valsML, valsShopee, valsTikTok, limiteTexto, excessosFicha, pendencias, publicar, _PUB: PUB };
+  const api = { MKTS, ficha, combos, fotosDoEixo, estoqueTotal, preenchido, nomeOpcao, valsML, valsShopee, valsTikTok, limiteTexto, excessosFicha, pendencias, publicar, _PUB: PUB };
   raiz.GLRPublicar = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

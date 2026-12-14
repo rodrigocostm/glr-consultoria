@@ -177,3 +177,37 @@ test('rascunhos: marcarPublicado grava o resultado', () => {
     assert.equal(r.status, 'publicado'); assert.deepEqual(r.resultado.ids, ['MLB1']); assert.equal(r.resultado.pausado, true); assert.equal(r.erro, undefined);
   } finally { delete globalThis.localStorage; }
 });
+
+test('fotos das variações: uma por opção do 1º eixo; faltando em algumas, avisa para Shopee e TikTok', () => {
+  const prod = C.deShopee(shopeeItem, shopeeModelos), e = estadoDe(prod, 'shopee');
+  assert.deepEqual(P.fotosDoEixo(e).map(x => x.foto), [1, 2]);
+  assert.deepEqual(C.fotosOpcoes(e).map(x => x.url), ['https://cf.shopee.com.br/file/b', 'https://cf.shopee.com.br/file/c']);
+  assert.ok(!P.pendencias(e, ['shopee']).some(p => /foto em todas/.test(p.t)));
+  for (const [k, l] of Object.entries(e.vars.linhas)) if (k.startsWith('Linho Bege')) l.foto = '';
+  e.canal.tiktok = { ...e.canal.shopee }; e.canal.ml = { ...e.canal.shopee };
+  const pd = P.pendencias(e, ['shopee', 'tiktok', 'ml']).filter(p => /foto em todas/.test(p.t));
+  assert.equal(pd.length, 2); assert.ok(pd.every(p => p.leve && p.passo === 2)); assert.match(pd[0].t, /de COR .*faltam 1/);
+});
+
+test('publicar TikTok: foto de cada opção vai como sku_img (todas ou nenhuma)', async () => {
+  const prod = C.deTikTok(tiktokProd);
+  const resp = { tiktok_get_warehouses: { warehouses: [{ id: 'W1', type: 'SALES_WAREHOUSE' }] }, tiktok_upload_image: p => ({ uri: p.use_case + ':' + p.image_url.slice(-2) }), tiktok_create_product: { product_id: 'T' } };
+  const e = estadoDe(prod, 'tiktok'), f = falso(resp);
+  await P.publicar('tiktok', 'o', e, { call: f.call, fotosPublicas: fotosPub(e) });
+  const skus = f.chamadas.find(c => c[0] === 'tiktok_create_product')[1].body.skus;
+  assert.deepEqual(skus.map(s => s.sales_attributes[0].sku_img), [{ uri: 'ATTRIBUTE_IMAGE:x9' }, { uri: 'ATTRIBUTE_IMAGE:x2' }]);
+  const e2 = estadoDe(prod, 'tiktok'); e2.vars.linhas.Bege.foto = ''; const f2 = falso(resp);
+  await P.publicar('tiktok', 'o', e2, { call: f2.call, fotosPublicas: fotosPub(e2) });
+  assert.ok(f2.chamadas.find(c => c[0] === 'tiktok_create_product')[1].body.skus.every(s => !s.sales_attributes[0].sku_img));
+});
+
+test('rascunhos: o Criador grava a revisão de volta (e tira o erro anterior)', () => {
+  const mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
+  try {
+    C.gravar({ itens: [{ id: 'a', status: 'erro', erro: 'x', estado: {} }, { id: 'b', status: 'publicado', estado: { v: 1 } }] });
+    assert.ok(C.atualizar('a', { v: 2 }, [{ t: 'Shopee: falta', leve: true }]));
+    assert.equal(C.atualizar('b', { v: 3 }), false);
+    const [a, b] = C.ler().itens;
+    assert.deepEqual([a.status, a.estado.v, a.pend[0].leve, a.erro], ['rascunho', 2, true, undefined]); assert.equal(b.estado.v, 1);
+  } finally { delete globalThis.localStorage; }
+});

@@ -96,7 +96,7 @@
       if (e.vars) st.vars = JSON.parse(JSON.stringify(e.vars));
       if (MKTS[m]) { st.canal[m] = Object.assign(novoCanal(), JSON.parse(JSON.stringify(e.canal?.[m] || {})), { buscando: false, carregando: false, iaFicha: false }); st.sel = [`${m}:${rasc.conta}`]; st.prevMkt = m; }
       st.origemRasc = rasc.origem || ''; st.copiaId = rasc.copia || null; st.pausado = rasc.pausado !== false;
-      st.passo = 5;
+      st.passo = rasc.passo || 5;
     } else if (rasc) {
       Object.assign(st, vazio(), { contas: [], carregandoContas: true, pub: null, arvore: {} });
       Object.assign(st.p, { titulo: rasc.titulo || '', descricao: rasc.descricao || '', sku: rasc.sku || '', estoque: String(rasc.estoque ?? ''), peso: String(rasc.peso || ''), compr: String(rasc.compr || ''), larg: String(rasc.larg || ''), alt: String(rasc.alt || '') });
@@ -113,6 +113,14 @@
       const { contas, carregandoContas, ia, gerandoFoto, iaTexto, pub, arvore, gerando, kitAberto, fotos, ...resto } = st;
       try { localStorage.setItem(K_RASC, JSON.stringify({ ...resto, nFotos: fotos.length })); } catch (e) {}
       salvarFotos();
+      salvarNaCopia();
+    }
+    // cópia de anúncio: o que muda aqui volta para o rascunho da tela Copiar anúncios (fotos já enviadas ficam como endereço)
+    function salvarNaCopia() {
+      if (!st.copiaId || !window.GLRCopia || st.pub) return;
+      const m = mktsSel()[0]; if (!m || st.fotos.some(f => !f.pub && !/^https?:/.test(f.url))) return; // espera as fotos novas subirem
+      const estado = { p: { ...st.p }, fotos: st.fotos.map(f => ({ url: f.pub || f.url })), vars: JSON.parse(JSON.stringify(st.vars)), canal: { [m]: window.GLRCopia.compactarCanal(st.canal[m]) } };
+      window.GLRCopia.atualizar(st.copiaId, estado, GLRPublicar.pendencias(st, [m]));
     }
     let tSalvar; const salvarDepois = () => { clearTimeout(tSalvar); tSalvar = setTimeout(salvar, 600); };
 
@@ -152,10 +160,14 @@
     const estoqueTotal = () => GLRPublicar.estoqueTotal(st);
 
     // ── Fotos e IA ──────────────────────────────────────────────
-    function lerArquivos(files) {
+    async function subirFoto(f) {
+      try { const menor = await reduzir(f.url, 1600); if (!menor) throw new Error('foto inválida'); f.pub = (await api('/api/foto-publica', { image_base64: menor })).url; salvarDepois(); }
+      catch (e) { aviso('Não consegui enviar a foto: ' + (e.message || e)); }
+    }
+    function lerArquivos(files, aoLer) {
       [...files].filter(f => f.type.startsWith('image/')).forEach(f => {
         const r = new FileReader();
-        r.onload = () => { st.fotos.push({ id: Date.now() + Math.random(), url: String(r.result) }); tudo(); salvarDepois(); };
+        r.onload = () => { const f = { id: Date.now() + Math.random(), url: String(r.result) }; st.fotos.push(f); tudo(); salvarDepois(); if (st.copiaId) subirFoto(f); if (aoLer) aoLer(st.fotos.indexOf(f)); };
         r.readAsDataURL(f);
       });
     }
@@ -563,9 +575,12 @@
           ${st.vars.eixos.length > 1 ? `<button class="btn btn-secondary btn-sm" onclick="_ca.tirarEixo(${i})">Remover</button>` : '<span></span>'}
         </div>`).join('')}
         ${st.vars.eixos.length < 2 ? '<div><button class="btn btn-secondary btn-sm" onclick="_ca.addEixo()">+ Segunda variação (ex.: Tamanho)</button></div>' : ''}</div>
-        ${cs.length ? `<div class="ca-tab-w"><table class="ca-tab"><thead><tr><th>Variação</th><th>Foto</th><th>SKU</th><th>Estoque</th><th>Preço próprio</th></tr></thead><tbody>
+        ${cs.length ? `<div class="ca-sub">Foto de cada ${h(st.vars.eixos[0].nome || 'opção')}</div>
+        <div class="ca-vfotos">${GLRPublicar.fotosDoEixo(st).map((x, k) => `<button type="button" class="ca-vfoto${x.foto == null ? ' vazia' : ''}" onclick="_ca.abrirEscolha(${k})" aria-label="Escolher a foto de ${h(x.valor)}">${x.foto != null ? `<img src="${h(st.fotos[x.foto].url)}" alt="">` : '<span>＋ foto</span>'}<b>${h(x.valor)}</b><small>${x.foto != null ? 'Trocar' : 'usa a capa'}</small></button>`).join('')}</div>
+        <p class="ca-dica" style="margin:4px 0 12px">Shopee e TikTok mostram uma foto por ${h(st.vars.eixos[0].nome || 'opção')} (ponha em todas ou em nenhuma). No Mercado Livre cada variação abre com a sua foto; dá para trocar por variação na tabela abaixo.</p>
+        <div class="ca-tab-w"><table class="ca-tab"><thead><tr><th>Variação</th><th>Foto</th><th>SKU</th><th>Estoque</th><th>Preço próprio</th></tr></thead><tbody>
           ${cs.map((c, k) => `<tr><td><b>${h(c.chave)}</b></td>
-            <td><select class="form-select ca-sm" id="ca-vf-${k}" onchange="_ca.linha(${k},'foto',this.value)"><option value="">capa</option>${st.fotos.map((f, i) => `<option value="${i}" ${String(c.foto) === String(i) ? 'selected' : ''}>foto ${i + 1}</option>`).join('')}</select></td>
+            <td class="ca-vf"><img src="${h(st.fotos[parseInt(c.foto)]?.url || st.fotos[0]?.url || '')}" alt="" ${st.fotos.length ? '' : 'hidden'}><select class="form-select ca-sm" id="ca-vf-${k}" onchange="_ca.fotoLinha(${k},this.value)"><option value="">capa</option>${st.fotos.map((f, i) => `<option value="${i}" ${String(c.foto) === String(i) ? 'selected' : ''}>foto ${i + 1}</option>`).join('')}</select></td>
             <td><input class="form-input ca-sm" id="ca-vs-${k}" value="${h(c.sku || '')}" oninput="_ca.linha(${k},'sku',this.value)"></td>
             <td><input class="form-input ca-sm" id="ca-ve-${k}" inputmode="numeric" value="${h(c.estoque || '')}" oninput="_ca.linha(${k},'estoque',this.value)"></td>
             <td><input class="form-input ca-sm" id="ca-vp-${k}" inputmode="decimal" value="${h(c.preco || '')}" placeholder="igual" oninput="_ca.linha(${k},'preco',this.value)"></td></tr>`).join('')}
@@ -745,6 +760,33 @@
       else if (e.key === 'ArrowLeft') { e.preventDefault(); window._ca.verPasso(-1); }
     }
 
+    // st.fotos muda de ordem → a foto de cada variação (índice) acompanha; foto removida volta para a capa
+    function mexerFotos(fn) {
+      const antes = st.fotos.slice(); fn();
+      for (const l of Object.values(st.vars.linhas || {})) {
+        if (l.foto == null || l.foto === '') continue;
+        const f = antes[parseInt(l.foto)], j = f ? st.fotos.indexOf(f) : -1;
+        l.foto = j >= 0 ? String(j) : '';
+      }
+    }
+    // escolher a foto de uma opção do 1º eixo (ex.: a cor): vale para todas as variações com essa opção
+    function fotoOpcao(v, idx) {
+      for (const c of combos()) if (c.valores[0] === v) (st.vars.linhas[c.chave] = st.vars.linhas[c.chave] || {}).foto = idx == null ? '' : String(idx);
+    }
+    function desenharEscolha() {
+      let v = document.getElementById('ca-escolha');
+      const alvo = st.escolhaFoto;
+      if (alvo == null) { if (v) v.remove(); return; }
+      if (!v) { v = document.createElement('div'); v.id = 'ca-escolha'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-modal', 'true'); document.body.appendChild(v); v.addEventListener('click', e => { if (e.target === v) window._ca.fecharEscolha(); }); }
+      const atual = (GLRPublicar.fotosDoEixo(st).find(x => x.valor === alvo) || {}).foto;
+      v.setAttribute('aria-label', `Foto de ${alvo}`);
+      v.innerHTML = `<div class="ca-esc"><div class="ca-esc-h"><b>Foto de ${h(st.vars.eixos[0].nome)}: ${h(alvo)}</b><button type="button" class="ca-visor-x" aria-label="Fechar" onclick="_ca.fecharEscolha()">✕</button></div>
+        <div class="ca-esc-g">${st.fotos.map((f, i) => `<button type="button" class="${atual === i ? 'on' : ''}" aria-label="Usar a foto ${i + 1}" onclick="_ca.escolherFoto(${i})"><img src="${h(f.url)}" alt=""><span>${i + 1}</span></button>`).join('')}
+          <label class="ca-esc-add"><input type="file" accept="image/*" onchange="_ca.enviarFotoOpcao(this.files)"><span>＋</span><small>Enviar outra foto</small></label></div>
+        <div class="ca-ia"><button class="btn btn-secondary btn-sm" onclick="_ca.escolherFoto(null)">Sem foto própria (usa a capa)</button><span class="ca-dica">Vale para todas as variações com ${h(alvo)}.</span></div></div>`;
+      v.querySelector('.ca-visor-x')?.focus();
+    }
+
     // ── Ações (handlers globais) ────────────────────────────────
     window._ca = {
       p(k, v) {
@@ -775,16 +817,21 @@
         aviso('EAN-13 preenchido no rascunho.');
       },
       arquivos: f => lerArquivos(f),
-      tirarFoto(i) { st.fotos.splice(i, 1); tudo(); salvarDepois(); },
-      moverFoto(i, d) { const j = i + d; if (j < 0 || j >= st.fotos.length) return; [st.fotos[i], st.fotos[j]] = [st.fotos[j], st.fotos[i]]; tudo(); salvarDepois(); },
-      capa(i) { st.fotos.unshift(st.fotos.splice(i, 1)[0]); tudo(); salvarDepois(); },
+      tirarFoto(i) { mexerFotos(() => st.fotos.splice(i, 1)); tudo(); salvarDepois(); },
+      moverFoto(i, d) { const j = i + d; if (j < 0 || j >= st.fotos.length) return; mexerFotos(() => { [st.fotos[i], st.fotos[j]] = [st.fotos[j], st.fotos[i]]; }); tudo(); salvarDepois(); },
+      capa(i) { mexerFotos(() => st.fotos.unshift(st.fotos.splice(i, 1)[0])); tudo(); salvarDepois(); },
+      fotoLinha(k, v) { const c = combos()[k]; if (!c) return; (st.vars.linhas[c.chave] = st.vars.linhas[c.chave] || {}).foto = v; tudo(); salvarDepois(); },
+      abrirEscolha(k) { st.escolhaFoto = st.vars.eixos[0]?.valores[k] ?? null; desenharEscolha(); },
+      fecharEscolha() { st.escolhaFoto = null; desenharEscolha(); },
+      escolherFoto(i) { if (st.escolhaFoto == null) return; fotoOpcao(st.escolhaFoto, i); st.escolhaFoto = null; desenharEscolha(); tudo(); salvarDepois(); },
+      enviarFotoOpcao(files) { const v = st.escolhaFoto; if (v == null || !files?.length) return; lerArquivos([files[0]], i => { fotoOpcao(v, i); st.escolhaFoto = null; desenharEscolha(); tudo(); salvarDepois(); }); },
       iaSEO, gerarKit,
       // visualizador: foto grande, setas, Esc; capa e remover direto daqui
       ver(i) { st.verFoto = Math.max(0, Math.min(st.fotos.length - 1, i)); desenharVisor(); },
       verPasso(d) { if (st.verFoto == null || !st.fotos.length) return; st.verFoto = (st.verFoto + d + st.fotos.length) % st.fotos.length; desenharVisor(); },
       fecharVer() { st.verFoto = null; desenharVisor(); },
-      verCapa() { const i = st.verFoto; if (i > 0) { st.fotos.unshift(st.fotos.splice(i, 1)[0]); st.verFoto = 0; tudo(); salvarDepois(); desenharVisor(); } },
-      verTirar() { const i = st.verFoto; if (i == null) return; st.fotos.splice(i, 1); st.verFoto = st.fotos.length ? Math.min(i, st.fotos.length - 1) : null; tudo(); salvarDepois(); desenharVisor(); },
+      verCapa() { const i = st.verFoto; if (i > 0) { mexerFotos(() => st.fotos.unshift(st.fotos.splice(i, 1)[0])); st.verFoto = 0; tudo(); salvarDepois(); desenharVisor(); } },
+      verTirar() { const i = st.verFoto; if (i == null) return; mexerFotos(() => st.fotos.splice(i, 1)); st.verFoto = st.fotos.length ? Math.min(i, st.fotos.length - 1) : null; tudo(); salvarDepois(); desenharVisor(); },
       kit() { st.kitAberto = !st.kitAberto; tudo(); },
       kitTipo(k, on) { st.kit = on ? [...new Set([...st.kit, k])] : st.kit.filter(x => x !== k); tudo(); salvarDepois(); },
       varsAtivo(v) { st.vars.ativo = v; if (v) mapearEixos(); tudo(); salvarDepois(); },
@@ -848,6 +895,17 @@
       <div id="ca-root"><nav class="ca-passos" aria-label="Etapas"></nav><div class="ca-corpo"><div class="ca-main"></div><aside class="ca-lado" aria-label="Prévia e nota"></aside></div></div>
       <div id="ca-aviso" role="status" aria-live="polite"></div>
       <style>
+        .ca-vfotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:8px}
+        .ca-vfoto{display:flex;flex-direction:column;gap:3px;align-items:stretch;background:var(--bg-card);border:1px solid var(--border);border-radius:10px;padding:6px;cursor:pointer;font:inherit;color:var(--text-primary);text-align:left}
+        .ca-vfoto img,.ca-vfoto>span{width:100%;aspect-ratio:1;object-fit:cover;border-radius:7px;background:var(--bg-subtle);display:grid;place-items:center;font-size:12px;color:var(--text-muted)}
+        .ca-vfoto b{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ca-vfoto small{font-size:11px;color:var(--accent)}.ca-vfoto.vazia small{color:var(--text-muted)}
+        .ca-vfoto:hover,.ca-vfoto:focus-visible{border-color:var(--accent);outline:none}
+        .ca-vf{display:flex;gap:6px;align-items:center}.ca-vf img{width:34px;height:34px;object-fit:cover;border-radius:6px;border:1px solid var(--border);flex:none}
+        #ca-escolha{position:fixed;inset:0;background:#0009;z-index:1000;display:grid;place-items:center;padding:16px}
+        .ca-esc{background:var(--bg-card);border-radius:14px;padding:14px 16px;max-width:720px;width:100%;max-height:86vh;overflow:auto}.ca-esc-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:10px}
+        .ca-esc-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}.ca-esc-g>button{position:relative;padding:0;border:2px solid transparent;border-radius:9px;background:none;cursor:pointer;aspect-ratio:1;overflow:hidden}.ca-esc-g>button img{width:100%;height:100%;object-fit:cover;display:block}
+        .ca-esc-g>button.on{border-color:var(--accent)}.ca-esc-g>button span{position:absolute;top:4px;left:4px;background:#111827cc;color:#fff;font-size:10px;padding:1px 6px;border-radius:99px}
+        .ca-esc-add{aspect-ratio:1;border:2px dashed var(--border);border-radius:9px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;cursor:pointer;color:var(--text-secondary);position:relative}.ca-esc-add input{position:absolute;opacity:0;width:1px;height:1px}.ca-esc-add span{font-size:22px}.ca-esc-add small{font-size:11px}
         .ca-pausado{display:flex;gap:10px;align-items:flex-start;margin:4px 0 12px;font-size:13px;cursor:pointer}.ca-pausado input{margin-top:3px}.ca-pausado small{display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px}
         .ca-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px}.ca-head h1{margin:0;font-size:22px;letter-spacing:-.02em}.ca-head p{margin:4px 0 0;color:var(--text-secondary);font-size:13px;max-width:80ch}
         .ca-passos{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:16px}

@@ -236,10 +236,10 @@ Router.register('copiar-anuncios', (params, el) => {
     const l = C.ler().itens.slice().reverse();
     return st.filtro === 'todos' ? l : l.filter(r => situacao(r) === st.filtro);
   }
-  function revisar(id) {
+  function revisar(id, passo) {
     const r = C.ler().itens.find(x => x.id === id); if (!r) return;
     window._caSt = null;
-    window._glrRascunhoAnuncio = { estado: r.estado, alvo: r.destino.mkt, conta: r.destino.conta, copia: r.id, pausado: st.pausado, origem: `${NOME[r.origem.mkt]} · ${r.origem.itemId} (${r.origem.contaNome})` };
+    window._glrRascunhoAnuncio = { estado: r.estado, alvo: r.destino.mkt, conta: r.destino.conta, copia: r.id, pausado: st.pausado, passo: passo || 5, origem: `${NOME[r.origem.mkt]} · ${r.origem.itemId} (${r.origem.contaNome})` };
     Router.navigate('criar-anuncio');
   }
   async function excluir(ids) {
@@ -325,6 +325,13 @@ Router.register('copiar-anuncios', (params, el) => {
         <span class="cp-dir"><button class="btn btn-ghost btn-sm" onclick="_cp.fecharDestino()">Cancelar</button><button class="btn btn-primary btn-sm" ${n ? '' : 'disabled'} onclick="_cp.criar()">Criar ${n} rascunho(s)</button></span></div>`}
     </section>`;
   }
+  // miniaturas da foto de cada opção (ex.: cada cor); clicar abre o Criador na etapa Variações para trocar
+  function fotosVar(r) {
+    const fo = C.fotosOpcoes(r.estado); if (!fo.length) return '';
+    const sem = fo.filter(x => !x.url).length, pub = r.status === 'publicado';
+    return `<div class="cp-vfotos">${fo.slice(0, 8).map(x => x.url ? `<img src="${h(x.url)}" alt="${h(x.valor)}" title="${h(x.valor)}" loading="lazy">` : `<span title="${h(x.valor)}: sem foto">?</span>`).join('')}${fo.length > 8 ? `<em>+${fo.length - 8}</em>` : ''}
+      ${pub ? '' : `<button class="btn btn-ghost btn-sm" onclick="_cp.revisar('${r.id}',2)">${sem ? `Fotos das variações (${sem} sem foto)` : 'Trocar fotos das variações'}</button>`}</div>`;
+  }
   function telaRascunhos() {
     const todos = C.ler().itens, l = rascunhosFiltrados();
     const conta = k => todos.filter(r => situacao(r) === k).length;
@@ -346,7 +353,7 @@ Router.register('copiar-anuncios', (params, el) => {
       <div class="cp-tab-wrap"><table class="cp-tab"><thead><tr><th class="cp-ck"><input type="checkbox" aria-label="Marcar todos" ${todosMarc ? 'checked' : ''} onchange="_cp.marcarTodosR(this.checked)"></th><th>Anúncio</th><th>De → Para</th><th>Categoria no destino</th><th class="n">Preço</th><th>Situação</th><th></th></tr></thead>
       <tbody>${l.map(r => { const cn = r.estado.canal[r.destino.mkt] || {}, pub = r.status === 'publicado', vs = Object.keys(r.estado.vars?.linhas || {}).length;
         return `<tr><td class="cp-ck">${pub ? '' : `<input type="checkbox" aria-label="Marcar" ${st.selR.has(r.id) ? 'checked' : ''} onchange="_cp.marcarR('${r.id}',this.checked)">`}</td>
-          <td><div class="cp-item">${r.origem.capa ? `<img src="${h(r.origem.capa)}" alt="" loading="lazy">` : '<span class="cp-semfoto"></span>'}<div><b>${h(r.estado.p.titulo)}</b><small>${vs ? `${vs} variações · ` : ''}${r.estado.fotos.length} fotos${r.aviso ? ` · ${h(r.aviso)}` : ''}</small></div></div></td>
+          <td><div class="cp-item">${r.origem.capa ? `<img src="${h(r.origem.capa)}" alt="" loading="lazy">` : '<span class="cp-semfoto"></span>'}<div><b>${h(r.estado.p.titulo)}</b><small>${vs ? `${vs} variações · ` : ''}${r.estado.fotos.length} fotos${r.aviso ? ` · ${h(r.aviso)}` : ''}</small>${fotosVar(r)}</div></div></td>
           <td><span class="cp-mkt" style="--c:${COR[r.origem.mkt]}">${NOME[r.origem.mkt]}</span> ${h(r.origem.contaNome)}<br>→ <span class="cp-mkt" style="--c:${COR[r.destino.mkt]}">${NOME[r.destino.mkt]}</span> ${h(r.destino.contaNome)}</td>
           <td>${cn.cat ? `${h(cn.cat.nome || cn.cat.id)}${r.catSugerida ? '<br><small class="cp-mut">sugerida pelo canal</small>' : ''}` : '<span class="cp-mut">—</span>'}</td>
           <td class="n">${R$(num(cn.preco))}</td><td class="cp-sit">${chip(r)}</td>
@@ -375,7 +382,7 @@ Router.register('copiar-anuncios', (params, el) => {
         .cp-filtros{display:flex;gap:6px;flex-wrap:wrap}.cp-filtros button{border:1px solid var(--border);background:var(--bg-card);border-radius:99px;padding:5px 12px;font:inherit;font-size:12.5px;cursor:pointer;color:var(--text-secondary)}.cp-filtros button.on{border-color:var(--accent);color:var(--text-primary)}.cp-filtros b{font-weight:600;margin-left:3px}
         .cp-mkt{display:inline-block;font-size:10.5px;font-weight:600;padding:1px 6px;border-radius:99px;color:#fff;background:var(--c)}
         .cp-st{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px}.cp-st.ok{background:color-mix(in srgb,var(--green) 16%,transparent);color:var(--green)}.cp-st.pronto{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}.cp-st.pend{background:color-mix(in srgb,var(--yellow) 20%,transparent);color:var(--text-primary)}.cp-st.erro{background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--red)}
-        .cp-sit{max-width:300px}.cp-bts{display:flex;gap:4px;justify-content:flex-end}.cp-pausado{display:flex;gap:6px;align-items:center;font-size:12.5px;cursor:pointer}
+        .cp-sit{max-width:300px}.cp-vfotos{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:5px}.cp-vfotos img,.cp-vfotos span{width:26px;height:26px;border-radius:5px;object-fit:cover;border:1px solid var(--border);display:grid;place-items:center;font-size:11px;color:var(--text-muted);background:var(--bg-subtle)}.cp-vfotos em{font-style:normal;font-size:11px;color:var(--text-muted)}.cp-bts{display:flex;gap:4px;justify-content:flex-end}.cp-pausado{display:flex;gap:6px;align-items:center;font-size:12.5px;cursor:pointer}
       </style></div>`;
   }
 
