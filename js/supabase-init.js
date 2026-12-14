@@ -319,6 +319,7 @@ localStorage.setItem = function(key, value) {
   let anterior = null;
   if (CHAVES_POR_ITEM.includes(key) || CHAVES_POR_CHAVE.includes(key)) { try { anterior = JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { anterior = null; } }
   _guardarLocal(key, value); // salva local (sem espaço: libera caches e tenta de novo; o banco recebe de qualquer jeito)
+  if (GLR_KEYS.includes(key)) _esquecerVersao(key); // a próxima sincronização traz a versão oficial
   if (CHAVES_POR_ITEM.includes(key)) {
     let dados; try { dados = JSON.parse(value); } catch (e) { dados = null; }
     if (Array.isArray(dados)) { _salvarMesclando(key, dados, anterior); return; }
@@ -358,10 +359,77 @@ function _mesclarProfundo(remoto, local) {
   return remoto !== undefined && remoto !== null ? remoto : local;
 }
 
-// ── Carrega todos os dados do Supabase para o localStorage local ──
+// ── Carrega os dados do Supabase para o localStorage local ──
+// Antes baixava a tabela inteira (~12 MB) a cada entrada e a cada volta para a aba.
+// Agora lê só a data de atualização de cada coleção (alguns KB) e baixa apenas o que
+// mudou desde a última vez neste navegador ou não está guardado aqui. Os caches grandes
+// (pedidos de Vendas/Financeiro, Analytics, retratos) descem depois, sem segurar a tela.
+const GLR_VERSOES_KEY = 'glr_sync_versoes'; // { chave: atualizado_em } da última cópia baixada neste navegador
+function _lerVersoes() {
+  try { const v = JSON.parse(_localGetItem(GLR_VERSOES_KEY) || '{}'); return _ehMapa(v) ? v : {}; } catch (e) { return {}; }
+}
+function _gravarVersoes(v) { try { _localSetItem(GLR_VERSOES_KEY, JSON.stringify(v)); } catch (e) {} }
+// Gravação feita neste navegador: a próxima sincronização baixa de novo a versão oficial
+// (mesmo comportamento de antes, quando tudo era sobrescrito pelo banco).
+function _esquecerVersao(chave) {
+  const v = _lerVersoes();
+  if (chave in v) { delete v[chave]; _gravarVersoes(v); }
+}
+// Quais chaves precisam descer agora: mudaram no banco, não estão neste navegador ou
+// precisam da mescla da 1ª sincronização. Os caches sincronizados vão para depois.
+function _planejarSync(remotas, versoes, temLocal, forcar) {
+  const agora = [], depois = [], iguais = [];
+  for (const r of remotas || []) {
+    const k = r.chave;
+    if (!k || k === 'glr_mc_apikey') continue;
+    const mudou = !versoes[k] || versoes[k] !== r.atualizado_em || !temLocal(k) || forcar.includes(k);
+    if (!mudou) { iguais.push(k); continue; }
+    (GLR_CACHES_SYNC.includes(k) && !forcar.includes(k) ? depois : agora).push(k);
+  }
+  return { agora, depois, iguais };
+}
+async function _baixarChaves(chaves) {
+  const out = [];
+  // lotes pequenos: uma coleção grande não estoura o prazo de 20 s das outras
+  for (let i = 0; i < chaves.length; i += 8) {
+    const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados, atualizado_em').in('chave', chaves.slice(i, i + 8)));
+    if (error) throw new Error(GLR_CONEXAO_INDISPONIVEL);
+    out.push(...(data || []));
+  }
+  return out;
+}
+function _aplicarLinhas(data, versoes) {
+  // dados primeiro, caches por último: se faltar espaço, quem fica de fora é o cache
+  data.sort((a, b) => GLR_CACHES_SYNC.includes(a.chave) - GLR_CACHES_SYNC.includes(b.chave));
+  data.forEach(row => {
+    // A chave do Tiops não volta para o navegador, mesmo se ainda estiver na tabela.
+    if (row.chave === 'glr_mc_apikey') return;
+    if (row.chave === _carteiraKey) { _aplicarCarteira(row); versoes[row.chave] = row.atualizado_em; return; }
+    // Lista com gravação item a item que ainda está sendo gravada: não atropela
+    if (CHAVES_POR_ITEM.includes(row.chave)) _baseSync[row.chave] = Array.isArray(row.dados) ? row.dados : [];
+    if (CHAVES_POR_CHAVE.includes(row.chave)) _baseSync[row.chave] = _ehMapa(row.dados) ? row.dados : {};
+    _guardarLocal(row.chave, _paraLocalStorage(row.dados));
+    versoes[row.chave] = row.atualizado_em;
+  });
+}
+// Coleção que não mudou: a base de mescla vem da cópia local (igual à do banco).
+function _usarCopiaLocal(chave, versao) {
+  let dados = null; try { dados = JSON.parse(localStorage.getItem(chave) || 'null'); } catch (e) { dados = null; }
+  if (chave === _carteiraKey) { const v = Date.parse(versao); if (Number.isFinite(v) && v > _carteiraVersao) _carteiraVersao = v; return; }
+  if (CHAVES_POR_ITEM.includes(chave)) _baseSync[chave] = Array.isArray(dados) ? dados : [];
+  if (CHAVES_POR_CHAVE.includes(chave)) _baseSync[chave] = _ehMapa(dados) ? dados : {};
+}
+let _cachesPendentes = null;
 async function sincronizarDoSupabase() {
-  const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados, atualizado_em'));
+  const { data: remotas, error } = await _comPrazo(_sb.from('glr_storage').select('chave, atualizado_em'));
   if (error) throw new Error(GLR_CONEXAO_INDISPONIVEL);
+  const versoes = _lerVersoes();
+  const temLocal = k => localStorage.getItem(k) != null;
+  const forcar = CHAVES_MESCLAR_NA_1A_SYNC.filter(k => !localStorage.getItem(`glr_migrado_${k}`));
+  const plano = _planejarSync(remotas, versoes, temLocal, forcar);
+  const data = plano.agora.length ? await _baixarChaves(plano.agora) : [];
+  const porChave = new Map((remotas || []).map(r => [r.chave, r.atualizado_em]));
+  plano.iguais.forEach(k => _usarCopiaLocal(k, porChave.get(k)));
   // Chaves que antes viviam só em cada navegador: na 1ª sincronização deste
   // navegador, MESCLA o que ele tinha com o que já está no banco (vindo de
   // outros PCs) em vez de sobrescrever — senão um PC apagaria os lançamentos
@@ -371,7 +439,7 @@ async function sincronizarDoSupabase() {
     const flag = `glr_migrado_${key}`;
     if (localStorage.getItem(flag)) continue;
     const localBruto = localStorage.getItem(key);
-    const remoto = (data || []).find(r => r.chave === key);
+    const remoto = data.find(r => r.chave === key);
     if (localBruto != null && remoto) {
       try {
         remoto.dados = _mesclarProfundo(remoto.dados, JSON.parse(localBruto));
@@ -380,26 +448,24 @@ async function sincronizarDoSupabase() {
     }
     _localSetItem(flag, '1');
   }
-  if (data?.length) {
-    // dados primeiro, caches por último: se faltar espaço, quem fica de fora é o cache
-    data.sort((a, b) => GLR_CACHES_SYNC.includes(a.chave) - GLR_CACHES_SYNC.includes(b.chave));
-    data.forEach(row => {
-      // A chave do Tiops não volta para o navegador, mesmo se ainda estiver na tabela.
-      if (row.chave === 'glr_mc_apikey') return;
-      if (row.chave === _carteiraKey) { _aplicarCarteira(row); return; }
-      // Lista com gravação item a item que ainda está sendo gravada: não atropela
-      if (CHAVES_POR_ITEM.includes(row.chave)) _baseSync[row.chave] = Array.isArray(row.dados) ? row.dados : [];
-      if (CHAVES_POR_CHAVE.includes(row.chave)) _baseSync[row.chave] = _ehMapa(row.dados) ? row.dados : {};
-      _guardarLocal(row.chave, _paraLocalStorage(row.dados));
-    });
-    console.log(`[Supabase] ${data.length} coleções sincronizadas.`);
+  if (data.length) {
+    _aplicarLinhas(data, versoes);
+    console.log(`[Supabase] ${data.length} coleções baixadas, ${plano.iguais.length} sem mudança.`);
+  }
+  _gravarVersoes(versoes);
+  // Caches grandes: descem em seguida, sem segurar a tela (uma vez por vez).
+  if (plano.depois.length && !_cachesPendentes) {
+    _cachesPendentes = _baixarChaves(plano.depois).then(linhas => {
+      const v = _lerVersoes(); _aplicarLinhas(linhas, v); _gravarVersoes(v);
+    }).catch(e => console.warn('[Supabase] Caches ficam para a próxima:', e.message))
+      .finally(() => { _cachesPendentes = null; });
   }
   // Chaves que já existiam localmente mas nunca foram salvas desde que entraram no
   // GLR_KEYS (ex: dado antigo cadastrado antes do sync existir) — empurra pro Supabase
   // uma única vez, re-chamando o setItem interceptado.
   // Sobe a versão mesclada pro banco (dispara o interceptor do setItem).
   mesclarDepois.forEach(key => localStorage.setItem(key, localStorage.getItem(key)));
-  const chavesNoServidor = new Set((data||[]).map(r => r.chave));
+  const chavesNoServidor = new Set((remotas || []).map(r => r.chave));
   GLR_KEYS.forEach(key => {
     if (chavesNoServidor.has(key)) return;
     const local = localStorage.getItem(key);

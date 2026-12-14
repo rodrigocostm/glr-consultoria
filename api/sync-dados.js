@@ -476,7 +476,7 @@ async function marcarDevolucoesShopee(apiKey, shopId, de, ate, prazo) {
     const lote = lista.slice(i, i + 100);
     const rows = await sbSelect('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${shopId}&situacao=eq.valido&pedido_id=in.(${lote.join(',')})&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto`);
     if (!rows.length) continue;
-    rows.forEach(r => { r.situacao = 'devolvido'; tocar('shopee', shopId, r.criado_em); });
+    rows.forEach(r => { r.situacao = 'devolvido'; r.sincronizado_em = new Date().toISOString(); tocar('shopee', shopId, r.criado_em); });
     await sbUpsert('glr_pedidos', rows, 'marketplace,conta_id,pedido_id');
     n += rows.length;
   }
@@ -519,7 +519,7 @@ async function marcarDevolucoesML(apiKey, contaId, de, ate, prazo) {
     const rows = [...new Map([...porPedido, ...porPack].filter(x => String(x.status_original || '').toLowerCase() !== 'partially_refunded').map(x => [x.pedido_id, x])).values()]
       .map(({ status_original, ...x }) => x);
     if (!rows.length) continue;
-    rows.forEach(x => { x.situacao = 'devolvido'; tocar('ml', contaId, x.criado_em); });
+    rows.forEach(x => { x.situacao = 'devolvido'; x.sincronizado_em = new Date().toISOString(); tocar('ml', contaId, x.criado_em); });
     await sbUpsert('glr_pedidos', rows, 'marketplace,conta_id,pedido_id');
     n += rows.length;
   }
@@ -1661,6 +1661,13 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
   return { mkt, conta: shopId, pedidos: gravados };
 }
 
+// Um aviso por rodada para as telas abertas (tempo real): antes cada gravação em glr_sync_estado
+// (~57 mil por dia) ia para todas as abas e fazia as telas recarregarem. A tabela glr_sync_aviso
+// tem uma linha só e é a única da sincronização publicada no tempo real.
+async function avisarRodada(contas) {
+  try { await sbUpsert('glr_sync_aviso', [{ id: 1, rodada_em: new Date().toISOString(), contas }], 'id'); }
+  catch (e) { console.warn('[sync-dados] aviso da rodada não gravado:', e.message); }
+}
 async function executar(apiKey, soConta) {
   const prazo = Date.now() + ORCAMENTO_MS;
   let contas = await contasParaSincronizar(apiKey);
@@ -1714,6 +1721,7 @@ async function executar(apiKey, soConta) {
   };
   await Promise.all(Array.from({ length: CONCORRENCIA }, trabalhador));
   await consumo.gravar(sbSelect, sbUpsert, 'sync');
+  await avisarRodada(resultados.length);
   return { contas: contas.length, processadas: resultados.length, resultados };
 }
 

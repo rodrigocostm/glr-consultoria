@@ -296,12 +296,14 @@ const BaseDados = (() => {
 
   function iniciarTempoReal() {
     if (canal || typeof _sb === 'undefined') return;
+    // Um aviso por rodada da sincronização (glr_sync_aviso, linha única gravada no fim da rodada).
+    // Antes ouvia cada gravação de glr_sync_estado (~57 mil por dia): o cache era zerado o tempo
+    // todo e as telas recarregavam a base inteira várias vezes por rodada.
     canal = _sb.channel('glr_base_sync')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'glr_sync_estado' }, () => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'glr_sync_aviso' }, () => {
         cache = null;
-        // várias lojas terminam em sequência numa rodada — avisa uma vez só
         clearTimeout(avisoTimer);
-        avisoTimer = setTimeout(() => window.dispatchEvent(new CustomEvent('glr-base-atualizada')), 20000);
+        avisoTimer = setTimeout(() => window.dispatchEvent(new CustomEvent('glr-base-atualizada')), 3000);
       })
       .subscribe();
   }

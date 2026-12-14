@@ -781,10 +781,10 @@ Router.register('escritorio', (params, el) => {
     _sb.auth.getSession().then(({ data }) => { state.uid = data?.session?.user?.id || ''; }).catch(() => {});
     canal = _sb.channel('glr-escritorio-' + Date.now())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'glr_agente_log' }, aoVivo('glr_agente_log'))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'glr_sync_estado' }, (payload) => {
-        const rec = payload?.new?.recurso || payload?.old?.recurso;
-        if (rec === 'chat_job') return; // o progresso da fala já é lido pelo acompanhamento; não refaz o quadro
-        aoVivo('glr_sync_estado')(payload);
+      // fim de cada rodada da sincronização (um aviso por rodada; glr_sync_estado saiu do tempo real)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'glr_sync_aviso' }, () => {
+        if (!document.getElementById('esc-root')) return;
+        clearTimeout(espera); espera = setTimeout(carregar, 4000);
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'glr_agente_relatorios' }, aoVivo('glr_agente_relatorios'))
       .subscribe();

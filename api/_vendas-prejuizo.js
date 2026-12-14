@@ -44,21 +44,37 @@ function agrupar(rows){
   g.pedidos++;g.perda=r(g.perda-p.resultado);g.estimado=g.estimado||p.estimado;if(p.criado_em>g.ultimo)g.ultimo=p.criado_em;grupos.set(key,g);
  }return [...grupos.values()].sort((a,b)=>b.perda-a.perda);
 }
-async function carregar({inicio,fim,conta,gestor,cliente,cache,versaoBase}={}){
+async function carregar({inicio,fim,conta,gestor,cliente,cache,versaoBase,reusoMs=0}={}){
  const hoje=new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'});
  inicio=inicio||new Date(Date.parse(hoje+'T12:00:00-03:00')-29*864e5).toISOString().slice(0,10);fim=fim||hoje;
  const [catalogo,custos,aliquotas,linhas,clientes,gestores,vinc,historicoCusto]=await Promise.all(['glr_vendas_custo_catalogo','glr_vendas_custos','glr_aliquotas','glr_vendas_linhas','glr_clientes','glr_gestores','glr_mc_vinculos','glr_vendas_custo_historico'].map(config));
- const assinatura=require('node:crypto').createHash('sha256').update(JSON.stringify([inicio,fim,catalogo,custos,aliquotas,linhas,clientes,gestores,vinc,versaoBase,historicoCusto])).digest('hex');
+ const hash=x=>require('node:crypto').createHash('sha256').update(JSON.stringify(x)).digest('hex');
+ const assinaturaCfg=hash([inicio,fim,catalogo,custos,aliquotas,linhas,clientes,gestores,vinc,historicoCusto]);
+ const assinatura=hash([assinaturaCfg,versaoBase]);
  if(cache?.assinatura===assinatura&&Date.now()-cache.em<15*60000)return {grupos:cache.grupos,cache};
+ // A cada rodada da sincronização a versão da base muda; sem isto o aviso de prejuízo (push-cron, a cada
+ // 5 min) relia ~86 mil pedidos quase sempre (40% do tempo do banco em dez/2026). Mesmos custos e
+ // cadastro: reaproveita a apuração por até `reusoMs` (perda de 30 dias não muda em minutos).
+ if(reusoMs&&cache?.assinaturaCfg===assinaturaCfg&&Date.now()-cache.em<reusoMs)return {grupos:cache.grupos,cache};
  const {carteira}=require('./_push-audience');const contas=carteira(vinc,clientes),listaContas=[];
  for(const [key,c]of contas){const cli=(clientes||[]).find(x=>carteira({[x.id]:vinc?.[x.id]||[]},[x]).has(key));const g=(gestores||[]).find(g=>String(g.id)===String(cli?.gestorId)||g.nome===cli?.gestor);listaContas.push({key,marketplace:c.mkt,conta_id:c.id,nome:c.nome,cliente:cli?.nome||'',cliente_id:String(cli?.id||''),gestor_id:g?String(g.id):'sem',gestor:g?.nome||'Sem gestor'});}
  const selecionadas=listaContas.filter(c=>(!conta||c.key===conta)&&(!gestor||c.gestor_id===gestor)&&(!cliente||c.cliente_id===String(cliente)));
  const selecionados=new Set(selecionadas.map(c=>c.key));
  const filtro=conta?`&marketplace=eq.${encodeURIComponent(conta.split(':')[0])}&conta_id=eq.${encodeURIComponent(conta.slice(conta.indexOf(':')+1))}`:'';
- const pedidos=selecionadas.length?await listar('glr_pedidos?situacao=eq.valido&criado_em=gte.'+encodeURIComponent(inicio+'T00:00:00-03:00')+'&criado_em=lte.'+encodeURIComponent(fim+'T23:59:59.999-03:00')+filtro+'&select=marketplace,conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,liquido,frete,taxas,itens&order=criado_em.desc,marketplace,conta_id,pedido_id',150000):[];
+ // Lê dia a dia: a paginação por deslocamento ficava cara no fim do mês (deslocamento de 80 mil linhas
+ // reordenadas a cada página). Por dia são poucas páginas, todas baratas.
+ const pedidos=[];
+ if(selecionadas.length){
+  const campos='&select=marketplace,conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,liquido,frete,taxas,itens&order=criado_em.desc,marketplace,conta_id,pedido_id';
+  for(let d=Date.parse(fim+'T12:00:00-03:00');d>=Date.parse(inicio+'T12:00:00-03:00');d-=864e5){
+   const dia=new Date(d).toISOString().slice(0,10),de=encodeURIComponent(dia+'T00:00:00-03:00'),ate=encodeURIComponent(new Date(Date.parse(dia+'T00:00:00-03:00')+864e5).toISOString());
+   pedidos.push(...await listar('glr_pedidos?situacao=eq.valido&criado_em=gte.'+de+'&criado_em=lt.'+ate+filtro+campos,30000));
+   if(pedidos.length>150000)throw Error('Dados acima do limite de leitura; resumo interrompido');
+  }
+ }
  const rows=pedidos.filter(p=>selecionados.has(`${p.marketplace}:${p.conta_id}`)).map(p=>calcularPedido(p,{catalogo,custos,aliquotas,linhas,historico:historicoCusto})).filter(Boolean);
  const porConta=new Map(listaContas.map(c=>[c.key,c]));
  for(const p of rows)Object.assign(p,{conta:porConta.get(`${p.marketplace}:${p.conta_id}`)?.nome,gestor:porConta.get(`${p.marketplace}:${p.conta_id}`)?.gestor});
- return {inicio,fim,em:new Date().toISOString(),contas:listaContas,gestores:gestores||[],rows,grupos:agrupar(rows),cache:{assinatura,em:Date.now(),grupos:agrupar(rows)},resumo:{pedidos:rows.length,prejuizo:rows.filter(p=>p.status==='prejuizo').length,sem_custo:rows.filter(p=>p.status==='sem_custo').length,taxas_pendentes:rows.filter(p=>p.status==='taxas_pendentes').length,perda:r(rows.filter(p=>p.status==='prejuizo').reduce((s,p)=>s-p.resultado,0))}};
+ return {inicio,fim,em:new Date().toISOString(),contas:listaContas,gestores:gestores||[],rows,grupos:agrupar(rows),cache:{assinatura,assinaturaCfg,em:Date.now(),grupos:agrupar(rows)},resumo:{pedidos:rows.length,prejuizo:rows.filter(p=>p.status==='prejuizo').length,sem_custo:rows.filter(p=>p.status==='sem_custo').length,taxas_pendentes:rows.filter(p=>p.status==='taxas_pendentes').length,perda:r(rows.filter(p=>p.status==='prejuizo').reduce((s,p)=>s-p.resultado,0))}};
 }
 module.exports={calcularPedido,agrupar,carregar};
