@@ -303,7 +303,14 @@ const BaseDados = (() => {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'glr_sync_aviso' }, () => {
         cache = null;
         clearTimeout(avisoTimer);
-        avisoTimer = setTimeout(() => window.dispatchEvent(new CustomEvent('glr-base-atualizada')), 3000);
+        // Alguém digitando num campo: as telas que se redesenham com o aviso apagariam o que está
+        // sendo digitado. Espera o campo perder o foco (no máx. 10 min) antes de avisar.
+        const digitando = () => { const a = document.activeElement; return !!a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable); };
+        const avisar = (tentativas = 0) => {
+          if (digitando() && tentativas < 60) { avisoTimer = setTimeout(() => avisar(tentativas + 1), 10000); return; }
+          window.dispatchEvent(new CustomEvent('glr-base-atualizada'));
+        };
+        avisoTimer = setTimeout(() => avisar(), 3000);
       })
       .subscribe();
   }

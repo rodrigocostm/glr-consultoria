@@ -59,7 +59,34 @@
       gmvLojaPorConta: {}, carregandoGmvLoja: {}, // acompanhamento do GMV Max da Loja (base sincronizada)
     };
 
-    function render() { renderShell(); renderChatDrawer(); montarDesempenho(); }
+    // Regras em edição (ainda não salvas) sobrevivem a qualquer redesenho da tela: o aviso de fim de
+    // rodada da sincronização (a cada 15 min) e as leituras que terminam em segundo plano redesenham
+    // tudo, e o formulário voltava aos valores salvos — a alteração digitada sumia (14/12/2026).
+    function capturarRegrasEmEdicao() {
+      const form = document.getElementById('ag-regras-form');
+      if (!form || !state.regrasSujas) return null;
+      const conta = document.getElementById('ag-conta')?.value || '';
+      if (conta !== state.regrasSujas) return null;
+      const valores = {};
+      form.querySelectorAll('input[id], select[id], textarea[id]').forEach(el => { valores[el.id] = el.type === 'checkbox' ? el.checked : el.value; });
+      return { conta, valores };
+    }
+    function restaurarRegrasEmEdicao(cap) {
+      if (!cap) return;
+      const form = document.getElementById('ag-regras-form');
+      if (!form || (document.getElementById('ag-conta')?.value || '') !== cap.conta) return; // outra conta aberta: não leva os valores
+      for (const [id, v] of Object.entries(cap.valores)) {
+        const el = document.getElementById(id);
+        if (!el || !form.contains(el)) continue;
+        if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+      }
+      if (window._agRegrasMudou) window._agRegrasMudou();
+    }
+    function render() {
+      const cap = capturarRegrasEmEdicao();
+      renderShell(); renderChatDrawer(); montarDesempenho();
+      restaurarRegrasEmEdicao(cap);
+    }
 
     // Painel "Desempenho de ADS" (a antiga Central de ADS, agora dentro desta tela)
     // — fica num container próprio, fora do ag-root que é redesenhado a todo momento.
@@ -739,6 +766,7 @@
           explicacao: `Configuração atualizada pelo analista. Meta TACOS ${row.meta_acos ?? '—'}%, orçamento ${row.orcamento_min ?? '—'}–${row.orcamento_max ?? '—'}, pausa automática acima de ${row.regra_pausa_acos ?? '—'}% ACOS por ${row.regra_pausa_dias} dia(s), maturação mínima de ${row.dias_maturacao_campanha} dia(s).`,
           dados: row, resultado: 'executado', origem: 'analista',
         });
+        state.regrasSujas = null;
         state.contaAbertaId = contaId;
         state.regrasSalvoEm = Date.now();
         await carregarTudo();
@@ -2915,13 +2943,21 @@
     window._agReativarAgora = reativarPendentesAgora;
     window._agAprovarTodas = aprovarTodasPendentes;
     window._agChatPedir = (i) => { state.chatAberto = true; renderChatDrawer(true); perguntarRapido(i); };
-    window._agToggleRegras = () => { state.sec.regras = !state.sec.regras; render(); };
+    window._agToggleRegras = async () => {
+      // "Fechar edição" com regras digitadas e não salvas: pergunta, em vez de perder em silêncio
+      if (state.sec.regras && state.regrasSujas && document.getElementById('ag-regras-form')) {
+        if (await GLR.confirmar('Você alterou as regras e ainda não salvou. Salvar agora?', { ok: 'Salvar', cancelar: 'Descartar' })) { salvarConfig(); return; }
+        state.regrasSujas = null;
+      }
+      state.sec.regras = !state.sec.regras; render();
+    };
     window._agRegrasMudou = () => {
+      state.regrasSujas = document.getElementById('ag-conta')?.value || '';
       const txt = document.getElementById('ag-regras-live-txt'); if (txt) txt.innerHTML = textoRegras(lerRegrasDoForm());
       const est = document.getElementById('ag-regras-estado'); if (est) est.textContent = '● Alterações não salvas';
       const d = document.getElementById('ag-regras-descartar'); if (d) d.style.display = '';
     };
-    window._agRegrasDescartar = () => { render(); };
+    window._agRegrasDescartar = () => { state.regrasSujas = null; render(); };
     window._agLogBusca = (v) => {
       state.logBusca = v; state.logMostrar = LOG_POR_PAGINA;
       const lista = document.getElementById('ag-log-lista'); if (lista) lista.innerHTML = renderLogLista(state.contaAbertaId);
