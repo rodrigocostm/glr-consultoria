@@ -268,7 +268,21 @@
     gravar(d);
   }
 
-  const api = { K, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
+  // O Criador grava de volta no rascunho as mudanças feitas ao revisar (fotos das variações, ficha, preço…)
+  function atualizar(id, estado, pend) {
+    const d = ler(), r = d.itens.find(x => x.id === id); if (!r || r.status === 'publicado') return false;
+    r.estado = estado; if (pend) r.pend = pend.map(x => ({ t: x.t, leve: !!x.leve })); r.editado = Date.now();
+    if (r.status === 'erro') { r.status = 'rascunho'; delete r.erro; }
+    return gravar(d);
+  }
+  // fotos de cada opção do 1º eixo, para a lista de rascunhos
+  function fotosOpcoes(estado) {
+    const e0 = (estado.vars?.eixos || [])[0]; if (!estado.vars?.ativo || !e0) return [];
+    const ls = Object.entries(estado.vars.linhas || {});
+    return e0.valores.map(v => { const l = ls.find(([k, x]) => k.split(' | ')[0] === v && x.foto !== '' && x.foto != null); const i = l ? parseInt(l[1].foto) : NaN; return { valor: v, url: isFinite(i) ? estado.fotos[i]?.url || null : null }; });
+  }
+
+  const api = { K, atualizar, fotosOpcoes, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
   raiz.GLRCopia = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
