@@ -1677,8 +1677,8 @@ Router.register('vendas', async (params, el) => {
                 <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${(() => pedidos.filter(ped => p.ids.includes(ped.id) && Math.floor((new Date() - new Date(ped.dataTs)) / (1000*60*60*24)) <= 90).length)()}</td>
                 <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${(() => pedidos.filter(ped => p.ids.includes(ped.id) && Math.floor((new Date() - new Date(ped.dataTs)) / (1000*60*60*24)) <= 120).length)()}</td>
                 <td style="padding:var(--space-2) var(--space-3);text-align:right;border-left:1px solid var(--border);">
-                  ${custoUnit > 0 ? `<span style="color:var(--text-secondary);">${R$(custoUnit)}</span>`
-                    : `<a href="#" onclick="event.stopPropagation();Router.navigate('produtos');return false;" title="O custo do produto é cadastrado na tela Produtos" style="font-size:var(--fs-1);color:var(--yellow);text-decoration:none;">cadastrar</a>`}
+                  ${custoUnit > 0 ? linkCusto({ id: p.ids[0] }, R$(custoUnit), 'color:var(--text-secondary);text-decoration:underline dotted;text-underline-offset:3px;')
+                    : linkCusto({ id: p.ids[0] }, 'cadastrar', 'font-size:var(--fs-1);color:var(--yellow);text-decoration:none;')}
                 </td>
                 <td style="padding:10px 12px;text-align:right;color:var(--purple);">${p.liq>0?R$(p.liq):'—'}</td>
                 <td style="padding:10px 12px;text-align:right;color:${corMargem(margem)};font-weight:600;">${R$(p.lucro)}</td>
@@ -1748,7 +1748,7 @@ Router.register('vendas', async (params, el) => {
                 <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${g.ids.length}</td>
                 <td style="padding:10px 12px;text-align:right;color:var(--blue-strong);font-weight:600;">${R$(g.fat)}</td>
                 <td style="padding:var(--space-2) var(--space-3);text-align:right;border-left:1px solid var(--border);">
-                  <a href="#" onclick="event.stopPropagation();Router.navigate('produtos');return false;" style="font-size:var(--fs-1);color:var(--yellow);text-decoration:none;">cadastrar em Produtos</a>
+                  ${linkCusto(porId.get(g.ids[0]) || { id: g.ids[0] }, 'cadastrar em Produtos', 'font-size:var(--fs-1);color:var(--yellow);text-decoration:none;')}
                 </td>
               </tr>`).join('')}
             </tbody>
@@ -2080,7 +2080,7 @@ Router.register('vendas', async (params, el) => {
 
         <!-- Custo efetivo usado na composição do pedido -->
         <div data-rotulo="Custo do produto" style="text-align:right;" onclick="event.stopPropagation()">
-          ${l.custoCompleto ? `<strong>${R$(l.custo)}</strong>` : `<a href="#" onclick="event.stopPropagation();Router.navigate('produtos');return false;" title="O custo do produto é cadastrado na tela Produtos" style="font-size:var(--fs-1);color:var(--yellow);text-decoration:underline dotted;">Custo pendente · cadastrar em Produtos</a>`}
+          ${l.custoCompleto ? linkCusto(p, `<strong>${R$(l.custo)}</strong>`, 'color:inherit;text-decoration:underline dotted;text-underline-offset:3px;') : linkCusto(p, 'Custo pendente · cadastrar em Produtos', 'font-size:var(--fs-1);color:var(--yellow);text-decoration:underline dotted;')}
         </div>
 
         <!-- Imposto -->
@@ -2104,6 +2104,23 @@ Router.register('vendas', async (params, el) => {
       ${exp ? renderDetalhe(p, l) : ''}
     </div>`;
   }
+
+  // Atalho do custo: abre a tela Produtos já no produto deste pedido, com o campo de custo em foco
+  // (e na variação vendida, quando o item tem uma). Produtos lê o pedido em sessionStorage (glr_prod_abrir).
+  function _mktDoPedido(p) {
+    return p.plataforma === 'Mercado Livre' ? 'ml' : p.plataforma === 'Shopee' ? 'shopee'
+      : /^tiktok/i.test(p.plataforma || '') ? 'tiktok' : /^amazon/i.test(p.plataforma || '') ? 'amazon' : /^magalu/i.test(p.plataforma || '') ? 'magalu' : null;
+  }
+  window._vdAbrirCustoProduto = (pedidoId, idxItem) => {
+    const p = pedidos.find(x => String(x.id) === String(pedidoId));
+    if (!p) { Router.navigate('produtos'); return false; }
+    const alvo = window.GLRAtalhoCusto.alvoDoPedido(p, { idxItem, mkt: _mktDoPedido(p) });
+    const cliente = portal ? '' : String(clienteFoco || GLR.ctx?.clienteDaConta?.(alvo.mkt, alvo.conta) || '');
+    try { sessionStorage.setItem('glr_prod_abrir', JSON.stringify({ ...(cliente ? { cliente } : {}), foco: alvo })); } catch (e) {}
+    Router.navigate('produtos');
+    return false;
+  };
+  function linkCusto(p, texto, estilo, idxItem) { return `<a href="#" class="vd-custo-link" onclick="event.stopPropagation();return window._vdAbrirCustoProduto(${JSON.stringify(String(p.id)).replace(/"/g, '&quot;')}${idxItem != null ? ',' + idxItem : ''});" title="Abrir o custo deste produto em Produtos para alterar o valor" style="${estilo}">${texto}</a>`; }
 
   // Comissão da GLR deste pedido pelo contrato do cliente (por venda/unidade, por faixa de ticket; fixo não cobra por pedido)
   function comissaoGLRDoPedido(p) {
@@ -2263,12 +2280,13 @@ Router.register('vendas', async (params, el) => {
         </div>
         ${p.itens && p.itens.length ? `
         <div style="font-size:var(--fs-1);color:var(--text-muted);font-weight:700;text-transform:none;margin-bottom:var(--space-2);">Itens</div>
-        ${p.itens.map(it=>`
+        ${p.itens.map((it, iIt)=>`
           <div style="display:flex;align-items:center;gap:var(--space-2);padding:6px 0;border-bottom:1px solid var(--border);">
             ${it.imagem?`<img src="${it.imagem}" style="width:36px;height:36px;object-fit:cover;border-radius:5px;flex-shrink:0;">` : ''}
             <div style="flex:1;font-size:var(--fs-2);color:var(--text-secondary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${it.nome}</div>
             <div style="font-size:var(--fs-1);color:var(--text-secondary);flex-shrink:0;">x${it.qtd}</div>
             <div style="font-size:var(--fs-2);color:var(--blue);font-weight:600;flex-shrink:0;">${R$(it.preco)}</div>
+            ${p.itens.length > 1 ? linkCusto(p, 'custo ✎', 'font-size:var(--fs-1);color:var(--accent);flex-shrink:0;text-decoration:underline dotted;', iIt) : ''}
           </div>`).join('')}` : ''}
       </div>
       <!-- Breakdown financeiro -->
@@ -2278,7 +2296,7 @@ Router.register('vendas', async (params, el) => {
         </div>
         ${linhasBreakdown.map(r=>`
           <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);">
-            <span style="font-size:var(--fs-2);${r.bold?'font-weight:700;color:var(--text-primary);':'color:var(--text-secondary);'}">${r.label}</span>
+            <span style="font-size:var(--fs-2);${r.bold?'font-weight:700;color:var(--text-primary);':'color:var(--text-secondary);'}">${/^Custo do [pP]roduto/.test(r.label) ? linkCusto(p, `${r.label} ✎`, 'color:inherit;text-decoration:underline dotted;text-underline-offset:3px;') : r.label}</span>
             <span style="font-size:var(--fs-3);font-weight:${r.bold?'800':'600'};color:${r.cor};">
               ${r.sinal==='='?'= ':r.sinal==='+'?'+':'-'}${R$(Math.abs(r.v))}
             </span>
