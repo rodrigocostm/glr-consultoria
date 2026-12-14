@@ -24,6 +24,13 @@
   const lerJSON = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') ?? d; } catch (e) { return d; } };
   const K_RASC = 'glr_ca_rascunho';
 
+  // GS1: calcula apenas o dígito de controle; não atribui nem registra um GTIN.
+  function completarEAN13(base) {
+    if (!/^\d{12}$/.test(base) || /^0+$/.test(base)) return '';
+    const soma = [...base].reduce((total, digito, i) => total + Number(digito) * (i % 2 ? 3 : 1), 0);
+    return base + ((10 - soma % 10) % 10);
+  }
+
   const MKTS = {
     ml: { nome: 'Mercado Livre', cor: '#d9a400', tituloMax: 60, fotosMax: 10, tituloIdeal: [45, 60] },
     shopee: { nome: 'Shopee', cor: '#ee4d2d', tituloMax: 120, fotosMax: 9, tituloIdeal: [60, 120] },
@@ -67,6 +74,17 @@
     st.p = Object.assign(vazio().p, st.p || {});
     for (const m of Object.keys(MKTS)) st.canal[m] = Object.assign(novoCanal(), st.canal?.[m] || {}, { buscando: false, carregando: false, iaFicha: false });
     window._caSt = st;
+    let eanAberto = false, eanBase = '';
+    const digitosEan = () => eanBase.replace(/\s/g, '');
+    const codigoEan = () => completarEAN13(digitosEan());
+    const acaoEan = () => st.p.gtin.trim() ? 'Substituir EAN do rascunho' : 'Usar no anúncio';
+    function resultadoEan() {
+      const base = digitosEan(), codigo = codigoEan();
+      if (codigo) return 'EAN-13: ' + codigo;
+      if (!base) return '';
+      return !/^\d+$/.test(base) || base.length > 12 ? 'Informe só os 12 primeiros dígitos. Se já tem o código completo, cole no campo Código de barras.'
+        : base.length < 12 ? base.length + ' de 12 dígitos' : 'Use a numeração atribuída ao produto.';
+    }
 
     // Rascunho da Expansão de canais (o anúncio que já vende em outro canal)
     const rasc = window._glrRascunhoAnuncio; window._glrRascunhoAnuncio = null;
@@ -437,9 +455,15 @@
       catch (e) { Object.assign(l, { status: 'erro', msg: e.message || String(e) }); }
       tudo();
     }
+    function mostrarOpcionaisExcedidos() {
+      for (const m of mktsSel()) {
+        const cn = st.canal[m];
+        if (cn.opt.some(a => meterTexto(m, a, cn.vals[a.id]).passou)) cn.mostrarOpc = true;
+      }
+    }
     async function publicar() {
       const pend = pendencias(), bloq = pend.filter(p => !p.leve);
-      if (bloq.length) { st.passo = bloq[0].passo; tudo(); aviso(bloq[0].t); return; }
+      if (bloq.length) { st.passo = bloq[0].passo; if (st.passo === 3) mostrarOpcionaisExcedidos(); tudo(); aviso(bloq[0].t); return; }
       const leves = pend.filter(p => p.leve);
       const lista = st.sel.map(contaPorKey).filter(Boolean);
       if (!(await GLR.confirmar(`Publicar em ${lista.length} conta(s)?\n\n${lista.map(c => `• ${MKTS[MKT_DE(c.marketplace)].nome} — ${nomeConta(c)}`).join('\n')}${leves.length ? `\n\nAtenção: ${leves.map(l => l.t).join('; ')}. O marketplace pode recusar.` : ''}\n\n${st.pausado ? 'Os anúncios são criados nas contas e ficam fora do ar (ML pausado, Shopee despublicado, TikTok em rascunho).' : 'Os anúncios são criados de verdade nas contas e já entram no ar.'}`))) return;
@@ -465,6 +489,18 @@
       return !p.length && (i !== 2 || st.sel.length > 0) && (i !== 3 || mktsSel().length > 0);
     };
     const campo = (id, rot, val, extra = '') => `<label class="ca-f"><span>${rot}</span><input class="form-input" id="ca-${id}" value="${h(val)}" ${extra} oninput="_ca.p('${id}',this.value)"></label>`;
+
+    function painelEan() {
+      if (!eanAberto) return '';
+      return `<section class="ca-ean" id="ca-ean-painel" aria-label="Gerador de EAN-13">
+        <label class="ca-f" for="ca-ean-base"><span>12 primeiros dígitos do EAN</span>
+          <input type="text" class="form-input" id="ca-ean-base" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="ca-ean-ajuda" value="${h(eanBase)}" oninput="_ca.eanDigitar(this.value)"></label>
+        <p class="ca-dica" id="ca-ean-ajuda">Use a numeração atribuída ao produto. O gerador só calcula o último dígito; não emite um código novo. <a href="https://www.gs1br.org/ean-13" target="_blank" rel="noopener noreferrer">Como obter um EAN oficial</a></p>
+        <div class="ca-ean-acoes"><strong id="ca-ean-resultado" role="status">${h(resultadoEan())}</strong>
+          <button class="btn btn-primary btn-sm" type="button" id="ca-ean-usar" ${codigoEan() ? '' : 'disabled'} onclick="_ca.eanUsar()">${acaoEan()}</button>
+        </div>
+      </section>`;
+    }
 
     function telaProduto() {
       const p = st.p;
@@ -496,9 +532,14 @@
           ${st.seo.faltam.length ? `<div class="ca-sub">Para completar o anúncio, informe</div><ul class="ca-pend">${st.seo.faltam.map(f => `<li class="leve">${h(f)}</li>`).join('')}</ul>` : ''}
         </div>` : ''}
         <div class="ca-g4">
-          ${campo('marca', 'Marca', p.marca)}${campo('sku', 'SKU', p.sku)}${campo('gtin', 'Código de barras (EAN)', p.gtin, 'inputmode="numeric" placeholder="se tiver"')}
+          ${campo('marca', 'Marca', p.marca)}${campo('sku', 'SKU', p.sku)}
+          <div class="ca-ean-controle">
+            ${campo('gtin', 'Código de barras (EAN)', p.gtin, 'inputmode="numeric" placeholder="se tiver"')}
+            <button type="button" class="btn btn-secondary btn-sm" id="ca-ean-abrir" aria-expanded="${eanAberto}" ${eanAberto ? 'aria-controls="ca-ean-painel"' : ''} onclick="_ca.eanAbrir()">${eanAberto ? 'Fechar gerador de EAN' : 'Gerar EAN-13'}</button>
+          </div>
           <label class="ca-f"><span>Condição</span><select class="form-select" id="ca-condicao" onchange="_ca.p('condicao',this.value)"><option value="new" ${p.condicao === 'new' ? 'selected' : ''}>Novo</option><option value="used" ${p.condicao === 'used' ? 'selected' : ''}>Usado</option></select></label>
         </div>
+        ${painelEan()}
       </section>
       <section class="ca-bloco">
         <h4>Embalagem, custo e estoque</h4>
@@ -543,14 +584,19 @@
         <p class="ca-dica" style="margin:8px 0 0">Amazon, Magalu e Shein ainda não entram aqui (a ficha deles é por modelo de produto) — crie pelo painel do marketplace.</p></section>
         ${mktsSel().map(telaCanal).join('')}`;
     }
+    const meterTexto = (m, a, v) => {
+      const max = GLRPublicar.limiteTexto(m, a), n = String(v ?? '').length;
+      return { max, passou: max > 0 && n > max, txt: `${n}/${max} caracteres${n > max ? ' · reduza o texto para publicar' : ''}` };
+    };
     function campoAttr(m, a) {
       const cn = st.canal[m], v = cn.vals[a.id], idc = `ca-at-${m}-${String(a.id).replace(/[^\w-]/g, '_')}`, ida = h(String(a.id)).replace(/'/g, '&#39;');
+      const cont = meterTexto(m, a, v);
       let inp;
       if (a.tipo === 'lista') inp = `<select class="form-select" id="${idc}" onchange="_ca.attr('${m}','${ida}',this.value)"><option value="">—</option>${a.opcoes.map(o => `<option value="${h(o.id)}" ${String(v) === String(o.id) ? 'selected' : ''}>${h(o.nome)}</option>`).join('')}</select>`;
       else if (a.tipo === 'multi') inp = `<select class="form-select" id="${idc}" multiple size="3" onchange="_ca.attrMulti('${m}','${ida}',this)">${a.opcoes.map(o => `<option value="${h(o.id)}" ${(Array.isArray(v) ? v : []).map(String).includes(String(o.id)) ? 'selected' : ''}>${h(o.nome)}</option>`).join('')}</select>`;
       else if (a.tipo === 'numero') inp = `<div class="ca-nu"><input class="form-input" id="${idc}" inputmode="decimal" value="${h(v?.num || '')}" oninput="_ca.attrNum('${m}','${ida}',this.value,null)">${a.unidades?.length ? `<select class="form-select" id="${idc}-u" onchange="_ca.attrNum('${m}','${ida}',null,this.value)">${a.unidades.map(u => `<option ${(v?.unit || unidadeBoa(a)) === u ? 'selected' : ''}>${h(u)}</option>`).join('')}</select>` : ''}</div>`;
-      else inp = `<input class="form-input" id="${idc}" value="${h(v || '')}" ${a.max ? `maxlength="${a.max}"` : ''} oninput="_ca.attr('${m}','${ida}',this.value)">`;
-      return `<label class="ca-f${a.obrig && !preenchido(cn, a) ? ' falta' : ''}"><span>${h(a.nome)}${a.obrig ? ' <i>*</i>' : ''}</span>${inp}${a.dica ? `<small>${h(String(a.dica).slice(0, 140))}</small>` : ''}</label>`;
+      else inp = `<input class="form-input" id="${idc}" value="${h(v || '')}" ${cont.max ? `aria-describedby="${idc}-limite" aria-invalid="${cont.passou}"` : ''} oninput="_ca.attr('${m}','${ida}',this.value,this)">`;
+      return `<label class="ca-f${a.obrig && !preenchido(cn, a) ? ' falta' : ''}"><span>${h(a.nome)}${a.obrig ? ' <i>*</i>' : ''}</span>${inp}${cont.max ? `<small id="${idc}-limite" class="ca-limite${cont.passou ? ' excedeu' : ''}">${cont.txt}</small>` : ''}${a.dica ? `<small>${h(String(a.dica).slice(0, 140))}</small>` : ''}</label>`;
     }
     function telaCanal(m) {
       const cn = st.canal[m], M = MKTS[m], nSel = selDe(m).length, okReq = cn.req.filter(a => preenchido(cn, a)).length;
@@ -701,7 +747,33 @@
 
     // ── Ações (handlers globais) ────────────────────────────────
     window._ca = {
-      p(k, v) { st.p[k] = v; if (k === 'titulo') { const c = el.querySelector('#ca-cont-tit'); if (c) c.textContent = `${v.length} caracteres`; } if (k === 'custo') ladoEPreco(); else ladoSo(); salvarDepois(); },
+      p(k, v) {
+        st.p[k] = v;
+        if (k === 'titulo') { const c = el.querySelector('#ca-cont-tit'); if (c) c.textContent = `${v.length} caracteres`; }
+        if (k === 'gtin') { const b = el.querySelector('#ca-ean-usar'); if (b) b.textContent = acaoEan(); }
+        if (k === 'custo') ladoEPreco(); else ladoSo();
+        salvarDepois();
+      },
+      eanAbrir() {
+        eanAberto = !eanAberto;
+        if (!eanAberto) eanBase = '';
+        tudo();
+        el.querySelector(eanAberto ? '#ca-ean-base' : '#ca-ean-abrir')?.focus();
+      },
+      eanDigitar(v) {
+        eanBase = v;
+        const resultado = el.querySelector('#ca-ean-resultado'), botao = el.querySelector('#ca-ean-usar');
+        if (resultado) resultado.textContent = resultadoEan();
+        if (botao) botao.disabled = !codigoEan();
+      },
+      eanUsar() {
+        const codigo = codigoEan();
+        if (!eanAberto || !codigo) return;
+        eanAberto = false; eanBase = ''; st.p.gtin = codigo;
+        tudo(); clearTimeout(tSalvar); salvar();
+        el.querySelector('#ca-gtin')?.focus();
+        aviso('EAN-13 preenchido no rascunho.');
+      },
       arquivos: f => lerArquivos(f),
       tirarFoto(i) { st.fotos.splice(i, 1); tudo(); salvarDepois(); },
       moverFoto(i, d) { const j = i + d; if (j < 0 || j >= st.fotos.length) return; [st.fotos[i], st.fotos[j]] = [st.fotos[j], st.fotos[i]]; tudo(); salvarDepois(); },
@@ -735,7 +807,22 @@
       cat: (m, i) => escolherCategoria(m, st.canal[m].catRes[i]),
       trocarCat(m) { Object.assign(st.canal[m], { cat: null, req: [], opt: [], varAttrs: [], vals: {}, catRes: [], aviso: '' }); tudo(); },
       canal(m, k, v, re) { st.canal[m][k] = v; if (k === 'tipo') consultarTaxaML(); if (re) tudo(); else ladoSo(); salvarDepois(); },
-      attr(m, id, v) { const cn = st.canal[m], a = [...cn.req, ...cn.opt].find(x => String(x.id) === String(id)); if (!a) return; const antes = preenchido(cn, a); cn.vals[a.id] = v || null; if (a.obrig && antes !== preenchido(cn, a)) tudo(); else ladoSo(); salvarDepois(); },
+      attr(m, id, v, input) {
+        const cn = st.canal[m], a = [...cn.req, ...cn.opt].find(x => String(x.id) === String(id)); if (!a) return;
+        const antes = preenchido(cn, a);
+        cn.vals[a.id] = v || null;
+        if (a.obrig && antes !== preenchido(cn, a)) tudo();
+        else {
+          const cont = meterTexto(m, a, v);
+          if (input && cont.max) {
+            input.setAttribute('aria-invalid', String(cont.passou));
+            const info = el.querySelector('#' + input.id + '-limite');
+            if (info) { info.textContent = cont.txt; info.classList.toggle('excedeu', cont.passou); }
+          }
+          ladoSo();
+        }
+        salvarDepois();
+      },
       attrMulti(m, id, sel) { const cn = st.canal[m], a = [...cn.req, ...cn.opt].find(x => String(x.id) === String(id)); if (!a) return; cn.vals[a.id] = [...sel.selectedOptions].map(o => o.value); ladoSo(); salvarDepois(); },
       attrNum(m, id, n, u) { const cn = st.canal[m], a = [...cn.req, ...cn.opt].find(x => String(x.id) === String(id)); if (!a) return; const antes = preenchido(cn, a); const v = Object.assign({ unit: unidadeBoa(a) }, cn.vals[a.id] || {}); if (n != null) v.num = n; if (u != null) v.unit = u; cn.vals[a.id] = v; if (a.obrig && antes !== preenchido(cn, a)) tudo(); else ladoSo(); salvarDepois(); },
       opc(m) { st.canal[m].mostrarOpc = !st.canal[m].mostrarOpc; tudo(); },
@@ -747,7 +834,7 @@
       estimarFrete: estimarFreteML,
       global(k, v) { st[k] = num(v) ?? 0; ladoEPreco(); salvarDepois(); },
       prev(m) { st.prevMkt = m; ladoSo(); },
-      ir(n) { st.passo = Math.max(1, Math.min(5, n)); if (st.passo === 4 && mktsSel().includes('ml')) consultarTaxaML(); tudo(); salvarDepois(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
+      ir(n) { st.passo = Math.max(1, Math.min(5, n)); if (st.passo === 3) mostrarOpcionaisExcedidos(); if (st.passo === 4 && mktsSel().includes('ml')) consultarTaxaML(); tudo(); salvarDepois(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
       publicar, republicar,
       limparPub() { st.pub = null; tudo(); },
       pausado(v) { st.pausado = !!v; salvarDepois(); },
@@ -776,9 +863,14 @@
         .ca-bloco h4{margin:0 0 10px;font-size:14px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
         .ca-f{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;min-width:0}.ca-f>span{font-size:12px;font-weight:600;color:var(--text-secondary);display:flex;justify-content:space-between;gap:6px}.ca-f>span em{font-style:normal;font-weight:400;color:var(--text-muted)}.ca-f>span i{color:var(--red);font-style:normal}
         .ca-f small{font-size:11px;color:var(--text-muted)}.ca-f.falta .form-input,.ca-f.falta .form-select{border-color:color-mix(in srgb,var(--red) 55%,var(--border))}
+        .ca-f .ca-limite.excedeu{color:var(--red)}.ca-f [aria-invalid="true"]{border-color:var(--red)}
         .ca-fixo{padding:9px 0;font-size:13px;color:var(--text-secondary)}
         .ca-g4{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 12px}.ca-g3{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 12px}
         .ca-dica{font-size:12px;color:var(--text-muted);font-weight:400}.ca-erro{font-size:12.5px;color:var(--red);margin:6px 0}
+        .ca-ean-controle{min-width:0;margin-bottom:10px}.ca-ean-controle .ca-f{margin-bottom:5px}
+        .ca-ean{margin-top:8px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-subtle)}
+        .ca-ean .ca-f{max-width:260px}.ca-ean p{margin:0 0 9px}.ca-ean a{color:var(--accent)}
+        .ca-ean-acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.ca-ean-acoes strong{font-size:13px;font-variant-numeric:tabular-nums}.ca-ean-acoes strong:empty{display:none}
         .ca-ia{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
         .ca-fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:10px;border:2px dashed transparent;border-radius:12px;padding:2px}.ca-fotos.arr{border-color:var(--accent)}
         .ca-foto{position:relative;margin:0;aspect-ratio:1;border-radius:10px;overflow:hidden;border:1px solid var(--border);background:var(--bg-subtle)}.ca-foto img{width:100%;height:100%;object-fit:cover;display:block}

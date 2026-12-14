@@ -36,6 +36,20 @@
   const nomeOpcao = (a, x) => (a.opcoes || []).find(o => String(o.id) === String(x))?.nome || String(x);
   const tituloDe = (st, m) => String(st.canal[m].titulo || st.p.titulo || '').trim().slice(0, MKTS[m].tituloMax);
   const precoVar = (st, m, c) => num(c.preco) || num(st.canal[m].preco);
+  // 'max' das fichas antigas da Shopee era o número de opções selecionáveis, não de letras.
+  function limiteTexto(m, a) {
+    if (m !== 'ml' || a?.tipo !== 'texto' || !['number', 'string'].includes(typeof a.max)) return 0;
+    const n = Number(a.max);
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  }
+  function excessosFicha(m, cn) {
+    if (!cn?.cat) return [];
+    return [...(cn.req || []), ...(cn.opt || [])].flatMap(a => {
+      const max = limiteTexto(m, a);
+      return max && String(cn.vals?.[a.id] ?? '').length > max
+        ? [`${MKTS[m].nome}: ${a.nome} deve ter até ${max} caracteres`] : [];
+    });
+  }
 
   function valsML(cn) {
     const out = [];
@@ -82,6 +96,7 @@
       const cn = st.canal[m], M = MKTS[m];
       if (!cn.cat) out.push({ passo: 3, t: `${M.nome}: escolha a categoria` });
       else if ((cn.req || []).some(a => !preenchido(cn, a))) out.push({ passo: 3, t: `${M.nome}: ${cn.req.filter(a => !preenchido(cn, a)).length} campo(s) obrigatório(s) da ficha`, leve: true });
+      for (const t of excessosFicha(m, cn)) out.push({ passo: 3, t });
       if (!(num(cn.preco) > 0)) out.push({ passo: 4, t: `${M.nome}: informe o preço` });
       if (m === 'ml' && cn.cat && cs.length && st.vars.eixos.some((e, i) => e.valores.length && !cn.mapaEixo?.[i])) out.push({ passo: 3, t: 'Mercado Livre: ligue cada variação a um campo do ML (ex.: Cor → Cor)' });
       if (m === 'shopee' && cn.cat && cn.marcaObrig && !cn.marcaId) out.push({ passo: 3, t: 'Shopee: escolha a marca (obrigatória nessa categoria)' });
@@ -112,7 +127,7 @@
       const arv = dado(ra.value)?.response?.list?.[0]?.attribute_tree || ra.value.response?.list?.[0]?.attribute_tree || [];
       const pt = (x, d) => x?.multi_lang?.find(m => m.language === 'pt-BR')?.value || d;
       const norm = a => { const ops = (a.attribute_value_list || []).map(v => ({ id: v.value_id, nome: pt(v, v.name) })); const un = a.attribute_info?.attribute_unit_list || [];
-        return { id: a.attribute_id, nome: pt(a, a.name), obrig: !!a.mandatory, tipo: ops.length ? (a.attribute_info?.input_type === 5 ? 'multi' : 'lista') : un.length ? 'numero' : 'texto', opcoes: ops, unidades: un, unidade: un[0], max: a.attribute_info?.max_value_count }; };
+        return { id: a.attribute_id, nome: pt(a, a.name), obrig: !!a.mandatory, tipo: ops.length ? (a.attribute_info?.input_type === 5 ? 'multi' : 'lista') : un.length ? 'numero' : 'texto', opcoes: ops, unidades: un, unidade: un[0], maxSelecoes: a.attribute_info?.max_value_count }; };
       const b = rb.status === 'fulfilled' ? (dado(rb.value)?.response || rb.value.response || {}) : {};
       return { req: arv.filter(a => a.mandatory).map(norm), opt: arv.filter(a => !a.mandatory).map(norm), varAttrs: [], marcas: b.brand_list || [], marcaObrig: !!b.is_mandatory };
     },
@@ -233,10 +248,12 @@
   };
   async function publicar(m, conta, st, deps) {
     if (!PUB[m]) throw new Error('canal sem publicação');
+    const [excesso] = excessosFicha(m, st.canal[m]);
+    if (excesso) throw new Error(excesso);
     return PUB[m](st, String(conta), { call: (a, p) => raiz.MarketplaceAPI.call(a, p), ...deps });
   }
 
-  const api = { MKTS, ficha, combos, estoqueTotal, preenchido, nomeOpcao, valsML, valsShopee, valsTikTok, pendencias, publicar, _PUB: PUB };
+  const api = { MKTS, ficha, combos, estoqueTotal, preenchido, nomeOpcao, valsML, valsShopee, valsTikTok, limiteTexto, excessosFicha, pendencias, publicar, _PUB: PUB };
   raiz.GLRPublicar = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
