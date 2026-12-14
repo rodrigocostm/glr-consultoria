@@ -45,7 +45,7 @@ function montarFoco({portal=false,st={},variacoes=[],pendentesShopee=false}={}){
  const trecho=prod.slice(prod.indexOf('  // ── Atalho vindo de Pedidos'),prod.indexOf('  function render() {'));
  const avisos=[],lidas=[],timers=[];
  const env={portal,POR_PAGINA:25,window:{GLRAtalhoCusto:At},GLR:{avisar:(...x)=>avisos.push(x)},
-  st:{abertos:new Set(),pagina:0,busca:'',...st},
+  st:{abertos:new Set(),pagina:0,busca:'',prodsPortal:[],...st},
   variacoesDaLinha:()=>({lista:variacoes}),alvosVariacao:()=>pendentesShopee?[{}]:[],
   carregarVariacoesShopee:r=>lidas.push(r.id),render:()=>{},setTimeout:f=>timers.push(f),document:{}};
  vm.runInNewContext(trecho+';this.resolverFoco=resolverFoco;',env);

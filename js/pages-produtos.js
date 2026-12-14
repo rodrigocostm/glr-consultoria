@@ -17,6 +17,13 @@
 // guardado no produto (custosVariacao["idAnúncio#idVariação"]) e no catálogo
 // nessa mesma chave. Variação sem custo usa o custo do produto.
 // ============================================================
+// Só anúncios do marketplace: em memória desta aba, vinculados à configuração da sessão.
+const _prCachePortal = new WeakMap();
+const _prValidadePortal = 30 * 60e3;
+const _prMaxAntigoPortal = 6 * 3600e3;
+const _prRepetirPortal = 2 * 60e3;
+const _prEscopoPortal = cfg => JSON.stringify([String(cfg.clienteId), [...new Set((cfg.contaIds || []).map(String))].sort()]);
+
 Router.register('produtos', (params, el) => {
   const R$ = v => 'R$ ' + (parseFloat(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -35,6 +42,10 @@ Router.register('produtos', (params, el) => {
   const cfgPortal = window._portalConfig || null;
   const portal = !!cfgPortal;
   const contasPortal = new Set((cfgPortal?.contaIds||[]).map(String));
+  const escopoPortal = portal ? _prEscopoPortal(cfgPortal) : null;
+  const sessaoPortalAtual = () => portal && window._portalConfig === cfgPortal && _prEscopoPortal(cfgPortal) === escopoPortal;
+  let raiz;
+  const telaAtual = () => !!raiz?.isConnected && (portal ? sessaoPortalAtual() : !window._portalConfig);
   const camposCusto = {ml:'meliUserId',shopee:'shopId',tiktok:'open_id',amazon:'amazon_account_id',magalu:'magalu_account_id'};
   const podeEditarCustoPortal = r => !!r?.anuncios?.length && r.anuncios.every(a => Object.hasOwn(camposCusto,a.mkt) && contasPortal.has(String(a.conta)));
   const custoChave = a => 'pv:'+encodeURIComponent(String(st.cliente))+':'+a.mkt+':'+a.conta+':'+encodeURIComponent(String(a.id)); // id codificado: nome da Magalu pode ter ":"
@@ -116,9 +127,10 @@ Router.register('produtos', (params, el) => {
     if (portal) {
       const ids = new Set((cfgPortal.contaIds || []).map(String));
       const lista = await MarketplaceAPI.listAccounts();
-      return (lista || []).filter(c => ids.has(String(c.external_id))).map(c => ({
+      if (!Array.isArray(lista)) throw new Error('Não foi possível conferir as contas.');
+      return lista.filter(c => ids.has(String(c.external_id))).map(c => ({
         mkt: mktDe(c.marketplace), id: idConta(c), nome: c.nickname || c.external_id,
-      })).filter(c => c.mkt);
+      })).filter(c => c.mkt && ids.has(c.id));
     }
     const vinc = lerJSON('glr_mc_vinculos', {});
     return (vinc[String(st.cliente)] || []).map(c => ({
@@ -130,26 +142,33 @@ Router.register('produtos', (params, el) => {
   }
   async function buscarAnunciosConta(c) {
     const out = [];
+    const anunciar = msg => { if (!portal) { st.progresso = msg; render(); } };
+    const ler = (acao, args) => tentar(() => {
+      if (portal && !sessaoPortalAtual()) throw new Error('Sessão alterada');
+      return MarketplaceAPI.call(acao, args);
+    });
     if (SO_VENDAS.has(c.mkt)) return out; // entram pelas vendas de 90 dias (somarVendidosSemAnuncio / carregarVendasPortal)
     if (c.mkt === 'ml') {
       for (let off = 0; off < 3000; off += 100) {
-        st.progresso = `${c.nome}: anúncios ${off}…`; render();
-        const r = await tentar(() => MarketplaceAPI.call('list_items', { meliUserId: c.id, status: 'active', limit: 100, offset: off, com_atributos: true }));
-        const lote = r?.results || r?.data?.results || [];
-        for (const e of lote) {
+        anunciar(`${c.nome}: anúncios ${off}…`);
+        const r = await ler('list_items', { meliUserId: c.id, status: 'active', limit: 100, offset: off, com_atributos: true });
+        const lote = r?.results || r?.data?.results;
+        if (portal && (r?.data?.error || !Array.isArray(lote))) throw new Error('Lista de anúncios indisponível.');
+        for (const e of (lote || [])) {
           const b = e && typeof e === 'object' ? (e.body || e) : null; if (!b?.id) continue;
           const skuAttr = (b.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name;
           const vars = variacoesML(b);
           out.push({ mkt: 'ml', conta: c.id, contaNome: c.nome, id: String(b.id), nome: b.title, sku: skuAttr || b.seller_custom_field || '', imagem: (b.thumbnail || '').replace(/^http:/, 'https:'), preco: b.price, ...(vars.length ? { variacoes: vars } : {}) });
         }
-        if (lote.length < 100) break;
+        if ((lote || []).length < 100) break;
       }
     } else if (c.mkt === 'tiktok') {
       let token = '';
       for (let pg = 0; pg < 60; pg++) {
-        st.progresso = `${c.nome}: produtos ${out.length}…`; render();
-        const r = await tentar(() => MarketplaceAPI.call('tiktok_search_products', { open_id: c.id, page_size: 100, status: 'ACTIVATE', ...(token ? { page_token: token } : {}) }));
+        anunciar(`${c.nome}: produtos ${out.length}…`);
+        const r = await ler('tiktok_search_products', { open_id: c.id, page_size: 100, status: 'ACTIVATE', ...(token ? { page_token: token } : {}) });
         const d = r?.data || r || {};
+        if (portal && (d.error || (!Array.isArray(d.products) && d.total_count !== 0))) throw new Error('Lista de anúncios indisponível.');
         for (const p of (d.products || [])) {
           const skus = p.skus || [];
           const vars = skus.length > 1 ? skus.map(k => ({ id: String(k.id), sku: k.seller_sku || '', nome: String(k.seller_sku || k.id).trim() })) : null;
@@ -161,16 +180,19 @@ Router.register('produtos', (params, el) => {
     } else {
       const ids = [];
       for (let off = 0; off < 5000; off += 100) {
-        st.progresso = `${c.nome}: itens ${off}…`; render();
-        const r = await tentar(() => MarketplaceAPI.call('shopee_list_items', { shopId: c.id, item_status: 'NORMAL', offset: off, page_size: 100 }));
+        anunciar(`${c.nome}: itens ${off}…`);
+        const r = await ler('shopee_list_items', { shopId: c.id, item_status: 'NORMAL', offset: off, page_size: 100 });
         const resp = r?.data?.response || r?.response || {};
+        if (portal && (r?.data?.error || resp.error || (!Array.isArray(resp.item) && resp.has_next_page !== false))) throw new Error('Lista de anúncios indisponível.');
         (resp.item || []).forEach(i => ids.push(i.item_id));
         if (!resp.has_next_page) break;
       }
       for (let i = 0; i < ids.length; i += 50) {
-        st.progresso = `${c.nome}: detalhes ${i}/${ids.length}…`; render();
-        const r = await tentar(() => MarketplaceAPI.call('shopee_get_items_batch', { shopId: c.id, item_id_list: ids.slice(i, i + 50) }));
-        for (const d of (r?.data?.response?.item_list || r?.response?.item_list || r?.data?.item_list || [])) {
+        anunciar(`${c.nome}: detalhes ${i}/${ids.length}…`);
+        const r = await ler('shopee_get_items_batch', { shopId: c.id, item_id_list: ids.slice(i, i + 50) });
+        const itens = r?.data?.response?.item_list || r?.response?.item_list || r?.data?.item_list;
+        if (portal && (r?.data?.error || r?.data?.response?.error || r?.response?.error || !Array.isArray(itens))) throw new Error('Detalhes dos anúncios indisponíveis.');
+        for (const d of (itens || [])) {
           out.push({ mkt: 'shopee', conta: c.id, contaNome: c.nome, id: String(d.item_id), nome: d.item_name, sku: d.item_sku || '', imagem: d.image?.image_url_list?.[0] || '', preco: d.price_info?.[0]?.current_price ?? null, ...(d.has_model ? { temVariacao: true } : {}) });
         }
       }
@@ -311,17 +333,137 @@ Router.register('produtos', (params, el) => {
     for (const a of [...st.anuncios, ...extras.values()]) if (!a.imagem && fotos.has(`${a.mkt}:${a.id}`)) a.imagem = fotos.get(`${a.mkt}:${a.id}`);
     st.anuncios = [...st.anuncios, ...extras.values()];
   }
- // troca de cliente no meio da busca: descarta a busca antiga
+  // Cada loja tem sua própria validade; uma falha não apaga o último catálogo concluído.
+  // A tarefa é da sessão (não do DOM), então sair e voltar durante uma consulta reaproveita a mesma leitura.
+  function estadoCachePortal() {
+    let cache = _prCachePortal.get(cfgPortal);
+    if (cache?.escopo !== escopoPortal) {
+      cache = { escopo: escopoPortal, contas: [], contasEm: 0, conferirEm: 0, lojas: new Map(), tarefa: null, erro: '' };
+      _prCachePortal.set(cfgPortal, cache);
+    }
+    return cache;
+  }
+  const contaCache = c => JSON.stringify([c.mkt, c.id]);
+  const faltamAnunciosPortal = (cache, agora) => cache.contas.some(c => {
+    const anterior = cache.lojas.get(contaCache(c));
+    return !SO_VENDAS.has(c.mkt) && (!anterior || agora >= anterior.tentarEm);
+  });
+  async function atualizarCachePortal(cache, forcar) {
+    const agora = Date.now();
+    if (forcar || agora >= cache.conferirEm) {
+      try {
+        const contas = await obterContas();
+        if (!sessaoPortalAtual()) return;
+        cache.contas = [...new Map(contas.map(c => [contaCache(c), c])).values()];
+        cache.contasEm = Date.now();
+        cache.conferirEm = cache.contasEm + _prValidadePortal;
+        const ativas = new Set(cache.contas.map(contaCache));
+        for (const k of cache.lojas.keys()) if (!ativas.has(k)) cache.lojas.delete(k);
+        cache.erro = '';
+      } catch (e) {
+        if (!sessaoPortalAtual()) return;
+        cache.conferirEm = Date.now() + _prRepetirPortal;
+        cache.erro = 'Não foi possível atualizar as contas.';
+        return;
+      }
+    }
+    for (const c of cache.contas) {
+      if (!sessaoPortalAtual()) return;
+      if (SO_VENDAS.has(c.mkt)) continue;
+      const k = contaCache(c), anterior = cache.lojas.get(k);
+      if (!forcar && anterior?.tentarEm > Date.now()) continue;
+      try {
+        const lista = await buscarAnunciosConta(c);
+        if (!sessaoPortalAtual()) return;
+        const em = Date.now();
+        cache.lojas.set(k, { lista, em, tentarEm: em + _prValidadePortal, erro: '' });
+      } catch (e) {
+        if (!sessaoPortalAtual()) return;
+        // A autorização enviada pelo servidor prevalece sobre o retrato anterior.
+        const negado = /conta não vinculada ao seu acesso|acesso não autorizado/i.test(String(e.message));
+        cache.lojas.set(k, { ...(negado ? {} : anterior), tentarEm: Date.now() + _prRepetirPortal, erro: c.nome + ': ' + e.message });
+      }
+    }
+  }
+  function aplicarCachePortal(cache) {
+    st.contas = cache.contas;
+    const desde = Date.now() - _prMaxAntigoPortal;
+    // A interface pode enriquecer a cópia com modelos; não altera o retrato compartilhado.
+    st.anuncios = cache.contas.flatMap(c => {
+      const loja = cache.lojas.get(contaCache(c));
+      return loja?.em >= desde ? loja.lista.map(a => ({ ...a, contaNome: c.nome })) : [];
+    });
+    aplicarVariacoesGuardadas(st.anuncios);
+    st.erro = [cache.erro, ...cache.contas.map(c => cache.lojas.get(contaCache(c))?.erro)].filter(Boolean).join(' · ');
+  }
+
+  let renderDepois;
+  function renderPortalEmFundo() {
+    clearTimeout(renderDepois);
+    if (!telaAtual()) return;
+    // Não troca a tabela debaixo do cursor enquanto o cliente digita um custo ou NCM.
+    if (st.modal || (raiz.contains(document.activeElement) && document.activeElement.matches('input, textarea, select'))) {
+      renderDepois = setTimeout(renderPortalEmFundo, 300);
+      return;
+    }
+    render();
+  }
+  let consultaNcm = 0;
+  function carregarNcmPortal() {
+    if (!st.anuncios.length) return;
+    const leitura = ++consultaNcm;
+    MarketplaceAPI.call('glr_portal_ncm', { itens: st.anuncios.map(a => ({ id: a.id, conta: a.conta, mkt: a.mkt })) })
+      .then(r => {
+        if (!telaAtual() || leitura !== consultaNcm) return;
+        st.ncmPortal = r.ncm || {};
+        for (const [id, n] of st.ncmEditados || []) { if (n) st.ncmPortal[id] = n; else delete st.ncmPortal[id]; }
+        renderPortalEmFundo();
+      }).catch(() => {});
+  }
+  async function carregarAnunciosPortal(forcar) {
+    if (!telaAtual() || st.carregando) return;
+    const cache = estadoCachePortal();
+    const agora = Date.now();
+    const atualizar = forcar || agora >= cache.conferirEm || faltamAnunciosPortal(cache, agora);
+    const tarefa = cache.tarefa || (atualizar ? (cache.tarefa = atualizarCachePortal(cache, forcar).finally(() => { cache.tarefa = null; })) : null);
+    aplicarCachePortal(cache);
+    st.carregando = !!tarefa;
+    render();
+
+    if (forcar || !st.prodsPortal) {
+      const produtos = cache.produtosLendo || (cache.produtosLendo = MarketplaceAPI.call('glr_portal_produtos', {})
+        .finally(() => { cache.produtosLendo = null; }));
+      void produtos.then(r => {
+        if (!telaAtual()) return;
+        st.prodsPortal = r.produtos || [];
+        renderPortalEmFundo();
+      }).catch(() => {
+        if (!telaAtual()) return;
+        st.prodsPortal ||= [];
+        renderPortalEmFundo();
+      });
+    }
+    if (cache.contasEm && (st.foco || st.contas.some(c => SO_VENDAS.has(c.mkt)))) void carregarVendasPortal();
+    if (tarefa) await tarefa;
+    if (!telaAtual()) return;
+    if (tarefa) {
+      aplicarCachePortal(cache);
+      st.carregando = false;
+      renderPortalEmFundo();
+      if (st.foco || st.filtro === 'comvenda' || st.contas.some(c => SO_VENDAS.has(c.mkt))) void carregarVendasPortal();
+    }
+    carregarNcmPortal();
+  }
+
+  // Painel: mantém o carregamento e a associação de produtos atuais.
   async function carregarAnuncios(forcar) {
-    if (!st.cliente) return;
+    if (portal) return carregarAnunciosPortal(forcar);
     const minha = ++geracao;
+    if (!st.cliente) return;
     const chave = `glr_prod_anuncios_${st.cliente}`;
     const cache = lerJSON(chave, null);
     st.carregando = true; st.erro = null; render();
     try {
-      if (portal && (forcar || !st.prodsPortal)) { // custo, foto e SKU dos produtos cadastrados pela equipe
-        try { st.prodsPortal = (await MarketplaceAPI.call('glr_portal_produtos', {})).produtos || []; } catch (e) { st.prodsPortal = st.prodsPortal || []; }
-      }
       st.contas = await obterContas();
       if (minha !== geracao) return;
       if (!forcar && cache && cache.v === 2 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; aplicarVariacoesGuardadas(st.anuncios); await somarVendidosSemAnuncio(minha); return; } // v2: com variações
@@ -336,11 +478,7 @@ Router.register('produtos', (params, el) => {
       await somarVendidosSemAnuncio(minha);
     } catch (e) { if (minha === geracao) st.erro = e.message; }
     finally {
-      if (minha === geracao) { st.carregando = false; st.progresso = ''; associarPeloSku(); render(); }
-      if (portal && minha === geracao && (st.foco || st.contas.some(c => SO_VENDAS.has(c.mkt)))) void carregarVendasPortal();
-      if (portal && minha === geracao && st.anuncios.length) {
-        MarketplaceAPI.call('glr_portal_ncm', { itens: st.anuncios.map(a => ({ id: a.id, conta: a.conta, mkt: a.mkt })) }).then(r => { st.ncmPortal = r.ncm || {}; render(); }).catch(() => {});
-      }
+      if (minha === geracao && telaAtual()) { st.carregando = false; st.progresso = ''; associarPeloSku(); render(); }
     }
   }
 
@@ -736,6 +874,7 @@ Router.register('produtos', (params, el) => {
   function renderChips() {
     const rows = st.rows;
     const chip = (k, t, n) => `<button class="pr-chip ${st.filtro === k ? 'on' : ''}" onclick="window._prFiltro('${k}')">${t} <b>${n}</b></button>`;
+    if (portal && !st.prodsPortal) return chip('todos', 'Todos', rows.length) + '<span class="pr-mut" role="status">Conferindo custos…</span>';
     const semAn = rows.filter(F.semanuncio).length;
     const nCV = st.vendas90 ? rows.filter(F.comvenda).length : null;
     return chip('todos', 'Todos', rows.length)
@@ -751,6 +890,7 @@ Router.register('produtos', (params, el) => {
     return Number.isFinite(v)&&v>=0.01&&v<=1e6?v:0;
   }
   function campoConfirmarCusto(r,variacao,valor,placeholder){
+    if (portal && !st.prodsPortal) return '<span class="pr-mut">—</span>';
     const v=variacao?.chave||'', k=chaveRascunho(r.id,v);
     const rascunho=rascunhosCusto.get(k), salvando=custosEnviando.has(k);
     return `<div class="pr-confirma-custo" data-produto="${h(r.id)}" data-variacao="${h(v)}">
@@ -898,7 +1038,7 @@ Router.register('produtos', (params, el) => {
     }
     if (portal&&window._portalConfig!==cfgPortal)return;
     if (!silencioso) st.carregandoVar = null;
-    if (!silencioso) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+    if (!silencioso && !portal) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
     if (!silencioso) render();
   }
   // Produto com custo por variação: sem a lista de variações da Shopee a tela não sabe se TODAS têm custo e
@@ -983,8 +1123,13 @@ Router.register('produtos', (params, el) => {
         const porConta = new Map();
         for (const a of r.anuncios || []) { const k = `${a.mkt}:${a.conta}`; if (!porConta.has(k)) porConta.set(k, { a, itens: [] }); porConta.get(k).itens.push({ id: a.id, ncm: n }); }
         for (const { a, itens } of porConta.values()) await MarketplaceAPI.call('glr_portal_salvar_ncm', { [a.mkt === 'ml' ? 'meliUserId' : 'shopId']: a.conta, itens });
-        st.ncmPortal = st.ncmPortal || {};
-        for (const a of r.anuncios || []) { if (n) st.ncmPortal[String(a.id)] = n; else delete st.ncmPortal[String(a.id)]; }
+        st.ncmPortal ||= {};
+        st.ncmEditados ||= new Map();
+        for (const a of r.anuncios || []) {
+          const id = String(a.id);
+          st.ncmEditados.set(id, n);
+          if (n) st.ncmPortal[id] = n; else delete st.ncmPortal[id];
+        }
       } catch (e) { inp.classList.add('erro'); GLR.avisar('Não consegui salvar o NCM: ' + e.message, 'erro'); inp.disabled = false; return; }
       inp.disabled = false;
     }
@@ -993,7 +1138,7 @@ Router.register('produtos', (params, el) => {
 
   // ── Atalho vindo de Pedidos: linha (e variação) do pedido em destaque e campo de custo em foco ──
   function resolverFoco(lista) {
-    const f = st.foco; if (!f) return false;
+    const f = st.foco; if (!f || (portal && !st.prodsPortal)) return false;
     const At = window.GLRAtalhoCusto;
     const r = At && At.acharLinha(lista, f);
     const carregando = st.carregando || st.carregandoVendasPortal || (portal && !st.vendas90 && !st.erroVendasPortal);
@@ -1040,7 +1185,8 @@ Router.register('produtos', (params, el) => {
   }
 
   function render() {
-    const box = document.getElementById('pr-root'); if (!box) return;
+    if (!telaAtual()) return;
+    const box = raiz;
     const clientes = [...(GLR.clientes || [])].sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
     const vinc = lerJSON('glr_mc_vinculos', {});
     const selCliente = portal ? '' : `<select class="pr-sel" onchange="window._prCliente(this.value)"><option value="">— Escolha o cliente —</option>${clientes.map(c => `<option value="${c.id}" ${String(c.id) === String(st.cliente) ? 'selected' : ''}>${h(c.nome)}${(vinc[String(c.id)] || []).length ? '' : ' (sem contas)'}</option>`).join('')}</select>`;
@@ -1087,8 +1233,8 @@ Router.register('produtos', (params, el) => {
         ${portal&&st.filtro==='comvenda'?st.carregandoVendasPortal?'<span class="pr-mut" role="status">Conferindo vendas dos últimos 90 dias…</span>':st.erroVendasPortal?`<span class="pr-mut" role="alert">${h(st.erroVendasPortal)}</span>`:'<span class="pr-mut">Últimos 90 dias</span>':''}
         ${multiConta && !portal ? `<label class="pr-mut" style="display:inline-flex;gap:6px;align-items:center;cursor:pointer" title="Para cliente com empresas diferentes em cada conta: o mesmo SKU tem custo diferente em cada conta"><input type="checkbox" ${porConta() ? 'checked' : ''} onchange="window._prPorConta(this.checked)"> Custo separado por conta</label>` : ''}
         ${multiConta ? `<select class="pr-sel" style="padding:5px 10px;font-size:12px" onchange="window._prConta(this.value)"><option value="">Todas as contas</option>${(sfx => st.contas.map(c => `<option value="${c.mkt}:${h(c.id)}" ${st.conta === `${c.mkt}:${c.id}` ? 'selected' : ''}>${MKT[c.mkt].sigla} · ${h(c.nome)}${h(sfx(c))}</option>`).join(''))(window.glrSufixoIdRepetido ? glrSufixoIdRepetido(st.contas, c => `${c.mkt}:${c.nome}`, c => c.id) : () => '')}</select>` : ''}
-        <span class="pr-mut">${st.contas.length || st.carregando ? `${st.anuncios.length} anúncios em ${st.contas.length} conta(s)` : (portal ? 'nenhuma conta encontrada' : '⚠️ nenhuma conta vinculada a este cliente (vincule na Projeção)')}
-        ${st.carregando ? ` · ⏳ ${h(st.progresso || 'carregando…')}` : ` · <a href="#" onclick="window._prRecarregar();return false;">atualizar anúncios</a>`}${st.erro ? ` · <span style="color:var(--red)">${h(st.erro)}</span>` : ''}</span>
+        <span class="pr-mut">${portal && carregandoVazio ? '' : st.contas.length || st.carregando ? `${st.anuncios.length} anúncios em ${st.contas.length} conta(s)` : (portal ? 'nenhuma conta encontrada' : '⚠️ nenhuma conta vinculada a este cliente (vincule na Projeção)')}
+        ${st.carregando ? (portal ? `<span role="status">${carregandoVazio ? 'Carregando anúncios…' : ' · Atualizando em segundo plano…'}</span>` : ` · ⏳ ${h(st.progresso || 'carregando…')}`) : ` · <a href="#" onclick="window._prRecarregar();return false;">atualizar anúncios</a>`}${st.erro ? ` · <span role="alert" style="color:var(--red)">${h(st.erro)}${portal && st.anuncios.length ? ' · Mostrando a última lista disponível.' : ''}</span>` : ''}</span>
       </div>
       <div class="card" style="padding:0;overflow:hidden"><div style="overflow-x:auto">
         <table class="pr-tab"><thead><tr><th>SKU interno</th><th>Imagem</th><th>Título</th><th class="pr-n">Preço de custo</th>${portal ? '' : '<th class="pr-n">Custo extra</th>'}<th title="Código fiscal do produto (8 dígitos) — obrigatório para emitir a nota fiscal">NCM</th><th>Marketplaces associados</th>${portal ? '' : '<th></th>'}</tr></thead>
@@ -1108,7 +1254,7 @@ Router.register('produtos', (params, el) => {
             <td class="pr-mkts">${por.size ? [...por.values()].map(({ a, n }) => `<span class="pr-mkt" style="--c:${MKT[a.mkt].cor}" title="${MKT[a.mkt].nome}${multiConta ? ' · ' + h(a.contaNome || a.conta) : ''}">${MKT[a.mkt].sigla}${multiConta ? ` · ${h(a.contaNome || a.conta)}` : ''} ${n}</span>`).join('') : '<span class="pr-mut">nenhum</span>'}</td>
             ${portal ? '' : `<td class="pr-acoes"><button title="Associar anúncios" onclick="window._prAssociar(${st.rows.indexOf(r)})">🔗</button><button title="Editar" onclick="window._prEditar(${st.rows.indexOf(r)})">✎</button>${r.virtual ? '' : `<button title="Excluir" onclick="window._prExcluir(${st.rows.indexOf(r)})">🗑</button>`}</td>`}
           </tr>${linhasVariacoes(r, st.rows.indexOf(r), multiConta)}`;
-        }).join('') || `<tr><td colspan="7" class="pr-mut" style="padding:28px;text-align:center">${carregandoVazio ? '⏳ Carregando os produtos das contas…' : (portal&&st.filtro==='comvenda' ? (st.carregandoVendasPortal?'Conferindo vendas…':st.erroVendasPortal?'Consulta indisponível.':'Nenhum produto sem custo com venda encontrado.') : st.rows.length ? 'Nada neste filtro.' : 'Nenhum anúncio ativo encontrado nas contas do cliente.')}</td></tr>`}</tbody></table>
+        }).join('') || `<tr><td colspan="7" class="pr-mut" style="padding:28px;text-align:center">${carregandoVazio ? '⏳ Carregando os produtos das contas…' : (portal&&st.erro && !st.rows.length ? 'Não foi possível carregar os anúncios. Tente atualizar.' : portal&&st.filtro==='comvenda' ? (st.carregandoVendasPortal?'Conferindo vendas…':st.erroVendasPortal?'Consulta indisponível.':'Nenhum produto sem custo com venda encontrado.') : st.rows.length ? 'Nada neste filtro.' : 'Nenhum anúncio ativo encontrado nas contas do cliente.')}</td></tr>`}</tbody></table>
       </div>
       ${pags > 1 ? `<div class="pr-pag"><button ${st.pagina === 0 ? 'disabled' : ''} onclick="window._prPagina(-1)">‹</button><span>${st.pagina + 1} de ${pags}</span><button ${st.pagina >= pags - 1 ? 'disabled' : ''} onclick="window._prPagina(1)">›</button></div>` : ''}
       </div>
@@ -1123,7 +1269,11 @@ Router.register('produtos', (params, el) => {
   window._prConta = v => { st.conta = v; st.pagina = 0; render(); };
   window._prFiltro = f => { st.filtro = f; st.pagina = 0; st.destaque = null; render(); if(portal&&f==='comvenda')void carregarVendasPortal(); };
   window._prPagina = d => { st.pagina += d; render(); };
-  window._prRecarregar = async () => { await carregarAnuncios(true); if(portal&&st.filtro==='comvenda'){st.vendas90=null;void carregarVendasPortal();} };
+  window._prRecarregar = async () => {
+    if (st.carregando || !telaAtual()) return;
+    if (portal && st.filtro === 'comvenda' && !st.carregandoVendasPortal) st.vendas90 = null;
+    await carregarAnuncios(true);
+  };
   window._prExportar = exportarCsv;
   window._prImportar = importarPlanilha;
   window._prImpAba = a => { st.modal.aba = a; render(); };
@@ -1397,7 +1547,11 @@ Router.register('produtos', (params, el) => {
     .pr-varre{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;border-radius:10px;background:var(--bg-card-hover);font-size:13px}
     .pr-des{border:1px solid var(--red)!important;color:var(--red)!important;background:none!important}
   </style>`;
-  render();
-  if (_abrir?.conferirTodos) setTimeout(conferirTodos, 300);
-  else if (st.cliente) carregarAnuncios(false);
+  raiz = el.querySelector('#pr-root');
+  if (portal && st.cliente) void carregarAnunciosPortal(false);
+  else {
+    render();
+    if (_abrir?.conferirTodos) setTimeout(conferirTodos, 300);
+    else if (st.cliente) carregarAnuncios(false);
+  }
 });
