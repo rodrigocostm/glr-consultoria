@@ -65,6 +65,8 @@ const ACOES_EQUIPE = new Set([
   'tiktok_create_product','tiktok_get_brands','tiktok_get_categories','tiktok_get_warehouses',
   'tiktok_listing_schemas','tiktok_recommend_category','tiktok_upload_image',
   'tiktok_search_products', // tela Produtos: produtos do TikTok Shop (só leitura)
+  // Copiar anúncios (js/pages-copiar-anuncios.js): ler o produto do TikTok de origem e deixar a cópia fora do ar
+  'tiktok_get_product','pause_item','shopee_unlist_item',
   'update_item',
 ]);
 

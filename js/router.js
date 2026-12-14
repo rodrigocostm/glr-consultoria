@@ -107,6 +107,7 @@ const Router = {
       'data-combinada': 'Data combinada',
       'meta-diaria': 'Meta diária',
       'expansao': 'Expansão de canais',
+      'copiar-anuncios': 'Copiar anúncios',
       'retencao': 'Retenção',
       'conversao-ml': 'Catálogo e Buy Box',
       'onboarding': 'Implantação de clientes',
