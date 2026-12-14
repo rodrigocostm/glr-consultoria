@@ -464,7 +464,7 @@
         const r = await PUB[l.mkt](l.key.slice(l.key.indexOf(':') + 1)); Object.assign(l, { status: r.aviso ? 'aviso' : 'ok', msg: r.txt, link: r.link });
         if (st.copiaId && window.GLRCopia) window.GLRCopia.marcarPublicado(st.copiaId, r, !!st.pausado);
       }
-      catch (e) { Object.assign(l, { status: 'erro', msg: e.message || String(e) }); }
+      catch (e) { Object.assign(l, { status: 'erro', msg: e.message || String(e) }); if (st.copiaId && window.GLRCopia) window.GLRCopia.marcarErro(st.copiaId, l.msg); }
       tudo();
     }
     function mostrarOpcionaisExcedidos() {

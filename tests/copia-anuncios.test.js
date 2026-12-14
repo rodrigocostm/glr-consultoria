@@ -211,3 +211,13 @@ test('rascunhos: o Criador grava a revisão de volta (e tira o erro anterior)', 
     assert.deepEqual([a.status, a.estado.v, a.pend[0].leve, a.erro], ['rascunho', 2, true, undefined]); assert.equal(b.estado.v, 1);
   } finally { delete globalThis.localStorage; }
 });
+
+test('rascunhos: marcarErro guarda o motivo e não mexe no que já foi publicado', () => {
+  const mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
+  try {
+    C.gravar({ itens: [{ id: 'a', status: 'rascunho' }, { id: 'b', status: 'publicado' }] });
+    C.marcarErro('a', 'a Shopee recusou: categoria inválida'); C.marcarErro('b', 'x');
+    const [a, b] = C.ler().itens;
+    assert.equal(a.status, 'erro'); assert.match(a.erro, /categoria inválida/); assert.equal(b.status, 'publicado');
+  } finally { delete globalThis.localStorage; }
+});

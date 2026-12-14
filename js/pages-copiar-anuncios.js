@@ -180,7 +180,23 @@ Router.register('copiar-anuncios', (params, el) => {
   }
 
   // ── Criar rascunhos ──
+  // tentativa que não virou rascunho fica registrada com o motivo, para a equipe ver depois
+  function registroErro(o, item, d, msg) {
+    return { id: `cp${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, criado: Date.now(), status: 'erro', semLeitura: true, erro: String(msg).slice(0, 300),
+      origem: { mkt: o.mkt, conta: o.id, contaNome: nomeConta(o.mkt, o.id), itemId: item.id, titulo: item.nome, capa: item.imagem || '', link: '' },
+      destino: { mkt: d.mkt, conta: d.conta, contaNome: d.nome }, estado: { p: { titulo: item.nome }, fotos: [], vars: {}, canal: { [d.mkt]: {} } }, pend: [] };
+  }
   async function criarRascunhos() {
+    try { await criarRascunhosDe(); }
+    catch (e) {
+      const msg = e.message || String(e);
+      try { const o = contaOrigem(), b = C.ler(); for (const i of st.itens.filter(i => st.sel.has(i.id)).slice(0, 20)) for (const k of st.destinos) { const [m, id] = k.split(':'); b.itens.push(registroErro(o, i, { mkt: m, conta: id, nome: nomeConta(m, id) }, 'erro ao montar a cópia: ' + msg)); } C.gravar(b); } catch (e2) {}
+      st.criando = null; st.aba = 'rascunhos'; render();
+      GLR.avisar?.('Não consegui montar as cópias: ' + msg, 'erro');
+      try { window.registrarLog?.('Cópia de anúncio com erro', `ao montar rascunhos: ${msg.slice(0, 200)}`); } catch (e2) {}
+    }
+  }
+  async function criarRascunhosDe() {
     const o = contaOrigem(); if (!o || st.criando) return;
     const itens = st.itens.filter(i => st.sel.has(i.id));
     const destinos = [...st.destinos].map(k => { const [m, id] = k.split(':'); return { mkt: m, conta: id, nome: nomeConta(m, id) }; }).filter(d => !(d.mkt === o.mkt && d.conta === o.id));
@@ -191,7 +207,12 @@ Router.register('copiar-anuncios', (params, el) => {
     for (const item of itens) {
       let prod;
       try { prod = await lerOrigem(o, item); }
-      catch (e) { st.criando.erros.push(`${item.nome}: não consegui ler o anúncio (${e.message || e})`); st.criando.feitos += destinos.length; render(); continue; }
+      catch (e) {
+        const msg = `não consegui ler o anúncio de origem: ${e.message || e}`;
+        st.criando.erros.push(`${item.nome}: ${msg}`);
+        for (const d of destinos) base.itens.push(registroErro(o, item, d, msg));
+        C.gravar(base); st.criando.feitos += destinos.length; render(); continue;
+      }
       for (const d of destinos) {
         const m = d.mkt, mesmo = m === prod.mkt;
         const estado = C.paraEstado(prod, m, op), cn = estado.canal[m];
@@ -230,7 +251,7 @@ Router.register('copiar-anuncios', (params, el) => {
 
   // ── Rascunhos ──
   // campo obrigatório da ficha vazio também manda revisar: o marketplace recusaria
-  const bloqueado = r => (r.pend || []).some(p => !p.leve || /obrigat/i.test(p.t));
+  const bloqueado = r => !!r.semLeitura || (r.pend || []).some(p => !p.leve || /obrigat/i.test(p.t));
   const situacao = r => r.status === 'publicado' ? 'publicado' : r.status === 'erro' ? 'erro' : bloqueado(r) ? 'pendente' : 'pronto';
   function rascunhosFiltrados() {
     const l = C.ler().itens.slice().reverse();
@@ -267,7 +288,8 @@ Router.register('copiar-anuncios', (params, el) => {
         C.marcarPublicado(r.id, res, st.pausado);
         st.publicando.ok++; st.publicando.seguidas = 0;
       } catch (e) {
-        const d = C.ler(), x = d.itens.find(i => i.id === r.id); if (x) { x.status = 'erro'; x.erro = String(e.message || e).slice(0, 300); C.gravar(d); }
+        C.marcarErro(r.id, e.message || e);
+        try { window.registrarLog?.('Cópia de anúncio com erro', `${NOME[r.destino.mkt]} ${r.destino.contaNome}: ${String(r.estado.p.titulo).slice(0, 60)} — ${String(e.message || e).slice(0, 200)}`); } catch (e2) {}
         st.publicando.falhas++; st.publicando.seguidas++;
         if (st.publicando.seguidas >= 5) { st.publicando.parar = true; GLR.avisar?.('Parei depois de 5 falhas seguidas. Veja o motivo em cada rascunho.', 'erro'); }
       }
@@ -357,7 +379,7 @@ Router.register('copiar-anuncios', (params, el) => {
           <td><span class="cp-mkt" style="--c:${COR[r.origem.mkt]}">${NOME[r.origem.mkt]}</span> ${h(r.origem.contaNome)}<br>→ <span class="cp-mkt" style="--c:${COR[r.destino.mkt]}">${NOME[r.destino.mkt]}</span> ${h(r.destino.contaNome)}</td>
           <td>${cn.cat ? `${h(cn.cat.nome || cn.cat.id)}${r.catSugerida ? '<br><small class="cp-mut">sugerida pelo canal</small>' : ''}` : '<span class="cp-mut">—</span>'}</td>
           <td class="n">${R$(num(cn.preco))}</td><td class="cp-sit">${chip(r)}</td>
-          <td class="n cp-bts">${pub ? (r.resultado?.link ? `<a class="btn btn-secondary btn-sm" href="${h(r.resultado.link)}" target="_blank" rel="noopener">Abrir</a>` : '') : `<button class="btn btn-secondary btn-sm" onclick="_cp.revisar('${r.id}')">Revisar</button>`}<button class="btn btn-ghost btn-sm" title="Excluir rascunho" aria-label="Excluir rascunho" onclick="_cp.excluir('${r.id}')">✕</button></td></tr>`; }).join('') || `<tr><td colspan="7" class="cp-vazio">${todos.length ? 'Nada neste filtro.' : 'Nenhum rascunho ainda. Escolha anúncios na aba Copiar.'}</td></tr>`}</tbody></table></div>`;
+          <td class="n cp-bts">${pub ? (r.resultado?.link ? `<a class="btn btn-secondary btn-sm" href="${h(r.resultado.link)}" target="_blank" rel="noopener">Abrir</a>` : '') : r.semLeitura ? '' : `<button class="btn btn-secondary btn-sm" onclick="_cp.revisar('${r.id}')">Revisar</button>`}<button class="btn btn-ghost btn-sm" title="Excluir rascunho" aria-label="Excluir rascunho" onclick="_cp.excluir('${r.id}')">✕</button></td></tr>`; }).join('') || `<tr><td colspan="7" class="cp-vazio">${todos.length ? 'Nada neste filtro.' : 'Nenhum rascunho ainda. Escolha anúncios na aba Copiar.'}</td></tr>`}</tbody></table></div>`;
   }
   function render() {
     const nR = C.ler().itens.filter(r => r.status !== 'publicado').length;

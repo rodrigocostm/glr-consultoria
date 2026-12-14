@@ -282,7 +282,14 @@
     return e0.valores.map(v => { const l = ls.find(([k, x]) => k.split(' | ')[0] === v && x.foto !== '' && x.foto != null); const i = l ? parseInt(l[1].foto) : NaN; return { valor: v, url: isFinite(i) ? estado.fotos[i]?.url || null : null }; });
   }
 
-  const api = { K, atualizar, fotosOpcoes, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
+  // falha ao criar no marketplace: o motivo fica no rascunho (aba Rascunhos → Com erro)
+  function marcarErro(id, msg) {
+    const d = ler(), r = d.itens.find(x => x.id === id); if (!r || r.status === 'publicado') return;
+    Object.assign(r, { status: 'erro', erro: String(msg || 'erro').slice(0, 300), erroEm: Date.now() });
+    gravar(d);
+  }
+
+  const api = { K, atualizar, marcarErro, fotosOpcoes, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
   raiz.GLRCopia = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
