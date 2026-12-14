@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const P = require('../js/anuncio-publicar.js');
 
 const ficha = (req, vals, opt = []) => ({ cat: { id: 'categoria' }, preco: '20', req, opt, vals });
-const rascunho = (m, cn) => ({ p: { titulo: 'Título', descricao: 'Descrição', estoque: '1', peso: '1', compr: '2', larg: '2', alt: '2' }, fotos: [{}], canal: { [m]: cn } });
+const rascunho = (m, cn) => ({ p: { titulo: 'Título', descricao: 'Descrição do produto', estoque: '1', peso: '1', compr: '2', larg: '2', alt: '2' }, fotos: [{}], canal: { [m]: cn } });
 const mlTexto = { id: 'MODELO', tipo: 'texto', nome: 'Modelo', max: 10 };
 
 test('Shopee separa quantidade de opções do limite de texto, incluindo rascunhos salvos', async () => {

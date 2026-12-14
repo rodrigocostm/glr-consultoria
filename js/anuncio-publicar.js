@@ -107,6 +107,7 @@
       if (!(num(cn.preco) > 0)) out.push({ passo: 4, t: `${M.nome}: informe o preço` });
       if (m === 'ml' && cn.cat && cs.length && st.vars.eixos.some((e, i) => e.valores.length && !cn.mapaEixo?.[i])) out.push({ passo: 3, t: 'Mercado Livre: ligue cada variação a um campo do ML (ex.: Cor → Cor)' });
       if (m === 'shopee' && cn.cat && cn.marcaObrig && !cn.marcaId) out.push({ passo: 3, t: 'Shopee: escolha a marca (obrigatória nessa categoria)' });
+      if (m === 'shopee' && String(st.p.descricao || '').trim() && String(st.p.descricao).trim().length < 10) out.push({ passo: 1, t: 'Shopee: a descrição precisa ter pelo menos 10 caracteres' });
       if (m === 'tiktok' || m === 'shopee') {
         const fe = fotosDoEixo(st), com = fe.filter(x => x.foto != null).length;
         if (com && com < fe.length) out.push({ passo: 2, t: `${M.nome}: ponha foto em todas as opções de ${st.vars.eixos[0].nome} ou em nenhuma (faltam ${fe.length - com}); senão as fotos das opções não vão`, leve: true });
