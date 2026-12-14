@@ -49,6 +49,10 @@ Router.register('produtos', (params, el) => {
   // Dashboard pediu para abrir um cliente no filtro "sem custo com venda" (ou conferir todos)
   let _abrir = null; try { _abrir = JSON.parse(sessionStorage.getItem('glr_prod_abrir') || 'null'); sessionStorage.removeItem('glr_prod_abrir'); } catch (e) {}
   if (!portal && _abrir?.cliente) { st.cliente = String(_abrir.cliente); st.filtro = _abrir.filtro || 'todos'; if (_abrir.busca) { st.busca = String(_abrir.busca); st.abrirVar = !!_abrir.abrirVar; } try { localStorage.setItem('glr_prod_cliente', st.cliente); } catch (e) {} }
+  // Veio de Pedidos pelo custo de um pedido: procura o anúncio, abre a variação vendida e põe o campo de custo em foco
+  if (_abrir?.foco?.id && _abrir.foco.mkt && (portal || _abrir.cliente)) {
+    st.foco = { ..._abrir.foco }; st.busca = String(_abrir.foco.id); st.filtro = 'todos'; st.conta = '';
+  }
 
   // ── Dados ──
   const todos = () => lerJSON('glr_produtos', []);
@@ -333,7 +337,7 @@ Router.register('produtos', (params, el) => {
     } catch (e) { if (minha === geracao) st.erro = e.message; }
     finally {
       if (minha === geracao) { st.carregando = false; st.progresso = ''; associarPeloSku(); render(); }
-      if (portal && minha === geracao && st.contas.some(c => SO_VENDAS.has(c.mkt))) void carregarVendasPortal();
+      if (portal && minha === geracao && (st.foco || st.contas.some(c => SO_VENDAS.has(c.mkt)))) void carregarVendasPortal();
       if (portal && minha === geracao && st.anuncios.length) {
         MarketplaceAPI.call('glr_portal_ncm', { itens: st.anuncios.map(a => ({ id: a.id, conta: a.conta, mkt: a.mkt })) }).then(r => { st.ncmPortal = r.ncm || {}; render(); }).catch(() => {});
       }
@@ -437,7 +441,8 @@ Router.register('produtos', (params, el) => {
     if(portal){
       // Amazon e Magalu só existem pelas vendas: aparecem em qualquer filtro
       const presentes = new Set([...fonte,...prods.flatMap(p=>p.anuncios||[])].map(chaveVendaPortal));
-      for(const a of (st.itensVendidosPortal||[]))if((st.filtro==='comvenda'||a.soVendas)&&!presentes.has(chaveVendaPortal(a)))fonte.push(a);
+      const doFoco=a=>st.foco&&a.mkt===st.foco.mkt&&String(a.id)===String(st.foco.id);
+      for(const a of (st.itensVendidosPortal||[]))if((st.filtro==='comvenda'||a.soVendas||doFoco(a))&&!presentes.has(chaveVendaPortal(a)))fonte.push(a);
     }
     for (const a of fonte) {
       if (assoc.has(chaveAgrupamento(a))) continue;
@@ -826,7 +831,7 @@ Router.register('produtos', (params, el) => {
       const c = portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave]);
       const qtd = portal?qtdVariacao(v.a,v.id):(Number(v.vendidos)||0);
       const pos = lista.indexOf(v);
-      return `<tr class="pr-var">
+      return `<tr class="pr-var"${st.destaque?.var === v.chave && st.destaque.linha === r.id ? ' data-pr-alvo="1"' : ''}>
         <td class="pr-sku">${h(v.sku || '—')}</td><td></td>
         <td class="pr-tit"><span class="pr-mut">↳</span> ${h(v.nome || 'Variação sem nome')}${qtd?` <span class="pr-mut">· vendeu ${qtd} un.</span>`:''}<div class="pr-nota">${MKT[v.a.mkt].sigla} ${h(v.a.id)} · var. ${h(v.id)}${multiConta ? ' · ' + h(v.a.contaNome || v.a.conta) : ''}</div></td>
         <td class="pr-n">${portal?campoConfirmarCusto(r,v,c,base>0?'usa custo do produto':'sem custo'):`<input class="pr-in" inputmode="decimal" placeholder="${base > 0 ? '= produto' : 'sem custo'}" value="${dec(c)}"
@@ -986,6 +991,54 @@ Router.register('produtos', (params, el) => {
     inp.value = n; inp.classList.add('ok'); inp.classList.toggle('vazio', !n);
   };
 
+  // ── Atalho vindo de Pedidos: linha (e variação) do pedido em destaque e campo de custo em foco ──
+  function resolverFoco(lista) {
+    const f = st.foco; if (!f) return false;
+    const At = window.GLRAtalhoCusto;
+    const r = At && At.acharLinha(lista, f);
+    const carregando = st.carregando || st.carregandoVendasPortal || (portal && !st.vendas90 && !st.erroVendasPortal);
+    if (!r) {
+      if (carregando) return false; // a linha pode chegar com as vendas de 90 dias
+      st.foco = null;
+      if (f.nome && f.nome !== f.id) {
+        st.busca = f.nome; st.pagina = 0;
+        setTimeout(() => { render(); GLR.avisar?.('O anúncio deste pedido não apareceu em Produtos; busquei pelo nome do produto.', 'info'); }, 0);
+      } else GLR.avisar?.('O anúncio deste pedido não apareceu em Produtos.', 'info');
+      return false;
+    }
+    let v = null;
+    if (f.variacao) {
+      v = At.acharVariacao(variacoesDaLinha(r).lista, f);
+      if (!v && alvosVariacao(r).length && !st.focoVarLida) { // variações da Shopee ainda não lidas: lê e volta aqui
+        st.focoVarLida = true; st.abertos.add(r.id);
+        setTimeout(() => carregarVariacoesShopee(r), 0);
+        return false;
+      }
+      if (!v && (carregando || st.carregandoVar === r.id || (st.focoVarLida && alvosVariacao(r).length))) return false;
+    }
+    if (v) st.abertos.add(r.id);
+    const idx = lista.indexOf(r); if (idx >= 0) st.pagina = Math.floor(idx / POR_PAGINA);
+    st.destaque = { linha: r.id, var: v ? v.chave : null };
+    st.foco = null;
+    return true;
+  }
+  function campoDestacadoAtivo(box) {
+    const ativo = document.activeElement;
+    if (!st.destaque || !ativo || !box.contains(ativo) || !ativo.classList?.contains('pr-in') || ativo.classList.contains('pr-ncm') || !ativo.closest('tr[data-pr-alvo="1"]')) return null;
+    return { valor: ativo.value, ini: ativo.selectionStart, fim: ativo.selectionEnd };
+  }
+  function focarCampoDestacado(box, agora, digitando) {
+    if (!agora && !digitando) return;
+    const tr = box.querySelector('tr[data-pr-alvo="1"]'); if (!tr) return;
+    if (agora) tr.scrollIntoView({ block: 'center' });
+    const inp = tr.querySelector('input.pr-in:not(.pr-ncm):not([disabled])'); // campo de custo (nunca o NCM)
+    if (!inp) return;
+    if (digitando && inp.value !== digitando.valor) { inp.value = digitando.valor; if (portal) window._prRascunhoCusto?.(inp); }
+    try { inp.focus({ preventScroll: !agora }); } catch (e) { inp.focus(); }
+    if (agora) inp.select();
+    else if (digitando?.ini != null) try { inp.setSelectionRange(digitando.ini, digitando.fim); } catch (e) {}
+  }
+
   function render() {
     const box = document.getElementById('pr-root'); if (!box) return;
     const clientes = [...(GLR.clientes || [])].sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
@@ -1011,10 +1064,12 @@ Router.register('produtos', (params, el) => {
       }
     }
     if (st.filtro === 'comvenda') lista.sort((a, b) => vendidosDaLinha(b,portal) - vendidosDaLinha(a,portal));
+    const focarAgora = resolverFoco(lista);
     const pags = Math.max(1, Math.ceil(lista.length / POR_PAGINA)); st.pagina = Math.min(st.pagina, pags - 1);
     const pagina = lista.slice(st.pagina * POR_PAGINA, (st.pagina + 1) * POR_PAGINA);
     const carregandoVazio = st.carregando && !st.anuncios.length;
     const faixaVarredura = st.varredura ? `<div class="pr-varre" role="status">Conferindo os produtos sem custo com venda de todos os clientes: <b>${st.varredura.i} de ${st.varredura.total}</b> · ${h(st.varredura.nome)} <button type="button" class="btn btn-ghost btn-sm" onclick="window._prPararConferir()">Parar</button></div>` : '';
+    const digitando = campoDestacadoAtivo(box);
     box.innerHTML = `${faixaVarredura}
       <div class="pr-topo">
         ${selCliente}
@@ -1043,7 +1098,7 @@ Router.register('produtos', (params, el) => {
           const qtdSemCusto = portal ? vendidosDaLinha(r,true) : !temCusto(r) ? vendidosDaLinha(r) : 0;
           const nota = r.diverge ? `<div class="pr-nota" style="color:var(--yellow)" title="Custo nos anúncios: ${(r.custosAnuncios || []).map(R$).join(' / ')}">⚠ custo diferente em algum anúncio</div>`
             : r.virtual && r.origem === 'anuncio' && !portal ? '<div class="pr-nota">custo já lançado em Vendas</div>' : '';
-          return `<tr>
+          return `<tr data-pr-linha="${h(r.id)}"${st.destaque && !st.destaque.var && st.destaque.linha === r.id ? ' data-pr-alvo="1"' : ''}>
             <td class="pr-sku">${h(r.sku || '—')}${r.virtual && !r.sku ? '<div class="pr-nota">anúncio sem SKU</div>' : ''}</td>
             <td>${r.imagem ? `<img class="pr-img" src="${h(r.imagem)}" alt="" loading="lazy">` : '<span class="pr-img"></span>'}</td>
             <td class="pr-tit">${h(r.nome)}${qtdSemCusto && !(r.anuncios || []).every(a => a.semAnuncio) ? `<div class="pr-com-venda">sem custo · vendeu ${qtdSemCusto} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.soVendas) ? `<div class="pr-com-venda" title="Amazon e Magalu: a lista mostra os produtos que venderam nos últimos 90 dias. O custo lançado aqui vale para essas vendas em Vendas e no Financeiro.">vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : (r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
@@ -1058,14 +1113,15 @@ Router.register('produtos', (params, el) => {
       ${pags > 1 ? `<div class="pr-pag"><button ${st.pagina === 0 ? 'disabled' : ''} onclick="window._prPagina(-1)">‹</button><span>${st.pagina + 1} de ${pags}</span><button ${st.pagina >= pags - 1 ? 'disabled' : ''} onclick="window._prPagina(1)">›</button></div>` : ''}
       </div>
       ${renderModal()}`;
+    focarCampoDestacado(box, focarAgora, digitando);
     if (!st.conferindoVar) setTimeout(() => { conferirVariacoesComCusto(); gravarPendencias(); }, 0); // confere as variações dos produtos com custo por variação
   }
 
   // ── Ações ──
-  window._prCliente = v => { if (!portal && v) GLR.ctx?.definir(String(v), true); st.cliente = v; st.anuncios = []; st.contas = []; st.pagina = 0; st.filtro = 'todos'; st.conta = ''; try { localStorage.setItem('glr_prod_cliente', v); } catch (e) {} render(); carregarAnuncios(false); };
-  window._prBusca = v => { st.busca = v; st.pagina = 0; clearTimeout(window._prT); window._prT = setTimeout(() => { render(); const b = document.querySelector('.pr-topo .pr-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }, 200); };
+  window._prCliente = v => { if (!portal && v) GLR.ctx?.definir(String(v), true); st.cliente = v; st.anuncios = []; st.contas = []; st.pagina = 0; st.filtro = 'todos'; st.conta = ''; st.destaque = null; st.foco = null; try { localStorage.setItem('glr_prod_cliente', v); } catch (e) {} render(); carregarAnuncios(false); };
+  window._prBusca = v => { st.busca = v; st.pagina = 0; st.destaque = null; clearTimeout(window._prT); window._prT = setTimeout(() => { render(); const b = document.querySelector('.pr-topo .pr-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }, 200); };
   window._prConta = v => { st.conta = v; st.pagina = 0; render(); };
-  window._prFiltro = f => { st.filtro = f; st.pagina = 0; render(); if(portal&&f==='comvenda')void carregarVendasPortal(); };
+  window._prFiltro = f => { st.filtro = f; st.pagina = 0; st.destaque = null; render(); if(portal&&f==='comvenda')void carregarVendasPortal(); };
   window._prPagina = d => { st.pagina += d; render(); };
   window._prRecarregar = async () => { await carregarAnuncios(true); if(portal&&st.filtro==='comvenda'){st.vendas90=null;void carregarVendasPortal();} };
   window._prExportar = exportarCsv;
@@ -1305,6 +1361,8 @@ Router.register('produtos', (params, el) => {
     .pr-sem-an{display:inline-block;margin-top:4px;font-size:11px;font-weight:600;color:var(--yellow);background:color-mix(in srgb,var(--yellow) 12%,transparent);border-radius:5px;padding:1px 7px}
     .pr-var-btn{display:block;margin-top:4px;background:none;border:0;padding:0;color:var(--accent);font-size:11.5px;font-weight:600;cursor:pointer}
     .pr-var td{background:var(--bg-card-hover);padding-top:6px!important;padding-bottom:6px!important}
+    .pr-tab tr[data-pr-alvo="1"]>td{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+    .pr-tab tr[data-pr-alvo="1"]>td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
     .pr-var .pr-tit{font-weight:500}
     .pr-in{width:96px;text-align:right;background:var(--bg-card-hover);border:1px solid var(--border);border-radius:7px;color:var(--text-primary);padding:6px 8px;font-size:13px;font-variant-numeric:tabular-nums}
     .pr-confirma-custo{display:flex;gap:6px;align-items:center;justify-content:flex-end;flex-wrap:wrap;min-width:125px}
