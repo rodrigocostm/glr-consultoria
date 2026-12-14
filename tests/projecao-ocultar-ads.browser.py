@@ -1,5 +1,6 @@
 """Toggle da Projeção de Crescimento, com base fictícia e sem acessos externos."""
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -87,6 +88,11 @@ with sync_playwright() as p:
         ads = page.locator(".pn-kpi").filter(has_text="ADS projetado")
         tacos = page.locator(".pn-kpi").filter(has_text="TACOS")
         btn = page.get_by_role("button", name="Ocultar Ads")
+        expect(btn).to_have_text("")
+        expect(btn).to_have_attribute("title", "Ocultar Ads")
+        expect(btn.locator("svg")).to_have_attribute("aria-hidden", "true")
+        expect(btn.locator("svg circle")).to_be_visible()
+        assert btn.bounding_box()["width"] >= 34
         expect(ads).to_contain_text("R$ 1.197")
         expect(tacos).to_contain_text("38,2%")
         conferir_colunas(page, [4, 3])
@@ -104,6 +110,10 @@ with sync_playwright() as p:
         btn.press("Enter")
         mostrar = page.get_by_role("button", name="Mostrar Ads")
         expect(mostrar).to_be_focused()
+        expect(mostrar).to_have_text("")
+        expect(mostrar).to_have_attribute("title", "Mostrar Ads")
+        expect(mostrar.locator("svg path")).to_have_attribute("d", re.compile(r"^M3 3l18 18"))
+        expect(mostrar.locator("svg circle")).to_have_count(0)
         expect(ads).to_have_count(0)
         expect(tacos).to_have_count(0)
         expect(page.locator("#pn-conteudo")).not_to_contain_text("TACOS")
@@ -124,6 +134,7 @@ with sync_playwright() as p:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         mostrar.click()
+        expect(btn.locator("svg circle")).to_be_visible()
         expect(ads).to_contain_text("R$ 1.197")
         expect(tacos).to_contain_text("38,2%")
         expect(page.locator(".pn-conta-grid > div")).to_have_count(4)
@@ -132,6 +143,7 @@ with sync_playwright() as p:
         page.reload()
         page.get_by_role("button", name="Loja de teste").click()
         expect(mostrar).to_be_visible()
+        expect(mostrar.locator("svg circle")).to_have_count(0)
         expect(ads).to_have_count(0)
         expect(page.locator(".pn-big")).to_have_text(projecao)
         assert not errors, errors

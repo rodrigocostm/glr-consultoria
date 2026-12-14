@@ -21,6 +21,9 @@ const _projecaoDetalhe = (params, el) => {
   let ocultarAds = false;
   try { ocultarAds = sessionStorage.getItem(chaveOcultarAds) === '1'; } catch (e) {}
   const acaoAds = () => ocultarAds ? 'Mostrar Ads' : 'Ocultar Ads';
+  const iconeAds = () => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ocultarAds
+    ? '<path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M6.1 6.1C3.9 7.6 2.5 9.7 2 12c1.3 4.1 5.6 7 10 7 1.9 0 3.7-.5 5.3-1.6M10.3 5.2A11 11 0 0 1 12 5c4.4 0 8.7 2.9 10 7a11 11 0 0 1-2 3.4"/>'
+    : '<path d="M2 12c1.3-4.1 5.6-7 10-7s8.7 2.9 10 7c-1.3 4.1-5.6 7-10 7s-8.7-2.9-10-7Z"/><circle cx="12" cy="12" r="3"/>'}</svg>`;
 
   // ── Determina qual cliente/projeção está ativa ─────────────────
   // Prioridade: param da URL > última projeção salva > primeiro cliente cadastrado
@@ -809,7 +812,7 @@ const _projecaoDetalhe = (params, el) => {
         </div>
       </div>
       <div class="pn-head-r">
-        <button type="button" class="pn-btn" data-pn-toggle-ads aria-controls="pn-conteudo">${acaoAds()}</button>
+        <button type="button" class="pn-btn pn-btn-ads" data-pn-toggle-ads aria-controls="pn-conteudo" aria-label="${acaoAds()}" title="${acaoAds()}">${iconeAds()}</button>
         <button class="pn-btn" onclick="abrirVinculoProjecao()">Vincular contas</button>
         <details class="pn-mais"><summary class="pn-btn">⋯ Mais</summary>
           <div class="pn-menu">
@@ -839,7 +842,9 @@ const _projecaoDetalhe = (params, el) => {
     if (!_atual()) return;
     ocultarAds = !ocultarAds;
     try { sessionStorage.setItem(chaveOcultarAds, ocultarAds ? '1' : '0'); } catch (e) {}
-    btnAds.textContent = acaoAds();
+    btnAds.setAttribute('aria-label', acaoAds());
+    btnAds.title = acaoAds();
+    btnAds.innerHTML = iconeAds();
     renderTabela();
   });
   // cliente em foco (barra de cima): o seletor de cliente da projeção some e fica o nome dele
@@ -880,6 +885,8 @@ const _projecaoDetalhe = (params, el) => {
       .pn-tag-fonte{background:rgba(22,163,74,.12);color:var(--pn-bom);}
       .pn-head-r{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap;}
       .pn-btn{border:1px solid var(--border);background:var(--bg-card);color:var(--text-primary);border-radius:9px;padding:7px 12px;font-size:var(--fs-2);font-weight:600;cursor:pointer;list-style:none;}
+      .pn-btn-ads{display:inline-grid;place-items:center;min-width:36px;min-height:34px;padding:0;}
+      .pn-btn-ads:focus-visible{outline:2px solid var(--pn-azul);outline-offset:2px;}
       .pn-btn::-webkit-details-marker{display:none;}
       .pn-btn:hover{border-color:var(--pn-azul);}
       .pn-btn-p{background:var(--pn-azul);border-color:var(--pn-azul);color:#fff;}
