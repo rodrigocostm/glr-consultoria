@@ -70,7 +70,16 @@
 
     // Rascunho da Expansão de canais (o anúncio que já vende em outro canal)
     const rasc = window._glrRascunhoAnuncio; window._glrRascunhoAnuncio = null;
-    if (rasc) {
+    if (rasc?.estado) { // cópia de anúncio (tela Copiar anúncios): produto, variações, categoria e ficha já montados
+      Object.assign(st, vazio(), { contas: [], carregandoContas: true, pub: null, arvore: {} });
+      const e = rasc.estado, m = rasc.alvo;
+      Object.assign(st.p, e.p || {});
+      st.fotos = (e.fotos || []).map((f, i) => ({ id: Date.now() + i, url: f.url || f }));
+      if (e.vars) st.vars = JSON.parse(JSON.stringify(e.vars));
+      if (MKTS[m]) { st.canal[m] = Object.assign(novoCanal(), JSON.parse(JSON.stringify(e.canal?.[m] || {})), { buscando: false, carregando: false, iaFicha: false }); st.sel = [`${m}:${rasc.conta}`]; st.prevMkt = m; }
+      st.origemRasc = rasc.origem || ''; st.copiaId = rasc.copia || null; st.pausado = rasc.pausado !== false;
+      st.passo = 5;
+    } else if (rasc) {
       Object.assign(st, vazio(), { contas: [], carregandoContas: true, pub: null, arvore: {} });
       Object.assign(st.p, { titulo: rasc.titulo || '', descricao: rasc.descricao || '', sku: rasc.sku || '', estoque: String(rasc.estoque ?? ''), peso: String(rasc.peso || ''), compr: String(rasc.compr || ''), larg: String(rasc.larg || ''), alt: String(rasc.alt || '') });
       st.fotos = (rasc.fotos || []).map((url, i) => ({ id: Date.now() + i, url }));
@@ -107,18 +116,22 @@
       st.carregandoContas = false;
       st.sel = st.sel.filter(k => contaPorKey(k));
       tudo();
+      // cópia de anúncio: a ficha veio resumida (só os campos preenchidos) — recarrega a completa sem perder o que já foi casado
+      for (const m of mktsSel()) { const cn = st.canal[m]; if (cn.cat && cn.fichaCompacta) completarFicha(m); else if (!cn.cat && st.copiaId && !cn.buscando) buscarCategoria(m); }
+    }
+    async function completarFicha(m) {
+      const cn = st.canal[m]; if (!cn.cat || !contaRef(m)) return;
+      cn.carregando = true; tudo();
+      try {
+        const f = await ADP[m].ficha(contaRef(m), cn.cat);
+        Object.assign(cn, { req: f.req, opt: f.opt, varAttrs: f.varAttrs || [], marcas: (f.marcas || []).length ? f.marcas : cn.marcas, marcaObrig: !!f.marcaObrig, fichaCompacta: false });
+      } catch (e) { cn.aviso = 'Não consegui recarregar a ficha técnica: ' + e.message; }
+      cn.carregando = false; tudo(); salvarDepois();
     }
 
     // ── Variações ───────────────────────────────────────────────
-    function combos() {
-      if (!st.vars.ativo) return [];
-      const eixos = st.vars.eixos.filter(e => e.nome.trim() && e.valores.length);
-      if (!eixos.length) return [];
-      let out = [[]];
-      for (const e of eixos) out = out.flatMap(c => e.valores.map(v => [...c, v]));
-      return out.map(vs => ({ chave: vs.join(' | '), valores: vs, eixos: eixos.map(e => e.nome), ...(st.vars.linhas[vs.join(' | ')] || {}) }));
-    }
-    const estoqueTotal = () => st.vars.ativo && combos().length ? combos().reduce((s, c) => s + (parseInt(c.estoque) || 0), 0) : parseInt(st.p.estoque) || 0;
+    const combos = () => GLRPublicar.combos(st);
+    const estoqueTotal = () => GLRPublicar.estoqueTotal(st);
 
     // ── Fotos e IA ──────────────────────────────────────────────
     function lerArquivos(files) {
@@ -217,16 +230,7 @@
           const d = dado(r);
           return (Array.isArray(d) ? d : d?.items || r.items || []).map(c => ({ id: c.category_id, nome: c.category_name, extra: c.domain_name || '' }));
         },
-        async ficha(conta, cat) {
-          const r = await MarketplaceAPI.call('category_attributes', { categoryId: cat.id, meliUserId: conta });
-          const d = dado(r), todos = Array.isArray(d) ? d : d?.items || r.items || [];
-          const norm = a => ({ id: a.id, nome: a.name, obrig: !!(a.tags?.required || a.tags?.catalog_required), tipo: Array.isArray(a.values) && a.values.length ? (a.tags?.multivalued ? 'multi' : 'lista') : (a.value_type === 'number_unit' || a.value_type === 'number') ? 'numero' : 'texto',
-            opcoes: (a.values || []).map(v => ({ id: v.id, nome: v.name })), unidades: (a.allowed_units || []).map(u => u.id), unidade: a.default_unit, dica: a.tooltip || a.hint || '', max: a.value_max_length });
-          const ok = todos.filter(a => !a.tags?.hidden && !a.tags?.read_only && !['SELLER_SKU', 'GTIN', 'EMPTY_GTIN_REASON'].includes(a.id));
-          const ehVar = a => a.tags?.variation_attribute || (a.tags?.allow_variations && !/^PACKAGE_/.test(a.id));
-          const obrig = a => a.tags?.required || a.tags?.catalog_required;
-          return { req: ok.filter(a => !ehVar(a) && obrig(a)).map(norm), opt: ok.filter(a => !ehVar(a) && !obrig(a)).map(norm), varAttrs: ok.filter(ehVar).map(norm) };
-        },
+        ficha: (conta, cat) => GLRPublicar.ficha('ml', conta, cat),
       },
       shopee: {
         async categorias(conta, q, manual) {
@@ -237,19 +241,7 @@
           const r = await MarketplaceAPI.call('shopee_recommend_category', { item_name: q, shopId: conta });
           return (dado(r)?.response?.category_id || r.response?.category_id || []).map(id => ({ id, nome: nomeDe(id), extra: caminho(id) }));
         },
-        async ficha(conta, cat) {
-          const [ra, rb] = await Promise.allSettled([
-            MarketplaceAPI.call('shopee_get_attributes', { shopId: conta, category_id: cat.id }),
-            MarketplaceAPI.call('shopee_get_brand_list', { shopId: conta, category_id: cat.id, offset: 0, page_size: 100, status: 1 }),
-          ]);
-          if (ra.status === 'rejected') throw ra.reason;
-          const arv = dado(ra.value)?.response?.list?.[0]?.attribute_tree || ra.value.response?.list?.[0]?.attribute_tree || [];
-          const pt = (x, d) => x?.multi_lang?.find(m => m.language === 'pt-BR')?.value || d;
-          const norm = a => { const ops = (a.attribute_value_list || []).map(v => ({ id: v.value_id, nome: pt(v, v.name) })); const un = a.attribute_info?.attribute_unit_list || [];
-            return { id: a.attribute_id, nome: pt(a, a.name), obrig: !!a.mandatory, tipo: ops.length ? (a.attribute_info?.input_type === 5 ? 'multi' : 'lista') : un.length ? 'numero' : 'texto', opcoes: ops, unidades: un, unidade: un[0], max: a.attribute_info?.max_value_count }; };
-          const b = rb.status === 'fulfilled' ? (dado(rb.value)?.response || rb.value.response || {}) : {};
-          return { req: arv.filter(a => a.mandatory).map(norm), opt: arv.filter(a => !a.mandatory).map(norm), varAttrs: [], marcas: b.brand_list || [], marcaObrig: !!b.is_mandatory };
-        },
+        ficha: (conta, cat) => GLRPublicar.ficha('shopee', conta, cat),
       },
       tiktok: {
         async categorias(conta, q) {
@@ -257,14 +249,7 @@
           const d = dado(r); const cam = d?.categories || []; const folha = cam.find(c => c.id === d?.leaf_category_id) || cam[cam.length - 1];
           return folha ? [{ id: d.leaf_category_id || folha.id, nome: folha.name || folha.local_name, extra: cam.slice(0, -1).map(c => c.name || c.local_name).join(' › ') }] : [];
         },
-        async ficha(conta, cat) {
-          const r = await MarketplaceAPI.call('tiktok_listing_schemas', { category_ids: cat.id, open_id: conta });
-          const sc = (dado(r)?.listing_schemas || r.listing_schemas || [])[0];
-          const todos = (sc?.fields || []).find(f => f.id === 'product_attribute')?.complex_values || [];
-          const obrig = a => a.rules?.some(x => x.type === 'REQUIRED' && x.value === 'true');
-          const norm = a => ({ id: a.id, nome: a.name, obrig: !!obrig(a), tipo: a.options?.length ? (a.rules?.some(x => x.type === 'MULTI_INPUT' && x.value === 'true') ? 'multi' : 'lista') : 'texto', opcoes: (a.options || []).map(o => ({ id: o.id, nome: o.name })) });
-          return { req: todos.filter(obrig).map(norm), opt: todos.filter(a => !obrig(a)).map(norm), varAttrs: [] };
-        },
+        ficha: (conta, cat) => GLRPublicar.ficha('tiktok', conta, cat),
       },
     };
     async function buscarCategoria(m, termo, manual) {
@@ -346,7 +331,7 @@
     }
     // unidade preferida quando não vem explícita: cm para medida, kg para peso
     const unidadeBoa = a => { const u = a.unidades || []; return u.find(x => x === 'cm') || u.find(x => x === 'kg') || a.unidade || u[0]; };
-    const preenchido = (cn, a) => { const v = cn.vals[a.id]; if (v == null || v === '') return false; if (Array.isArray(v)) return v.length > 0; if (typeof v === 'object') return !!v.num; return true; };
+    const preenchido = GLRPublicar.preenchido;
 
     // ── Preço, taxas e margem ───────────────────────────────────
     const aliquotaDe = m => { const al = lerJSON('glr_aliquotas', {}); const v = selDe(m).map(c => num(al[idConta(c)]) || 0); return { a: v.length ? Math.max(...v) : 0, varia: new Set(v).size > 1 }; };
@@ -424,39 +409,6 @@
     }
 
     // ── Publicação ──────────────────────────────────────────────
-    const nomeOpcao = (a, x) => a.opcoes.find(o => String(o.id) === String(x))?.nome || String(x);
-    function valsML(cn) {
-      const out = [];
-      for (const a of [...cn.req, ...cn.opt]) {
-        if (!preenchido(cn, a)) continue; const v = cn.vals[a.id];
-        if (a.tipo === 'numero') out.push({ id: a.id, value_name: `${v.num} ${v.unit || ''}`.trim() });
-        else if (a.tipo === 'lista') out.push({ id: a.id, value_name: nomeOpcao(a, v) });
-        else if (a.tipo === 'multi') out.push({ id: a.id, value_name: (Array.isArray(v) ? v : [v]).map(x => nomeOpcao(a, x)).join(', ') });
-        else out.push({ id: a.id, value_name: String(v) });
-      }
-      return out;
-    }
-    function valsShopee(cn) {
-      const out = [];
-      for (const a of [...cn.req, ...cn.opt]) {
-        if (!preenchido(cn, a)) continue; const v = cn.vals[a.id];
-        if (a.tipo === 'lista') out.push({ attribute_id: a.id, attribute_value_list: [{ value_id: parseInt(v, 10) }] });
-        else if (a.tipo === 'multi') out.push({ attribute_id: a.id, attribute_value_list: (Array.isArray(v) ? v : [v]).map(x => ({ value_id: parseInt(x, 10) })) });
-        else if (a.tipo === 'numero') out.push({ attribute_id: a.id, attribute_value_list: [{ value_unit: v.unit, original_value_name: String(v.num) }] });
-        else out.push({ attribute_id: a.id, attribute_value_list: [{ original_value_name: String(v) }] });
-      }
-      return out;
-    }
-    function valsTikTok(cn) {
-      const out = [];
-      for (const a of [...cn.req, ...cn.opt]) {
-        if (!preenchido(cn, a)) continue; const v = cn.vals[a.id];
-        if (a.tipo === 'lista') out.push({ id: a.id, values: [{ id: String(v), name: nomeOpcao(a, v) }] });
-        else if (a.tipo === 'multi') out.push({ id: a.id, values: (Array.isArray(v) ? v : [v]).map(x => ({ id: String(x), name: nomeOpcao(a, x) })) });
-        else out.push({ id: a.id, values: [{ name: String(v) }] });
-      }
-      return out;
-    }
     // fotos num endereço público (uma vez por foto; vale para todas as contas)
     async function fotosPublicas() {
       for (const f of st.fotos) {
@@ -469,108 +421,19 @@
       salvarDepois();
       return st.fotos.map(f => f.pub);
     }
-    const fotoDaVar = c => { const i = parseInt(c.foto); return isFinite(i) && st.fotos[i] ? st.fotos[i].pub || null : null; };
-    const precoVar = (m, c) => num(c.preco) || num(st.canal[m].preco);
-    const tituloDe = m => (st.canal[m].titulo || st.p.titulo).trim().slice(0, MKTS[m].tituloMax);
-    const PUB = {
-      async ml(conta) {
-        const cn = st.canal.ml, base = { meliUserId: conta, category_id: cn.cat.id, condition: st.p.condicao, listing_type_id: cn.tipo, description: st.p.descricao, ...(st.p.garantia ? { warranty: st.p.garantia } : {}) };
-        const attrsBase = valsML(cn);
-        attrsBase.push(st.p.gtin.trim() ? { id: 'GTIN', value_name: st.p.gtin.trim() } : { id: 'EMPTY_GTIN_REASON', value_name: 'O produto não tem código cadastrado' });
-        // contas no modelo de user products exigem family_name; as antigas, title
-        const criar = async corpo => {
-          try { return dado(await MarketplaceAPI.call('create_item', { ...corpo, family_name: tituloDe('ml') })); }
-          catch (e) { if (/family_name|title/i.test(e.message)) return dado(await MarketplaceAPI.call('create_item', { ...corpo, title: tituloDe('ml') })); throw e; }
-        };
-        const fotos = await fotosPublicas(), cs = combos();
-        const pics = l => l.map(u => ({ source: u }));
-        if (!cs.length) {
-          const r = await criar({ ...base, price: num(cn.preco), available_quantity: parseInt(st.p.estoque) || 0, pictures: pics(fotos), attributes: [...attrsBase, ...(st.p.sku ? [{ id: 'SELLER_SKU', value_name: st.p.sku }] : [])] });
-          return { id: r.id, link: r.permalink, txt: r.id };
-        }
-        const ids = []; let link = null;
-        for (const c of cs) {
-          const va = c.valores.map((v, i) => cn.mapaEixo[i] ? { id: cn.mapaEixo[i], value_name: v } : null).filter(Boolean);
-          const capa = fotoDaVar(c);
-          const r = await criar({ ...base, price: precoVar('ml', c), available_quantity: parseInt(c.estoque) || 0, pictures: pics(capa ? [capa, ...fotos.filter(u => u !== capa)] : fotos), attributes: [...attrsBase, ...va, ...(c.sku ? [{ id: 'SELLER_SKU', value_name: c.sku }] : [])] });
-          ids.push(r.id); link = link || r.permalink;
-        }
-        return { id: ids[0], link, txt: `${ids.length} anúncios da mesma família (${ids.join(', ')})` };
-      },
-      async shopee(conta) {
-        const cn = st.canal.shopee, cs = combos();
-        const marca = cn.marcas.find(b => String(b.brand_id) === String(cn.marcaId));
-        // Shopee: cada foto sobe na loja de destino (shopee_upload_image) e vira image_id
-        const urls = await fotosPublicas(), ids = [];
-        for (const u of urls.slice(0, 9)) {
-          const up = dado(await MarketplaceAPI.call('shopee_upload_image', { shopId: conta, image_url: u }));
-          const id = up?.response?.image_info?.image_id || up?.image_info?.image_id || up?.image_id || up?.response?.image_id;
-          if (id) ids.push(id);
-        }
-        if (!ids.length) throw new Error('a Shopee não aceitou nenhuma foto');
-        const body = { shopId: conta, item_name: tituloDe('shopee'), description: st.p.descricao, category_id: parseInt(cn.cat.id, 10), original_price: num(cn.preco), stock: estoqueTotal(), condition: st.p.condicao === 'used' ? 'USED' : 'NEW', image: { image_id_list: ids } };
-        if (st.p.sku) body.item_sku = st.p.sku; if (st.p.gtin.trim()) body.gtin_code = st.p.gtin.trim();
-        if (num(st.p.peso)) body.weight = num(st.p.peso);
-        if ([st.p.compr, st.p.larg, st.p.alt].every(x => num(x) > 0)) body.dimension = { package_length: num(st.p.compr), package_width: num(st.p.larg), package_height: num(st.p.alt) };
-        body.brand = marca ? { brand_id: marca.brand_id, original_brand_name: marca.original_brand_name } : { brand_id: 0, original_brand_name: 'NoBrand' };
-        const at = valsShopee(cn); if (at.length) body.attribute_list = at;
-        const r = dado(await MarketplaceAPI.call('shopee_create_item', body));
-        const itemId = r?.response?.item_id || r?.item_id;
-        const link = itemId ? `https://shopee.com.br/product/${conta}/${itemId}` : null;
-        if (!cs.length || !itemId) return { id: itemId, link, txt: String(itemId || 'criado') };
-        const eixos = st.vars.eixos.filter(e => e.nome.trim() && e.valores.length);
-        try {
-          await MarketplaceAPI.call('shopee_init_variation', { shopId: conta, params: {
-            item_id: itemId,
-            tier_variation: eixos.map(e => ({ name: e.nome.slice(0, 14), option_list: e.valores.map(v => ({ option: v.slice(0, 20) })) })),
-            model: cs.map(c => ({ tier_index: c.valores.map((v, i) => eixos[i].valores.indexOf(v)), original_price: precoVar('shopee', c), model_sku: c.sku || '', seller_stock: [{ stock: parseInt(c.estoque) || 0 }] })),
-          } });
-          return { id: itemId, link, txt: `${itemId} · ${cs.length} variações` };
-        } catch (e) { return { id: itemId, link, txt: `${itemId} — criado, mas as variações falharam: ${e.message}. Ajuste no painel da Shopee.`, aviso: true }; }
-      },
-      async tiktok(conta) {
-        const cn = st.canal.tiktok, cs = combos();
-        const wr = dado(await MarketplaceAPI.call('tiktok_get_warehouses', { open_id: conta }));
-        const vend = (wr?.warehouses || []).filter(w => w.type === 'SALES_WAREHOUSE'); const wh = (vend.find(w => w.is_default) || vend[0])?.id;
-        if (!wh) throw new Error('a loja não tem armazém de vendas ativo');
-        const imagens = [];
-        for (const u of (await fotosPublicas()).slice(0, 9)) {
-          let up = await MarketplaceAPI.call('tiktok_upload_image', { open_id: conta, image_url: u, use_case: 'MAIN_IMAGE' }).then(dado).catch(() => null);
-          if (!up?.uri) { const f = st.fotos.find(x => x.pub === u); const b64 = f ? await reduzir(f.url, 1200) : null; if (b64) up = dado(await MarketplaceAPI.call('tiktok_upload_image', { open_id: conta, image_base64: b64, use_case: 'MAIN_IMAGE' })); }
-          if (up?.uri) imagens.push({ uri: up.uri });
-        }
-        if (!imagens.length) throw new Error('nenhuma foto foi aceita');
-        const sku = (c, preco, q) => ({ seller_sku: c?.sku || st.p.sku || undefined, price: { amount: String(preco), currency: 'BRL' }, inventory: [{ warehouse_id: wh, quantity: q }], ...(st.p.gtin.trim() && !c ? { identifier_code: { code: st.p.gtin.trim() } } : {}), ...(c ? { sales_attributes: c.valores.map((v, i) => ({ name: c.eixos[i], value_name: v })) } : {}) });
-        const body = { title: tituloDe('tiktok'), description: h(st.p.descricao).replace(/\n/g, '<br>'), category_id: cn.cat.id, main_images: imagens,
-          package_weight: { value: String(num(st.p.peso) || 0), unit: 'KILOGRAM' }, package_dimensions: { length: String(num(st.p.compr) || 0), width: String(num(st.p.larg) || 0), height: String(num(st.p.alt) || 0), unit: 'CENTIMETER' },
-          skus: cs.length ? cs.map(c => sku(c, precoVar('tiktok', c), parseInt(c.estoque) || 0)) : [sku(null, num(cn.preco), parseInt(st.p.estoque) || 0)] };
-        const at = valsTikTok(cn); if (at.length) body.product_attributes = at;
-        const r = dado(await MarketplaceAPI.call('tiktok_create_product', { open_id: conta, body }));
-        return { id: r?.product_id, link: null, txt: String(r?.product_id || 'criado') };
-      },
-    };
+    // publicação: motor comum (js/anuncio-publicar.js), o mesmo da tela Copiar anúncios
+    const PUB = Object.fromEntries(Object.keys(MKTS).map(m => [m, conta => GLRPublicar.publicar(m, conta, st, { fotosPublicas, reduzir, pausado: !!st.pausado })]));
     function pendencias() {
-      const out = [];
-      if (!st.fotos.length) out.push({ passo: 1, t: 'Adicione pelo menos uma foto' });
-      if (!st.p.titulo.trim()) out.push({ passo: 1, t: 'Escreva o título' });
-      if (!st.p.descricao.trim()) out.push({ passo: 1, t: 'Escreva a descrição' });
-      if (st.vars.ativo && !combos().length) out.push({ passo: 2, t: 'Informe os valores das variações (ou desligue)' });
-      if (!st.vars.ativo && String(st.p.estoque).trim() === '') out.push({ passo: 1, t: 'Informe o estoque' });
+      const out = GLRPublicar.pendencias(st, mktsSel());
       if (!st.sel.length) out.push({ passo: 3, t: 'Escolha onde publicar' });
-      for (const m of mktsSel()) {
-        const cn = st.canal[m], M = MKTS[m];
-        if (!cn.cat) out.push({ passo: 3, t: `${M.nome}: escolha a categoria` });
-        else if (cn.req.some(a => !preenchido(cn, a))) out.push({ passo: 3, t: `${M.nome}: ${cn.req.filter(a => !preenchido(cn, a)).length} campo(s) obrigatório(s) da ficha`, leve: true });
-        if (!(num(cn.preco) > 0)) out.push({ passo: 4, t: `${M.nome}: informe o preço` });
-        if (m === 'ml' && cn.cat && combos().length && st.vars.eixos.some((e, i) => e.valores.length && !cn.mapaEixo[i])) out.push({ passo: 3, t: 'Mercado Livre: ligue cada variação a um campo do ML (ex.: Cor → Cor)' });
-        if (m === 'shopee' && cn.cat && cn.marcaObrig && !cn.marcaId) out.push({ passo: 3, t: 'Shopee: escolha a marca (obrigatória nessa categoria)' });
-        if ((m === 'tiktok' || m === 'shopee') && ![st.p.peso, st.p.compr, st.p.larg, st.p.alt].every(x => num(x) > 0)) out.push({ passo: 1, t: `${M.nome}: peso e medidas da embalagem são obrigatórios` });
-      }
-      return out;
+      return out.sort((x, y) => x.passo - y.passo);
     }
     async function rodarUma(l) {
       l.status = 'enviando'; l.msg = ''; tudo();
-      try { const r = await PUB[l.mkt](l.key.slice(l.key.indexOf(':') + 1)); Object.assign(l, { status: r.aviso ? 'aviso' : 'ok', msg: r.txt, link: r.link }); }
+      try {
+        const r = await PUB[l.mkt](l.key.slice(l.key.indexOf(':') + 1)); Object.assign(l, { status: r.aviso ? 'aviso' : 'ok', msg: r.txt, link: r.link });
+        if (st.copiaId && window.GLRCopia) window.GLRCopia.marcarPublicado(st.copiaId, r, !!st.pausado);
+      }
       catch (e) { Object.assign(l, { status: 'erro', msg: e.message || String(e) }); }
       tudo();
     }
@@ -579,7 +442,7 @@
       if (bloq.length) { st.passo = bloq[0].passo; tudo(); aviso(bloq[0].t); return; }
       const leves = pend.filter(p => p.leve);
       const lista = st.sel.map(contaPorKey).filter(Boolean);
-      if (!(await GLR.confirmar(`Publicar em ${lista.length} conta(s)?\n\n${lista.map(c => `• ${MKTS[MKT_DE(c.marketplace)].nome} — ${nomeConta(c)}`).join('\n')}${leves.length ? `\n\nAtenção: ${leves.map(l => l.t).join('; ')}. O marketplace pode recusar.` : ''}\n\nOs anúncios são criados de verdade nas contas.`))) return;
+      if (!(await GLR.confirmar(`Publicar em ${lista.length} conta(s)?\n\n${lista.map(c => `• ${MKTS[MKT_DE(c.marketplace)].nome} — ${nomeConta(c)}`).join('\n')}${leves.length ? `\n\nAtenção: ${leves.map(l => l.t).join('; ')}. O marketplace pode recusar.` : ''}\n\n${st.pausado ? 'Os anúncios são criados nas contas e ficam fora do ar (ML pausado, Shopee despublicado, TikTok em rascunho).' : 'Os anúncios são criados de verdade nas contas e já entram no ar.'}`))) return;
       st.pub = { rodando: true, linhas: lista.map(c => ({ key: contaKey(c), mkt: MKT_DE(c.marketplace), nome: nomeConta(c), status: 'fila' })) };
       tudo();
       for (const l of st.pub.linhas) await rodarUma(l);
@@ -763,6 +626,7 @@
             <div>${selDe(m).length} conta(s) · ${h(st.canal[m].cat?.nome || 'sem categoria')}</div><div>${mg ? `${R$(mg.preco)} · lucro ${R$(mg.lucro)} (${pct(mg.margem)})` : 'sem preço'}</div><div>${combos().length ? `${combos().length} variações · estoque ${estoqueTotal()}` : `estoque ${estoqueTotal()}`}</div></div>`; }).join('') || '<div class="ca-dica">Nenhuma conta escolhida.</div>'}</div></section>
         ${st.pub && !st.pub.rodando ? '' : `<section class="ca-bloco"><h4>${pend.length ? 'Antes de publicar' : 'Tudo pronto'}</h4>
           ${pend.length ? `<ul class="ca-pend">${pend.map(p => `<li class="${p.leve ? 'leve' : ''}"><a href="javascript:_ca.ir(${p.passo})">${h(p.t)}</a>${p.leve ? ' <em>recomendado</em>' : ''}</li>`).join('')}</ul>` : '<p class="ca-dica">Confira a prévia de cada canal ao lado e publique.</p>'}
+          ${window._portalConfig ? '' : `<label class="ca-pausado"><input type="checkbox" ${st.pausado ? 'checked' : ''} onchange="_ca.pausado(this.checked)"> <span><b>Criar fora do ar para revisar no canal</b><small>Mercado Livre: criado e pausado logo em seguida · Shopee: criado e despublicado logo em seguida · TikTok: salvo como rascunho. Você ativa no painel do canal depois de conferir.</small></span></label>`}
           <button class="btn btn-primary ca-publicar" ${st.pub?.rodando || pend.some(p => !p.leve) ? 'disabled' : ''} onclick="_ca.publicar()">${st.pub?.rodando ? 'Publicando…' : `Publicar em ${st.sel.length} conta(s)`}</button>
         </section>`}`;
     }
@@ -886,16 +750,18 @@
       ir(n) { st.passo = Math.max(1, Math.min(5, n)); if (st.passo === 4 && mktsSel().includes('ml')) consultarTaxaML(); tudo(); salvarDepois(); window.scrollTo({ top: 0, behavior: 'smooth' }); },
       publicar, republicar,
       limparPub() { st.pub = null; tudo(); },
+      pausado(v) { st.pausado = !!v; salvarDepois(); },
       novo() { if (st.pub?.rodando) return; clearTimeout(tSalvar); try { localStorage.removeItem(K_RASC); } catch (e) {} idb('readwrite', os => os.delete('rascunho')).catch(() => {}).finally(() => { window._caSt = null; Router.resolve(); }); },
       async zerar() { if (st.pub?.rodando) return; if (!(await GLR.confirmar('Apagar este rascunho e começar do zero?', { perigo: true }))) return; window._ca.novo(); },
     };
 
     el.innerHTML = `<div class="page ca">
-      <div class="ca-head"><div><h1>Criar anúncio</h1><p>Monte o produto uma vez e publique no Mercado Livre, na Shopee e no TikTok Shop — em quantas contas quiser. O rascunho fica salvo neste navegador.${st.origemRasc ? ` <b>Rascunho da Expansão de canais</b> (${h(st.origemRasc)}): confira categoria, ficha e preço.` : ''}</p></div>
+      <div class="ca-head"><div><h1>Criar anúncio</h1><p>Monte o produto uma vez e publique no Mercado Livre, na Shopee e no TikTok Shop — em quantas contas quiser. O rascunho fica salvo neste navegador.${st.origemRasc ? ` <b>${st.copiaId ? 'Cópia de anúncio' : 'Rascunho da Expansão de canais'}</b> (${h(st.origemRasc)}): confira categoria, ficha e preço.` : ''}</p></div>
         <button class="btn btn-secondary btn-sm" onclick="_ca.zerar()">Começar do zero</button></div>
       <div id="ca-root"><nav class="ca-passos" aria-label="Etapas"></nav><div class="ca-corpo"><div class="ca-main"></div><aside class="ca-lado" aria-label="Prévia e nota"></aside></div></div>
       <div id="ca-aviso" role="status" aria-live="polite"></div>
       <style>
+        .ca-pausado{display:flex;gap:10px;align-items:flex-start;margin:4px 0 12px;font-size:13px;cursor:pointer}.ca-pausado input{margin-top:3px}.ca-pausado small{display:block;color:var(--text-muted);font-size:11.5px;margin-top:2px}
         .ca-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-end;flex-wrap:wrap;margin-bottom:16px}.ca-head h1{margin:0;font-size:22px;letter-spacing:-.02em}.ca-head p{margin:4px 0 0;color:var(--text-secondary);font-size:13px;max-width:80ch}
         .ca-passos{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-bottom:16px}
         .ca-passos button{display:grid;grid-template-columns:28px 1fr;column-gap:8px;text-align:left;background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:10px 12px;cursor:pointer;font:inherit;color:var(--text-primary)}
