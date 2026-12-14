@@ -11,8 +11,19 @@ const MarketplaceAPI = {
     return window._portalConfig ? 'portal' : 'server';
   },
 
+  // Loja desconectada (a base já sabe): não chama a Tiops — a resposta seria só o erro
+  // e a ação contaria na cota. As telas de conexão continuam podendo testar a loja.
+  _recusarDesconectada(params) {
+    const idLoja = params?.shopId ?? params?.shop_id ?? params?.meliUserId ?? params?.meli_user_id;
+    if (idLoja == null || !window.BaseDados?.desconectada) return;
+    const tela = typeof Router !== 'undefined' ? String(Router.currentPage || '') : '';
+    if (/^(integracoes|conexoes|saude-api|sistema|diagnostico)$/.test(tela)) return;
+    if (window.BaseDados.desconectada(idLoja)) throw new Error('Loja desconectada no conector. Reconecte em Integrações.');
+  },
+
   // Portal e equipe: o servidor confere o papel. No portal, só as contas vinculadas.
   async _callPortal(action, params) {
+    this._recusarDesconectada(params);
     const { data: sess } = await _sb.auth.getSession();
     const token = sess?.session?.access_token || '';
     if (!token) throw new Error('Sessão expirada. Entre novamente.');

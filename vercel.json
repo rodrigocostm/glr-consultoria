@@ -70,6 +70,11 @@
   },
   "headers": [
     {
+      "source": "/(js|css)/(.*)",
+      "has": [{ "type": "query", "key": "v" }],
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=0, stale-while-revalidate=604800" }]
+    },
+    {
       "source": "/metodo-glr",
       "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }]
     },
