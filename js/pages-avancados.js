@@ -16,6 +16,11 @@ const _projecaoDetalhe = (params, el) => {
   let projecoes = [];
   try { projecoes = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch(e) {}
   let ocultarGLR = false;
+  // Preferência visual desta aba, fora dos dados salvos da projeção.
+  const chaveOcultarAds = 'glr_proj_ocultar_ads';
+  let ocultarAds = false;
+  try { ocultarAds = sessionStorage.getItem(chaveOcultarAds) === '1'; } catch (e) {}
+  const acaoAds = () => ocultarAds ? 'Mostrar Ads' : 'Ocultar Ads';
 
   // ── Determina qual cliente/projeção está ativa ─────────────────
   // Prioridade: param da URL > última projeção salva > primeiro cliente cadastrado
@@ -598,7 +603,8 @@ const _projecaoDetalhe = (params, el) => {
     const indices = G.map((g, i) => i).filter(i => !_pnPlataformaDiaria ? !G[i].conta
       : G[i].id === _pnPlataformaDiaria || (G[i].conta && G[i].mkt === _pnPlataformaDiaria));
     const moeda = (v, parcial) => v == null ? '<span class="pn-mut">sem dados</span>' : `${v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}${parcial ? '<small class="pn-diario-parcial">parcial</small>' : ''}`;
-    const celulas = v => `<td>${moeda(v.fat, v.parcialFat)}</td><td>${moeda(v.ads, v.parcialAds)}</td><td>${v.tacos == null ? '<span class="pn-mut" title="TACOS exige faturamento positivo e cobertura de vendas e ADS de todas as contas">—</span>' : v.tacos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%'}</td>`;
+    const celulas = v => `<td>${moeda(v.fat, v.parcialFat)}</td>` + (ocultarAds ? '' :
+      `<td>${moeda(v.ads, v.parcialAds)}</td><td>${v.tacos == null ? '<span class="pn-mut" title="TACOS exige faturamento positivo e cobertura de vendas e ADS de todas as contas">—</span>' : v.tacos.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '%'}</td>`);
     const hoje = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10);
     // meta do mês do cliente ÷ dias do mês = meta do dia (vale para o Geral)
     const db = projecaoAtiva.dataBase, diasMes = new Date(Number(db.slice(0, 4)), Number(db.slice(5, 7)), 0).getDate();
@@ -622,15 +628,23 @@ const _projecaoDetalhe = (params, el) => {
           : chip('Meta do mês', '<span class="pn-mut">não definida</span>')}
       </div>`;
     const opcoes = G.map(g => `<option value="${_pnEsc(g.id)}" ${_pnPlataformaDiaria === g.id ? 'selected' : ''}>${g.conta ? '\u2003' + _pnEsc(g.nome.split(' · ').slice(1).join(' · ')) : _pnEsc(g.nome)}</option>`).filter((o, i) => G[i].id !== 'geral').join('');
-    return `<section class="card pn-diario" aria-label="Faturamento e TACOS por dia">
-      <div class="pn-diario-top"><div><div class="pn-graf-t">Dia a dia · faturamento e TACOS</div><div class="pn-sub">Do início do mês até a data base. TACOS = ADS do dia ÷ faturamento do dia.</div></div>
+    const subtitulo = 'Do início do mês até a data base.' + (ocultarAds ? '' : ' TACOS = ADS do dia ÷ faturamento do dia.');
+    const colunasAds = ocultarAds ? '' : '<th scope="col">ADS</th><th scope="col">TACOS</th>';
+    const mediaDiaria = i => {
+      const m = media(i), dias = m ? `${m.n} dia${m.n > 1 ? 's' : ''} fechado${m.n > 1 ? 's' : ''}` : '';
+      return `<td>${m ? moeda(m.fat) : '<span class="pn-mut">—</span>'}${ocultarAds && dias ? `<div class="pn-mut">${dias}</div>` : ''}</td>`
+        + (ocultarAds ? '' : `<td colspan="2" class="pn-mut" style="text-align:left">${dias}</td>`)
+        + (comMeta(i) ? `<td>${m ? pctMeta(m.fat) : '—'}</td>` : '');
+    };
+    return `<section class="card pn-diario" aria-label="${ocultarAds ? 'Faturamento por dia' : 'Faturamento e TACOS por dia'}">
+      <div class="pn-diario-top"><div><div class="pn-graf-t">Dia a dia · faturamento${ocultarAds ? '' : ' e TACOS'}</div><div class="pn-sub">${subtitulo}</div></div>
       <label class="pn-mut">Plataforma / conta <select class="pn-btn" onchange="window._pnFiltrarDiario(this.value)"><option value="" ${!_pnPlataformaDiaria ? 'selected' : ''}>Geral e plataformas</option>${opcoes}</select></label></div>
       ${resumo}
-      <div class="pn-diario-scroll"><table class="pn-diario-tab" data-todas-colunas><thead><tr><th rowspan="2" scope="col">Dia</th>${indices.map(i => `<th colspan="${comMeta(i) ? 4 : 3}" scope="colgroup">${_pnEsc(G[i].nome)}</th>`).join('')}</tr><tr>${indices.map(i => '<th scope="col">Faturamento</th><th scope="col">ADS</th><th scope="col">TACOS</th>' + (comMeta(i) ? '<th scope="col" title="Faturamento do dia ÷ meta do dia">% meta</th>' : '')).join('')}</tr></thead>
+      <div class="pn-diario-scroll"><table class="pn-diario-tab" data-todas-colunas><thead><tr><th rowspan="2" scope="col">Dia</th>${indices.map(i => `<th colspan="${(ocultarAds ? 1 : 3) + (comMeta(i) ? 1 : 0)}" scope="colgroup">${_pnEsc(G[i].nome)}</th>`).join('')}</tr><tr>${indices.map(i => '<th scope="col">Faturamento</th>' + colunasAds + (comMeta(i) ? '<th scope="col" title="Faturamento do dia ÷ meta do dia">% meta</th>' : '')).join('')}</tr></thead>
       <tbody>${dados.dias.map(d => `<tr><th scope="row">${d.iso.slice(8)}/${d.iso.slice(5, 7)}${d.iso === hoje ? '<small class="pn-diario-parcial">em andamento</small>' : ''}</th>${indices.map(i => celulas(d.valores[i]) + (comMeta(i) ? `<td>${pctMeta(d.valores[i].fat)}</td>` : '')).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><th scope="row">Total do período</th>${indices.map(i => celulas(dados.totais[i]) + (comMeta(i) ? `<td>${dados.totais[i].fat != null ? pctMeta(dados.totais[i].fat / dados.dias.length) : '—'}</td>` : '')).join('')}</tr>
-      <tr class="pn-diario-media"><th scope="row">Média por dia${metaDia != null ? `<small class="pn-diario-parcial" style="color:var(--text-muted)">meta/dia ${fmt(metaDia)}</small>` : ''}</th>${indices.map(i => { const m = media(i); return `<td>${m ? moeda(m.fat) : '<span class="pn-mut">—</span>'}</td><td colspan="2" class="pn-mut" style="text-align:left">${m ? `${m.n} dia${m.n > 1 ? 's' : ''} fechado${m.n > 1 ? 's' : ''}` : ''}</td>` + (comMeta(i) ? `<td>${m ? pctMeta(m.fat) : '—'}</td>` : ''); }).join('')}</tr></tfoot></table></div>
-      <div class="pn-sub" style="margin-top:10px;">Dados da base sincronizada. “Parcial” indica contas sem cobertura; “sem dados” indica ausência de histórico. TACOS fica em branco quando falta cobertura ou não há faturamento. Meta do dia = meta do mês ÷ dias do mês; a média por dia usa só os dias já fechados.</div>
+      <tr class="pn-diario-media"><th scope="row">Média por dia${metaDia != null ? `<small class="pn-diario-parcial" style="color:var(--text-muted)">meta/dia ${fmt(metaDia)}</small>` : ''}</th>${indices.map(mediaDiaria).join('')}</tr></tfoot></table></div>
+      <div class="pn-sub" style="margin-top:10px;">Dados da base sincronizada. “Parcial” indica contas sem cobertura; “sem dados” indica ausência de histórico.${ocultarAds ? '' : ' TACOS fica em branco quando falta cobertura ou não há faturamento.'} Meta do dia = meta do mês ÷ dias do mês; a média por dia usa só os dias já fechados.</div>
     </section>`;
   }
   window._pnFiltrarDiario = valor => { _pnPlataformaDiaria = valor; renderTabela(); };
@@ -746,10 +760,10 @@ const _projecaoDetalhe = (params, el) => {
         <div class="pn-barra-leg"><span><i style="background:var(--pn-azul)"></i>Faturado ${pctFat.toFixed(0)}% da projeção</span><span><i class="pn-tick"></i>${pctMes.toFixed(0)}% do mês passado</span></div>
       </div>
 
-      <div class="pn-kpis">
+      <div class="pn-kpis${ocultarAds ? ' pn-kpis-sem-ads' : ''}">
         <div class="pn-kpi"><div class="pn-rot">Vendas projetadas</div><div class="pn-val">${Math.round(tot.vendasProj).toLocaleString('pt-BR')}</div><div class="pn-sub">${Math.round(tot.vendas).toLocaleString('pt-BR')} até agora${tot.ticket ? ` · ticket ${_pnFmt0(tot.ticket)}` : ''}</div></div>
-        <div class="pn-kpi"><div class="pn-rot">ADS projetado</div><div class="pn-val"${corTeto(tot.tacos, teto)}>${tot.adsProj > 0 ? _pnFmt0(tot.adsProj) : '—'}</div><div class="pn-sub">${tot.ads > 0 ? `${_pnFmt0(tot.ads)} investidos até agora` : 'sem ADS no período'}</div></div>
-        <div class="pn-kpi"><div class="pn-rot">TACOS</div><div class="pn-val"${corTeto(tot.tacos, teto)}>${tot.tacos != null ? tot.tacos.toFixed(1).replace('.', ',') + '%' : '—'}</div><div class="pn-sub">ADS ÷ faturamento${teto ? ` · ${tetoTxt}${tot.tacos != null ? (tot.tacos <= teto ? ' (dentro)' : ' (acima)') : ''}` : ' · sem teto no Plano de ação'}</div></div>
+        ${ocultarAds ? '' : `<div class="pn-kpi"><div class="pn-rot">ADS projetado</div><div class="pn-val"${corTeto(tot.tacos, teto)}>${tot.adsProj > 0 ? _pnFmt0(tot.adsProj) : '—'}</div><div class="pn-sub">${tot.ads > 0 ? `${_pnFmt0(tot.ads)} investidos até agora` : 'sem ADS no período'}</div></div>
+        <div class="pn-kpi"><div class="pn-rot">TACOS</div><div class="pn-val"${corTeto(tot.tacos, teto)}>${tot.tacos != null ? tot.tacos.toFixed(1).replace('.', ',') + '%' : '—'}</div><div class="pn-sub">ADS ÷ faturamento${teto ? ` · ${tetoTxt}${tot.tacos != null ? (tot.tacos <= teto ? ' (dentro)' : ' (acima)') : ''}` : ' · sem teto no Plano de ação'}</div></div>`}
       </div>
 
       <div class="pn-graficos">
@@ -768,11 +782,11 @@ const _projecaoDetalhe = (params, el) => {
               ${l.p.contaId ? '' : `<button class="pn-x" onclick="removePlat(${l.i})" title="Remover esta fonte">✕</button>`}
             </div>
             <div class="pn-conta-num"><div><div class="pn-rot">Projeção</div><div class="pn-val">${_pnFmt0(l.proj)}</div></div><div style="text-align:right">${chip(`vs ${_pnEsc(m1Nome)}`, l.evo)}</div></div>
-            <div class="pn-conta-grid">
+            <div class="pn-conta-grid${ocultarAds ? ' pn-conta-grid-sem-ads' : ''}">
               <div><span>Até agora</span><b>${l.base ? _pnFmt0(l.fat) : inp(l.i, 'fatBase', l.p.fatBase, '0,00')}</b></div>
               <div><span>Vendas</span><b>${l.base ? Math.round(l.vendas).toLocaleString('pt-BR') : inp(l.i, 'vendasBase', l.p.vendasBase)}</b></div>
-              <div><span>ADS</span><b${l.base && l.ads ? corTeto(l.tacos, tetoDe(l)) : ''}>${l.base && l.ads ? _pnFmt0(l.ads) : l.base ? '—' : inp(l.i, 'adsBase', l.p.adsBase, '0,00')}</b></div>
-              <div title="${tetoDe(l) ? (tetoCli ? 'Teto de ADS do cliente (Plano de ação)' : 'Meta de TACOS do agente de ADS desta conta — defina o teto do cliente no Plano de ação') : 'Defina o teto de ADS no Plano de ação'}"><span>TACOS</span><b${corTeto(l.tacos, tetoDe(l))}>${l.tacos != null ? l.tacos.toFixed(1).replace('.', ',') + '%' : '—'}</b>${tetoDe(l) && l.tacos != null ? `<small class="pn-teto">${fmtTeto(tetoDe(l))}</small>` : ''}</div>
+              ${ocultarAds ? '' : `<div><span>ADS</span><b${l.base && l.ads ? corTeto(l.tacos, tetoDe(l)) : ''}>${l.base && l.ads ? _pnFmt0(l.ads) : l.base ? '—' : inp(l.i, 'adsBase', l.p.adsBase, '0,00')}</b></div>
+              <div title="${tetoDe(l) ? (tetoCli ? 'Teto de ADS do cliente (Plano de ação)' : 'Meta de TACOS do agente de ADS desta conta — defina o teto do cliente no Plano de ação') : 'Defina o teto de ADS no Plano de ação'}"><span>TACOS</span><b${corTeto(l.tacos, tetoDe(l))}>${l.tacos != null ? l.tacos.toFixed(1).replace('.', ',') + '%' : '—'}</b>${tetoDe(l) && l.tacos != null ? `<small class="pn-teto">${fmtTeto(tetoDe(l))}</small>` : ''}</div>`}
             </div>
             <div class="pn-conta-meses">${[['marco', l.m3, projecaoAtiva.labelM3 || _labelM3Default], ['abril', l.m2, projecaoAtiva.labelM2 || _labelM2Default], ['maio', l.m1, projecaoAtiva.labelM1 || _labelM1Default]].map(([campo, v, lb]) => `<div><span>${_pnEsc(lb.split(' ')[0].slice(0, 3))}</span>${l.base ? `<b>${v ? _pnFmt0(v) : '—'}</b>` : inp(l.i, campo, l.p[campo], '0,00')}</div>`).join('')}</div>
           </div>`; }).join('') || '<div class="card pn-vazio">Nenhuma conta nesta projeção. Use <b>Vincular contas</b> para puxar os números da base automática.</div>'}
@@ -795,6 +809,7 @@ const _projecaoDetalhe = (params, el) => {
         </div>
       </div>
       <div class="pn-head-r">
+        <button type="button" class="pn-btn" data-pn-toggle-ads aria-controls="pn-conteudo">${acaoAds()}</button>
         <button class="pn-btn" onclick="abrirVinculoProjecao()">Vincular contas</button>
         <details class="pn-mais"><summary class="pn-btn">⋯ Mais</summary>
           <div class="pn-menu">
@@ -819,6 +834,14 @@ const _projecaoDetalhe = (params, el) => {
       <textarea id="proj-obs" class="form-textarea" placeholder="Contexto do mês, eventos, campanhas, rupturas de estoque…" style="min-height:70px;">${_pnEsc(projecaoAtiva.obs || '')}</textarea>
     </div>
   </div>`;
+  const btnAds = el.querySelector('[data-pn-toggle-ads]');
+  btnAds.addEventListener('click', () => {
+    if (!_atual()) return;
+    ocultarAds = !ocultarAds;
+    try { sessionStorage.setItem(chaveOcultarAds, ocultarAds ? '1' : '0'); } catch (e) {}
+    btnAds.textContent = acaoAds();
+    renderTabela();
+  });
   // cliente em foco (barra de cima): o seletor de cliente da projeção some e fica o nome dele
   if (String(clienteIdAtivo) === String(GLR.ctx?.cliente?.() || '')) GLR.ctx.ajustarSeletor?.(document.getElementById('sel-cliente'), { cliente: true, disparar: false });
 
@@ -885,6 +908,7 @@ const _projecaoDetalhe = (params, el) => {
       .pn-barra-leg i{width:10px;height:10px;border-radius:3px;display:inline-block;}
       .pn-barra-leg .pn-tick{width:2px;height:12px;background:var(--text-primary);opacity:.55;border-radius:1px;}
       .pn-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:var(--space-3);margin-bottom:14px;}
+      .pn-kpis-sem-ads{grid-template-columns:1fr;}
       @media (max-width:900px){.pn-kpis{grid-template-columns:1fr;}.pn-big{font-size:var(--fs-6);}}
       .pn-kpi{background:var(--bg-card);border:1px solid var(--border);border-radius:14px;padding:14px 16px;}
       .pn-val{font-size:var(--fs-5);font-weight:800;color:var(--text-primary);font-variant-numeric:tabular-nums;margin:2px 0;}
@@ -908,6 +932,7 @@ const _projecaoDetalhe = (params, el) => {
       .pn-conta-num .pn-val{font-size:var(--fs-6);letter-spacing:-.5px;}
       .pn-conta-num .pn-chip{font-size:var(--fs-4);padding:7px 11px;}
       .pn-conta-grid,.pn-conta-meses{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);}
+      .pn-conta-grid-sem-ads{grid-template-columns:repeat(2,1fr);}
       .pn-conta-meses{grid-template-columns:repeat(3,1fr);border-top:1px solid var(--border);padding-top:14px;margin-top:14px;}
       .pn-conta-grid>div,.pn-conta-meses>div{background:var(--bg-card-hover);border-radius:10px;padding:9px 11px;}
       .pn-conta-grid span,.pn-conta-meses span{display:block;color:var(--text-muted);font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.4px;margin-bottom:2px;}

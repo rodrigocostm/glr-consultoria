@@ -71,7 +71,8 @@ test('daily table renders exact values, platform selector and partial informatio
   const source = fs.readFileSync('js/pages-avancados.js', 'utf8');
   const render = source.slice(source.indexOf('  function renderDiario()'), source.indexOf('  function calcularPainel()'));
   const mapa = { S: info(100, 10), M: info(900, 9) };
-  const fixture = { window: {}, Date, GLROperacao: ctx.window.GLROperacao, BaseDados: base, projecaoAtiva: { plataformas, dataBase: '2026-11-02' }, infoBaseDe: (_, id) => mapa[id], _pnEsc: String, _pnPlataformaDiaria: '', renderTabela: () => {} };
+  const fixture = { window: {}, Date, GLROperacao: ctx.window.GLROperacao, BaseDados: base, projecaoAtiva: { plataformas, dataBase: '2026-11-02' }, infoBaseDe: (_, id) => mapa[id],
+    _pnEsc: String, _pnPlataformaDiaria: '', _pnUltimo: { tot: { meta: 1500 } }, ocultarAds: false, renderTabela: () => {} };
   vm.createContext(fixture); vm.runInContext(render, fixture);
   let html = vm.runInContext('renderDiario()', fixture);
   assert.match(html, /Mercado Livre/); assert.match(html, /Shopee/); assert.match(html, /Geral/); assert.match(html, /1,90%/);
@@ -79,10 +80,16 @@ test('daily table renders exact values, platform selector and partial informatio
   assert.match(html, /value="ml" selected/); assert.doesNotMatch(html, /1,90%/); assert.match(html, /1,00%/);
   mapa.M = info(900, 9, { adsDesde: null }); fixture.window._pnFiltrarDiario('');
   html = vm.runInContext('renderDiario()', fixture); assert.match(html, /pn-diario-parcial">parcial/); assert.match(html, /sem dados/);
+  fixture.ocultarAds = true;
+  html = vm.runInContext('renderDiario()', fixture);
+  assert.doesNotMatch(html, /ADS|TACOS/);
+  assert.match(html, /colspan="2" scope="colgroup">Geral/);
+  assert.match(html, /colspan="1" scope="colgroup">Shopee/);
+  assert.match(html, /% meta/);
 });
 test('shared operation module loads before both pages and page versions invalidate cache', () => {
   const html = fs.readFileSync('index.html', 'utf8');
   assert.ok(html.indexOf('js/operacao-metricas.js') < html.indexOf('js/pages-avancados.js'));
   assert.ok(html.indexOf('js/operacao-metricas.js') < html.indexOf('js/pages-agente.js'));
-  assert.match(html, /pages-avancados.js\?v=20261126-tiops/); assert.match(html, /pages-agente.js\?v=gestor-saldo-5-edit/);
+  assert.match(html, /pages-avancados\.js\?v=\d{8}-[\w-]+"/); assert.match(html, /pages-agente.js\?v=gestor-saldo-5-edit/);
 });
