@@ -55,15 +55,36 @@ Router.register('agente-ml', (params, el) => {
   const tetoConta = id => state.planos[String(id)]?.teto_tacos ?? tetoCliente(id);
   const pendentes = id => state.logs.filter(l => String(l.conta_id) === String(id) && l.tipo === 'alerta' && l.resultado === 'so_alerta' && !l.dados?.promo_aprovar); // promoção pela meta fica na Caixa de decisões
 
+  // A fila de sugestões não pode ser truncada pelos 800 registros do Histórico da carteira.
+  async function carregarFilaPendente(contas) {
+    const passo = 300, fila = [];
+    if (contas && !contas.length) return fila;
+    const desde = new Date(Date.now() - 45 * 864e5).toISOString();
+    for (let pagina = 0; ; pagina += passo) {
+      let q = _sb.from('glr_agente_log').select('*').eq('dados->>marketplace', 'ml').eq('tipo', 'alerta').eq('resultado', 'so_alerta').gte('criado_em', desde);
+      if (contas) q = q.in('conta_id', contas);
+      const { data, error } = await q.order('criado_em', { ascending: false }).order('id', { ascending: false }).range(pagina, pagina + passo - 1);
+      if (error || !Array.isArray(data)) throw new Error('Não foi possível carregar todas as sugestões.');
+      fila.push(...data);
+      if (data.length < passo) return fila;
+    }
+  }
+
   async function carregar() {
     state.carregando = true; render();
     try {
-      const [contas, cfg, logs, planos, mapas] = await Promise.all([
+      const configs = Promise.resolve(_sb.from('glr_agente_config').select('*').eq('marketplace', 'ml'));
+      const pend = (cliFixo ? configs.then(cfg => {
+        if (cfg.error) throw cfg.error;
+        return carregarFilaPendente((cfg.data || []).filter(c => doCliFixo(c.conta_id)).map(c => String(c.conta_id)));
+      }) : carregarFilaPendente(null)).then(fila => ({ fila })).catch(() => ({ erro: true }));
+      const [contas, cfg, logs, planos, mapas, fila] = await Promise.all([
         MarketplaceAPI.listAccounts().catch(() => []),
-        _sb.from('glr_agente_config').select('*').eq('marketplace', 'ml'),
+        configs,
         _sb.from('glr_agente_log').select('*').eq('dados->>marketplace', 'ml').order('criado_em', { ascending: false }).limit(800),
         _sb.from('glr_storage').select('chave,dados').like('chave','glr_ml_crescimento_%'),
         _sb.from('glr_sync_estado').select('conta_id,cursor').eq('marketplace','ml').eq('recurso','crescimento'),
+        pend,
       ]);
       // Automação Adman (tabela glr_ads_autonomo; se ainda não existir, o cartão avisa)
       try { const {data}=await _sb.auth.getSession();const resp=await fetch('/api/ml-agent-status',{headers:{Authorization:'Bearer '+data?.session?.access_token},cache:'no-store'});if(!resp.ok)throw Error('Modo da automação indisponível');const a=await resp.json();state.adman=a.contas||[]; } catch (e) { state.adman = null; }
@@ -73,7 +94,18 @@ Router.register('agente-ml', (params, el) => {
       if (!planos.error) state.planos = Object.fromEntries((planos.data || []).filter(x=>x.chave.startsWith('glr_ml_crescimento_')).map(x=>[x.chave.slice('glr_ml_crescimento_'.length),x.dados]));
       state.mapas = Object.fromEntries((mapas.data || []).map(x=>[String(x.conta_id),x.cursor]));
       state.configs = (cfg.data || []).filter(c => doCliFixo(c.conta_id));
-      state.logs = logs.data || [];
+      state.erroFila = !!fila.erro;
+      const historico = (logs.data || []).filter(l => doCliFixo(l.conta_id));
+      if (fila.fila) {
+        const porId = new Map(historico.filter(l => l.tipo !== 'alerta' || l.resultado !== 'so_alerta').map(l => [String(l.id), l]));
+        for (const l of fila.fila) porId.set(String(l.id), l);
+        state.logs = [...porId.values()].sort((a, b) => Date.parse(b.criado_em) - Date.parse(a.criado_em));
+      } else {
+        const antes = state.logs.filter(l => l.tipo === 'alerta' && l.resultado === 'so_alerta');
+        const vistos = new Map(antes.map(l => [String(l.id), l]));
+        for (const l of historico) vistos.set(String(l.id), l);
+        state.logs = [...vistos.values()].sort((a, b) => Date.parse(b.criado_em) - Date.parse(a.criado_em));
+      }
       try { state.base = window.BaseDados ? await BaseDados.carregar() : null; } catch (e) { state.base = null; }
       if (state.aberta && !cfgDe(state.aberta) && !especial(state.aberta)) state.aberta = null;
       const foco = cliFixo || GLR.ctx?.cliente(); // cliente do perfil (ou o da barra de cima) → conta ML dele
@@ -210,9 +242,9 @@ Router.register('agente-ml', (params, el) => {
   }
 
   async function analisarAgora() {
-    const id = state.aberta; if (!id) return;
+    const id = state.aberta; if (!id || especial(id) || state.analisando) return;
     state.analisando = true; render();
-    GLR.avisar('Rodando os agentes desta conta — leva de 2 a 3 minutos. Pode continuar usando o sistema.', 'info');
+    GLR.avisar('Analisando esta conta. Pode continuar usando o sistema.', 'info');
     try {
       // Conta no modo autônomo da Adman: roda agora também o agente de regras da Adman (o da agenda é às 09:00),
       // antes do especialista — assim o especialista já enxerga o que ele mudou e não mexe na mesma campanha.
@@ -227,12 +259,24 @@ Router.register('agente-ml', (params, el) => {
         else if (res.erro) resumoAdman = `Agente de regras da Adman falhou: ${res.erro}`;
         else { const n = (res.acoes || []).filter(a => a.resultado === 'executado').length, f = (res.acoes || []).filter(a => a.resultado === 'erro').length; resumoAdman = `Agente de regras da Adman: ${n} ação(ões) aplicada(s)${f ? `, ${f} com falha` : ''}.`; }
       }
-      const r = await window.glrApiFetch(`/api/agente-cron?conta_id=${encodeURIComponent(id)}`);
+      // O servidor também bloqueia escrita nesta execução, mesmo se o modo mudar enquanto a tela está aberta.
+      const r = await window.glrApiFetch(`/api/agente-cron?conta_id=${encodeURIComponent(id)}${autonoma ? '' : '&somente_sugestoes=1'}`);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
-      const res2 = (j.resultados || [j])[0] || {};
+      const res2 = (j.resultados || [j]).find(x => String(x.conta_id) === String(id)) || {};
+      if (j.skip || res2.skip || res2.erro) throw new Error(j.skip || res2.skip || res2.erro);
+      if (!Number.isInteger(res2.sugestoes)) throw new Error('O agente não confirmou o resultado da análise. Tente novamente.');
       if (autonoma) GLR.avisar(`${resumoAdman} Especialista: ${res2.aplicadas ?? 0} alteração(ões) aplicada(s) pela Adman${res2.nao_aplicadas ? `, ${res2.nao_aplicadas} não deu para aplicar (motivo no Histórico)` : ''}.`, 'sucesso');
-    } catch (e) { GLR.avisar('Não consegui analisar agora: ' + (e.message || e), 'erro'); }
+      else if (res2.sugestoes > 0) {
+        if (state.aberta === id && !state.editando) { state.aba = 'acoes'; state.filtroSug = 'todas'; }
+        GLR.avisar(res2.sugestoes === 1 ? '1 sugestão gerada em Ações. Nenhuma campanha foi alterada.' : `${res2.sugestoes} sugestões geradas em Ações. Nenhuma campanha foi alterada.`, 'sucesso');
+      } else GLR.avisar(res2.campanhas === 0 ? 'Não encontrei campanhas ativas para analisar nesta conta.' : 'Análise concluída sem novas sugestões. As pendentes continuam em Ações.', 'info');
+    } catch (e) {
+      const msg = String(e.message || e);
+      GLR.avisar(/advertiser_campaigns_not_found|advertiser .*campaigns not found/i.test(msg)
+        ? 'O Mercado Livre não retornou as campanhas de Product Ads desta conta. Confira se a loja tem acesso a Product Ads.'
+        : 'Não consegui analisar agora: ' + msg.slice(0, 220), 'erro');
+    }
     state.analisando = false;
     state.campanhas[id] = null;
     await carregar();
@@ -1032,7 +1076,9 @@ Router.register('agente-ml', (params, el) => {
   // Visão geral: as 3 pendências mais recentes + atalho para Ações (como no Shopee)
   function resumoPendenciasML(id) {
     const pend = pendentes(id);
-    if (!pend.length) return '<div class="ag-resumo-pend ag-resumo-ok">Nada pendente — o agente não precisa de você agora.</div>';
+    if (!pend.length) return state.erroFila
+      ? '<div class="ag-resumo-pend" role="alert">Não foi possível conferir as sugestões desta conta. Atualize a página para tentar de novo.</div>'
+      : '<div class="ag-resumo-pend ag-resumo-ok">Nada pendente — o agente não precisa de você agora.</div>';
     const ult = [...pend].sort((a, b) => new Date(b.criado_em) - new Date(a.criado_em)).slice(0, 3);
     return `<div class="ag-resumo-pend">
       <div class="ag-resumo-cab"><b>Precisa de você</b> <span class="ag-aba-n">${pend.length}</span><span style="flex:1"></span><button class="btn btn-ghost btn-sm" onclick="window._amlAba('acoes')">Ver todas →</button></div>
@@ -1040,14 +1086,15 @@ Router.register('agente-ml', (params, el) => {
     </div>`;
   }
   function corpoAba(id, cfg, automatica) {
-    const semModo = state.adman === null ? '<p role="alert">Não foi possível confirmar o modo da conta. Atualize para conferir a automação.</p>' : '';
+    const semModo = state.adman === null ? '<p role="alert">Não foi possível confirmar o modo da conta. A análise manual vai somente sugerir.</p>' : '';
+    const alertaFila = state.erroFila ? '<p role="alert">Não foi possível carregar todas as sugestões. Atualize a página para tentar de novo.</p>' : '';
     // Visão geral primeiro: conversa com o agente no topo da conta
     if (!['acoes', 'campanhas', 'produtos', 'config', 'historico'].includes(state.aba)) return `<div id="aml-agent-chat" style="scroll-margin-top:100px"></div>${aplicadasHoje(id)}${resumoPendenciasML(id)}${renderResumo(id, mesDe(id, state.periodo), cfg)}`;
     switch (state.aba) {
       case 'acoes':
         return automatica
-          ? `<div class="card" style="padding:16px;margin:12px 0"><b>Modo autônomo pela Adman</b><p class="aml-sub" style="margin:4px 0 0">Nesta conta o agente não gera recomendações: aplica direto (ROAS, orçamento, pausar, mover anúncio, colocar produto e criar campanha conservadora), dentro dos limites do contrato, até 6 ações e 1 campanha nova por dia. O que ele aplicou — e o que não conseguiu, com o motivo — fica em <a href="#" onclick="window._amlAba('historico');return false;">Histórico</a>.</p></div>${aplicadasHoje(id)}${renderResultados(id)}`
-          : `${semModo}${renderSugestoes(id)}${renderResultados(id)}`;
+          ? `<div class="card" style="padding:16px;margin:12px 0"><b>Modo autônomo pela Adman</b><p class="aml-sub" style="margin:4px 0 0">Nesta conta a execução automática pela Adman está configurada. O que foi aplicado e o que falhou fica em <a href="#" onclick="window._amlAba('historico');return false;">Histórico</a>. Se houver sugestões manuais pendentes, aparecem abaixo.</p></div>${alertaFila}${pendentes(id).length ? renderSugestoes(id) : ''}${aplicadasHoje(id)}${renderResultados(id)}`
+          : `${semModo}${alertaFila}${renderSugestoes(id)}${renderResultados(id)}`;
       case 'campanhas': return renderCampanhas(id);
       case 'produtos': return renderCrescimento(id) || '<div class="card aml-sub" style="padding:18px">Os produtos de cada campanha abrem na aba Campanhas (clique na campanha).</div>';
       case 'config': return `${renderConfig(cfg)}${renderAutomacao(id)}`;
