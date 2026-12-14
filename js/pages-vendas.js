@@ -1558,6 +1558,22 @@ Router.register('vendas', async (params, el) => {
       ${kpiCard('Custo Produto',  R$(t.custo),  '',                   'var(--red)')}
     </div>
 
+    <!-- ADS e Lucro Depois ADS (MPA) logo abaixo dos cards, antes do gráfico, para ver a
+    margem pós-ADS sem rolar. Fica fora do #dash-kpi-grid porque atualizarKpiCards
+    reescreve aquele grid inteiro e apagaria estes valores (preenchidos pela busca de ADS). -->
+    <div id="dash-ads-grid" style="display:grid;--cols:repeat(2,1fr);gap:var(--space-3);margin-bottom:var(--space-3);">
+      <div class="kpi-card">
+        <div class="kpi-label">Investimento em ADS</div>
+        <div class="kpi-value" style="color:var(--red);font-size:var(--fs-5);" id="dashboard-ads">R$ 0,00</div>
+        <div class="kpi-sub" id="dashboard-ads-pct">0% do faturamento</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Lucro Depois ADS</div>
+        <div class="kpi-value" style="color:var(--green);font-size:var(--fs-5);" id="dashboard-lucro-ads">R$ 0,00</div>
+        <div class="kpi-sub" id="dashboard-lucro-ads-pct">Margem: 0%</div>
+      </div>
+    </div>
+
     <!-- Gráfico -->
     <div class="card vg-card" style="margin-bottom:var(--space-5);">
       <div class="vg-topo">
@@ -1570,19 +1586,8 @@ Router.register('vendas', async (params, el) => {
       <div class="vg-area"><canvas id="vg-canvas" role="img" aria-label="Faturamento, líquido do marketplace e lucro por dia"></canvas></div>
     </div>
 
-    <!-- ADS, Lucro pós-ADS e Visitas/Pedidos/Faturamento — mesmo grid de 4 colunas e
-    mesmo estilo de card pequeno do bloco acima (visualmente é uma continuação dele) -->
-    <div style="display:grid;--cols:repeat(4,1fr);gap:var(--space-3);margin-bottom:var(--space-5);">
-      <div class="kpi-card">
-        <div class="kpi-label">Investimento em ADS</div>
-        <div class="kpi-value" style="color:var(--red);font-size:var(--fs-5);" id="dashboard-ads">R$ 0,00</div>
-        <div class="kpi-sub" id="dashboard-ads-pct">0% do faturamento</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Lucro Depois ADS</div>
-        <div class="kpi-value" style="color:var(--green);font-size:var(--fs-5);" id="dashboard-lucro-ads">R$ 0,00</div>
-        <div class="kpi-sub" id="dashboard-lucro-ads-pct">Margem: 0%</div>
-      </div>
+    <!-- Visitas/Pedidos/Faturamento — mesmo estilo de card pequeno do bloco de cima -->
+    <div style="display:grid;--cols:repeat(3,1fr);gap:var(--space-3);margin-bottom:var(--space-5);">
       <div class="kpi-card">
         <div class="kpi-label">Visitas Total</div>
         <div class="kpi-value" style="font-size:var(--fs-5);" id="card-visitas">—</div>
