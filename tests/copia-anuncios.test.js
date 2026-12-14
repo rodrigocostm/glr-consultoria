@@ -221,3 +221,9 @@ test('rascunhos: marcarErro guarda o motivo e não mexe no que já foi publicado
     assert.equal(a.status, 'erro'); assert.match(a.erro, /categoria inválida/); assert.equal(b.status, 'publicado');
   } finally { delete globalThis.localStorage; }
 });
+
+test('Shopee recusa descrição com menos de 10 caracteres: vira pendência que impede publicar', () => {
+  const e = estadoDe(C.deShopee(shopeeItem, shopeeModelos), 'shopee'); e.p.descricao = 'Vela';
+  const p = P.pendencias(e, ['shopee']).find(x => /10 caracteres/.test(x.t));
+  assert.ok(p && !p.leve);
+});
