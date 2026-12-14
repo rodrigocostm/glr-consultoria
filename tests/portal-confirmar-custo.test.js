@@ -7,7 +7,7 @@ function montar(variacao=''){
  const cfg={id:'A'},window={_portalConfig:cfg},row={id:'prod'},calls=[],avisos=[];
  const inp={value:'',closest:()=>caixa}, btn={closest:()=>caixa};
  const caixa={dataset:{produto:'prod',variacao},querySelector:x=>x==='input'?inp:btn};
- const env={portal:true,st:{rows:[row]},window,cfgPortal:cfg,el:{contains:()=>true,isConnected:true},
+ const env={portal:true,st:{rows:[row],prodsPortal:[]},window,cfgPortal:cfg,el:{contains:()=>true,isConnected:true},
   GLR:{avisar:(...x)=>avisos.push(x)},render:()=>renders++,num:x=>Number(x.replace(',','.')),h:x=>String(x),dec:()=>'',variacoesDaLinha:()=>({lista:[{chave:variacao,id:'5'}]}),
   gravarCustoConfirmado:(...args)=>{calls.push(args);return env.resultado();}};
  vm.runInNewContext(a+b+';window.html=campoConfirmarCusto;window.rascunhos=rascunhosCusto',env);
@@ -36,4 +36,10 @@ test('erro após clique conserva rascunho e permite nova tentativa',async()=>{
  await h.window._prConfirmarCusto(h.btn);
  assert.equal(h.inp.value,'55,90');assert.equal(h.window.rascunhos.size,1);assert.equal(h.btn.disabled,false);assert.equal(h.renders(),0);
  assert.match(h.avisos[0][0],/Sem conexão/);
+});
+
+test('a lista reaproveitada não oferece preço nem edição antes de conferir os custos atuais',()=>{
+ const h=montar();
+ h.env.st.prodsPortal=undefined;
+ assert.doesNotMatch(h.window.html(h.row,null,0,'sem custo'),/Confirmar custo|sem custo/);
 });

@@ -83,7 +83,7 @@ test('catálogo: Amazon grava ASIN e nome; Magalu grava o nome; ML só o id',()=
 });
 
 test('sistema: Amazon e Magalu entram pelas vendas de 90 dias; Magalu agrupa pelo nome',async()=>{
- const fn=prod.slice(prod.indexOf('  async function somarVendidosSemAnuncio('),prod.indexOf(' // troca de cliente no meio da busca'));
+ const fn=prod.slice(prod.indexOf('  async function somarVendidosSemAnuncio('),prod.indexOf('  // Cada loja tem sua própria validade'));
  const pedidos={amazon:[{itens:[{item_id:'B0G3Y8W66P',nome:'Mesa',qtd:2,imagem:'a.jpg'}]},{itens:[{item_id:'B0G3Y8W66P',nome:'Mesa',qtd:1}]}],
   magalu:[{itens:[{item_id:'u1',nome:'Painel X',qtd:1,sku:'S1',imagem:'m.jpg'}]},{itens:[{item_id:'u2',nome:'Painel X ',qtd:2,sku:'S2'}]}]};
  const _sb={from:()=>{const q={mkt:'',select(){return q},eq(c,v){if(c==='marketplace')q.mkt=v;return q},in(){return q},gte(){return q},range:async()=>({data:pedidos[q.mkt]||[],error:null})};return q;}};
