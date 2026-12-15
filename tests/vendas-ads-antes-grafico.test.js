@@ -34,5 +34,7 @@ test('Visitas, Pedidos e Faturamento Total continuam depois do gráfico', () => 
 
 test('index.html carrega a versão nova da tela de Vendas', () => {
   const idx = fs.readFileSync(require.resolve('../index.html'), 'utf8');
-  assert.match(idx, /js\/pages-vendas\.js\?v=20261214-ads-topo1/);
+  // versão igual ou mais nova que a dos cards de ADS no topo (14/12/2026)
+  const v = idx.match(/js\/pages-vendas\.js\?v=(\d{8})/)?.[1];
+  assert.ok(v && v >= '20261214', `versão de pages-vendas.js: ${v}`);
 });

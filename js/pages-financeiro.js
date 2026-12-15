@@ -103,6 +103,8 @@ Router.register('financeiro', async (params, el) => {
     'reverse_shipping_fee_confirmed','tax_payment_method',
   ]);
 
+  // Pedidos acertados dos últimos 90 dias (valor e líquido) para a taxa média de cada conta
+  let _taxaHist = [];
   const custosVendas = JSON.parse(localStorage.getItem('glr_vendas_custos')||'{}');
   // Catálogo de custo por produto (lançado na página Vendas) — vale para todos os pedidos
   // do mesmo produto. Sem ele, só os pedidos com custo lançado um a um entravam no cálculo.
@@ -237,9 +239,12 @@ Router.register('financeiro', async (params, el) => {
     const BD = window.BaseDados || {};
     const recargaDe = tx => BD.recargaAdsDoRepasse ? BD.recargaAdsDoRepasse(tx) : 0;
     // Taxa média real por conta (pedidos que já têm a taxa do marketplace) — aplicada aos que ainda não têm
-    const taxaMedia = BD.taxaMediaPorConta ? BD.taxaMediaPorConta(lista
+    // O TikTok (e a Amazon) só acertam semanas depois da entrega: no começo do mês nenhum
+    // pedido tem a taxa real e o líquido ficava igual ao faturamento (Lojas MM dez/2026).
+    // A média da conta nos últimos 90 dias entra quando o mês ainda não tem pedidos acertados.
+    const taxaMedia = BD.taxaMediaPorConta ? { ...BD.taxaMediaPorConta(_taxaHist), ...BD.taxaMediaPorConta(lista
       .filter(p => !isReembolsado(p) && !p._liqEstimar && p.taxas?.liquido != null)
-      .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + recargaDe(p.taxas) }))) : {};
+      .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + recargaDe(p.taxas) }))) } : {};
     const plats = {};
     for (const p of lista) {
       const nome = p.plataforma;
@@ -273,6 +278,7 @@ Router.register('financeiro', async (params, el) => {
       let liq       = (tx.liquido!=null ? parseFloat(tx.liquido) : valor) + recarga;
       let taxaEst   = 0;
       if (p._liqEstimar && taxaMedia[p.contaId] != null) { taxaEst = valor * taxaMedia[p.contaId]; liq = valor - taxaEst; }
+      else if (p._liqEstimar && p.plataforma !== 'Shopee' && !isCancelado(p) && !isDevolvido(p)) { (plats[p.plataforma] || {}).semTaxaReal = ((plats[p.plataforma] || {}).semTaxaReal || 0) + 1; }
       const custo = custoPedido(p);
       const extra = custoExtrasPedido(p);
 
@@ -500,7 +506,9 @@ Router.register('financeiro', async (params, el) => {
           if (a.taxaServico > 0.01) rows.push(sublinha('Taxa de serviço', a.taxaServico));
           if (a.frete > 0.01)       rows.push(sublinha('Frete descontado', a.frete));
           if (a.voucher > 0.01)     rows.push(sublinha('Voucher', a.voucher, '+'));
-          if (a.outras > 1)         rows.push(sublinha('Outras taxas', a.outras));
+          if (a.taxaEstimada > 0.01) rows.push(sublinha(`Taxas estimadas — ${a.nEstimados} pedido${a.nEstimados>1?'s':''} ainda sem acerto (média da conta nos últimos 90 dias)`, a.taxaEstimada));
+          if (a.outras - a.taxaEstimada > 1) rows.push(sublinha('Outras taxas', a.outras - a.taxaEstimada));
+          if (a.semTaxaReal) rows.push(sublinha(`${a.semTaxaReal} pedido${a.semTaxaReal>1?'s':''} ainda sem taxa do marketplace e sem histórico para estimar`, 0));
         }
         rows.push(subfinal(a.liquido));
         return `<div class="fin-grupo">${rows.join('')}</div>`;
@@ -533,6 +541,7 @@ Router.register('financeiro', async (params, el) => {
                 <div style="font-size:10px;color:var(--orange);font-weight:600;margin-bottom:6px;">TAXAS MARKETPLACE:</div>
                 ${a.comissao > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Comissão:</span><strong style="color:var(--red);">- ${R$(a.comissao)}</strong></div>` : ''}
                 ${a.taxaServico > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Taxa de Serviço:</span><strong style="color:var(--red);">- ${R$(a.taxaServico)}</strong></div>` : ''}
+                ${a.taxaEstimada > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Taxas estimadas (${a.nEstimados} pedidos sem acerto):</span><strong style="color:var(--red);">- ${R$(a.taxaEstimada)}</strong></div>` : ''}
                 ${a.frete > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Frete Descontado:</span><strong style="color:var(--red);">- ${R$(a.frete)}</strong></div>` : ''}
                 ${a.taxaCartao > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Taxa Cartão de Crédito:</span><strong style="color:var(--red);">- ${R$(a.taxaCartao)}</strong></div>` : ''}
                 ${(() => { const g = _gruposDetalheShopee(a.detalhesOutros); const r = (lbl, v, s) => `<div class="fin-row"><span style="padding-left:12px;">${lbl}:</span><strong style="color:${s==='+'?'var(--green)':'var(--red)'};">${s} ${R$(Math.abs(v))}</strong></div>`;
@@ -840,6 +849,7 @@ Router.register('financeiro', async (params, el) => {
   }
   async function carregarDaBase(contasAlvo, primeiroDia, dataTo) {
     const out = { contas: [], pedidos: [], ads: {}, det: {} };
+    const hist = [];
     if (!window.BaseDados) return out;
     const base = await BaseDados.carregar(true);
     for (const c of contasAlvo) {
@@ -863,6 +873,13 @@ Router.register('financeiro', async (params, el) => {
         for (const r of (data || [])) out.pedidos.push(pedidoDaBase(mkt, r, contaDe[r.conta_id]));
         if (!data || data.length < 1000) break;
       }
+      if (mkt === 'tiktok' || mkt === 'amazon' || mkt === 'shopee') {
+        const d90 = new Date(new Date(fim).getTime() - 90 * 86400000).toISOString();
+        const { data: ac, error: eAc } = await _sb.from('glr_pedidos').select('conta_id,valor_bruto,liquido,taxas')
+          .eq('marketplace', mkt).eq('situacao', 'valido').in('conta_id', ids).not('liquido', 'is', null)
+          .gte('criado_em', d90).lt('criado_em', fim).order('criado_em', { ascending: false }).limit(3000);
+        if (!eAc) for (const r of (ac || [])) if (!r.taxas?.estimado) hist.push({ conta: contaDe[r.conta_id], valor: parseFloat(r.valor_bruto) || 0, liquido: parseFloat(r.liquido) + (window.BaseDados?.recargaAdsDoRepasse ? BaseDados.recargaAdsDoRepasse(r.taxas) : 0) });
+      }
       const { data: ads, error: eAds } = await _sb.from('glr_ads_diario')
         .select('gasto,gmv_ads,pedidos_ads,impressoes,cliques').eq('marketplace', mkt).in('conta_id', ids).gte('data', primeiroDia).lte('data', dataTo);
       if (eAds) throw eAds;
@@ -872,6 +889,7 @@ Router.register('financeiro', async (params, el) => {
       const inv = soma('gasto'), cl = soma('cliques'), imp = soma('impressoes'), fatAds = soma('gmv_ads');
       if (inv > 0) out.det[plat] = { investimento: inv, cliques: cl, impressoes: imp, vendas: soma('pedidos_ads'), faturamentoAds: fatAds, ctr: imp > 0 ? cl / imp * 100 : 0, cpc: cl > 0 ? inv / cl : 0, roas: inv > 0 ? fatAds / inv : 0 };
     }
+    _taxaHist = hist;
     return out;
   }
 
