@@ -501,7 +501,11 @@ function _portalPedidoDaBase(mkt, r, contaId, thumbs) {
     produto: itens[0]?.nome || '—', imagem: itens[0]?.imagem || '', qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status,
     paymentId: r.taxas?.payment_id || null, itens,
     // sem recebimento ainda: líquido estimado = valor − tarifa (mesma regra da tela Vendas da equipe)
-    taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0 },
+    taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0,
+      // itens do "Informações da venda" do ML, como na tela Vendas da equipe
+      freteComprador: parseFloat(r.taxas?.ml_frete_conciliado?.frete_comprador ?? r.taxas?.ml_frete_comprador) || 0,
+      cupomVendedor: parseFloat(r.taxas?.ml_cupom_vendedor) || 0, parcelamento: parseFloat(r.taxas?.ml_parcelamento) || 0,
+      bonificacaoTarifa: parseFloat(r.taxas?.ml_bonificacao_tarifa) || 0 },
     _base: true };
 }
 
@@ -1584,19 +1588,40 @@ function _renderPortalVendaRow(p, custos) {
 function _renderPortalVendaDetalhe(p, l) {
   const tx = p.taxas || {};
   const hasEscrow = p.taxas != null;
-  const linhas = [
+  const n = v => parseFloat(v) || 0;
+  const ml = p.plataforma === 'Mercado Livre' && hasEscrow;
+  // ML: mesma ordem do "Informações da venda", fechando no "Total a receber"
+  const cupom = ml ? n(tx.cupomVendedor) : 0, parc = ml ? n(tx.parcelamento) : 0, bonus = ml ? n(tx.bonificacaoTarifa) : 0;
+  const freteComp = ml && tx.frete != null ? n(tx.freteComprador) : 0;
+  const outrasML = ml && l.liquido != null && tx.frete != null ? (l.receita - l.liquido) - (n(tx.comissao) + n(tx.frete) + cupom) : 0;
+  const linhas = ml ? [
+    { label:'Produto', v: l.receita, cor:'var(--cyan)', sinal:'+' },
+    parc>0  ? { label:'Acréscimo por parcelamento', v: parc, cor:'var(--green)', sinal:'+' } : null,
+    parc>0  ? { label:'Taxa de parcelamento', v: -parc, cor:'var(--red)', sinal:'-' } : null,
+    cupom>0 ? { label:'Desconto de cupom do vendedor', v: -cupom, cor:'var(--red)', sinal:'-' } : null,
+    n(tx.comissao)+bonus>0 ? { label:'Tarifa de venda', v: -(n(tx.comissao) + bonus), cor:'var(--red)', sinal:'-' } : null,
+    bonus>0 ? { label:'Bonificação da tarifa', v: bonus, cor:'var(--green)', sinal:'+' } : null,
+    freteComp>0 ? { label:'Envio pago pelo comprador', v: freteComp, cor:'var(--green)', sinal:'+' } : null,
+    freteComp>0 ? { label:'Envio do comprador repassado ao Mercado Envios', v: -freteComp, cor:'var(--orange)', sinal:'-' } : null,
+    tx.frete>0 ? { label:'Envio por conta do vendedor', v: -n(tx.frete), cor:'var(--orange)', sinal:'-' } : null,
+    Math.abs(outrasML)>0.01 ? { label: outrasML>0 ? 'Outras taxas ML' : 'Outros créditos ML', v: -outrasML, cor: outrasML>0?'var(--red)':'var(--green)', sinal: outrasML>0?'-':'+' } : null,
+    l.liquido!=null ? { label: tx.frete == null ? 'Líquido estimado (sem o frete)' : 'Total a receber', v:l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
+  ] : [
     { label:'Total do Pedido', v: l.receita, cor:'var(--cyan)', sinal:'+' },
     tx.comissao>0    ? { label:'Comissão',       v:-tx.comissao,    cor:'var(--red)', sinal:'-' } : null,
     tx.taxaServico>0 ? { label:'Taxa de Serviço', v:-tx.taxaServico, cor:'var(--red)', sinal:'-' } : null,
     tx.frete>0       ? { label:'Frete',           v:-Math.abs(tx.frete), cor:'var(--orange)', sinal:'-' } : null,
     tx.voucher>0     ? { label:'Voucher',         v: tx.voucher,     cor:'var(--green)', sinal:'+' } : null,
     l.liquido!=null  ? { label:'Líquido (após taxas)', v:l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
+  ];
+  linhas.push(
     { label:'Custo do Produto', v:-l.custo, cor:'var(--red)', sinal:'-' },
     l.impVal>0 ? { label:`Imposto${l.impDeEscrow?' (escrow)':l.impPct?` (${l.impPct}%)`:''}`, v:-l.impVal, cor:'var(--yellow)', sinal:'-' } : null,
     l.outros>0 ? { label:'Outros custos', v:-l.outros, cor:'var(--red)', sinal:'-' } : null,
     l.extra   ? { label:'Linhas extras', v:-l.extra, cor: l.extra>0?'var(--red)':'var(--green)', sinal: l.extra>0?'-':'+' } : null,
     { label:'✅ Lucro Bruto', v:l.lucro, cor:_pCorMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
-  ].filter(Boolean);
+  );
+  const linhasOk = linhas.filter(Boolean);
 
   return `
   <div style="display:flex;background:var(--bg-base);border-top:1px solid var(--border);flex-wrap:wrap;">
@@ -1622,7 +1647,7 @@ function _renderPortalVendaDetalhe(p, l) {
       <div style="font-size:10px;color:var(--text-secondary);font-weight:700;text-transform:none;margin-bottom:10px;">
         Composição do Lucro ${hasEscrow ? '<span style="color:var(--purple);font-size:9px;background:#8b5cf622;padding:1px 6px;border-radius:8px;margin-left:4px;">dados da API</span>' : ''}
       </div>
-      ${linhas.map(r=>`
+      ${linhasOk.map(r=>`
         <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);">
           <span style="font-size:12px;${r.bold?'font-weight:700;color:var(--text-primary);':'color:var(--text-secondary);'}">${r.label}</span>
           <span style="font-size:13px;font-weight:${r.bold?'800':'600'};color:${r.cor};">${r.sinal==='='?'= ':r.sinal==='+'?'+':'-'}${_pR$(Math.abs(r.v))}</span>

@@ -2193,22 +2193,29 @@ Router.register('vendas', async (params, el) => {
     // Para Shopee: temos comissao + taxaServico + frete + voucher separados do escrow.
     let linhasBreakdown;
     if (hasEscrow && isML) {
-      const comissaoML = l.comissao || 0;           // sale_fee da API (pode ser parcial)
-      const freteML    = tx.frete   || 0;           // frete já descontado do líquido (recebimento − tarifa)
-      const totalConhecido = comissaoML + freteML;
-      // Se net_received existe, calcula se há outras taxas não mapeadas
-      const outrasML = l.liquido != null
-        ? Math.max(0, (l.receita - l.liquido) - totalConhecido)
-        : 0;
+      // Mesma ordem do "Informações da venda" do Mercado Livre, fechando no "Total a receber".
+      const n = v => parseFloat(v) || 0;
+      const comissaoML = l.comissao || 0;           // tarifa de venda já com a bonificação
+      const freteML    = n(tx.frete);               // envio por conta do vendedor
+      const cupom = n(tx.cupomVendedor), parc = n(tx.parcelamento), bonus = n(tx.bonificacaoTarifa), freteComp = n(tx.freteComprador);
+      // diferença que nenhum item explica (fica visível em vez de sumir no frete)
+      const outrasML = l.liquido != null && !tx.fretePendente ? (l.receita - l.liquido) - (comissaoML + freteML + cupom) : 0;
       linhasBreakdown = [
-        { label:'Total do Pedido',                 v: l.receita,        cor:'var(--blue)', sinal:'+' },
+        { label:'Produto',                          v: l.receita,        cor:'var(--blue)', sinal:'+' },
+        parc>0  ? { label:'Acréscimo por parcelamento (pago pelo comprador)', v: parc,  cor:'var(--green)', sinal:'+' } : null,
+        parc>0  ? { label:'Taxa de parcelamento',   v: -parc,            cor:'var(--red)', sinal:'-' } : null,
+        cupom>0 ? { label:'Desconto de cupom do vendedor', v: -cupom,    cor:'var(--red)', sinal:'-' } : null,
+        bonus>0 ? { label:'Tarifa de venda',        v: -(comissaoML + bonus), cor:'var(--red)', sinal:'-' }
+          : comissaoML>0 ? { label:'Tarifa de venda', v: -comissaoML,    cor:'var(--red)', sinal:'-' } : null,
+        bonus>0 ? { label:'Bonificação da tarifa',  v: bonus,            cor:'var(--green)', sinal:'+' } : null,
+        freteComp>0 && !tx.fretePendente ? { label:'Envio pago pelo comprador', v: freteComp, cor:'var(--green)', sinal:'+' } : null,
+        freteComp>0 && !tx.fretePendente ? { label:'Envio do comprador repassado ao Mercado Envios', v: -freteComp, cor:'var(--orange)', sinal:'-' } : null,
         // o frete aparece sempre: valor, R$ 0 quando o vendedor não pagou envio, ou "aguardando" quando o ML ainda não informou
         tx.fretePendente ? { label:'Frete (aguardando o Mercado Livre)', texto:'a confirmar', cor:'var(--text-muted)', sinal:'' }
-          : freteML>0 ? { label:'Valor do Frete (pago pelo vendedor)', v: -freteML,   cor:'var(--orange)', sinal:'-' }
-          : { label: tx.freteComprador>0 ? 'Frete (pago pelo comprador)' : 'Frete (sem custo para o vendedor)', v: 0, cor:'var(--text-secondary)', sinal:'' },
-        comissaoML>0 ? { label:'Comissão',          v: -comissaoML,      cor:'var(--red)', sinal:'-' } : null,
-        outrasML>0.01? { label:'Outras taxas ML',   v: -outrasML,        cor:'var(--red)', sinal:'-' } : null,
-        l.liquido!=null? { label: tx.fretePendente ? 'Líquido estimado (sem o frete)' : 'Líquido do Marketplace', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
+          : freteML>0 ? { label:'Envio por conta do vendedor', v: -freteML,   cor:'var(--orange)', sinal:'-' }
+          : { label:'Envio (sem custo para o vendedor)', v: 0, cor:'var(--text-secondary)', sinal:'' },
+        Math.abs(outrasML)>0.01 ? { label: outrasML>0 ? 'Outras taxas ML' : 'Outros créditos ML', v: -outrasML, cor: outrasML>0?'var(--red)':'var(--green)', sinal: outrasML>0?'-':'+' } : null,
+        l.liquido!=null? { label: tx.fretePendente ? 'Líquido estimado (sem o frete)' : 'Total a receber', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
         { label:'Custo do Produto',                 v: -l.custo,         cor:'var(--red)', sinal:'-' },
         l.impVal>0 ? { label:`Imposto (${l.impPct}%)`,    v: -l.impVal,  cor:'var(--yellow)', sinal:'-' } : null,
         l.outros>0 ? { label:'Custos Extras',       v: -l.outros,        cor:'var(--orange)', sinal:'-' } : null,

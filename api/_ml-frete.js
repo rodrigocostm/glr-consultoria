@@ -59,7 +59,11 @@ function compradorNaOrdem(ordem) {
 // envio diz quanto coube a cada lado. membros: pedidos que dividem esse frete (um
 // pedido, um carrinho, ou a venda dividida em pacotes); custos: um por envio.
 // Devolve { status, linhas } com liquido, frete e taxas novos de cada membro.
-function abaterFreteComprador(membros, custos, vendedorId) {
+// cupom: parte do vendedor nos cupons do pedido (/orders/{id}/discounts, tipo coupon). O ML
+// também tira o cupom do recebimento; sem ele a conta não fechava e o frete ficava com o envio
+// do comprador + o cupom (pedido 2000020226622412: repasse 87,68 no lugar de 167,67).
+// cupom: total do cupom do vendedor na unidade (número) ou por pedido ({ pedido_id: valor }).
+function abaterFreteComprador(membros, custos, vendedorId, cupom = 0) {
   if (!Array.isArray(membros) || !membros.length || !Array.isArray(custos) || !custos.length) return null;
   let comprador = 0, vendedor = 0;
   for (const c of custos) {
@@ -73,19 +77,53 @@ function abaterFreteComprador(membros, custos, vendedorId) {
   if (lista.some(p => centavos(p.liquido) == null)) return null;
   const fretes = lista.map(p => Math.max(0, centavos(p.frete) || 0));
   const total = fretes.reduce((s, v) => s + v, 0);
+  // cupom de cada pedido: o informado por pedido; sem ele, o total repartido pelo frete
+  let cups;
+  if (cupom && typeof cupom === 'object') cups = lista.map(p => Math.max(0, centavos(cupom[p.pedido_id]) || 0));
+  else {
+    const cupT = Math.max(0, centavos(cupom) || 0);
+    let restoC = cupT;
+    cups = lista.map((p, i) => { const v = i === lista.length - 1 ? restoC : Math.round(total > 0 ? cupT * fretes[i] / total : 0); restoC -= v; return v; });
+  }
+  if (cups.some((v, i) => v > fretes[i])) return { status: 'nao_fechou', linhas: lista.map(p => ({ pedido_id: p.pedido_id, liquido: p.liquido, frete: p.frete, taxas: { ...(p.taxas || {}), ml_custos: 'nao_fechou' } })) };
+  const cup = cups.reduce((s, v) => s + v, 0);
   const perto = (a, b) => Math.abs(a - b) <= 1;
   const marcar = status => lista.map(p => ({ pedido_id: p.pedido_id, liquido: p.liquido, frete: p.frete, taxas: { ...(p.taxas || {}), ml_custos: status } }));
-  if (!(comprador > 0) || !perto(total, comprador + vendedor) || total <= 0)
-    return { status: perto(total, vendedor) ? 'ok' : 'nao_fechou', linhas: marcar(perto(total, vendedor) ? 'ok' : 'nao_fechou') };
-  // tira a parte do comprador do frete de cada membro, na proporção do frete de cada um
+  const comprovacao = { fonte: 'custos_mercado_envios', frete_total: total / 100, frete_comprador: comprador / 100, frete_vendedor: vendedor / 100, ...(cup ? { cupom_vendedor: cup / 100 } : {}) };
+  // Fecha sem o envio do comprador no repasse: nada muda no líquido. Com cupom, ele sai
+  // do frete e fica em linha própria (o frete passa a ser só o envio do vendedor).
+  if (total > 0 && perto(total, vendedor + cup) && (cup > 0 || !(comprador > 0) || !perto(total, comprador + vendedor + cup))) {
+    if (!cup) return { status: 'ok', linhas: marcar('ok') };
+    return { status: 'ok', linhas: lista.map((p, i) => ({ pedido_id: p.pedido_id, liquido: p.liquido, frete: (fretes[i] - cups[i]) / 100,
+      taxas: { ...(p.taxas || {}), ml_custos: 'ok', ...(cups[i] ? { ml_cupom_vendedor: cups[i] / 100 } : {}), ml_frete_conciliado: { ...comprovacao, comprador_no_repasse: false, liquido_anterior: centavos(p.liquido) / 100 } } })) };
+  }
+  if (!(comprador > 0) || !perto(total, comprador + vendedor + cup) || total <= 0) return { status: 'nao_fechou', linhas: marcar('nao_fechou') };
+  // tira a parte do comprador do frete de cada membro (e o cupom, que não é frete),
+  // na proporção do envio de cada um. O cupom continua fora do líquido, como no ML.
+  const envios = fretes.map((f, i) => f - cups[i]), totalEnv = envios.reduce((s, v) => s + v, 0);
   let resto = comprador;
-  const comprovacao = { fonte: 'custos_mercado_envios', frete_total: total / 100, frete_comprador: comprador / 100, frete_vendedor: vendedor / 100 };
   const linhas = lista.map((p, i) => {
-    const tira = i === lista.length - 1 ? resto : Math.round(comprador * fretes[i] / total);
+    const tira = i === lista.length - 1 ? resto : Math.round(totalEnv > 0 ? comprador * envios[i] / totalEnv : comprador / lista.length);
     resto -= tira;
-    return { pedido_id: p.pedido_id, liquido: (centavos(p.liquido) + tira) / 100, frete: (fretes[i] - tira) / 100,
-      taxas: { ...(p.taxas || {}), ml_custos: 'corrigido', ml_frete_conciliado: { ...comprovacao, liquido_anterior: centavos(p.liquido) / 100 } } };
+    return { pedido_id: p.pedido_id, liquido: (centavos(p.liquido) + tira) / 100, frete: (envios[i] - tira) / 100,
+      taxas: { ...(p.taxas || {}), ml_custos: 'corrigido', ...(cups[i] ? { ml_cupom_vendedor: cups[i] / 100 } : {}), ml_frete_conciliado: { ...comprovacao, liquido_anterior: centavos(p.liquido) / 100 } } };
   });
+  if (linhas.some(l => l.frete < 0)) return { status: 'nao_fechou', linhas: marcar('nao_fechou') };
   return { status: 'corrigido', linhas };
 }
-module.exports = { conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador };
+// Descontos do pedido (resposta de /orders/{id}/discounts): parte do vendedor nos cupons e a
+// bonificação da tarifa (desconto de campanha bancado pelo ML com redução da tarifa de
+// venda: total − parte do vendedor). O desconto de campanha em si já está no preço.
+function descontosML(resposta) {
+  const d = dados(resposta);
+  let cupom = 0, bonificacao = 0;
+  for (const det of (Array.isArray(d?.details) ? d.details : [])) {
+    const itens = Array.isArray(det?.items) ? det.items : [];
+    if (det?.type === 'coupon') for (const it of itens) { const v = centavos(it?.amounts?.seller); if (v > 0) cupom += v; }
+    else if (det?.type === 'discount' && det?.supplier?.funding_mode === 'sale_fee')
+      for (const it of itens) { const t = centavos(it?.amounts?.total), v = centavos(it?.amounts?.seller); if (t > 0 && v >= 0 && t > v) bonificacao += t - v; }
+  }
+  return { cupom: cupom / 100, bonificacao: bonificacao / 100 };
+}
+const cupomVendedor = resposta => descontosML(resposta).cupom;
+module.exports = { descontosML, cupomVendedor, conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador };
