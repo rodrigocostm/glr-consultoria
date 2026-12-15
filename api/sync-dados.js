@@ -775,6 +775,14 @@ async function conferirFreteCompradorML(apiKey, contaId, t, prazo, limiteConsult
           }
           if (cupom > 0) r = abaterFreteComprador(membros, custos, contaId, cupons);
           r?.linhas.forEach(l => { if (bonus[l.pedido_id]) l.taxas.ml_bonificacao_tarifa = bonus[l.pedido_id]; });
+          // pedido acertado agora: traz também a taxa de parcelamento do recebimento (entra e sai)
+          if (cupom > 0 && r && r.status !== 'nao_fechou') for (const l of r.linhas) {
+            const ids = Array.isArray(l.taxas.payment_ids) && l.taxas.payment_ids.length ? l.taxas.payment_ids : (l.taxas.payment_id ? [l.taxas.payment_id] : []);
+            if (!ids.length || consultas >= limiteConsultas + 10) continue;
+            consultas += ids.length;
+            const det = await detalhePagamentosML(apiKey, contaId, ids).catch(() => null);
+            if (det?.parcelamento > 0) l.taxas.ml_parcelamento = det.parcelamento;
+          }
         }
         if (r?.status === 'nao_fechou') r.linhas.forEach(l => { l.taxas.ml_custos = 'nao_fechou2'; });
       }
