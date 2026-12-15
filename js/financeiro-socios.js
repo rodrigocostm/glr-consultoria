@@ -27,7 +27,7 @@
 
   const db = () => typeof _sb==='undefined' ? null : _sb;
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const COLS='id,data,tipo,categoria,descricao,valor_centavos,situacao,atualizado_em';
+  const COLS='id,data,competencia,tipo,categoria,descricao,valor_centavos,situacao,atualizado_em';
   const SALDO='O resultado considera só valores recebidos e pagos no mês.';
   const estados={pendente:'Pendente',realizado:'Realizado',cancelado:'Cancelado'};
   const status=x=>x.situacao==='pendente'?(x.tipo==='entrada'?'A receber':'A pagar'):x.situacao==='realizado'?(x.tipo==='entrada'?'Recebido':'Pago'):'Cancelado';
@@ -54,9 +54,9 @@
     const tag = {};
     root._glrFinSocios = tag;
     if(root._portalConfig){el.textContent='Acesso restrito.';return;}
-    let m=hoje().slice(0,7), itens=[], ordem=0, filtro='', edit=null, chaveNovo=null, gravando=false, socioAtivo=null;
+    let m=hoje().slice(0,7), itens=[], ordem=0, filtro='', edit=null, chaveNovo=null, gravando=false, socioAtivo=null, cofre=null;
     const atual=()=>root._glrFinSocios===tag&&Router.currentPage==='financeiro-socios'&&el.isConnected;
-    const limpar=()=>{itens=[];edit=null;chaveNovo=null;socioAtivo=null;ordem++;if(atual())el.textContent='Acesso restrito.';};
+    const limpar=()=>{itens=[];edit=null;chaveNovo=null;socioAtivo=null;cofre=null;ordem++;if(atual())el.textContent='Acesso restrito.';};
     const auth=db()?.auth.onAuthStateChange((ev,session)=>{
       if(!atual()){auth?.data?.subscription?.unsubscribe();return;}
       if(ev==='SIGNED_OUT' || (socioAtivo && session?.user?.id !== socioAtivo)) { limpar(); return; }
@@ -64,8 +64,40 @@
         if (atual() && !await permitido().catch(()=>false)) limpar();
       },0);
     });
-    const isoBr=x=>x.split('-').reverse().join('/');
+    const isoBr=x=>x ? x.split('-').reverse().join('/') : 'Sem dia';
     const mensagem=t=>{const a=el.querySelector('[data-fs-msg]');if(a)a.textContent=t;};
+    function pedirPin(){
+      if(!atual())return;
+      itens=[];edit=null;chaveNovo=null;cofre=null;
+      el.innerHTML=`<div class="page"><section class="card" style="padding:20px;max-width:440px;margin:24px auto">
+        <h1>Financeiro dos sócios</h1><p>Digite o PIN para abrir esta área.</p>
+        <form><label>PIN <input name="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4}" maxlength="4" required class="form-input"></label>
+        <button type="submit" class="btn btn-primary" style="margin-top:12px">Desbloquear</button><p role="status" data-fs-msg></p></form></section></div>`;
+      const f=el.querySelector('form'), input=f.elements.pin, btn=f.querySelector('button');
+      f.onsubmit=async e=>{
+        e.preventDefault();if(btn.disabled)return;
+        const pin=input.value;input.value='';btn.disabled=true;
+        try{
+          const {data,error}=await db().rpc('glr_fin_socios_desbloquear',{p_pin:pin});
+          if(!atual()||!f.isConnected)return;
+          if(error||!data?.token){
+            mensagem(data?.erro==='bloqueado'?'Muitas tentativas. Aguarde 15 minutos.':data?.erro==='incorreto'?'PIN incorreto.':'Não consegui desbloquear esta área.');
+            return;
+          }
+          cofre = root.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{
+            accessToken:async()=> (await db().auth.getSession()).data?.session?.access_token || null,
+            db:{retry:false},global:{headers:{'x-glr-fin-unlock':data.token}}
+          });
+          await carregar();
+        }catch{if(atual()&&f.isConnected)mensagem('Não consegui desbloquear esta área.');}
+        finally{btn.disabled=false;}
+      };
+    }
+    async function desbloqueado(){
+      if(!cofre)return false;
+      const {data,error}=await cofre.rpc('glr_fin_socios_desbloqueado');
+      return !error&&data===true;
+    }
     async function carregar(){
       const r=++ordem;
       itens=[]; edit=null; chaveNovo=null; el.innerHTML='<div class="page"><p role="status">Conferindo acesso…</p></div>';
@@ -74,10 +106,12 @@
         if(!atual()||r!==ordem)return;
         if(!usuario){limpar();esconderLink();return;}
         socioAtivo=usuario;
-        const [ini,fim]=mes(m), lista=[];
+        if(!await desbloqueado()){if(atual()&&r===ordem)pedirPin();return;}
+        if(!atual()||r!==ordem)return;
+        const [ini]=mes(m), lista=[];
         for(let i=0;i<10000;i+=500){
-          const {data,error}=await db().from('glr_fin_socios_lancamentos').select(COLS)
-            .gte('data',ini).lt('data',fim).order('data',{ascending:false}).order('id').range(i,i+499);
+          const {data,error}=await cofre.from('glr_fin_socios_lancamentos').select(COLS)
+            .eq('competencia',ini).order('data',{ascending:false,nullsFirst:false}).order('id').range(i,i+499);
           if(!atual()||r!==ordem)return;
           if(error||!Array.isArray(data))throw Error('Não consegui carregar os lançamentos.');
           lista.push(...data);
@@ -123,7 +157,7 @@
       if(!edit){slot.innerHTML='';return;}
       const x=edit;
       slot.innerHTML=`<form class="card fs-form"><h2>${x.id?'Editar':'Novo'} lançamento</h2><div class="fs-form-fields">
-      <label>Data<input type="date" name="data" min="2000-01-01" max="2099-12-31" required value="${esc(x.data)}"></label>
+      <label>Data (opcional)<input type="date" name="data" min="2000-01-01" max="2099-12-31" value="${esc(x.data)}"></label>
       <label>Movimentação<select name="tipo"><option value="entrada">Entrada</option><option value="saida"${x.tipo==='saida'?' selected':''}>Saída</option></select></label>
       <label>Plano de contas<input name="categoria" maxlength="100" required value="${esc(x.categoria)}"></label>
       <label>Descrição<input name="descricao" maxlength="300" value="${esc(x.descricao)}"></label>
@@ -135,17 +169,20 @@
         e.preventDefault();if(gravando)return;
         const f=new FormData(e.target), v=valor(f.get('valor')), cat=String(f.get('categoria')).trim();
         if(!v||!cat){mensagem('Informe um valor positivo e o plano de contas. Ex.: 1.250,50.');return;}
-        const payload={data:f.get('data'),tipo:f.get('tipo'),categoria:cat,descricao:String(f.get('descricao')).trim(),valor_centavos:v,situacao:f.get('situacao')};
+        const dia=f.get('data') || null, competencia=dia ? dia.slice(0,7)+'-01' : m+'-01';
+        const payload={data:dia,competencia,tipo:f.get('tipo'),categoria:cat,descricao:String(f.get('descricao')).trim(),valor_centavos:v,situacao:f.get('situacao')};
         const btn=e.target.querySelector('[type=submit]');btn.disabled=true;gravando=true;mensagem('Confirmando…');
         try{
           if(!socioAtivo || await permitido() !== socioAtivo || !atual() || edit !== x){limpar();esconderLink();return;}
-          const t=db().from('glr_fin_socios_lancamentos');
+          if(!await desbloqueado()){pedirPin();return;}
+          if(!atual()||edit!==x)return;
+          const t=cofre.from('glr_fin_socios_lancamentos');
           const q=x.id?t.update(payload).eq('id',x.id).eq('atualizado_em',x.atualizado_em):t.insert({...payload,id:chaveNovo});
           const {data,error}=await q.select('id').maybeSingle();
           if(!atual())return;
           if(error?.code==='23505'){mensagem('Este envio já pode ter sido registrado. Recarregue e confira antes de lançar de novo.');return;}
           if(error||!data){mensagem(x.id?'Não confirmei a edição. Reabra o lançamento e confira a versão salva.':'Não confirmei o lançamento. Confira antes de tentar de novo.');return;}
-          m=payload.data.slice(0,7);await carregar();
+          m=payload.competencia.slice(0,7);await carregar();
         }catch{mensagem('Não confirmei o salvamento. Confira o mês antes de repetir.');}
         finally{gravando=false;btn.disabled=false;}
       };
