@@ -3,6 +3,13 @@ const {listar,config}=require('./_push-db');
 const historico=require('../js/custo-historico.js'); // custo a partir de uma data
 const n=v=>{if(v==null||v==='')return null;const x=Number(v);return Number.isFinite(x)?x:null;};
 const r=v=>Math.round((v+Number.EPSILON)*100)/100;
+// Índice das chaves do portal por loja: id[#variação] → chave completa (o id vem codificado na chave)
+const _pvIdx=new WeakMap();
+function chavesPortal(cat,mkt,conta){
+ let porLoja=_pvIdx.get(cat);
+ if(!porLoja){porLoja=new Map();for(const k of Object.keys(cat||{})){if(!k.startsWith('pv:'))continue;const pt=k.split(':');if(pt.length!==5)continue;const i=pt[4].indexOf('#');let id=i<0?pt[4]:pt[4].slice(0,i);try{id=decodeURIComponent(id);}catch(e){}const loja=pt[2]+':'+pt[3];if(!porLoja.has(loja))porLoja.set(loja,new Map());porLoja.get(loja).set(i<0?id:id+pt[4].slice(i),k);}_pvIdx.set(cat,porLoja);}
+ return porLoja.get(mkt+':'+conta)||new Map();
+}
 function calcularPedido(p,ctx={}){
  if(p.situacao!=='valido'||/^(UNPAID|PENDING|AWAITING_PAYMENT|CANCEL.*|INVALID|INCOMPLETE|ON_HOLD)$/i.test(p.status_original||''))return null;
  const itens=Array.isArray(p.itens)?p.itens:[],cat=ctx.catalogo||{},manual=ctx.custos?.[p.pedido_id]||{};
@@ -13,7 +20,11 @@ function calcularPedido(p,ctx={}){
   const ks=p.marketplace==='ml'?[i.item_id,i.nome]:[i.nome,i.item_id];
   const h=ctx.historico;
   if(h&&ks.some(k=>k!=null&&Array.isArray(h[k])))for(const k of ks){if(k==null)continue;const v=historico.valorNaData(h,String(k),Date.parse(p.criado_em));if(v!==undefined)return v>0?v:null;if(n(cat[k])>0)return n(cat[k]);}
-  for(const k of ks){if(k!=null&&n(cat[k])>0)return n(cat[k]);}return null;
+  for(const k of ks){if(k!=null&&n(cat[k])>0)return n(cat[k]);}
+  // custo lançado pelo cliente no portal: chave da loja "pv:<cliente>:<mkt>:<conta>:<id>[#variação]"
+  const pv=chavesPortal(cat,p.marketplace,p.conta_id);
+  for(const k of [i.variacao_id?`${i.item_id}#${i.variacao_id}`:null,i.sku&&i.nome?`${String(i.nome).trim()}#${i.sku}`:null,...ks]){if(k==null)continue;const c=pv.get(String(k));if(c!=null&&n(cat[c])>0)return n(cat[c]);}
+  return null;
  };
  let custo=null;
  if(itens.length&&itens.every(i=>unit(i)!=null))custo=itens.reduce((s,i)=>s+unit(i)*(n(i.qtd)>0?n(i.qtd):1),0);

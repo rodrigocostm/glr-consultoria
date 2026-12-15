@@ -169,6 +169,31 @@ const BaseDados = (() => {
     return custos.length === 1 ? custos[0] : 0;
   }
 
+  // Custo lançado pelo cliente no portal: fica no catálogo só na chave da loja,
+  // "pv:<cliente>:<mkt>:<conta>:<id>[#variação]" (id codificado). As telas da equipe procuravam
+  // só "id"/"nome" e davam a venda como sem custo, enquanto Produtos mostrava o custo
+  // (Lojas MM dez/2026: 2.446 vendas). Índice id[#variação] → chaves pv; entra DEPOIS das
+  // chaves da equipe (preenche o que falta, não troca o custo que a equipe lançou).
+  const _idxPortal = new WeakMap();
+  function chavesPortal(cat, id) {
+    if (!cat || id == null || id === '') return [];
+    let idx = _idxPortal.get(cat);
+    if (!idx) {
+      idx = new Map();
+      for (const k of Object.keys(cat)) {
+        if (!k.startsWith('pv:')) continue;
+        const p = k.split(':'); if (p.length !== 5) continue;
+        const i = p[4].indexOf('#');
+        let id0 = i < 0 ? p[4] : p[4].slice(0, i); try { id0 = decodeURIComponent(id0); } catch (e) {}
+        const ch = i < 0 ? id0 : id0 + p[4].slice(i);
+        if (!idx.has(ch)) idx.set(ch, []);
+        idx.get(ch).push(k);
+      }
+      _idxPortal.set(cat, idx);
+    }
+    return idx.get(String(id)) || [];
+  }
+
   // Produto com custo só por variação (sem custo no anúncio) e pedido que não diz qual variação vendeu:
   // usa a média do custo das variações daquele anúncio (em vez de custo zero).
   function mediaVariacoes(cat, prodMap, itemId) {
@@ -219,7 +244,8 @@ const BaseDados = (() => {
       const varKey = it.item_id && it.variacao_id ? `${it.item_id}#${it.variacao_id}` : '';
       // Magalu: o id do item muda a cada pedido; a variação (cor) fica em "nome#SKU"
       const skuKey = !it.variacao_id && it.sku && it.nome ? `${String(it.nome).trim()}#${it.sku}` : '';
-      const keys = [varKey, skuKey, ...(mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id])].filter(Boolean).map(String);
+      const keys0 = [varKey, skuKey, ...(mkt === 'ml' ? [it.item_id, it.nome] : [it.nome, it.item_id])].filter(Boolean).map(String);
+      const keys = [...keys0, ...keys0.flatMap(k => chavesPortal(cat, k))];
       const h = naData(keys); // dia sem custo no histórico = sem custo (não cai no custo de hoje)
       total += (h !== undefined ? h : (unit(keys) || (it.nome ? custoAproximado(cat, it.nome) : 0) || (it.variacao_id ? 0 : mediaVariacoes(cat, prodMap, it.item_id)))) * qtdDe(it); // variação vendida sem custo = sem custo (não usa a média)
     }
