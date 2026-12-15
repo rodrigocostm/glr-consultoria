@@ -711,12 +711,83 @@ const _projecaoDetalhe = (params, el) => {
     } catch (e) {}
     renderTabela();
   }
+  // Lucro de cada conta até a data base: a mesma regra de Vendas e do Financeiro
+  // (custo único, taxas reais ou a média da conta, imposto, linhas extras), menos o ADS da conta.
+  // Calculado em segundo plano a partir dos pedidos da base; fica 10 min guardado.
+  let _pnLucro = { chave: '', em: 0, porConta: {}, carregando: false };
+  async function carregarLucroContas(linhas, cid) {
+    const db = projecaoAtiva.dataBase;
+    const alvo = linhas.filter(l => l.base && l.p.contaId && window.GLRPedidoBase && window.GLR_Margem);
+    if (!db || !alvo.length || typeof _sb === 'undefined') return;
+    const chave = `${cid}|${db}|${alvo.map(l => l.p.contaId).sort().join(',')}`;
+    if (_pnLucro.carregando || (_pnLucro.chave === chave && Date.now() - _pnLucro.em < 10 * 60 * 1000)) return;
+    _pnLucro = { chave, em: Date.now(), porConta: _pnLucro.chave === chave ? _pnLucro.porConta : {}, carregando: true };
+    const ler = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || 'null') ?? d; } catch (e) { return d; } };
+    const ini = new Date(`${db.slice(0, 8)}01T00:00:00-03:00`).toISOString();
+    const fim = new Date(new Date(`${db}T00:00:00-03:00`).getTime() + 86400000).toISOString();
+    const CAMPOS = 'conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,valor_itens,frete,liquido,taxas,itens';
+    const porConta = {};
+    try {
+      const pedidos = [];
+      for (const l of alvo) {
+        const mkt = BaseDados.mktDe(String(l.p.marketplace || l.p._platNome || '').replace(/\s+/g, ''));
+        if (!mkt) continue;
+        for (let off = 0; off < 100000; off += 1000) {
+          const { data, error } = await _sb.from('glr_pedidos').select(CAMPOS).eq('marketplace', mkt).eq('conta_id', String(l.p.contaId))
+            .gte('criado_em', ini).lt('criado_em', fim).order('criado_em').order('pedido_id').range(off, off + 999);
+          if (error) throw error;
+          for (const r of (data || [])) {
+            const p = GLRPedidoBase.mapear(mkt, r, String(l.p.contaId));
+            if (r.situacao && r.situacao !== 'valido') p.situacao = r.situacao;
+            if (window.GLRStatusPedido?.classificar && !GLRStatusPedido.classificar(p).valido) continue;
+            pedidos.push(p);
+          }
+          if (!data || data.length < 1000) break;
+        }
+      }
+      // taxa média da conta para o pedido ainda sem taxa (TikTok acerta semanas depois)
+      const hist = [];
+      for (const mkt of ['tiktok', 'amazon', 'shopee']) {
+        const ids = alvo.filter(l => BaseDados.mktDe(String(l.p.marketplace || l.p._platNome || '').replace(/\s+/g, '')) === mkt).map(l => String(l.p.contaId));
+        if (ids.length && BaseDados.historicoTaxas) try { hist.push(...await BaseDados.historicoTaxas(mkt, Object.fromEntries(ids.map(i => [i, i])), fim)); } catch (e) {}
+      }
+      const acertados = pedidos.filter(p => ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma) && p.taxas?.liquido != null && !p.taxas?.estimado && !p.taxasPendente)
+        .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + (BaseDados.recargaAdsDoRepasse ? BaseDados.recargaAdsDoRepasse(p.taxas) : 0) }));
+      const taxaMedia = { ...BaseDados.taxaMediaPorConta(hist), ...BaseDados.taxaMediaPorConta(acertados) };
+      const ctx = { custos: ler('glr_vendas_custos', {}), catalogoCusto: ler('glr_vendas_custo_catalogo', {}), linhasExt: ler('glr_vendas_linhas', []),
+        aliquotas: ler('glr_aliquotas', {}), produtos: ler('glr_produtos', []), clienteId: String(cid), taxaMedia };
+      for (const p of pedidos) {
+        const r = GLR_Margem.calcularLucroPedido(p, ctx);
+        const c = porConta[p.contaId] = porConta[p.contaId] || { lucro: 0, fat: 0, semCusto: 0, semTaxa: 0 };
+        c.lucro += r.lucro; c.fat += r.receita;
+        if (!r.custoCompleto) c.semCusto++;
+        if (r.liquido == null) c.semTaxa++;
+      }
+      for (const l of alvo) porConta[String(l.p.contaId)] = porConta[String(l.p.contaId)] || { lucro: 0, fat: 0, semCusto: 0, semTaxa: 0 };
+      _pnLucro.porConta = porConta;
+    } catch (e) {
+      console.warn('[Projeção] lucro por conta indisponível', e?.message || e);
+      _pnLucro.erro = true;
+    } finally {
+      _pnLucro.carregando = false;
+      if (_atual()) renderTabela();
+    }
+  }
+  function celulaLucro(l) {
+    if (!l.base || !l.p.contaId) return '';
+    const c = _pnLucro.porConta[String(l.p.contaId)];
+    if (!c) return `<div class="pn-conta-lucro"><span>Lucro até agora</span><b class="pn-mut">${_pnLucro.erro ? 'indisponível' : 'calculando…'}</b></div>`;
+    const lucro = c.lucro - (l.ads || 0), margem = c.fat > 0 ? lucro / c.fat * 100 : null;
+    const avisos = [c.semCusto ? `${c.semCusto} venda${c.semCusto === 1 ? '' : 's'} sem custo` : '', c.semTaxa ? `${c.semTaxa} sem taxa ainda` : ''].filter(Boolean).join(' · ');
+    return `<div class="pn-conta-lucro" title="Mesma regra do Financeiro: líquido do marketplace (ou a taxa média da conta), menos custo dos produtos, imposto, linhas extras e o ADS da conta"><span>Lucro até agora</span><b style="color:${lucro >= 0 ? 'var(--pn-bom)' : 'var(--pn-ruim)'}">${_pnFmt0(lucro)}</b>${margem != null ? `<small>margem ${margem.toFixed(1).replace('.', ',')}%</small>` : ''}${avisos ? `<small class="pn-mut">${avisos}</small>` : ''}</div>`;
+  }
   function renderTabela() {
     if (!_atual()) return;
     const box = document.getElementById('pn-conteudo');
     if (!box) return;
     const r = calcularPainel(); _pnUltimo = r;
     const { linhas, tot, dd, dm } = r;
+    if (!ocultarAds) carregarLucroContas(linhas, parseInt(document.getElementById('sel-cliente')?.value) || clienteIdAtivo);
     const mesNome = (projecaoAtiva.mes || '').split(' ')[0];
     const m1Nome = (projecaoAtiva.labelM1 || _labelM1Default).split(' ')[0];
     const pctMes = dm ? Math.min(100, dd / dm * 100) : 0;
@@ -791,6 +862,7 @@ const _projecaoDetalhe = (params, el) => {
               ${ocultarAds ? '' : `<div><span>ADS</span><b${l.base && l.ads ? corTeto(l.tacos, tetoDe(l)) : ''}>${l.base && l.ads ? _pnFmt0(l.ads) : l.base ? '—' : inp(l.i, 'adsBase', l.p.adsBase, '0,00')}</b></div>
               <div title="${tetoDe(l) ? (tetoCli ? 'Teto de ADS do cliente (Plano de ação)' : 'Meta de TACOS do agente de ADS desta conta — defina o teto do cliente no Plano de ação') : 'Defina o teto de ADS no Plano de ação'}"><span>TACOS</span><b${corTeto(l.tacos, tetoDe(l))}>${l.tacos != null ? l.tacos.toFixed(1).replace('.', ',') + '%' : '—'}</b>${tetoDe(l) && l.tacos != null ? `<small class="pn-teto">${fmtTeto(tetoDe(l))}</small>` : ''}</div>`}
             </div>
+            ${ocultarAds ? '' : celulaLucro(l)}
             <div class="pn-conta-meses">${[['marco', l.m3, projecaoAtiva.labelM3 || _labelM3Default], ['abril', l.m2, projecaoAtiva.labelM2 || _labelM2Default], ['maio', l.m1, projecaoAtiva.labelM1 || _labelM1Default]].map(([campo, v, lb]) => `<div><span>${_pnEsc(lb.split(' ')[0].slice(0, 3))}</span>${l.base ? `<b>${v ? _pnFmt0(v) : '—'}</b>` : inp(l.i, campo, l.p[campo], '0,00')}</div>`).join('')}</div>
           </div>`; }).join('') || '<div class="card pn-vazio">Nenhuma conta nesta projeção. Use <b>Vincular contas</b> para puxar os números da base automática.</div>'}
       </div>`;
@@ -940,6 +1012,10 @@ const _projecaoDetalhe = (params, el) => {
       .pn-conta-num .pn-chip{font-size:var(--fs-4);padding:7px 11px;}
       .pn-conta-grid,.pn-conta-meses{display:grid;grid-template-columns:repeat(4,1fr);gap:var(--space-3);}
       .pn-conta-grid-sem-ads{grid-template-columns:repeat(2,1fr);}
+      .pn-conta-lucro{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;background:var(--bg-card-hover);border-radius:10px;padding:9px 11px;margin-top:var(--space-3);}
+      .pn-conta-lucro span{color:var(--text-muted);font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.4px;}
+      .pn-conta-lucro b{font-size:var(--fs-4);font-variant-numeric:tabular-nums;}
+      .pn-conta-lucro small{color:var(--text-muted);font-size:var(--fs-1);}
       .pn-conta-meses{grid-template-columns:repeat(3,1fr);border-top:1px solid var(--border);padding-top:14px;margin-top:14px;}
       .pn-conta-grid>div,.pn-conta-meses>div{background:var(--bg-card-hover);border-radius:10px;padding:9px 11px;}
       .pn-conta-grid span,.pn-conta-meses span{display:block;color:var(--text-muted);font-size:var(--fs-1);text-transform:uppercase;letter-spacing:.4px;margin-bottom:2px;}
