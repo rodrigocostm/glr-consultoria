@@ -18,7 +18,7 @@ as $$
       left(max(nullif(i.item->>'sku','')),100) as sku,
       case when p.marketplace='magalu' then (case when i.item->>'sku' ~ '^[A-Za-z0-9._-]{1,100}$' then i.item->>'sku' else '' end) when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end as variacao_id,
       left(max(nullif(i.item->>'variacao','')),120) as variacao_nome,
-      case when p.marketplace='tiktok' and coalesce(i.item->>'variacao_id','')='' then left(coalesce(i.item->>'sku',''),100) else '' end as sku_historico,
+      case when p.marketplace in ('tiktok','shopee','ml') and coalesce(i.item->>'variacao_id','')='' then left(coalesce(i.item->>'sku',''),100) else '' end as sku_historico,
       sum(case when i.item->>'qtd' ~ '^[1-9][0-9]{0,6}$' then (i.item->>'qtd')::bigint else 1 end) as unidades
     from acesso a
     join public.glr_pedidos p on p.conta_id=a.conta_id
@@ -35,7 +35,7 @@ as $$
     group by p.marketplace,p.conta_id,
       case when p.marketplace='magalu' then btrim(left(btrim(i.item->>'nome'),200)) else i.item->>'item_id' end,
       case when p.marketplace='magalu' then (case when i.item->>'sku' ~ '^[A-Za-z0-9._-]{1,100}$' then i.item->>'sku' else '' end) when i.item->>'variacao_id' ~ '^[0-9]{1,30}$' then i.item->>'variacao_id' else '' end,
-      case when p.marketplace='tiktok' and coalesce(i.item->>'variacao_id','')='' then left(coalesce(i.item->>'sku',''),100) else '' end
+      case when p.marketplace in ('tiktok','shopee','ml') and coalesce(i.item->>'variacao_id','')='' then left(coalesce(i.item->>'sku',''),100) else '' end
   ), agrupado as (
     select marketplace,conta_id,id,max(nome) nome,max(sku) sku,sum(unidades) unidades,
       jsonb_agg(jsonb_build_object('id',variacao_id,'nome',variacao_nome,'sku',coalesce(nullif(sku_historico,''),sku,''),'unidades',unidades) order by unidades desc, variacao_id, sku_historico) variacoes

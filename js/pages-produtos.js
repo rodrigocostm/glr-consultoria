@@ -923,10 +923,17 @@ Router.register('produtos', (params, el) => {
   function resolverVariacaoVendida(a,v){
     if(a.mkt==='magalu')return SKU_MAGALU.test(String(v.id||''))?String(v.id):'';
     if(/^[0-9]{1,30}$/.test(String(v.id||'')))return String(v.id);
-    if(a.mkt!=='tiktok'||!v.sku)return '';
+    // Pedido sem o código da variação (pedidos antigos da Shopee, ML e TikTok): acha pelo SKU vendido,
+    // primeiro nas variações do anúncio e, se ainda não foram lidas, nas outras vendas do mesmo anúncio
+    // que vieram com código. Sem isso a venda contava como "sem custo" mesmo com todas as variações custeadas.
+    const sku=String(v.sku||'').trim();
+    if(a.mkt==='amazon'||!sku)return '';
+    const unico=ids=>{const u=[...new Set(ids)];return u.length===1?u[0]:'';};
     const vivo=st.porChave?.get(chaveAnuncio(a))||a;
-    const encontrados=(vivo.variacoes||[]).filter(x=>String(x.sku||'')===String(v.sku));
-    return encontrados.length===1?String(encontrados[0].id):'';
+    const pelaLista=unico((vivo.variacoes||[]).filter(x=>String(x.sku||'').trim()===sku).map(x=>String(x.id)));
+    if(pelaLista)return pelaLista;
+    return unico((st.vendasVariacoesPortal?.get(chaveVendaPortal(a))||[])
+      .filter(x=>/^[0-9]{1,30}$/.test(String(x.id||''))&&String(x.sku||'').trim()===sku).map(x=>String(x.id)));
   }
   function qtdVariacao(a,id){
     return (st.vendasVariacoesPortal?.get(chaveVendaPortal(a))||[]).reduce((n,v)=>n+(resolverVariacaoVendida(a,v)===String(id)?Number(v.unidades)||0:0),0);
@@ -964,9 +971,12 @@ Router.register('produtos', (params, el) => {
     const aviso = t => `<tr class="pr-var"><td></td><td colspan="${cols - 1}" class="pr-mut">${t}</td></tr>`;
     if (st.carregandoVar === r.id) return aviso('⏳ Lendo as variações na Shopee…');
     const base = r.custo + r.custoExtra;
-    const visiveis = portal&&st.filtro==='comvenda'&&lista.some(v=>qtdVariacao(v.a,v.id)>0)
+    // "Sem custo com venda": mostra só as variações vendidas que faltam custo. Se nenhuma falta
+    // (a venda veio sem dizer a variação), mostra todas, para a lista nunca abrir vazia.
+    const faltando = portal&&st.filtro==='comvenda'
       ? lista.filter(v=>qtdVariacao(v.a,v.id)>0&&!(custoVariacaoPortal(r,v.a,v.id)>0)&&!r.custoBasePortal&&!(r.custosPorLoja?.get(chaveVendaPortal(v.a))>0))
-      : lista;
+      : [];
+    const visiveis = faltando.length ? faltando : lista;
     const linhas = visiveis.map(v => {
       const c = portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave]);
       const qtd = portal?qtdVariacao(v.a,v.id):(Number(v.vendidos)||0);
