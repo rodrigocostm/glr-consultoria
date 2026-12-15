@@ -261,9 +261,26 @@ Router.register('vendas', async (params, el) => {
   // que já rodava aqui, agora compartilhada com Financeiro/DRE/Decision
   // Engine do Analista GLR, num lugar só (evita as 3 implementações
   // divergentes que existiam antes).
+  // Taxa média de cada conta (TikTok, Amazon, Shopee) para o pedido que ainda não tem a taxa
+  // real: mesma regra do Financeiro (90 dias de pedidos acertados + os acertados do período).
+  let taxaMediaVendas = {};
+  async function atualizarTaxaMedia(contasAlvo, dataTo) {
+    if (!window.BaseDados?.historicoTaxas) return;
+    const fim = new Date(new Date(`${dataTo}T00:00:00-03:00`).getTime() + 86400000).toISOString();
+    const hist = [];
+    for (const mkt of ['tiktok', 'amazon', 'shopee']) {
+      const doMkt = contasAlvo.filter(c => BaseDados.mktDe(c.marketplace) === mkt);
+      if (!doMkt.length) continue;
+      try { hist.push(...await BaseDados.historicoTaxas(mkt, Object.fromEntries(doMkt.map(c => [idNaBase(c), c.external_id])), fim)); }
+      catch (e) { console.warn('[Vendas] taxa média indisponível', mkt, e?.message || e); }
+    }
+    const doPeriodo = pedidos.filter(p => ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma) && p.taxas?.liquido != null && !p.taxas?.estimado && !p.taxasPendente)
+      .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + (BaseDados.recargaAdsDoRepasse ? BaseDados.recargaAdsDoRepasse(p.taxas) : 0) }));
+    taxaMediaVendas = { ...BaseDados.taxaMediaPorConta(hist), ...BaseDados.taxaMediaPorConta(doPeriodo) };
+  }
   function calcLucro(p) {
     // portal: o cliente é o do acesso (os vínculos da equipe não ficam no navegador do cliente)
-    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
+    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, taxaMedia: taxaMediaVendas, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
   }
 
   function calcTotais(lista) {
@@ -1915,7 +1932,7 @@ Router.register('vendas', async (params, el) => {
       ${t.liq!=null?`<div class="kpi-card"><div class="kpi-label">Líquido Marketplace</div><div class="kpi-value" style="color:var(--purple);">${R$(t.liq)}</div><div class="kpi-sub">${t.fat>0?pct(t.liq/t.fat*100):''} do fat.</div></div>`:''}
       <div class="kpi-card"><div class="kpi-label">Custo Produto</div><div class="kpi-value" style="color:var(--red);">${R$(t.custo)}</div></div>
       <div class="kpi-card"><div class="kpi-label">Outros Custos</div><div class="kpi-value" style="color:var(--orange);">${R$(t.out)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${lista.some(p=>p.taxasPendente) ? "Resultado parcial — taxas pendentes" : lista.some(p=>p.taxas?.estimado) ? "Lucro estimado" : "✅ Lucro Bruto"}</div><div class="kpi-value" style="color:${corMargem(t.margem)};">${R$(t.lucro)}</div><div class="kpi-sub">Margem: ${pct(t.margem)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">${lista.some(p=>p.taxasPendente && calcLucro(p).liquido==null) ? "Resultado parcial — taxas pendentes" : lista.some(p=>p.taxas?.estimado || (p.taxasPendente && calcLucro(p).liquidoEstimado)) ? "Lucro estimado" : "✅ Lucro Bruto"}</div><div class="kpi-value" style="color:${corMargem(t.margem)};">${R$(t.lucro)}</div><div class="kpi-sub">Margem: ${pct(t.margem)}</div></div>
     `;
   }
 
@@ -2031,7 +2048,7 @@ Router.register('vendas', async (params, el) => {
       : `<div style="width:44px;height:44px;background:var(--border);border-radius:6px;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:var(--fs-5);">${p.plataforma==='Shopee'?'🟠':p.plataforma==='Amazon'?'⚫':p.plataforma==='TikTok Shop'?'🎵':p.plataforma==='Magalu'?'🔵':p.plataforma==='Shein'?'⬛':'🟡'}</div>`;
 
     const isCancelled = isCanceladoVendas(p); // fora das somas: cancelado, reembolsado ou em aberto
-    const resultadoPendente = !isCancelled && (!l.custoCompleto || p.taxasPendente);
+    const resultadoPendente = !isCancelled && (!l.custoCompleto || (p.taxasPendente && !l.liquidoEstimado));
     const taxasAuto = p.taxas != null; // tem dados automáticos da API
     const impVeioDeAPI = taxasAuto && (p.taxas?.imposto != null) && parseFloat(p.taxas?.imposto) > 0;
 
@@ -2052,7 +2069,7 @@ Router.register('vendas', async (params, el) => {
          </div>`;
 
     const liqCell = l.liquido != null
-      ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--purple);">${R$(l.liquido)}<br><span style="font-size:var(--fs-1);color:var(--text-muted);font-weight:400;" title="${p.taxas?.estimado ? 'Valor que a Shopee informa que vai pagar; confirmado quando o pedido for concluído' : ''}">${p.taxas?.estimado ? 'estimado' : 'após taxas'}</span></div>`
+      ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--purple);">${R$(l.liquido)}<br><span style="font-size:var(--fs-1);color:var(--text-muted);font-weight:400;" title="${l.liquidoEstimado ? 'Taxa média da conta: o marketplace ainda não acertou este pedido' : p.taxas?.estimado ? 'Valor que a Shopee informa que vai pagar; confirmado quando o pedido for concluído' : ''}">${l.liquidoEstimado || p.taxas?.estimado ? 'estimado' : 'após taxas'}</span></div>`
       : p.taxasPendente ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-1);color:var(--yellow);" title="O marketplace ainda não informou as taxas deste pedido — a sincronização busca nos próximos minutos">aguardando<br>taxa</div>`
       : `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-2);color:var(--text-secondary);">—</div>`;
 
@@ -2256,17 +2273,19 @@ Router.register('vendas', async (params, el) => {
         !impDeEscrowDetalhe && l.impVal>0 ? { label:`Imposto (${l.impPct}%)`, v: -l.impVal, cor:'var(--yellow)', sinal:'-' } : null,
         l.outros>0 ? { label:'Outros Custos',    v: -l.outros,            cor:'var(--orange)', sinal:'-' } : null,
         l.extra>0  ? { label:'Linhas Extras',   v: -l.extra,             cor:'var(--purple)', sinal:'-' } : null,
-        { label:p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
+        { label:l.liquidoEstimado ? 'Lucro estimado — taxa média da conta' : p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
       ].filter(Boolean);
     } else {
       linhasBreakdown = [
-        ...(p.taxasPendente ? [{ label:'Taxas TikTok e afiliado: aguardando acerto', v:0, cor:'var(--yellow)', sinal:'' }] : []),
+        ...(p.taxasPendente && !l.liquidoEstimado ? [{ label:'Taxas TikTok e afiliado: aguardando acerto', v:0, cor:'var(--yellow)', sinal:'' }] : []),
         { label:'Total do Pedido',               v: l.receita,            cor:'var(--blue)', sinal:'+' },
+        ...(l.liquidoEstimado ? [{ label:'Taxas estimadas (média da conta, até o marketplace acertar)', v: -(l.receita - l.liquido), cor:'var(--red)', sinal:'-' },
+          { label:'Líquido estimado', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true }] : []),
         { label:'Custo do Produto',              v: -l.custo,             cor:'var(--red)', sinal:'-' },
         l.impVal>0 ? { label:`Imposto (${l.impPct}%)`, v: -l.impVal,     cor:'var(--yellow)', sinal:'-' } : null,
         l.outros>0 ? { label:'Outros Custos',    v: -l.outros,            cor:'var(--orange)', sinal:'-' } : null,
         l.extra>0  ? { label:'Linhas Extras',   v: -l.extra,             cor:'var(--purple)', sinal:'-' } : null,
-        { label:p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
+        { label:l.liquidoEstimado ? 'Lucro estimado — taxa média da conta' : p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
       ].filter(Boolean);
     }
 
@@ -2660,6 +2679,8 @@ Router.register('vendas', async (params, el) => {
       // Pedidos de contas fora da base (Amazon/Magalu, vindos da API/cache) são mantidos
       const deFora = pedidos.filter(p => !p._base && contaVisivel(p) && !viaBase.cobertas.has(p.contaId));
       pedidos = viaBase.pedidos;
+      await atualizarTaxaMedia(alvoBase, dataTo);
+      if (!vigente() || ger !== _geracao) return;
 
       // Respeita filtro de conta/empresa selecionado — só busca na API o que está no filtro e não veio da base
       // soBase (abertura da tela / base atualizou): não dispara a API — mantém o que já havia das contas de fora

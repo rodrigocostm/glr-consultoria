@@ -213,6 +213,10 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
   const prefixo='pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+conta+':';
   const chaves=[...valorDe].map(([chave,valor])=>[prefixo+chaveGravada.get(chave),valor]);
   const custosCliente=require('./_custos-cliente');
+  // Custo único: grava também a chave simples ("id" ou "id#variação"), a mesma que a equipe
+  // grava e todas as telas e cálculos leem. Quem salvou por último vale nos dois lados.
+  const simples=[...valorDe].map(([chave,valor])=>[chave,valor]);
+  const livres=base=>simples.filter(([k])=>custosCliente.chaveSimplesLivre(base,clienteId,mkt,k));
   let historico=null, futuro=false;
   if(aPartirDe){
     // O custo que valia até a data fica guardado: as vendas de antes continuam com ele.
@@ -223,16 +227,24 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
       const anterior=vale(chave)??(produto?vale(produto):undefined)??0;
       return [chave,Hist.registrar(histCli,chave,aPartirDe,valor,anterior)];
     });
-    await custosCliente.fundirCatalogo(pares,'glr_vendas_custo_historico');
-    await custosCliente.fundirColecao(clienteId,pares,'custo_historico');
+    const anteriorDe=new Map(chaves.map(([k],i)=>[simples[i][0],Hist.valorHoje(histCli,k)??(Number(catCli[k])>0?Number(catCli[k]):undefined)]));
+    let paresSimples=[];
+    await custosCliente.fundirCatalogo(pares,'glr_vendas_custo_historico',base=>{
+      const copia={...base};
+      const ok=new Set(livres(base).map(([k])=>k));
+      paresSimples=simples.filter(([k])=>ok.has(k)).map(([k,valor])=>[k,Hist.registrar(copia,k,aPartirDe,valor,Hist.valorHoje(base,k)??anteriorDe.get(k)??0)]);
+      return paresSimples;
+    });
+    await custosCliente.fundirColecao(clienteId,[...pares,...paresSimples],'custo_historico');
     historico=Object.fromEntries(pares);
     futuro=aPartirDe>Hist.dia(Date.now()); // data ainda não chegou: o custo de hoje não muda
   }
   if(futuro)return {ok:true,chaves:{},historico,futuro:true};
   // A cópia geral, restrita à equipe, mantém a chave composta para a rotina
   // que recompõe cada coleção. A coleção do cliente é a resposta do portal.
-  await custosCliente.fundirCatalogo(chaves);
-  await custosCliente.fundirColecao(clienteId,chaves);
+  let gravadasSimples=[];
+  await custosCliente.fundirCatalogo(chaves,undefined,base=>(gravadasSimples=livres(base)));
+  await custosCliente.fundirColecao(clienteId,[...chaves,...gravadasSimples]);
   return {ok:true,chaves:Object.fromEntries(chaves),...(historico?{historico}:{})};
 }
 

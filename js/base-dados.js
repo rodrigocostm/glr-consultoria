@@ -279,6 +279,27 @@ const BaseDados = (() => {
     return out;
   }
 
+  // Pedidos já acertados dos últimos 90 dias de cada conta (TikTok, Amazon, Shopee), para a
+  // taxa média: o TikTok só informa a taxa semanas depois, e sem ela o lucro saía alto demais.
+  // contaDe: { idNaBase: id da conta nas telas }. Guardado 10 min por conta.
+  const _histTaxas = new Map();
+  async function historicoTaxas(mkt, contaDe, fimISO) {
+    if (!['tiktok', 'amazon', 'shopee'].includes(mkt) || typeof _sb === 'undefined') return [];
+    const ids = Object.keys(contaDe || {});
+    if (!ids.length) return [];
+    const k = mkt + '|' + ids.sort().join(',') + '|' + String(fimISO).slice(0, 10);
+    const hit = _histTaxas.get(k);
+    if (hit && Date.now() - hit.em < 10 * 60 * 1000) return hit.lista;
+    const d90 = new Date(new Date(fimISO).getTime() - 90 * 86400000).toISOString();
+    const { data, error } = await _sb.from('glr_pedidos').select('conta_id,valor_bruto,liquido,taxas')
+      .eq('marketplace', mkt).eq('situacao', 'valido').in('conta_id', ids).not('liquido', 'is', null)
+      .gte('criado_em', d90).lt('criado_em', fimISO).order('criado_em', { ascending: false }).limit(3000);
+    if (error) throw error;
+    const lista = (data || []).filter(r => !r.taxas?.estimado).map(r => ({ conta: contaDe[r.conta_id], valor: parseFloat(r.valor_bruto) || 0, liquido: parseFloat(r.liquido) + recargaAdsDoRepasse(r.taxas) }));
+    _histTaxas.set(k, { em: Date.now(), lista });
+    return lista;
+  }
+
   // Carteira Shopee (shopee_get_wallet_transactions) → o que entra e sai DEPOIS do repasse
   // do pedido e não aparece nele (ex.: devolução aprovada depois do repasse, multa, ajuste)
   // e os créditos que a Shopee paga por fora (item perdido/danificado, compensação).
@@ -355,7 +376,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaMediaPorConta, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();

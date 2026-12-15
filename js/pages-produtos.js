@@ -557,16 +557,33 @@ Router.register('produtos', (params, el) => {
   }
   window._prPorConta = alternarPorConta;
 
+  // Cadastro com o custo do catálogo quando todos os anúncios concordam num valor diferente
+  // (e cada variação com o seu). Só para mostrar: salvar o produto grava esse mesmo valor.
+  function custoUnicoDoCatalogo(p, cat, cats) {
+    const extra = num(p.custoExtra), out = { ...p, custosVariacao: { ...(p.custosVariacao || {}) } };
+    const todos = (p.anuncios || []).length && cats.length === p.anuncios.length && new Set(cats).size === 1;
+    if (todos && Math.abs(cats[0] - custoTotal(p)) > 0.005 && cats[0] - extra > 0) out.custo = Math.round((cats[0] - extra) * 100) / 100;
+    for (const k of Object.keys(out.custosVariacao)) {
+      const v = num(cat[k]);
+      if (v > 0 && Math.abs(v - (num(out.custosVariacao[k]) + extra)) > 0.005 && v - extra > 0) out.custosVariacao[k] = Math.round((v - extra) * 100) / 100;
+    }
+    return out;
+  }
+
   // ── Linhas da tabela: produtos cadastrados + anúncios ainda sem produto ──
   function montarLinhas() {
     const cat = lerJSON('glr_vendas_custo_catalogo', {});
-    const custoDoAnuncio = a => { for (const k of [custoChave(a),...chavesCatalogo(a)]) { const v = num(cat[k]); if (v > 0) return v; } return 0; };
+    const custoDoAnuncio = a => { for (const k of [...chavesCatalogo(a),custoChave(a)]) { const v = num(cat[k]); if (v > 0) return v; } return 0; };
     const prods = doCliente();
     const chaveAgrupamento = portal ? chaveVendaPortal : chaveAnuncio;
     const assoc = new Set(prods.flatMap(p => (p.anuncios || []).map(chaveAgrupamento)));
     const rows = prods.map(p => {
-      const proprio = custoTotal(p) > 0;
+      let proprio = custoTotal(p) > 0;
       const cats = (p.anuncios || []).map(custoDoAnuncio).filter(v => v > 0);
+      // Custo único: o que vale em todo o sistema é o do catálogo (portal e equipe gravam nele).
+      // Se o cliente mudou pelo portal, a equipe vê o mesmo valor, não o antigo do cadastro.
+      if (!portal) p = custoUnicoDoCatalogo(p, cat, cats);
+      proprio = custoTotal(p) > 0;
       // custo alterado direto no anúncio (Vendas ou portal do cliente) depois do produto
       const diverge = proprio ? cats.some(v => Math.abs(v - custoTotal(p)) > 0.005) : new Set(cats).size > 1;
       return { id: String(p.id), sku: p.sku, nome: p.nome, imagem: p.imagem, anuncios: p.anuncios || [], custosVariacao: { ...(p.custosVariacao || {}) },

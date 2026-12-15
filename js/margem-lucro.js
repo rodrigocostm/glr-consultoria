@@ -37,6 +37,14 @@ window.GLR_Margem = {
       liquido = receita - (parseFloat(tx.comissao) || 0) - (parseFloat(tx.frete) || 0);
     }
 
+    // Sem a taxa real ainda (o TikTok acerta semanas depois): taxa média da conta, a mesma
+    // regra do Financeiro. Sem ela o líquido ficava vazio e o lucro saía como se não houvesse taxa.
+    let liquidoEstimado = false;
+    const taxaConta = contexto?.taxaMedia?.[p.contaId];
+    if (liquido == null && taxaConta != null && ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma)) {
+      liquido = Math.round(receita * (1 - taxaConta) * 100) / 100; liquidoEstimado = true;
+    }
+
     const c = custos[p.id] || {};
     const custoPedido = 0; // custo digitado direto no pedido não conta mais: vale só o cadastro de produtos
     const custoCatalogo = parseFloat(catalogoCusto[produtoKey]) || 0;
@@ -67,7 +75,7 @@ window.GLR_Margem = {
     const liquidoExibido = liquido;
 
     return {
-      receita, liquido: liquidoExibido, liquidoBruto: liquido, custo, custoOrigem: custoPedido ? 'pedido' : (custo>0 ? 'cadastro' : 'nenhum'),
+      receita, liquido: liquidoExibido, liquidoBruto: liquido, liquidoEstimado, custo, custoOrigem: custoPedido ? 'pedido' : (custo>0 ? 'cadastro' : 'nenhum'),
       impVal, impPct, outros, extra, lucro, margem,
       comissao: tx.comissao || 0, taxaServico: tx.taxaServico || 0,
       frete: tx.frete || 0, voucher: tx.voucher || 0,
