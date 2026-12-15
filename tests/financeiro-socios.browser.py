@@ -9,14 +9,24 @@ HTML=r'''
 <script>
 window.Router={currentPage:'financeiro-socios',register(n,f){this[n]=f}};
 window.lancamentos=[];window.acessos=0;
+let aberto=false;
+const SUPABASE_URL='https://test.invalid',SUPABASE_KEY='test';
+window.supabase={createClient(_url,_key,ops){
+ if(ops.global.headers['x-glr-fin-unlock']!=='token-teste')throw Error('Token não enviado');
+ return {rpc:async()=>({data:aberto}),from:t=>_sb.from(t)};
+}};
 window.autorizado=location.search.includes('socio');
 window._portalConfig=location.search.includes('portal')?{}:null;
 const _sb={
- auth:{onAuthStateChange(f){return {data:{subscription:{unsubscribe(){}}}}}},from(t){
+ auth:{onAuthStateChange(f){return {data:{subscription:{unsubscribe(){}}}}}},async rpc(n,a){
+  if(n!=='glr_fin_socios_desbloquear')throw Error(n);
+  if(!autorizado||a.p_pin!=='1234')return {data:{erro:'incorreto'}};
+  aberto=true;return {data:{token:'token-teste'}};
+ },from(t){
  if(t==='glr_fin_socios_acesso')return {select(){return this},limit(){return this},async maybeSingle(){return {data:autorizado?{user_id:'socio'}:null}}};
- if(t!=='glr_fin_socios_lancamentos')throw Error(t);
+ if(t!=='glr_fin_socios_lancamentos'||!aberto)throw Error(t);
  acessos++;
- const q={select(){return this},gte(){return this},lt(){return this},order(){return this},eq(){return this},range(){return Promise.resolve({data:lancamentos})},
+ const q={select(){return this},order(){return this},eq(){return this},range(){return Promise.resolve({data:lancamentos})},
  insert(x){lancamentos.push({...x,atualizado_em:'2026-12-10T00:00:00Z'});return this},async maybeSingle(){return {data:{id:lancamentos[0].id}}}};
  return q;
 }};
@@ -41,16 +51,29 @@ with sync_playwright() as p:
             assert page.evaluate('acessos')==0
         page.goto('http://socios.localhost/?socio')
         expect(page.get_by_role('heading',name='Financeiro dos sócios')).to_be_visible()
+        assert page.evaluate('acessos')==0
+        page.get_by_label('PIN').fill('1111')
+        page.get_by_role('button',name='Desbloquear').click()
+        expect(page.get_by_text('PIN incorreto.')).to_be_visible()
+        assert page.evaluate('acessos')==0
+        page.get_by_label('PIN').fill('1234')
+        page.get_by_role('button',name='Desbloquear').click()
         expect(page.locator('#nav-fin-socios')).to_be_visible()
         page.get_by_role('button',name='Novo lançamento').click()
+        page.get_by_label('Data (opcional)').fill('')
         page.get_by_label('Plano de contas').fill('Contrato teste')
         page.get_by_label('Descrição').fill('<b>Dados fictícios</b>')
         page.get_by_label('Valor (R$)').fill('1.250,50')
         page.get_by_label('Situação').select_option('realizado')
         page.get_by_role('button',name='Confirmar lançamento').click()
         expect(page.get_by_role('row').filter(has_text='Contrato teste')).to_contain_text('1.250,50')
+        expect(page.get_by_role('row').filter(has_text='Contrato teste')).to_contain_text('Sem dia')
+        assert page.evaluate("lancamentos[0].data === null && /-01$/.test(lancamentos[0].competencia)")
         expect(page.get_by_role('row').filter(has_text='Contrato teste')).to_contain_text('<b>Dados fictícios</b>')
         expect(page.locator('.fs-kpi').filter(has_text='Resultado do mês')).to_contain_text('1.250,50')
+        page.reload()
+        expect(page.get_by_label('PIN')).to_be_visible()
+        assert page.evaluate('acessos')==0
         assert not errors,errors
         print(f'{w}px: acesso restrito; lançamento e total conferidos com dados fictícios')
         page.close()
