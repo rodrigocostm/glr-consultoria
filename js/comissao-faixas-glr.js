@@ -6,15 +6,19 @@
     return c == null ? null : c <= limites.D ? 'D' : c <= limites.C ? 'C' : c <= limites.B ? 'B' : 'A';
   }
   function resumo(linhas) {
-    const faixas = {A:0,B:0,C:0,D:0};
+    const faixas = {A:0,B:0,C:0,D:0}, valores = {A:0,B:0,C:0,D:0};
     let totalCentavos = 0, semBase = 0, semComissao = 0;
     for (const {valor,motivo} of linhas) {
       const f = faixa(valor);
-      if (f) { faixas[f]++; totalCentavos += centavos(valor); }
+      if (f) { const c = centavos(valor); faixas[f]++; valores[f] += c; totalCentavos += c; }
       else if (motivo === 'sem-comissao') semComissao++;
       else semBase++;
     }
-    return {faixas,semBase,semComissao,total:totalCentavos / 100};
+    const distribuicao = Object.entries(faixas).map(([letra,clientes]) => ({
+      letra, clientes, valor:valores[letra] / 100,
+      participacao:totalCentavos > 0 ? valores[letra] / totalCentavos : null,
+    }));
+    return {faixas,semBase,semComissao,total:totalCentavos / 100,distribuicao};
   }
   function apurar(comissao, cliente, dados) {
     const m = comissao.modelo(cliente);
