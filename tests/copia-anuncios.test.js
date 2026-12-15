@@ -123,17 +123,17 @@ const fotosPub = e => async () => e.fotos.map(f => (f.pub = f.url));
 test('publicar Shopee fora do ar: cria, cria as variações com foto de cada cor e despublica', async () => {
   const prod = C.deShopee(shopeeItem, shopeeModelos), e = estadoDe(prod, 'shopee');
   let n = 0;
-  const f = falso({ shopee_upload_image: () => ({ response: { image_info: { image_id: 'img' + (n++) } } }), shopee_create_item: { response: { item_id: 999 } } });
+  const f = falso({ shopee_upload_image: () => ({ response: { image_info: { image_id: 'img' + (n++) } } }), shopee_create_item: { response: { item_id: 999 } }, shopee_get_items_batch: {response: {item_list: [{item_id:999,item_status:'UNLIST'}]}} });
   const r = await P.publicar('shopee', '555', e, { call: f.call, fotosPublicas: fotosPub(e), pausado: true });
   const nomes = f.chamadas.map(c => c[0]);
-  assert.deepEqual(nomes.filter(x => x !== 'shopee_upload_image'), ['shopee_create_item', 'shopee_init_variation', 'shopee_unlist_item']);
+  assert.deepEqual(nomes.filter(x => x !== 'shopee_upload_image'), ['shopee_create_item', 'shopee_unlist_item', 'shopee_get_items_batch', 'shopee_init_variation']);
   const cria = f.chamadas.find(c => c[0] === 'shopee_create_item')[1];
   assert.equal(cria.shopId, '555'); assert.equal(cria.stock, 8); assert.equal(cria.weight, 10); assert.equal(cria.image.image_id_list.length, 3);
   const vari = f.chamadas.find(c => c[0] === 'shopee_init_variation')[1].params;
   assert.equal(vari.tier_variation[0].option_list.length, 2); assert.ok(vari.tier_variation[0].option_list.every(o => o.image?.image_id));
   assert.deepEqual(vari.model.find(m => m.model_sku === 'CAB-M-160').tier_index, [0, 1]);
   assert.deepEqual(f.chamadas.find(c => c[0] === 'shopee_unlist_item')[1], { shopId: '555', params: { item_list: [{ item_id: 999, unlist: true }] } });
-  assert.match(r.txt, /despublicado/); assert.ok(!r.aviso);
+  assert.match(r.txt, /despublicação confirmada/); assert.equal(r.foraDoAr, true); assert.ok(!r.aviso);
 });
 
 test('publicar TikTok fora do ar salva como rascunho no TikTok (save_mode AS_DRAFT)', async () => {
@@ -151,21 +151,21 @@ test('publicar TikTok fora do ar salva como rascunho no TikTok (save_mode AS_DRA
 test('publicar ML fora do ar: um anúncio por variação (mesma família) e pausa cada um; sem family_name tenta com title', async () => {
   const prod = C.deML(mlItem, { plain_text: 'x' }), e = estadoDe(prod, 'ml', { mapaEixo: { 0: 'COLOR' } });
   let k = 0;
-  const f = falso({ create_item: p => { if (p.family_name) throw new Error('family_name is not allowed'); return { id: 'MLBN' + (++k), permalink: 'https://x/' + k }; } });
+  const f = falso({ create_item: p => { if (p.family_name) throw new Error('family_name is not allowed'); return { id: 'MLBN' + (++k), permalink: 'https://x/' + k }; }, get_item: p => ({id:p.item_id,status:'paused'}) });
   const r = await P.publicar('ml', '777', e, { call: f.call, fotosPublicas: fotosPub(e), pausado: true });
   const criados = f.chamadas.filter(c => c[0] === 'create_item' && c[1].title);
   assert.equal(criados.length, 2); assert.equal(criados[0][1].listing_type_id, 'gold_pro');
   assert.ok(criados[0][1].attributes.some(a => a.id === 'COLOR' && a.value_name === 'Off White'));
   assert.equal(criados[0][1].pictures[0].source, 'https://http2.mlstatic.com/p2.jpg'); // foto da variação primeiro
   assert.deepEqual(f.chamadas.filter(c => c[0] === 'pause_item').map(c => c[1]), [{ meliUserId: '777', item_id: 'MLBN1' }, { meliUserId: '777', item_id: 'MLBN2' }]);
-  assert.deepEqual(r.ids, ['MLBN1', 'MLBN2']); assert.match(r.txt, /criado pausado/);
+  assert.deepEqual(r.ids, ['MLBN1', 'MLBN2']); assert.equal(r.foraDoAr, true); assert.match(r.txt, /pausa confirmada/);
 });
 
 test('publicar ML: se a pausa falhar, avisa para pausar no painel', async () => {
   const prod = C.deML({ ...mlItem, variations: [] }, {}), e = estadoDe(prod, 'ml');
   const f = falso({ create_item: { id: 'MLBZ' }, pause_item: new Error('falhou') });
   const r = await P.publicar('ml', '777', e, { call: f.call, fotosPublicas: fotosPub(e), pausado: true });
-  assert.ok(r.aviso); assert.match(r.txt, /não consegui pausar MLBZ/);
+  assert.ok(r.aviso); assert.equal(r.foraDoAr, false); assert.match(r.txt, /pausa não confirmada para MLBZ/);
 });
 
 test('rascunhos: marcarPublicado grava o resultado', () => {
@@ -204,7 +204,7 @@ test('publicar TikTok: foto de cada opção vai como sku_img (todas ou nenhuma)'
 test('rascunhos: o Criador grava a revisão de volta (e tira o erro anterior)', () => {
   const mem = {}; globalThis.localStorage = { getItem: k => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
   try {
-    C.gravar({ itens: [{ id: 'a', status: 'erro', erro: 'x', estado: {} }, { id: 'b', status: 'publicado', estado: { v: 1 } }] });
+    C.gravar({ itens: [{ id: 'a', status: 'erro', erro: 'x', erroAntesDoEnvio: true, estado: {} }, { id: 'b', status: 'publicado', estado: { v: 1 } }] });
     assert.ok(C.atualizar('a', { v: 2 }, [{ t: 'Shopee: falta', leve: true }]));
     assert.equal(C.atualizar('b', { v: 3 }), false);
     const [a, b] = C.ler().itens;
@@ -227,3 +227,68 @@ test('Shopee recusa descrição com menos de 10 caracteres: vira pendência que 
   const p = P.pendencias(e, ['shopee']).find(x => /10 caracteres/.test(x.t));
   assert.ok(p && !p.leve);
 });
+
+async function comRascunho(fn, mkt = 'ml') {
+  const mem = new Map();
+  globalThis.localStorage = { getItem: k => mem.get(k), setItem: (k, v) => mem.set(k, v) };
+  try {
+    C.gravar({itens: [{id:'r1', status:'rascunho', destino:{mkt,conta:'123'}}]});
+    await fn();
+  } finally { delete globalThis.localStorage; }
+}
+
+test('registra ID antes da pausa e bloqueia reenvio após segunda variação rejeitada', () => comRascunho(async () => {
+  const e = estadoDe(C.deML(mlItem, {}), 'ml', {mapaEixo:{0:'COLOR'}});
+  let pedidos = 0;
+  const f = falso({
+    create_item: () => { assert.ok(C.ler().itens[0].envio.iniciado); if (++pedidos > 1) throw Error('variação rejeitada'); return {id:'MLB100'}; },
+    pause_item: () => { assert.deepEqual(C.ler().itens[0].envio.ids, ['MLB100']); return {}; },
+    get_item: p => ({id:p.item_id,status:'paused'})
+  });
+  const enviar = c => P.publicar('ml','123',e,{...c,call:f.call,fotosPublicas:fotosPub(e),pausado:true});
+  await assert.rejects(C.publicarRascunho('r1','ml','123',enviar,true), /IDs confirmados: MLB100/);
+  assert.deepEqual(f.chamadas.map(([a])=>a), ['create_item','pause_item','get_item','create_item']);
+  await assert.rejects(C.publicarRascunho('r1','ml','123',enviar,true), /reenvio está bloqueado/);
+  assert.equal(pedidos, 2);
+  assert.equal(C.atualizar('r1',{},[]), false);
+}));
+
+test('timeout sem ID bloqueia repetir; erro anterior à criação permite nova tentativa', () => comRascunho(async () => {
+  await assert.rejects(C.publicarRascunho('r1','ml','123',async () => { throw Error('foto inválida'); },true), /foto inválida/);
+  assert.equal(C.exigeConferencia(C.ler().itens[0]), false);
+  await assert.rejects(C.publicarRascunho('r1','ml','123',async c => { await c.antesCriar(); throw Error('timeout'); },true), /Não foi possível confirmar/);
+  assert.deepEqual(C.ler().itens[0].envio.ids, []);
+  await assert.rejects(C.publicarRascunho('r1','ml','123',async () => assert.fail('reenviou'),true), /reenvio está bloqueado/);
+}));
+
+test('Shopee: resposta de despublicação sem confirmação não marca fora do ar', () => comRascunho(async () => {
+  const e = estadoDe(C.deShopee(shopeeItem, shopeeModelos),'shopee');
+  const f = falso({
+    shopee_upload_image:{image_id:'img'},shopee_create_item:{response:{item_id:999}},
+    shopee_unlist_item:{},shopee_get_items_batch:{response:{item_list:[{item_id:999,item_status:'NORMAL'}]}}
+  });
+  const enviar=c=>P.publicar('shopee','123',e,{...c,call:f.call,fotosPublicas:fotosPub(e),pausado:true});
+  const r=await C.publicarRascunho('r1','shopee','123',enviar,true);
+  assert.ok(r.aviso); assert.equal(r.foraDoAr,false);
+  assert.equal(C.ler().itens[0].resultado.foraDoAr,false);
+  await assert.rejects(C.publicarRascunho('r1','shopee','123',enviar,true), /já foi enviado/);
+}, 'shopee'));
+
+test('bloqueia erros legados que não guardaram o resultado do envio', () => {
+  assert.equal(C.exigeConferencia({status:'erro'}),true);
+  assert.equal(C.exigeConferencia({status:'erro',semLeitura:true}),false);
+});
+
+test('reserva já existente no servidor impede envio em outro navegador e recupera IDs', () => comRascunho(async () => {
+  globalThis._sb = { from: () => ({
+    insert: async () => ({error:{code:'23505'}}),
+    select: () => ({eq: () => ({maybeSingle: async () => ({data:{dados:{ids:['MLB201']}}})})})
+  })};
+  try {
+    await assert.rejects(C.publicarRascunho('r1','ml','123',async ctl => {
+      await ctl.antesCriar();
+      assert.fail('criação iniciada sem reserva');
+    },true), /IDs confirmados: MLB201/);
+    assert.deepEqual(C.ler().itens[0].envio.ids,['MLB201']);
+  } finally { delete globalThis._sb; }
+}));

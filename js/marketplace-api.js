@@ -52,6 +52,8 @@ const MarketplaceAPI = {
   // conectadas. Seu plano cobre até 100" mesmo com o plano ativo e sem limite (05/11/2026): tenta
   // de novo sozinho algumas vezes antes de mostrar o erro.
   async call(action, params = {}) {
+    // Uma resposta perdida não significa que o canal deixou de criar o anúncio.
+    if (['create_item', 'shopee_create_item', 'tiktok_create_product'].includes(action)) return this._call(action, params);
     for (let t = 0; ; t++) {
       try { return await this._call(action, params); }
       catch (e) {
