@@ -111,7 +111,7 @@ Router.register('clientes', (params, el) => {
   const nAtivos = GLR.clientes.filter(c => GLR.clienteNosTotais(c)).length;
   el.innerHTML = `<div class="page">
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
-      <div style="font-size:13px;color:var(--text-muted);">${nAtivos} ativo(s) · ${GLR.clientes.length - nAtivos} inativo(s)</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;"><span style="font-size:13px;color:var(--text-muted);">${nAtivos} ativo(s) · ${GLR.clientes.length - nAtivos} inativo(s)</span>${window._portalConfig ? '' : '<button type="button" class="btn btn-secondary btn-sm" onclick="Router.navigate(&#39;gestores&#39;)">Faixas de comissão GLR</button>'}</div>
       <button class="btn btn-primary" onclick="openModalNovoCliente()">
         <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
         Novo Cliente
