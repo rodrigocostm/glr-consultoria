@@ -234,8 +234,14 @@ Router.register('copiar-anuncios', (params, el) => {
           destino: { mkt: m, conta: d.conta, contaNome: d.nome },
           estado, catSugerida: !mesmo, pend: pend.map(x => ({ t: x.t, leve: !!x.leve })), aviso,
         };
-        // a mesma cópia (mesmo anúncio para a mesma loja) que ainda é rascunho é substituída
-        base.itens = base.itens.filter(x => !(x.status !== 'publicado' && x.origem.mkt === reg.origem.mkt && x.origem.itemId === reg.origem.itemId && x.destino.mkt === m && x.destino.conta === d.conta));
+        // Não substitui uma cópia inconclusiva da mesma origem para o mesmo destino.
+        const mesma = x => x.origem.mkt === reg.origem.mkt && String(x.origem.conta) === String(reg.origem.conta) && x.origem.itemId === reg.origem.itemId && x.destino.mkt === m && String(x.destino.conta) === String(d.conta);
+        const atuais = C.ler().itens;
+        if (atuais.some(x => mesma(x) && C.exigeConferencia(x))) {
+          st.criando.erros.push('Já há uma tentativa que precisa ser conferida para ' + d.nome + '. Veja a aba Rascunhos.');
+          continue;
+        }
+        base.itens = base.itens.filter(x => !(x.status !== 'publicado' && mesma(x)));
         base.itens.push(reg);
         st.criando.feitos++; render();
       }
@@ -251,44 +257,50 @@ Router.register('copiar-anuncios', (params, el) => {
 
   // ── Rascunhos ──
   // campo obrigatório da ficha vazio também manda revisar: o marketplace recusaria
-  const bloqueado = r => !!r.semLeitura || (r.pend || []).some(p => !p.leve || /obrigat/i.test(p.t));
-  const situacao = r => r.status === 'publicado' ? 'publicado' : r.status === 'erro' ? 'erro' : bloqueado(r) ? 'pendente' : 'pronto';
+  const bloqueado = r => C.exigeConferencia(r) || !!r.semLeitura || (r.pend || []).some(p => !p.leve || /obrigat/i.test(p.t));
+  const situacao = r => r.status === 'publicado' ? 'publicado' : (r.status === 'erro' || C.exigeConferencia(r)) ? 'erro' : bloqueado(r) ? 'pendente' : 'pronto';
   function rascunhosFiltrados() {
     const l = C.ler().itens.slice().reverse();
     return st.filtro === 'todos' ? l : l.filter(r => situacao(r) === st.filtro);
   }
   function revisar(id, passo) {
     const r = C.ler().itens.find(x => x.id === id); if (!r) return;
+    if (C.exigeConferencia(r)) { GLR.avisar?.(C.textoConferencia(r), 'erro'); return; }
     window._caSt = null;
     window._glrRascunhoAnuncio = { estado: r.estado, alvo: r.destino.mkt, conta: r.destino.conta, copia: r.id, pausado: st.pausado, passo: passo || 5, origem: `${NOME[r.origem.mkt]} · ${r.origem.itemId} (${r.origem.contaNome})` };
     Router.navigate('criar-anuncio');
   }
   async function excluir(ids) {
-    if (!ids.length) return;
+    ids = ids.filter(id => !C.exigeConferencia(C.ler().itens.find(r => r.id === id)));
+    if (!ids.length || st.publicando) return;
     if (!(await GLR.confirmar(`Excluir ${ids.length} rascunho(s) de cópia? Os anúncios já publicados não mudam.`, { perigo: true, ok: 'Excluir' }))) return;
-    const d = C.ler(); d.itens = d.itens.filter(x => !ids.includes(x.id)); C.gravar(d);
+    const d = C.ler(); d.itens = d.itens.filter(x => !ids.includes(x.id) || C.exigeConferencia(x)); C.gravar(d);
     ids.forEach(i => st.selR.delete(i)); render();
   }
   async function publicarSelecionados() {
     if (st.publicando) return;
     const todos = C.ler().itens, lista = todos.filter(r => st.selR.has(r.id) && r.status !== 'publicado' && !bloqueado(r));
     const fora = [...st.selR].length - lista.length;
+    const pausado = st.pausado;
     if (!lista.length) { GLR.avisar?.('Nenhum rascunho pronto entre os selecionados. Os que têm pendência abrem em Revisar.', 'erro'); return; }
     const linhas = lista.slice(0, 15).map(r => `• ${NOME[r.destino.mkt]} — ${r.destino.contaNome}: ${String(r.estado.p.titulo).slice(0, 60)}`).join('\n');
     const leves = lista.filter(r => (r.pend || []).length).length;
-    const ok = await GLR.confirmar(`Criar ${lista.length} anúncio(s) nas lojas abaixo?\n\n${linhas}${lista.length > 15 ? `\n… e mais ${lista.length - 15}` : ''}${fora ? `\n\n${fora} selecionado(s) ficam de fora (já publicados ou com pendência).` : ''}${leves ? `\n\n${leves} com campo recomendado vazio: o marketplace pode recusar.` : ''}\n\n${st.pausado ? 'Eles nascem fora do ar: Mercado Livre pausado, Shopee despublicado, TikTok em rascunho.' : 'Eles entram no ar assim que forem criados.'}`, { ok: 'Criar anúncios' });
-    if (!ok) return;
+    const ok = await GLR.confirmar(`Criar ${lista.length} anúncio(s) nas lojas abaixo?\n\n${linhas}${lista.length > 15 ? `\n… e mais ${lista.length - 15}` : ''}${fora ? `\n\n${fora} selecionado(s) ficam de fora (já publicados ou com pendência).` : ''}${leves ? `\n\n${leves} com campo recomendado vazio: o marketplace pode recusar.` : ''}\n\n${pausado ? 'Mercado Livre e Shopee podem exibir o anúncio entre a criação e a pausa. O GLR tenta retirar do ar e confere o status. Se não puder ficar visível nem por instantes, mantenha o rascunho no GLR. No TikTok, o envio é como rascunho.' : 'Eles entram no ar assim que forem criados.'}`, { ok: 'Criar anúncios' });
+    if (!ok || st.publicando) return;
     st.publicando = { total: lista.length, feitos: 0, ok: 0, falhas: 0, seguidas: 0, parar: false, atual: '' }; render();
     for (const r of lista) {
       if (st.publicando.parar) break;
       st.publicando.atual = `${NOME[r.destino.mkt]} — ${r.destino.contaNome}`; render();
       const estado = JSON.parse(JSON.stringify(r.estado));
       try {
-        const res = await P.publicar(r.destino.mkt, r.destino.conta, estado, { fotosPublicas: async () => estado.fotos.map(f => (f.pub = f.pub || f.url)), reduzir: null, pausado: st.pausado });
-        C.marcarPublicado(r.id, res, st.pausado);
+        const res = await C.publicarRascunho(r.id, r.destino.mkt, r.destino.conta, controle =>
+          P.publicar(r.destino.mkt, r.destino.conta, estado, { fotosPublicas: async () => estado.fotos.map(f => (f.pub = f.pub || f.url)), reduzir: null, pausado, ...controle }), pausado);
+        if (res.aviso) { st.publicando.parar = true; GLR.avisar?.('Lote interrompido: confira o resultado na loja de destino.', 'erro'); }
         st.publicando.ok++; st.publicando.seguidas = 0;
       } catch (e) {
-        C.marcarErro(r.id, e.message || e);
+        if (C.exigeConferencia(C.ler().itens.find(x => x.id === r.id))) {
+          st.publicando.parar = true; GLR.avisar?.('Lote interrompido: confira a cópia na loja antes de repetir.', 'erro');
+        }
         try { window.registrarLog?.('Cópia de anúncio com erro', `${NOME[r.destino.mkt]} ${r.destino.contaNome}: ${String(r.estado.p.titulo).slice(0, 60)} — ${String(e.message || e).slice(0, 200)}`); } catch (e2) {}
         st.publicando.falhas++; st.publicando.seguidas++;
         if (st.publicando.seguidas >= 5) { st.publicando.parar = true; GLR.avisar?.('Parei depois de 5 falhas seguidas. Veja o motivo em cada rascunho.', 'erro'); }
@@ -297,7 +309,7 @@ Router.register('copiar-anuncios', (params, el) => {
       await new Promise(ok2 => setTimeout(ok2, 800));
     }
     const p = st.publicando; st.publicando = null; st.selR = new Set();
-    try { window.registrarLog?.('Cópias de anúncio publicadas', `${p.ok} criada(s)${p.falhas ? `, ${p.falhas} com erro` : ''}${st.pausado ? ' (fora do ar)' : ''}`); } catch (e) {}
+    try { window.registrarLog?.('Cópias de anúncio publicadas', `${p.ok} criada(s)${p.falhas ? `, ${p.falhas} com erro` : ''}`); } catch (e) {}
     render();
   }
 
@@ -350,7 +362,7 @@ Router.register('copiar-anuncios', (params, el) => {
   // miniaturas da foto de cada opção (ex.: cada cor); clicar abre o Criador na etapa Variações para trocar
   function fotosVar(r) {
     const fo = C.fotosOpcoes(r.estado); if (!fo.length) return '';
-    const sem = fo.filter(x => !x.url).length, pub = r.status === 'publicado';
+    const sem = fo.filter(x => !x.url).length, pub = r.status === 'publicado' || C.exigeConferencia(r);
     return `<div class="cp-vfotos">${fo.slice(0, 8).map(x => x.url ? `<img src="${h(x.url)}" alt="${h(x.valor)}" title="${h(x.valor)}" loading="lazy">` : `<span title="${h(x.valor)}: sem foto">?</span>`).join('')}${fo.length > 8 ? `<em>+${fo.length - 8}</em>` : ''}
       ${pub ? '' : `<button class="btn btn-ghost btn-sm" onclick="_cp.revisar('${r.id}',2)">${sem ? `Fotos das variações (${sem} sem foto)` : 'Trocar fotos das variações'}</button>`}</div>`;
   }
@@ -359,27 +371,33 @@ Router.register('copiar-anuncios', (params, el) => {
     const conta = k => todos.filter(r => situacao(r) === k).length;
     const ROT = { pronto: 'Pronto', pendente: 'Revisar', publicado: 'Publicado', erro: 'Erro' };
     const chip = r => { const s = situacao(r);
-      if (s === 'publicado') return `<span class="cp-st ok">${r.resultado?.pausado ? 'Criado fora do ar' : 'Publicado'}</span>${r.resultado?.txt ? `<small>${h(r.resultado.txt)}</small>` : ''}`;
-      if (s === 'erro') return `<span class="cp-st erro">Erro</span><small>${h(r.erro || '')}</small>`;
+      if (s === 'publicado') {
+        const res = r.resultado || {}, alerta = res.aviso || (res.pausado && !res.foraDoAr && !res.rascunhoCanal);
+        const rotulo = alerta ? 'Confira no destino' : res.rascunhoCanal ? 'Rascunho no TikTok' : res.foraDoAr ? 'Criado fora do ar' : 'Publicado';
+        const detalhe = alerta && res.ids?.length ? `IDs: ${res.ids.join(', ')}. ` : '';
+        return `<span class="cp-st ${alerta ? 'pend' : 'ok'}">${rotulo}</span>${detalhe || res.txt ? `<small>${h(detalhe + (res.txt || ''))}</small>` : ''}`;
+      }
+      if (C.exigeConferencia(r)) return `<span class="cp-st pend">Conferir antes de reenviar</span><small>${h(C.textoConferencia(r))}${r.erro ? ' ' + h(r.erro) : ''}</small>`;
+      if (s === 'erro') return `<span class="cp-st erro">Erro antes do envio</span><small>${h(r.erro || '')}</small>`;
       if (s === 'pendente') return `<span class="cp-st pend">Revisar</span><small>${h((r.pend || []).filter(p => !p.leve).map(p => p.t).join(' · '))}</small>`;
       return `<span class="cp-st pronto">Pronto</span>${(r.pend || []).length ? `<small>${h(r.pend.map(p => p.t).join(' · '))} (recomendado)</small>` : ''}`; };
-    const todosMarc = l.length && l.filter(r => r.status !== 'publicado').every(r => st.selR.has(r.id));
+    const todosMarc = l.length && l.filter(r => r.status !== 'publicado' && !C.exigeConferencia(r)).every(r => st.selR.has(r.id));
     return `<div class="cp-barra">
         <div class="cp-filtros">${[['todos', 'Todos', todos.length], ['pronto', 'Prontos', conta('pronto')], ['pendente', 'Revisar', conta('pendente')], ['erro', 'Com erro', conta('erro')], ['publicado', 'Publicados', conta('publicado')]].map(([k, t, n]) => `<button class="${st.filtro === k ? 'on' : ''}" onclick="_cp.filtro('${k}')">${t} <b>${n}</b></button>`).join('')}</div>
       </div>
       ${st.publicando ? `<section class="cp-destino"><h4>Criando anúncios ${st.publicando.feitos} de ${st.publicando.total}</h4><div class="cp-prog"><div style="width:${Math.round(st.publicando.feitos / st.publicando.total * 100)}%"></div></div><p class="cp-dica">${h(st.publicando.atual)} · ${st.publicando.ok} criado(s)${st.publicando.falhas ? ` · ${st.publicando.falhas} com erro` : ''}</p><button class="btn btn-secondary btn-sm" onclick="_cp.parar()">Parar depois deste</button></section>` : `
       <div class="cp-acoes"><span><b>${st.selR.size}</b> selecionado(s)</span>
-        <span class="cp-dir"><label class="cp-pausado"><input type="checkbox" ${st.pausado ? 'checked' : ''} onchange="_cp.pausado(this.checked)"> Criar fora do ar para revisar no canal</label>
+        <span class="cp-dir"><label class="cp-pausado"><input type="checkbox" ${st.pausado ? 'checked' : ''} onchange="_cp.pausado(this.checked)"> Solicitar que fique fora do ar</label>
         <button class="btn btn-ghost btn-sm" ${st.selR.size ? '' : 'disabled'} onclick="_cp.excluirSel()">Excluir</button>
         <button class="btn btn-primary btn-sm" ${st.selR.size ? '' : 'disabled'} onclick="_cp.publicar()">Publicar selecionados</button></span></div>`}
       <div class="cp-tab-wrap"><table class="cp-tab"><thead><tr><th class="cp-ck"><input type="checkbox" aria-label="Marcar todos" ${todosMarc ? 'checked' : ''} onchange="_cp.marcarTodosR(this.checked)"></th><th>Anúncio</th><th>De → Para</th><th>Categoria no destino</th><th class="n">Preço</th><th>Situação</th><th></th></tr></thead>
-      <tbody>${l.map(r => { const cn = r.estado.canal[r.destino.mkt] || {}, pub = r.status === 'publicado', vs = Object.keys(r.estado.vars?.linhas || {}).length;
-        return `<tr><td class="cp-ck">${pub ? '' : `<input type="checkbox" aria-label="Marcar" ${st.selR.has(r.id) ? 'checked' : ''} onchange="_cp.marcarR('${r.id}',this.checked)">`}</td>
+      <tbody>${l.map(r => { const cn = r.estado.canal[r.destino.mkt] || {}, pub = r.status === 'publicado', conferir = C.exigeConferencia(r), vs = Object.keys(r.estado.vars?.linhas || {}).length;
+        return `<tr><td class="cp-ck">${pub || conferir ? '' : `<input type="checkbox" aria-label="Marcar" ${st.selR.has(r.id) ? 'checked' : ''} onchange="_cp.marcarR('${r.id}',this.checked)">`}</td>
           <td><div class="cp-item">${r.origem.capa ? `<img src="${h(r.origem.capa)}" alt="" loading="lazy">` : '<span class="cp-semfoto"></span>'}<div><b>${h(r.estado.p.titulo)}</b><small>${vs ? `${vs} variações · ` : ''}${r.estado.fotos.length} fotos${r.aviso ? ` · ${h(r.aviso)}` : ''}</small>${fotosVar(r)}</div></div></td>
           <td><span class="cp-mkt" style="--c:${COR[r.origem.mkt]}">${NOME[r.origem.mkt]}</span> ${h(r.origem.contaNome)}<br>→ <span class="cp-mkt" style="--c:${COR[r.destino.mkt]}">${NOME[r.destino.mkt]}</span> ${h(r.destino.contaNome)}</td>
           <td>${cn.cat ? `${h(cn.cat.nome || cn.cat.id)}${r.catSugerida ? '<br><small class="cp-mut">sugerida pelo canal</small>' : ''}` : '<span class="cp-mut">—</span>'}</td>
           <td class="n">${R$(num(cn.preco))}</td><td class="cp-sit">${chip(r)}</td>
-          <td class="n cp-bts">${pub ? (r.resultado?.link ? `<a class="btn btn-secondary btn-sm" href="${h(r.resultado.link)}" target="_blank" rel="noopener">Abrir</a>` : '') : r.semLeitura ? '' : `<button class="btn btn-secondary btn-sm" onclick="_cp.revisar('${r.id}')">Revisar</button>`}<button class="btn btn-ghost btn-sm" title="Excluir rascunho" aria-label="Excluir rascunho" onclick="_cp.excluir('${r.id}')">✕</button></td></tr>`; }).join('') || `<tr><td colspan="7" class="cp-vazio">${todos.length ? 'Nada neste filtro.' : 'Nenhum rascunho ainda. Escolha anúncios na aba Copiar.'}</td></tr>`}</tbody></table></div>`;
+          <td class="n cp-bts">${pub ? (r.resultado?.link ? `<a class="btn btn-secondary btn-sm" href="${h(r.resultado.link)}" target="_blank" rel="noopener">Abrir</a>` : '') : (r.semLeitura || conferir) ? '' : `<button class="btn btn-secondary btn-sm" onclick="_cp.revisar('${r.id}')">Revisar</button>`}${conferir ? '' : `<button class="btn btn-ghost btn-sm" title="Excluir rascunho" aria-label="Excluir rascunho" onclick="_cp.excluir('${r.id}')">✕</button>`}</td></tr>`; }).join('') || `<tr><td colspan="7" class="cp-vazio">${todos.length ? 'Nada neste filtro.' : 'Nenhum rascunho ainda. Escolha anúncios na aba Copiar.'}</td></tr>`}</tbody></table></div>`;
   }
   function render() {
     const nR = C.ler().itens.filter(r => r.status !== 'publicado').length;
@@ -424,7 +442,7 @@ Router.register('copiar-anuncios', (params, el) => {
     criar: criarRascunhos,
     filtro(k) { st.filtro = k; render(); },
     marcarR(id, on) { on ? st.selR.add(id) : st.selR.delete(id); render(); },
-    marcarTodosR(on) { rascunhosFiltrados().filter(r => r.status !== 'publicado').forEach(r => on ? st.selR.add(r.id) : st.selR.delete(r.id)); render(); },
+    marcarTodosR(on) { rascunhosFiltrados().filter(r => r.status !== 'publicado' && !C.exigeConferencia(r)).forEach(r => on ? st.selR.add(r.id) : st.selR.delete(r.id)); render(); },
     pausado(v) { st.pausado = !!v; },
     revisar, excluir: id => excluir([id]), excluirSel: () => excluir([...st.selR]),
     publicar: publicarSelecionados,

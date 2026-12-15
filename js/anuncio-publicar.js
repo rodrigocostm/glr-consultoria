@@ -155,6 +155,19 @@
   const ficha = (m, conta, cat, call) => FICHA[m](String(conta), cat, call || ((a, p) => raiz.MarketplaceAPI.call(a, p)));
 
   // deps: { call(acao, params), fotosPublicas() -> [url], reduzir(url, max) -> base64 | null, pausado }
+  const registro = async (d, id) => {
+    if (id == null || String(id).trim() === '' || String(id) === '0') throw new Error('O canal não confirmou o ID criado. Confira a loja de destino.');
+    await d.registrarCriado?.(id);
+  };
+  const enviarCriacao = async (d, acao, params) => { await d.antesCriar?.(); return d.call(acao, params); };
+  async function confirmarPausaML(d, conta, id) {
+    const p = { meliUserId: conta, item_id: id };
+    try { await d.call('pause_item', p); } catch (e) { /* a leitura abaixo confirma o estado real */ }
+    try {
+      const r = dado(await d.call('get_item', p));
+      return String(r?.id) === String(id) && String(r?.status).toLowerCase() === 'paused';
+    } catch (e) { return false; }
+  }
   const PUB = {
     async ml(st, conta, d) {
       const cn = st.canal.ml, base = { meliUserId: conta, category_id: cn.cat.id, condition: st.p.condicao, listing_type_id: cn.tipo || 'gold_special', description: st.p.descricao, ...(st.p.garantia ? { warranty: st.p.garantia } : {}) };
@@ -162,32 +175,36 @@
       attrsBase.push(String(st.p.gtin || '').trim() ? { id: 'GTIN', value_name: String(st.p.gtin).trim() } : { id: 'EMPTY_GTIN_REASON', value_name: 'O produto não tem código cadastrado' });
       // contas no modelo de user products exigem family_name; as antigas, title
       const criar = async corpo => {
-        try { return dado(await d.call('create_item', { ...corpo, family_name: tituloDe(st, 'ml') })); }
-        catch (e) { if (/family_name|title/i.test(e.message)) return dado(await d.call('create_item', { ...corpo, title: tituloDe(st, 'ml') })); throw e; }
+        try { return dado(await enviarCriacao(d, 'create_item', { ...corpo, family_name: tituloDe(st, 'ml') })); }
+        catch (e) { if (/\bfamily_name\b.{0,45}(?:not allowed|not supported|invalid|não permitido)|\btitle\b.{0,45}(?:required|obrigatório)/i.test(e.message)) return dado(await enviarCriacao(d, 'create_item', { ...corpo, title: tituloDe(st, 'ml') })); throw e; }
       };
       const fotos = (await d.fotosPublicas()).slice(0, MKTS.ml.fotosMax), cs = combos(st);
       const pics = l => l.slice(0, MKTS.ml.fotosMax).map(u => ({ source: u }));
       const fotoDaVar = c => { const i = parseInt(c.foto); return isFinite(i) && st.fotos[i] ? st.fotos[i].pub || null : null; };
-      const ids = []; let link = null;
+      const ids = [], semPausa = []; let link = null;
+      const registrar = async r => {
+        if (!r?.id) throw new Error('O Mercado Livre não confirmou o ID criado. Confira a loja de destino.');
+        ids.push(r.id); link = link || r.permalink;
+        try { await registro(d, r.id); } finally {
+          if (r.id && d.pausado && !(await confirmarPausaML(d, conta, r.id))) semPausa.push(r.id);
+        }
+      };
       if (!cs.length) {
         const r = await criar({ ...base, price: num(cn.preco), available_quantity: parseInt(st.p.estoque) || 0, pictures: pics(fotos), attributes: [...attrsBase, ...(st.p.sku ? [{ id: 'SELLER_SKU', value_name: st.p.sku }] : [])] });
-        ids.push(r.id); link = r.permalink;
+        await registrar(r);
       } else {
         for (const c of cs) {
+          if (d.antesCriar && semPausa.length) throw new Error('Pausa não confirmada no Mercado Livre: ' + semPausa.join(', '));
           const va = c.valores.map((v, i) => cn.mapaEixo?.[i] ? { id: cn.mapaEixo[i], value_name: v } : null).filter(Boolean);
           const capa = fotoDaVar(c);
           const r = await criar({ ...base, price: precoVar(st, 'ml', c), available_quantity: parseInt(c.estoque) || 0, pictures: pics(capa ? [capa, ...fotos.filter(u => u !== capa)] : fotos), attributes: [...attrsBase, ...va, ...(c.sku ? [{ id: 'SELLER_SKU', value_name: c.sku }] : [])] });
-          ids.push(r.id); link = link || r.permalink;
+          await registrar(r);
         }
       }
-      let pausa = '';
-      if (d.pausado) {
-        const falhou = [];
-        for (const id of ids) { try { await d.call('pause_item', { meliUserId: conta, item_id: id }); } catch (e) { falhou.push(id); } }
-        pausa = falhou.length ? ` — não consegui pausar ${falhou.join(', ')}: pause no painel do ML` : ' — criado pausado';
-      }
+      const foraDoAr = !!d.pausado && ids.length > 0 && !semPausa.length;
+      const pausa = !d.pausado ? '' : foraDoAr ? ' — pausa confirmada pelo Mercado Livre' : ` — pausa não confirmada para ${semPausa.join(', ')}. Confira a loja no Mercado Livre.`;
       const txt = ids.length > 1 ? `${ids.length} anúncios da mesma família (${ids.join(', ')})` : String(ids[0]);
-      return { id: ids[0], ids, link, txt: txt + pausa, aviso: /não consegui/.test(pausa) };
+      return { id: ids[0], ids, link, txt: txt + pausa, aviso: !!semPausa.length, foraDoAr };
     },
     async shopee(st, conta, d) {
       const cn = st.canal.shopee, cs = combos(st);
@@ -206,10 +223,21 @@
       if ([st.p.compr, st.p.larg, st.p.alt].every(x => num(x) > 0)) body.dimension = { package_length: num(st.p.compr), package_width: num(st.p.larg), package_height: num(st.p.alt) };
       body.brand = marca ? { brand_id: marca.brand_id, original_brand_name: marca.original_brand_name } : { brand_id: 0, original_brand_name: 'NoBrand' };
       const at = valsShopee(cn); if (at.length) body.attribute_list = at;
-      const r = dado(await d.call('shopee_create_item', body));
+      const r = dado(await enviarCriacao(d, 'shopee_create_item', body));
       const itemId = r?.response?.item_id || r?.item_id;
       const link = itemId ? `https://shopee.com.br/product/${conta}/${itemId}` : null;
-      let txt = String(itemId || 'criado'), aviso = false;
+      let txt = String(itemId), aviso = false, foraDoAr = false;
+      try { await registro(d, itemId); } finally {
+        // Tenta despublicar antes de configurar as variações e confirma pela leitura do item.
+        if (d.pausado && itemId) {
+          try { await d.call('shopee_unlist_item', { shopId: conta, params: { item_list: [{ item_id: Number(itemId), unlist: true }] } }); } catch (e) {}
+          try {
+            const info = dado(await d.call('shopee_get_items_batch', { shopId: conta, item_id_list: [Number(itemId)] }));
+            const item = (info?.response?.item_list || info?.item_list || []).find(i => String(i.item_id) === String(itemId));
+            foraDoAr = String(item?.item_status || '').toUpperCase() === 'UNLIST';
+          } catch (e) {}
+        }
+      }
       if (cs.length && itemId) {
         const eixos = st.vars.eixos.filter(e => String(e.nome || '').trim() && e.valores.length);
         // foto de cada opção do 1º eixo (a Shopee mostra a foto ao escolher a cor); ela quer foto em todas ou em nenhuma
@@ -221,19 +249,20 @@
           }
           const todas = imgs.length === us.length && imgs.every(Boolean);
           const opc0 = eixos[0].valores.map((v, k) => ({ option: String(v).slice(0, 20), ...(todas ? { image: { image_id: imgs[k] } } : {}) }));
-          await d.call('shopee_init_variation', { shopId: conta, params: {
+          const varRes = dado(await d.call('shopee_init_variation', { shopId: conta, params: {
             item_id: itemId,
             tier_variation: eixos.map((e, k) => ({ name: e.nome.slice(0, 14), option_list: k === 0 ? opc0 : e.valores.map(v => ({ option: String(v).slice(0, 20) })) })),
             model: cs.map(c => ({ tier_index: c.valores.map((v, i) => eixos[i].valores.indexOf(v)), original_price: precoVar(st, 'shopee', c), model_sku: c.sku || '', seller_stock: [{ stock: parseInt(c.estoque) || 0 }] })),
-          } });
+          } }));
+          if (varRes?.error || varRes?.response?.failure_list?.length) throw new Error('A Shopee recusou a configuração das variações.');
           txt = `${itemId} · ${cs.length} variações`;
         } catch (e) { txt = `${itemId} — criado, mas as variações falharam: ${e.message}. Ajuste no painel da Shopee.`; aviso = true; }
       }
-      if (d.pausado && itemId) {
-        try { await d.call('shopee_unlist_item', { shopId: conta, params: { item_list: [{ item_id: Number(itemId), unlist: true }] } }); txt += ' — criado despublicado'; }
-        catch (e) { txt += ' — não consegui despublicar: despublique no painel da Shopee'; aviso = true; }
+      if (d.pausado) {
+        txt += foraDoAr ? ' — despublicação confirmada pela Shopee' : ' — despublicação não confirmada. Confira a loja na Shopee.';
+        aviso ||= !foraDoAr;
       }
-      return { id: itemId, ids: itemId ? [itemId] : [], link, txt, aviso };
+      return { id: itemId, ids: [itemId], link, txt, aviso, foraDoAr };
     },
     async tiktok(st, conta, d) {
       const cn = st.canal.tiktok, cs = combos(st);
@@ -267,8 +296,9 @@
         skus: cs.length ? cs.map(c => sku(c, precoVar(st, 'tiktok', c), parseInt(c.estoque) || 0)) : [sku(null, num(cn.preco), parseInt(st.p.estoque) || 0)] };
       const at = valsTikTok(cn); if (at.length) body.product_attributes = at;
       if (d.pausado) body.save_mode = 'AS_DRAFT';
-      const r = dado(await d.call('tiktok_create_product', { open_id: conta, body }));
-      return { id: r?.product_id, ids: r?.product_id ? [r.product_id] : [], link: null, txt: String(r?.product_id || 'criado') + (d.pausado ? ' — salvo como rascunho no TikTok' : '') };
+      const r = dado(await enviarCriacao(d, 'tiktok_create_product', { open_id: conta, body }));
+      await registro(d, r?.product_id);
+      return { rascunhoCanal: !!d.pausado, id: r?.product_id, ids: r?.product_id ? [r.product_id] : [], link: null, txt: String(r?.product_id || 'criado') + (d.pausado ? ' — salvo como rascunho no TikTok' : '') };
     },
   };
   async function publicar(m, conta, st, deps) {

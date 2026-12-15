@@ -261,16 +261,90 @@
   // ── Rascunhos guardados ──────────────────────────────────────
   const ler = () => { try { const d = JSON.parse(raiz.localStorage?.getItem(K) || ''); return Array.isArray(d?.itens) ? d : { itens: [] }; } catch (e) { return { itens: [] }; } };
   const gravar = d => { try { raiz.localStorage?.setItem(K, JSON.stringify({ itens: d.itens.slice(-400) })); return true; } catch (e) { return false; } };
+  const exigeConferencia = r => !!r && (
+    !!r.envio?.iniciado || (r.status === 'erro' && !r.semLeitura && !r.erroAntesDoEnvio)
+  );
+  const textoConferencia = r => {
+    const ids = r?.envio?.ids || [];
+    return (ids.length ? `Criação parcial ou não concluída. IDs confirmados: ${ids.join(', ')}. ` : 'Não foi possível confirmar se houve criação. ')
+      + 'O reenvio está bloqueado. Confira a loja de destino pelo ID ou SKU.';
+  };
   function marcarPublicado(id, res, pausado) {
-    const d = ler(), r = d.itens.find(x => x.id === id); if (!r) return;
-    Object.assign(r, { status: 'publicado', resultado: { ids: res?.ids || (res?.id ? [res.id] : []), link: res?.link || null, txt: res?.txt || '', pausado: !!pausado, aviso: !!res?.aviso, em: Date.now() } });
-    delete r.erro;
-    gravar(d);
+    const d = ler(), r = d.itens.find(x => x.id === id); if (!r) return false;
+    Object.assign(r, { status: 'publicado', resultado: { ids: res?.ids || (res?.id ? [res.id] : []), link: res?.link || null, txt: res?.txt || '',
+      pausado: !!pausado, foraDoAr: res?.foraDoAr === true, rascunhoCanal: res?.rascunhoCanal === true, aviso: !!res?.aviso, em: Date.now() } });
+    delete r.erro; delete r.envio; delete r.erroAntesDoEnvio;
+    return gravar(d);
+  }
+  // A mesma proteção vale no lote e no Criador. Uma resposta ambígua nunca é repetida automaticamente.
+  async function publicarRascunho(id, mkt, conta, executar, pausado) {
+    const rodar = async () => {
+      const db = typeof _sb !== 'undefined' ? _sb : null;
+      const chave = 'glr_copia_envio:' + id;
+      const prazo = q => q.abortSignal ? q.abortSignal(AbortSignal.timeout(12000)) : q;
+      const lerLinha = () => {
+        const d = ler(), r = d.itens.find(x => x.id === id);
+        if (!r || r.status === 'publicado' || r.semLeitura || r.destino.mkt !== mkt || String(r.destino.conta) !== String(conta)) {
+          throw new Error('Este rascunho não pode ser enviado para essa conta ou já foi enviado.');
+        }
+        return { d, r };
+      };
+      const inicial = lerLinha().r;
+      if (exigeConferencia(inicial)) throw new Error(textoConferencia(inicial));
+      let iniciou = false, ids = [];
+      try {
+        const res = await executar({
+          async antesCriar() {
+            const {d, r} = lerLinha();
+            if (!iniciou && exigeConferencia(r)) throw new Error(textoConferencia(r));
+            r.envio = { iniciado: true, ids: [...ids] };
+            if (!gravar(d)) throw new Error('Não consegui guardar o controle da cópia. Nada novo foi enviado.');
+            if (!iniciou && (db || typeof window !== 'undefined')) {
+              if (!db || raiz._portalConfig) throw new Error('Não consegui reservar a cópia no servidor. Nada novo foi enviado.');
+              // Chave única permanente da tentativa; outro dispositivo não pode repetir o mesmo rascunho.
+              const {error} = await prazo(db.from('glr_storage').insert({chave, dados: { ids: [] }, atualizado_em: new Date().toISOString()}));
+              if (error) {
+                if (error.code === '23505') {
+                  const {data} = await prazo(db.from('glr_storage').select('dados').eq('chave', chave).maybeSingle());
+                  const atual = lerLinha();
+                  atual.r.envio = { iniciado: true, ids: Array.isArray(data?.dados?.ids) ? data.dados.ids : [] };
+                  gravar(atual.d);
+                }
+                throw new Error('Não consegui reservar esta cópia no servidor. Nenhum novo anúncio foi enviado por esta tentativa.');
+              }
+            }
+            iniciou = true;
+          },
+          async registrarCriado(idCriado) {
+            const {d, r} = lerLinha();
+            ids = [...new Set([...ids, String(idCriado)])];
+            r.envio = { iniciado: true, ids: [...ids] };
+            if (!gravar(d)) throw new Error('Não consegui guardar o ID confirmado: ' + idCriado);
+            if (db) {
+              const {data,error} = await prazo(db.from('glr_storage').update({dados:{ids:[...ids]}, atualizado_em:new Date().toISOString()})
+                .eq('chave',chave).select('chave').maybeSingle());
+              if (error || !data) throw new Error('O servidor não confirmou que guardou o ID: ' + idCriado);
+            }
+          }
+        });
+        if (!iniciou || !ids.length || !marcarPublicado(id, res, pausado)) throw new Error('Não consegui confirmar e salvar o resultado da cópia.');
+        return res;
+      } catch (e) {
+        const {d, r} = lerLinha();
+        r.status = 'erro'; r.erro = String(e.message || e).slice(0, 300); r.erroEm = Date.now();
+        r.erroAntesDoEnvio = !iniciou && !r.envio?.iniciado;
+        if (iniciou) r.envio = { iniciado: true, ids };
+        gravar(d);
+        if (exigeConferencia(r)) throw new Error(`${textoConferencia(r)} Motivo: ${r.erro}`);
+        throw e;
+      }
+    };
+    return raiz.navigator?.locks ? raiz.navigator.locks.request('glr-copia:' + id, rodar) : rodar();
   }
 
   // O Criador grava de volta no rascunho as mudanças feitas ao revisar (fotos das variações, ficha, preço…)
   function atualizar(id, estado, pend) {
-    const d = ler(), r = d.itens.find(x => x.id === id); if (!r || r.status === 'publicado') return false;
+    const d = ler(), r = d.itens.find(x => x.id === id); if (!r || r.status === 'publicado' || exigeConferencia(r)) return false;
     r.estado = estado; if (pend) r.pend = pend.map(x => ({ t: x.t, leve: !!x.leve })); r.editado = Date.now();
     if (r.status === 'erro') { r.status = 'rascunho'; delete r.erro; }
     return gravar(d);
@@ -289,7 +363,7 @@
     gravar(d);
   }
 
-  const api = { K, atualizar, marcarErro, fotosOpcoes, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
+  const api = { K, atualizar, marcarErro, exigeConferencia, textoConferencia, publicarRascunho, fotosOpcoes, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
   raiz.GLRCopia = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

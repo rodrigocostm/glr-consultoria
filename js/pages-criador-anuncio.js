@@ -451,8 +451,6 @@
       salvarDepois();
       return st.fotos.map(f => f.pub);
     }
-    // publicação: motor comum (js/anuncio-publicar.js), o mesmo da tela Copiar anúncios
-    const PUB = Object.fromEntries(Object.keys(MKTS).map(m => [m, conta => GLRPublicar.publicar(m, conta, st, { fotosPublicas, reduzir, pausado: !!st.pausado })]));
     function pendencias() {
       const out = GLRPublicar.pendencias(st, mktsSel());
       if (!st.sel.length) out.push({ passo: 3, t: 'Escolha onde publicar' });
@@ -461,10 +459,14 @@
     async function rodarUma(l) {
       l.status = 'enviando'; l.msg = ''; tudo();
       try {
-        const r = await PUB[l.mkt](l.key.slice(l.key.indexOf(':') + 1)); Object.assign(l, { status: r.aviso ? 'aviso' : 'ok', msg: r.txt, link: r.link });
-        if (st.copiaId && window.GLRCopia) window.GLRCopia.marcarPublicado(st.copiaId, r, !!st.pausado);
+        const conta = l.key.slice(l.key.indexOf(':') + 1), pausado = !!st.pausado;
+        const enviar = controle => GLRPublicar.publicar(l.mkt, conta, st, { fotosPublicas, reduzir, pausado, ...controle });
+        const r = st.copiaId ? await GLRCopia.publicarRascunho(st.copiaId, l.mkt, conta, enviar, pausado) : await enviar();
+        Object.assign(l, { status: r.aviso ? 'aviso' : 'ok', msg: r.txt, link: r.link });
+      } catch (e) {
+        const copia = st.copiaId && GLRCopia.ler().itens.find(x => x.id === st.copiaId);
+        Object.assign(l, { status: 'erro', msg: e.message || String(e), semReenvio: !!st.copiaId && (!copia || copia.status === 'publicado' || GLRCopia.exigeConferencia(copia)) });
       }
-      catch (e) { Object.assign(l, { status: 'erro', msg: e.message || String(e) }); if (st.copiaId && window.GLRCopia) window.GLRCopia.marcarErro(st.copiaId, l.msg); }
       tudo();
     }
     function mostrarOpcionaisExcedidos() {
@@ -478,14 +480,19 @@
       if (bloq.length) { st.passo = bloq[0].passo; if (st.passo === 3) mostrarOpcionaisExcedidos(); tudo(); aviso(bloq[0].t); return; }
       const leves = pend.filter(p => p.leve);
       const lista = st.sel.map(contaPorKey).filter(Boolean);
-      if (!(await GLR.confirmar(`Publicar em ${lista.length} conta(s)?\n\n${lista.map(c => `• ${MKTS[MKT_DE(c.marketplace)].nome} — ${nomeConta(c)}`).join('\n')}${leves.length ? `\n\nAtenção: ${leves.map(l => l.t).join('; ')}. O marketplace pode recusar.` : ''}\n\n${st.pausado ? 'Os anúncios são criados nas contas e ficam fora do ar (ML pausado, Shopee despublicado, TikTok em rascunho).' : 'Os anúncios são criados de verdade nas contas e já entram no ar.'}`))) return;
+      if (st.copiaId) {
+        const r = GLRCopia.ler().itens.find(x => x.id === st.copiaId);
+        if (!r || r.status === 'publicado' || lista.length !== 1 || contaKey(lista[0]) !== `${r.destino.mkt}:${r.destino.conta}`) { aviso('A cópia só pode ser publicada na conta de destino do rascunho, uma vez.'); return; }
+        if (GLRCopia.exigeConferencia(r)) { aviso(GLRCopia.textoConferencia(r)); return; }
+      }
+      if (!(await GLR.confirmar(`Publicar em ${lista.length} conta(s)?\n\n${lista.map(c => `• ${MKTS[MKT_DE(c.marketplace)].nome} — ${nomeConta(c)}`).join('\n')}${leves.length ? `\n\nAtenção: ${leves.map(l => l.t).join('; ')}. O marketplace pode recusar.` : ''}\n\n${st.pausado ? 'Mercado Livre e Shopee podem exibir o anúncio entre a criação e a pausa. Se não puder ficar visível nem por instantes, mantenha o rascunho no GLR. No TikTok, o envio é como rascunho.' : 'Os anúncios são criados de verdade nas contas e já entram no ar.'}`))) return;
       st.pub = { rodando: true, linhas: lista.map(c => ({ key: contaKey(c), mkt: MKT_DE(c.marketplace), nome: nomeConta(c), status: 'fila' })) };
       tudo();
       for (const l of st.pub.linhas) await rodarUma(l);
       st.pub.rodando = false; tudo();
     }
     async function republicar(key) {
-      const l = st.pub?.linhas.find(x => x.key === key); if (!l || st.pub.rodando) return;
+      const l = st.pub?.linhas.find(x => x.key === key); if (!l || st.pub.rodando || l.semReenvio) return;
       st.pub.rodando = true; await rodarUma(l); st.pub.rodando = false; tudo();
     }
 
@@ -677,9 +684,9 @@
     }
     function telaRevisar() {
       const pend = pendencias();
-      const ROT = { fila: 'Na fila', enviando: 'Enviando…', ok: 'Publicado', aviso: 'Publicado com aviso', erro: 'Erro' };
+      const ROT = { fila: 'Na fila', enviando: 'Enviando…', ok: 'Publicado', aviso: 'Confira no destino', erro: 'Erro' };
       const pubHtml = st.pub ? `<section class="ca-bloco"><h4>Publicação</h4><div class="ca-pub">${st.pub.linhas.map(l => `<div class="ca-publ ${l.status}"><span class="ca-pubst">${ROT[l.status]}</span><b>${h(MKTS[l.mkt].nome)} — ${h(l.nome)}</b>
-        <span class="ca-pubac">${l.link ? `<a class="btn btn-secondary btn-sm" href="${h(l.link)}" target="_blank" rel="noopener">Abrir</a>` : ''}${l.status === 'erro' && !st.pub.rodando ? `<button class="btn btn-secondary btn-sm" onclick="_ca.republicar('${h(l.key)}')">Tentar de novo</button>` : ''}</span>${l.msg ? `<small>${h(l.msg)}</small>` : ''}</div>`).join('')}</div>
+        <span class="ca-pubac">${l.link ? `<a class="btn btn-secondary btn-sm" href="${h(l.link)}" target="_blank" rel="noopener">Abrir</a>` : ''}${l.status === 'erro' && !l.semReenvio && !st.pub.rodando ? `<button class="btn btn-secondary btn-sm" onclick="_ca.republicar('${h(l.key)}')">Tentar de novo</button>` : ''}</span>${l.msg ? `<small>${h(l.msg)}</small>` : ''}</div>`).join('')}</div>
         ${!st.pub.rodando ? '<div class="ca-ia"><button class="btn btn-primary btn-sm" onclick="_ca.novo()">Criar outro anúncio</button><button class="btn btn-secondary btn-sm" onclick="_ca.limparPub()">Voltar a editar</button></div>' : ''}</section>` : '';
       return `${pubHtml}
         <section class="ca-bloco"><h4>Resumo por canal</h4>
@@ -687,7 +694,7 @@
             <div>${selDe(m).length} conta(s) · ${h(st.canal[m].cat?.nome || 'sem categoria')}</div><div>${mg ? `${R$(mg.preco)} · lucro ${R$(mg.lucro)} (${pct(mg.margem)})` : 'sem preço'}</div><div>${combos().length ? `${combos().length} variações · estoque ${estoqueTotal()}` : `estoque ${estoqueTotal()}`}</div></div>`; }).join('') || '<div class="ca-dica">Nenhuma conta escolhida.</div>'}</div></section>
         ${st.pub && !st.pub.rodando ? '' : `<section class="ca-bloco"><h4>${pend.length ? 'Antes de publicar' : 'Tudo pronto'}</h4>
           ${pend.length ? `<ul class="ca-pend">${pend.map(p => `<li class="${p.leve ? 'leve' : ''}"><a href="javascript:_ca.ir(${p.passo})">${h(p.t)}</a>${p.leve ? ' <em>recomendado</em>' : ''}</li>`).join('')}</ul>` : '<p class="ca-dica">Confira a prévia de cada canal ao lado e publique.</p>'}
-          ${window._portalConfig ? '' : `<label class="ca-pausado"><input type="checkbox" ${st.pausado ? 'checked' : ''} onchange="_ca.pausado(this.checked)"> <span><b>Criar fora do ar para revisar no canal</b><small>Mercado Livre: criado e pausado logo em seguida · Shopee: criado e despublicado logo em seguida · TikTok: salvo como rascunho. Você ativa no painel do canal depois de conferir.</small></span></label>`}
+          ${window._portalConfig ? '' : `<label class="ca-pausado"><input type="checkbox" ${st.pausado ? 'checked' : ''} onchange="_ca.pausado(this.checked)"> <span><b>Solicitar que fique fora do ar</b><small>Mercado Livre e Shopee podem exibir o anúncio antes da pausa. Se isso não puder acontecer, mantenha o rascunho no GLR. No TikTok, o envio é como rascunho.</small></span></label>`}
           <button class="btn btn-primary ca-publicar" ${st.pub?.rodando || pend.some(p => !p.leve) ? 'disabled' : ''} onclick="_ca.publicar()">${st.pub?.rodando ? 'Publicando…' : `Publicar em ${st.sel.length} conta(s)`}</button>
         </section>`}`;
     }
