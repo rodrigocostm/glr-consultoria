@@ -9,6 +9,12 @@
 })();
 
 Router.register('gestores', (params, el) => {
+  if (window._portalConfig) { el.textContent = 'Área exclusiva da equipe GLR.'; return; }
+  const Faixas = window.GLRFaixasComissao;
+  const moedaCom = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+  const hCom = v => String(v ?? '').replace(/[&<>"']/g, t => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[t]));
+  let faixaSelecionada = '';
+  let gestorNota = null;
   const storageKey = 'glr_gestores';
   const cores = ['#6366f1','#8b5cf6','#06b6d4','#10b981','#f59e0b','#f97316','#ef4444','#ec4899','#84cc16','#14b8a6'];
   const meses = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho',
@@ -47,13 +53,6 @@ Router.register('gestores', (params, el) => {
   };
   function fmtPct(v) { return (v>=0?'+':'')+(v||0).toFixed(1)+'%'; }
 
-  // Clientes de um gestor — aceita tanto gestorId quanto nome
-  function clientesDoGestor(g) {
-    return GLR.clientes.filter(c =>
-      GLR.clienteNosTotais(c) && clienteDoGestor(c, g)
-    );
-  }
-
   // ── Base automática (sincronizada a cada 15 min) ──────────────────────────
   // Faturamento sem cancelados, ADS, unidades e meses fechados de TODAS as
   // contas vinculadas ao cliente (glr_mc_vinculos, o mesmo vínculo da
@@ -78,9 +77,9 @@ Router.register('gestores', (params, el) => {
   const mesFechado = off => { const p = periodo(mesOff(mesSel, off)); return { de: p.de, ate: p.ate }; };
   // Comissão por faixa de ticket: precisa do valor de cada pedido (o resumo diário só tem totais).
   // { mes, porConta: { 'shopee:123': [{ dia, valor }] } } das contas comissão de clientes "ticket".
-  let ticketG = null, ticketCarregando = null;
+  let ticketG = null, ticketCarregando = null, ticketReq = 0;
   function carregarTicket(mes, forcar) {
-    if (!window._sb || !window.BaseDados || !GLR.clientes.length || (!forcar && ticketG && ticketG.mes === mes) || ticketCarregando === mes) return;
+    if (typeof _sb === 'undefined' || !window.BaseDados || !GLR.clientes.length || (!forcar && ticketG && ticketG.mes === mes) || ticketCarregando === mes) return;
     let vinculos = {};
     try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
     const contas = [];
@@ -90,8 +89,10 @@ Router.register('gestores', (params, el) => {
         if (mkt) contas.push({ mkt, id: String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id) });
       }
     if (!contas.length) { ticketG = { mes, porConta: {} }; return; }
-    ticketCarregando = mes;
     const P = periodo(mes);
+    if (!P.diasDec) return;
+    ticketCarregando = mes;
+    const req = ++ticketReq;
     const ini = new Date(`${P.de}T00:00:00-03:00`).toISOString(), fim = new Date(new Date(`${P.ate}T00:00:00-03:00`).getTime() + 864e5).toISOString();
     (async () => {
       const porConta = {};
@@ -106,14 +107,15 @@ Router.register('gestores', (params, el) => {
             lista.push({ dia: new Date(new Date(p.criado_em).getTime() - 3 * 3600e3).toISOString().slice(0, 10), valor: p.valor_bruto });
           }
           if (!data || data.length < 1000) break;
+          if (off === 49000) throw new Error('Volume acima da cobertura carregada');
         }
       }
       return porConta;
     })().then(porConta => {
-      if (ticketCarregando !== mes) return;
+      if (ticketReq !== req) return;
       ticketG = { mes, porConta }; ticketCarregando = null;
       if (Router.currentPage === 'gestores' && el.isConnected) montar();
-    }).catch(e => { ticketCarregando = null; console.warn('[Gestores] pedidos da comissão por ticket indisponíveis:', e.message); });
+    }).catch(e => { if (ticketReq !== req) return; ticketCarregando = null; console.warn('[Gestores] pedidos da comissão por ticket indisponíveis:', e.message); });
   }
 
   function baseDoCliente(c) {
@@ -123,23 +125,36 @@ Router.register('gestores', (params, el) => {
     let vinculos = {};
     try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
     const contas = vinculos[String(c.id)] || [];
-    const r = { fat: 0, ads: 0, temAds: false, unid: 0, unidCom: 0, m: [0, 0, 0, 0], contas: contas.length, cobertas: 0, ids: new Set(), comTicket: ticket ? 0 : null };
+    const dadosCom = {contas:0,cobertas:0,pedidos:0,unidades:0,faturamento:0,ticketCompleto:true};
+    const vistasCom = new Set();
+    const r = { dadosCom, fat: 0, ads: 0, temAds: false, m: [0, 0, 0, 0], contas: contas.length, cobertas: 0, ids: new Set(), comTicket: ticket ? 0 : null };
     for (const ct of contas) {
       const mkt = BaseDados.mktDe(ct.marketplace);
       const id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
-      const info = mkt ? baseG[BaseDados.chave(mkt, id)] : null;
+      const chave = mkt ? BaseDados.chave(mkt,id) : null;
+      const info = chave ? baseG[chave] : null;
+      const chaveCom = chave || `${ct.marketplace}:${id}`;
+      const contaCom = GLR.contaGeraComissao(ct) && !vistasCom.has(chaveCom);
+      if (contaCom) { vistasCom.add(chaveCom); dadosCom.contas++; }
       if (!info || !BaseDados.cobre(info, P.de)) continue;
       r.cobertas++; r.ids.add(id);
       const t = P.diasDec ? BaseDados.somar(info, P.de, P.ate) : { faturamento: 0, unidades: 0, pedidos: 0, ads: 0 };
-      r.fat += t.faturamento; r.unid += t.unidades || t.pedidos;
+      r.fat += t.faturamento;
+      if (contaCom) {
+        const limite = new Date(P.ate + 'T00:00:00-03:00').getTime() + 864e5;
+        if (Date.parse(info.resumoEm) >= limite) dadosCom.cobertas++;
+        dadosCom.pedidos += Number(t.pedidos) || 0;
+        dadosCom.unidades += GLR.vendasComissao(ct,t.unidades,t.pedidos);
+        dadosCom.faturamento += Number(t.faturamento) || 0;
+        if (!Array.isArray(ticket?.[chave])) dadosCom.ticketCompleto = false;
+      }
       if (GLR.contaGeraComissao(ct)) {
-        r.unidCom += GLR.vendasComissao(ct, t.unidades, t.pedidos);
-        if (ticket) r.comTicket += GLR.comissao.dePedidos(c, (ticket[BaseDados.chave(mkt, id)] || []).filter(p => p.dia >= P.de && p.dia <= P.ate).map(p => p.valor));
+        if (ticket && contaCom) r.comTicket += GLR.comissao.dePedidos(c, (ticket[BaseDados.chave(mkt, id)] || []).filter(p => p.dia >= P.de && p.dia <= P.ate).map(p => p.valor));
       }
       if (BaseDados.cobreAds(info, P.de)) { r.ads += t.ads; r.temAds = true; }
       for (const off of [1, 2, 3]) { const mf = mesFechado(off); if (BaseDados.cobre(info, mf.de)) r.m[off] += BaseDados.somar(info, mf.de, mf.ate).faturamento; }
     }
-    return r.cobertas ? r : null;
+    return r.cobertas || (contas.length && !dadosCom.contas) ? r : null;
   }
 
   // Dados de performance de um cliente no mês escolhido (mesSel)
@@ -162,7 +177,6 @@ Router.register('gestores', (params, el) => {
     let adsProj  = plats.reduce((s,p)=>s+calcP(p.adsBase),0);
     let pctADS   = fatBase > 0 ? (adsBase/fatBase)*100 : 0;
     let pctADSProj = fatProj > 0 ? (adsProj/fatProj)*100 : 0;
-    let vendasProjBase = null, vendasComBase = null, comTicketProj = null, vendasComFora = 0, vendasProjFora = 0, fatProjFora = 0;
 
     const dresMes = dres.filter(d =>
       parseInt(d.clienteId)===c.id &&
@@ -191,22 +205,17 @@ Router.register('gestores', (params, el) => {
     // Base automática tem prioridade: mês até ontem (projeção linear) ou o mês fechado inteiro
     const b = baseDoCliente(c);
     let fatMes = null, viaBase = false;
-    if (b) {
+    if (b?.cobertas) {
       viaBase = true; fatMes = b.fat;
       const fator = P.diasDec ? P.diasMes / P.diasDec : 0; // mês fechado: 1 (projeção = realizado)
       fatProj = b.fat * fator;
       if (b.temAds) { adsBase = b.ads; adsProj = b.ads * fator; pctADS = b.fat > 0 ? b.ads / b.fat * 100 : 0; pctADSProj = pctADS; }
-      vendasProjBase = b.unid * fator;
-      vendasComBase = b.unidCom * fator;
-      if (b.comTicket != null) comTicketProj = b.comTicket * fator;
       // loja vinculada que a base ainda não cobre no mês (histórico incompleto, token vencido):
       // entra pelo valor salvo na Projeção em vez de contar zero
       for (const p of plats) {
         if (!p.contaId || b.ids.has(String(p.contaId))) continue;
         const f = parseFloat(p.fatBase) || 0, a = parseFloat(p.adsBase) || 0;
         fatMes += f; fatProj += calcP(f); adsProj += calcP(a);
-        vendasProjBase += calcP(p.vendasBase); vendasProjFora += calcP(p.vendasBase); fatProjFora += calcP(f);
-        if (GLR.linhaGeraComissao(c.id, p)) { const vc = calcP(GLR.contaPorPedido(p.contaId) && p.pedidosBase != null ? p.pedidosBase : p.vendasBase); vendasComBase += vc; vendasComFora += vc; }
       }
       if (b.temAds) pctADSProj = fatProj > 0 ? adsProj / fatProj * 100 : 0;
       if (b.m[1] > 0) fatM1 = b.m[1]; if (b.m[2] > 0) fatM2 = b.m[2]; if (b.m[3] > 0) fatM3 = b.m[3];
@@ -223,17 +232,10 @@ Router.register('gestores', (params, el) => {
     const pctMeta   = metaFinal>0 ? (fatRef/metaFinal)*100 : null;
     const faltaMeta = metaFinal>0 ? metaFinal-fatRef : null;
     const compM1    = fatM1>0 && P.diasDec ? ((fatRef-fatM1)/fatM1)*100 : null;
-    const vendasProj = vendasProjBase != null ? vendasProjBase : plats.reduce((s,p)=>s+calcP(p.vendasBase),0);
-    const vendasCom = vendasComBase != null ? vendasComBase : plats.reduce((s,p)=>s+(GLR.linhaGeraComissao(c.id, p) ? calcP(GLR.contaPorPedido(p.contaId) && p.pedidosBase != null ? p.pedidosBase : p.vendasBase) : 0),0);
-    // Comissão do mês escolhido (modelo do cliente; só contas que contam comissão)
-    // Faixa de ticket com os pedidos carregados: pedido a pedido (projetado); loja fora da base, pelo ticket médio
-    const recGLR    = comTicketProj != null
-      ? comTicketProj + (vendasComFora > 0 ? GLR.comissao.estimar(c, vendasComFora, vendasProjFora > 0 ? fatProjFora * vendasComFora / vendasProjFora : 0) : 0)
-      : GLR.comissao.estimar(c, vendasCom, vendasProj > 0 ? fatProj * vendasCom / vendasProj : 0);
-
     return { fatBase, metaFinal, adsBase, pctADS, fatProj, adsProj, pctADSProj,
              fatReal: viaBase ? fatMes : fatReal, adsReal, fatM1, fatM2, fatM3, viaBase, semVinculo: !b,
-             pctMeta, faltaMeta, compM1, recGLR };
+             pctMeta, faltaMeta, compM1,
+             categoriaCom: Faixas.apurar(GLR.comissao,c,b && {...b.dadosCom,comTicket:b.comTicket,vinculadas:b.contas,dias:P.diasDec,diasMes:P.diasMes}) };
   }
 
   function corMeta(pct) {
@@ -253,14 +255,14 @@ Router.register('gestores', (params, el) => {
     return meses[d.getMonth()].substring(0,3).toUpperCase();
   }
 
-  function renderTabelaGestor(g, gid) {
-    const clientes = clientesDoGestor(g);
+  function renderTabelaGestor(rows, gid) {
+    const clientes = rows.map(r=>r.c);
     if (!clientes.length) return `
       <div style="padding:24px 20px;color:var(--text-muted);font-size:13px;text-align:center;">
         Nenhum cliente atribuído. Vá em <strong>Carteira de Clientes</strong> e selecione este gestor nos cadastros.
       </div>`;
 
-    const rows = clientes.map(c=>({c, d:perfCliente(c)}));
+    const resumoCom = Faixas.resumo(rows.map(r=>r.d.categoriaCom));
     const P = periodo(mesSel);
     const tot = {
       metaFinal: rows.reduce((s,r)=>s+r.d.metaFinal,0),
@@ -270,7 +272,6 @@ Router.register('gestores', (params, el) => {
       fatM1:     rows.reduce((s,r)=>s+r.d.fatM1,0),
       fatM2:     rows.reduce((s,r)=>s+r.d.fatM2,0),
       fatM3:     rows.reduce((s,r)=>s+r.d.fatM3,0),
-      recGLR:    rows.reduce((s,r)=>s+r.d.recGLR,0),
     };
     const totRef = rows.some(r=>r.d.viaBase) ? tot.fatProj : (tot.fatReal||tot.fatProj);
     const totPct = tot.metaFinal>0 ? (totRef/tot.metaFinal)*100 : null;
@@ -293,7 +294,7 @@ Router.register('gestores', (params, el) => {
           <tr style="background:${i%2===0?'var(--bg-surface)':'var(--bg-card)'};">
             <td style="padding:10px 14px;font-weight:600;border-left:3px solid ${cor.text};cursor:pointer;"
                 onclick="Router.navigate('cliente-perfil',{id:${c.id}})">
-              ${c.nome}
+              ${c.nome} ${badgeCom(d.categoriaCom)}
               <div style="font-size:10px;color:var(--text-muted);font-weight:400;">${GLR.statusLabel?.[c.status]||c.status||''}</div>
             </td>
             <td style="padding:6px 8px;text-align:right;">
@@ -322,7 +323,7 @@ Router.register('gestores', (params, el) => {
             <td id="cell-pct-${c.id}" style="padding:10px 8px;text-align:center;">${d.pctMeta!==null?`<span style="background:${cor.bg};color:${cor.text};font-weight:700;padding:2px 9px;border-radius:99px;font-size:11px;">${d.pctMeta.toFixed(1)}%</span>`:'<span style="color:var(--text-muted)">—</span>'}</td>
             <td style="padding:10px 8px;text-align:right;color:var(--text-secondary);">${d.adsProj>0?fmtR(d.adsProj):'—'}</td>
             <td style="padding:10px 8px;text-align:right;color:${d.pctADSProj>20?'var(--red)':d.pctADSProj>15?'var(--yellow)':'var(--text-secondary)'};">${d.pctADSProj>0?d.pctADSProj.toFixed(1)+'%':'—'}</td>
-            <td style="padding:10px 8px;text-align:right;color:var(--green);font-weight:600;">${d.recGLR>0?fmtR(d.recGLR):'—'}</td>
+            <td style="padding:10px 8px;text-align:right;color:var(--green);font-weight:600;">${d.categoriaCom.valor == null ? '—' : moedaCom.format(d.categoriaCom.valor)}</td>
             <td style="padding:10px 8px;text-align:right;color:var(--text-muted);font-size:11px;">${d.fatM3>0?fmtR(d.fatM3):'—'}</td>
             <td style="padding:10px 8px;text-align:right;color:var(--text-muted);font-size:11px;">${d.fatM2>0?fmtR(d.fatM2):'—'}</td>
             <td style="padding:10px 8px;text-align:right;color:var(--text-muted);font-size:11px;">${d.fatM1>0?fmtR(d.fatM1):'—'}</td>
@@ -341,7 +342,7 @@ Router.register('gestores', (params, el) => {
           <td style="padding:10px 8px;text-align:center;">${totPct!==null?`<span style="background:${corTot.bg};color:${corTot.text};font-weight:700;padding:2px 9px;border-radius:99px;font-size:11px;">${totPct.toFixed(1)}%</span>`:'—'}</td>
           <td style="padding:10px 8px;text-align:right;">${tot.adsProj>0?fmtR(tot.adsProj):'—'}</td>
           <td></td>
-          <td style="padding:10px 8px;text-align:right;color:var(--green);">${tot.recGLR>0?fmtR(tot.recGLR):'—'}</td>
+          <td style="padding:10px 8px;text-align:right;color:var(--green);">${moedaCom.format(resumoCom.total)}${resumoCom.semBase ? ' (parcial)' : ''}</td>
           <td style="padding:10px 8px;text-align:right;font-size:11px;">${tot.fatM3>0?fmtR(tot.fatM3):'—'}</td>
           <td style="padding:10px 8px;text-align:right;font-size:11px;">${tot.fatM2>0?fmtR(tot.fatM2):'—'}</td>
           <td style="padding:10px 8px;text-align:right;font-size:11px;">${tot.fatM1>0?fmtR(tot.fatM1):'—'}</td>
@@ -356,6 +357,61 @@ Router.register('gestores', (params, el) => {
       <span style="margin-left:auto;">Clique no cliente para abrir o perfil →</span>
     </div>`;
   }
+
+  const etiquetaCom = item => item.motivo === 'sem-comissao' ? 'Sem comissão' : 'Sem base';
+  function badgeCom(item) {
+    const f = Faixas.faixa(item.valor);
+    return f ? `<span class="gcom-faixa gcom-${f}" title="Faixa ${f} pela comissão GLR">Faixa ${f}</span>`
+      : `<span class="gcom-mudo">${etiquetaCom(item)}</span>`;
+  }
+  const textoFaixas = 'D até R$ 1.000 · C de R$ 1.000,01 a R$ 2.500 · B de R$ 2.500,01 a R$ 4.000 · A acima de R$ 4.000';
+  const origemCom = x => x.motivo === 'contrato' ? 'Contrato fixo cadastrado' : x.motivo === 'base' ? 'Modelo cadastrado e vendas cobertas' : etiquetaCom(x);
+  function carteiraCom() {
+    return GLR.clientes.filter(c => GLR.clienteNosTotais(c)).map(c => {
+      const g = GLR.gestores.find(x => clienteDoGestor(c,x));
+      const d = perfCliente(c);
+      return { c, g, d, ...d.categoriaCom };
+    });
+  }
+  function tabelaCom(rows, mostrarGestor) {
+    return `<div class="gcom-scroll"><table class="gcom-tabela">
+      <thead><tr><th>Cliente</th>${mostrarGestor ? '<th>Gestor atual</th>' : ''}<th>Faixa</th><th>Comissão GLR</th><th>Base</th></tr></thead>
+      <tbody>${rows.length ? rows.map(x => `<tr><td>${hCom(x.c.nome)}</td>${mostrarGestor ? `<td>${hCom(x.g?.nome || 'Sem gestor')}</td>` : ''}<td>${badgeCom(x)}</td><td>${x.valor == null ? '—' : moedaCom.format(x.valor)}</td><td>${origemCom(x)}</td></tr>`).join('') :
+        `<tr><td colspan="${mostrarGestor ? 5 : 4}">Nenhum cliente nesta seleção.</td></tr>`}</tbody></table></div>`;
+  }
+  function painelCom(rows) {
+    const r = Faixas.resumo(rows), filtradas = rows.filter(x => !faixaSelecionada || (Faixas.faixa(x.valor) || 'sem') === faixaSelecionada);
+    const P = periodo(mesSel);
+    const gestores = GLR.gestores.map((g,i) => ({g,i,sub:Faixas.resumo(rows.filter(x => x.g === g))}));
+    return `<section class="card gcom-painel" aria-labelledby="gest-com-titulo">
+      <div class="gcom-top"><div><h2 id="gest-com-titulo">Comissões da carteira GLR</h2>
+      <p>${P.fechado ? 'Mês fechado: comissão calculada com as vendas do período.' : 'Mês aberto: comissão projetada com os dias já fechados.'} Usa o contrato cadastrado hoje. Não indica recebimento.</p></div>
+      <label>Filtrar faixa <select id="gest-com-filtro" class="form-select" onchange="_gestFaixa(this.value)">
+      ${[['','Todas'],['A','A'],['B','B'],['C','C'],['D','D'],['sem','Sem classificação']].map(([v,t])=>`<option value="${v}"${faixaSelecionada === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>
+      <p>${textoFaixas}</p>
+      <div class="gcom-resumo"><strong>${r.semBase ? 'Total parcial' : 'Total classificado'}: ${moedaCom.format(r.total)}</strong>${Object.entries(r.faixas).map(([f,n]) => `<span class="gcom-faixa gcom-${f}">${f}: ${n}</span>`).join('')}
+      ${r.semBase ? `<span>${r.semBase} sem base completa</span>` : ''}${r.semComissao ? `<span>${r.semComissao} sem comissão cadastrada</span>` : ''}</div>
+      <details class="gcom-detalhes"${faixaSelecionada ? ' open' : ''}><summary>Ver classificação dos clientes (${filtradas.length})</summary>${tabelaCom(filtradas,true)}</details>
+      <h3>Demonstrativo por gestor</h3>
+      <div class="gcom-notas">${gestores.length ? gestores.map(({g,i,sub}) => `<button type="button" class="btn btn-secondary" onclick="_gestNota(${i})">${hCom(g.nome)} · ${moedaCom.format(sub.total)}${sub.semBase?' (parcial)':''}</button>`).join('') : '<span>Nenhum gestor cadastrado.</span>'}</div>
+    </section>`;
+  }
+  function demonstrativoCom(rows) {
+    const g = GLR.gestores[gestorNota];
+    if (gestorNota == null || !g) return '';
+    const sub = rows.filter(x => x.g === g), r = Faixas.resumo(sub), P = periodo(mesSel);
+    return `<section id="gest-nota" class="card gcom-painel" aria-labelledby="gest-nota-titulo">
+      <div class="gcom-top"><div><h2 id="gest-nota-titulo">Demonstrativo de comissão GLR</h2>
+      <p>${hCom(g.nome)} · ${meses[P.mesIdx]} de ${P.ano} · ${P.fechado ? 'Mês fechado' : 'Projeção'} · Carteira atual do gestor</p></div>
+      <div class="gcom-notas gcom-nao-imprimir"><button class="btn btn-secondary" onclick="window.print()">Imprimir / salvar PDF</button><button class="btn btn-ghost" onclick="_gestNota(null)">Fechar</button></div></div>
+      <div class="gcom-resumo"><strong>${r.semBase ? 'Total parcial' : 'Total classificado'}: ${moedaCom.format(r.total)}</strong><span>${sub.length} cliente(s)</span>
+      ${Object.entries(r.faixas).map(([f,n]) => `<span class="gcom-faixa gcom-${f}">${f}: ${n}</span>`).join('')}${r.semBase ? `<span>${r.semBase} sem base completa</span>` : ''}</div>
+      ${tabelaCom(sub,false)}
+      <p>Receita de comissão da GLR gerada pela carteira. Não é pagamento ao gestor, recibo ou nota fiscal.</p>
+    </section>`;
+  }
+  window._gestFaixa = v => { if (['','A','B','C','D','sem'].includes(v)) { faixaSelecionada = v; montar(); el.querySelector('#gest-com-filtro')?.focus(); } };
+  window._gestNota = i => { gestorNota = i; montar(); if (i != null) el.querySelector('#gest-nota')?.scrollIntoView({block:'start'}); };
 
   // Últimos 12 meses até o mês atual (o mais recente primeiro)
   function opcoesMes() {
@@ -373,7 +429,8 @@ Router.register('gestores', (params, el) => {
 
   // ── Render principal ───────────────────────────────────────────
   function montar() {
-  el.innerHTML = `<div class="page">
+  const carteira = carteiraCom();
+  el.innerHTML = `<div class="page gcom-page">
 
     <!-- Header -->
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;flex-wrap:wrap;gap:12px;">
@@ -399,6 +456,9 @@ Router.register('gestores', (params, el) => {
       </div>
     </div>
 
+    ${painelCom(carteira)}
+    ${demonstrativoCom(carteira)}
+
     ${!GLR.gestores.length ? `
     <div style="text-align:center;padding:80px 24px;color:var(--text-muted);">
       <div style="font-size:40px;margin-bottom:12px;">👤</div>
@@ -409,11 +469,11 @@ Router.register('gestores', (params, el) => {
 
     <!-- Um bloco por gestor -->
     ${GLR.gestores.map(g => {
-      const cli     = clientesDoGestor(g);
-      const rows    = cli.map(c=>({c,d:perfCliente(c)}));
+      const rows    = carteira.filter(x => x.g === g);
+      const cli     = rows.map(r => r.c);
       const totRef  = rows.reduce((s,r)=>s+(r.d.viaBase ? r.d.fatProj : (r.d.fatReal||r.d.fatProj)),0);
       const totMeta = rows.reduce((s,r)=>s+r.d.metaFinal,0); // usa metaFinal (manual ou fatBase)
-      const totRecGLR = rows.reduce((s,r)=>s+r.d.recGLR,0);
+      const recGestor = Faixas.resumo(rows);
       const totPct  = totMeta>0?(totRef/totMeta)*100:null;
       const corTot  = corMeta(totPct);
       const gid     = g.id || GLR.gestores.indexOf(g); // id estável para IDs de DOM
@@ -439,7 +499,7 @@ Router.register('gestores', (params, el) => {
               <div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">% META</div>
               <div id="hdr-pct-${gid}" style="font-size:18px;font-weight:700;color:${totPct!==null?corTot.text:'var(--text-muted)'};">${totPct!==null?totPct.toFixed(0)+'%':'—'}</div>
             </div>
-            ${totRecGLR>0?`<div style="text-align:center;"><div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">COMISSÃO GLR</div><div style="font-size:14px;font-weight:700;color:var(--green);">${fmtR(totRecGLR)}</div></div>`:''}
+            ${cli.length?`<div style="text-align:center;"><div style="font-size:10px;color:var(--text-muted);margin-bottom:2px;">COMISSÃO GLR ${recGestor.semBase ? '(PARCIAL)' : ''}</div><div style="font-size:14px;font-weight:700;color:var(--green);">${moedaCom.format(recGestor.total)}</div></div>`:''}
             <div style="display:flex;align-items:center;gap:6px;margin-left:8px;">
               ${g.loginCriado ? `<span title="Login criado em ${g.loginCriadoEm ? new Date(g.loginCriadoEm).toLocaleDateString('pt-BR') : ''}" style="font-size:10px;background:rgba(16,185,129,0.2);color:var(--green);padding:3px 8px;border-radius:99px;font-weight:700;">✅ Login criado</span>` : ''}
               <button class="btn btn-ghost btn-sm" style="color:var(--text-secondary);border:1px solid var(--border);" onclick="abrirModalLoginGestor(${GLR.gestores.indexOf(g)})">${g.loginCriado ? 'Acesso' : 'Criar Login'}</button>
@@ -450,13 +510,36 @@ Router.register('gestores', (params, el) => {
         </div>
 
         <!-- Tabela de performance -->
-        ${renderTabelaGestor(g, gid)}
+        ${renderTabelaGestor(rows, gid)}
       </div>`;
     }).join('')}
     `}
 
     <style>
+      .gcom-painel{margin-bottom:20px;padding:16px}
+      .gcom-painel h2,.gcom-painel h3{margin:0;font-size:16px}
+      .gcom-painel h3{margin:16px 0 8px;font-size:14px}
+      .gcom-painel p,.gcom-mudo{color:var(--text-muted);font-size:12px;margin:6px 0}
+      .gcom-top,.gcom-resumo,.gcom-notas{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+      .gcom-top{justify-content:space-between}.gcom-top label{display:flex;align-items:center;gap:8px;font-size:12px}
+      .gcom-top select{width:auto}
+      .gcom-resumo{margin:12px 0;font-size:12px}
+      .gcom-faixa{display:inline-flex;white-space:nowrap;border-radius:99px;padding:2px 8px;font-weight:700;font-size:11px;color:var(--text-primary);background:var(--bg-hover);border:1px solid var(--border)}
+      .gcom-A{background:color-mix(in srgb,var(--green) 20%,var(--bg-card))}
+      .gcom-B{background:color-mix(in srgb,var(--accent) 18%,var(--bg-card))}
+      .gcom-C{background:color-mix(in srgb,var(--yellow) 20%,var(--bg-card))}
+      .gcom-detalhes summary{cursor:pointer;font-size:13px;font-weight:600}
+      .gcom-scroll{overflow:auto}
+      .gcom-tabela{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+      .gcom-tabela th,.gcom-tabela td{text-align:left;padding:8px;border-bottom:1px solid var(--border)}
+      .gcom-tabela td:nth-last-child(2){white-space:nowrap;font-variant-numeric:tabular-nums}
       @media print {
+        .gcom-page:has(#gest-nota)>:not(#gest-nota), .gcom-nao-imprimir{display:none!important}
+        #gest-nota{color:#000!important;background:#fff!important;box-shadow:none!important}
+        #gest-nota *{color:#000!important}
+        #gest-nota .gcom-scroll{overflow:visible}
+        #gest-nota tr{break-inside:avoid}
+
         #sidebar,#header{display:none!important;}
         #main{margin-left:0!important;}
         #page-content{padding:0!important;}
