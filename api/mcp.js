@@ -28,6 +28,7 @@ const ALLOWED_ACTIONS = new Set([
   'shopee_ads_balance',
   'ml_ads_campaigns',
   'ml_item_promotions',           // Central de Promoções (só leitura; a conta é conferida abaixo)
+  'shopee_get_wallet_transactions', // Financeiro do portal: cobranças da carteira da própria loja (só leitura; a conta é conferida abaixo)
 ]);
 
 // Equipe: as telas chamam o Tiops só por este proxy (a chave não vai ao navegador).
