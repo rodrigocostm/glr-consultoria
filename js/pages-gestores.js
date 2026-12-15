@@ -379,6 +379,17 @@ Router.register('gestores', (params, el) => {
       <tbody>${rows.length ? rows.map(x => `<tr><td>${hCom(x.c.nome)}</td>${mostrarGestor ? `<td>${hCom(x.g?.nome || 'Sem gestor')}</td>` : ''}<td>${badgeCom(x)}</td><td>${x.valor == null ? '—' : moedaCom.format(x.valor)}</td><td>${origemCom(x)}</td></tr>`).join('') :
         `<tr><td colspan="${mostrarGestor ? 5 : 4}">Nenhum cliente nesta seleção.</td></tr>`}</tbody></table></div>`;
   }
+  const pctCom = new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:2});
+  function distribuicaoCom(r, porGestor = false) {
+    const base = porGestor ? 'da comissão apurada do gestor' : 'da comissão total apurada da GLR';
+    return `<ul class="gcom-distribuicao" aria-label="Comissão e clientes por faixa">
+      ${r.distribuicao.map(x => `<li class="gcom-grupo" data-faixa="${x.letra}">
+        <div class="gcom-grupo-top"><span class="gcom-faixa gcom-${x.letra}">Faixa ${x.letra}</span><span>${x.clientes} ${x.clientes === 1 ? 'cliente' : 'clientes'}</span></div>
+        <strong>${moedaCom.format(x.valor)}</strong>
+        <small>${x.participacao == null ? 'Sem total para calcular o percentual' : `${pctCom.format(x.participacao)} ${base}`}</small>
+      </li>`).join('')}
+    </ul>`;
+  }
   function painelCom(rows) {
     const r = Faixas.resumo(rows), filtradas = rows.filter(x => !faixaSelecionada || (Faixas.faixa(x.valor) || 'sem') === faixaSelecionada);
     const P = periodo(mesSel);
@@ -389,8 +400,9 @@ Router.register('gestores', (params, el) => {
       <label>Filtrar faixa <select id="gest-com-filtro" class="form-select" onchange="_gestFaixa(this.value)">
       ${[['','Todas'],['A','A'],['B','B'],['C','C'],['D','D'],['sem','Sem classificação']].map(([v,t])=>`<option value="${v}"${faixaSelecionada === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label></div>
       <p>${textoFaixas}</p>
-      <div class="gcom-resumo"><strong>${r.semBase ? 'Total parcial' : 'Total classificado'}: ${moedaCom.format(r.total)}</strong>${Object.entries(r.faixas).map(([f,n]) => `<span class="gcom-faixa gcom-${f}">${f}: ${n}</span>`).join('')}
+      <div class="gcom-resumo"><strong>${r.semBase ? 'Total parcial' : 'Total classificado'}: ${moedaCom.format(r.total)}</strong>
       ${r.semBase ? `<span>${r.semBase} sem base completa</span>` : ''}${r.semComissao ? `<span>${r.semComissao} sem comissão cadastrada</span>` : ''}</div>
+      ${distribuicaoCom(r)}
       <details class="gcom-detalhes"${faixaSelecionada ? ' open' : ''}><summary>Ver classificação dos clientes (${filtradas.length})</summary>${tabelaCom(filtradas,true)}</details>
       <h3>Demonstrativo por gestor</h3>
       <div class="gcom-notas">${gestores.length ? gestores.map(({g,i,sub}) => `<button type="button" class="btn btn-secondary" onclick="_gestNota(${i})">${hCom(g.nome)} · ${moedaCom.format(sub.total)}${sub.semBase?' (parcial)':''}</button>`).join('') : '<span>Nenhum gestor cadastrado.</span>'}</div>
@@ -405,7 +417,8 @@ Router.register('gestores', (params, el) => {
       <p>${hCom(g.nome)} · ${meses[P.mesIdx]} de ${P.ano} · ${P.fechado ? 'Mês fechado' : 'Projeção'} · Carteira atual do gestor</p></div>
       <div class="gcom-notas gcom-nao-imprimir"><button class="btn btn-secondary" onclick="window.print()">Imprimir / salvar PDF</button><button class="btn btn-ghost" onclick="_gestNota(null)">Fechar</button></div></div>
       <div class="gcom-resumo"><strong>${r.semBase ? 'Total parcial' : 'Total classificado'}: ${moedaCom.format(r.total)}</strong><span>${sub.length} cliente(s)</span>
-      ${Object.entries(r.faixas).map(([f,n]) => `<span class="gcom-faixa gcom-${f}">${f}: ${n}</span>`).join('')}${r.semBase ? `<span>${r.semBase} sem base completa</span>` : ''}</div>
+      ${r.semBase ? `<span>${r.semBase} sem base completa</span>` : ''}</div>
+      ${distribuicaoCom(r,true)}
       ${tabelaCom(sub,false)}
       <p>Receita de comissão da GLR gerada pela carteira. Não é pagamento ao gestor, recibo ou nota fiscal.</p>
     </section>`;
@@ -524,6 +537,11 @@ Router.register('gestores', (params, el) => {
       .gcom-top{justify-content:space-between}.gcom-top label{display:flex;align-items:center;gap:8px;font-size:12px}
       .gcom-top select{width:auto}
       .gcom-resumo{margin:12px 0;font-size:12px}
+      .gcom-distribuicao{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px;list-style:none;padding:0;margin:0 0 12px}
+      .gcom-grupo{display:grid;gap:5px;min-width:0;border:1px solid var(--border);border-radius:10px;padding:10px 12px;break-inside:avoid}
+      .gcom-grupo-top{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px}
+      .gcom-grupo>strong{font-size:17px;font-variant-numeric:tabular-nums}
+      .gcom-grupo>small{color:var(--text-muted);font-size:11px}
       .gcom-faixa{display:inline-flex;white-space:nowrap;border-radius:99px;padding:2px 8px;font-weight:700;font-size:11px;color:var(--text-primary);background:var(--bg-hover);border:1px solid var(--border)}
       .gcom-A{background:color-mix(in srgb,var(--green) 20%,var(--bg-card))}
       .gcom-B{background:color-mix(in srgb,var(--accent) 18%,var(--bg-card))}
