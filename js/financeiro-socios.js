@@ -1,0 +1,155 @@
+(function(root){
+  const brl = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+  const moeda = n => brl.format(n/100);
+  const hoje = () => new Date(Date.now()-3*3600e3).toISOString().slice(0,10);
+  function valor(texto){
+    const s=String(texto).trim().replace(/^R\$\s*/, '');
+    if (!/^(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?$/.test(s)) return null;
+    const [inteiro,dec=''] = s.replace(/\./g,'').split(',');
+    const c=Number(inteiro)*100+Number(dec.padEnd(2,'0'));
+    return Number.isSafeInteger(c) && c>0 && c<=2000000000 ? c : null;
+  }
+  function mes(m){
+    if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(m)) return null;
+    const [a,n]=m.split('-').map(Number);
+    return [m+'-01',new Date(Date.UTC(a,n,1)).toISOString().slice(0,10)];
+  }
+  function totais(linhas){
+    let recebidas=0,pagas=0,receber=0,pagar=0;
+    for (const x of linhas){
+      if(x.situacao==='realizado'){ if(x.tipo==='entrada') recebidas+=x.valor_centavos; else pagas+=x.valor_centavos; }
+      if(x.situacao==='pendente'){ if(x.tipo==='entrada') receber+=x.valor_centavos; else pagar+=x.valor_centavos; }
+    }
+    return {recebidas,pagas,receber,pagar,resultado:recebidas-pagas,margem:recebidas>0?(recebidas-pagas)/recebidas:null};
+  }
+  const utils={moeda,hoje,valor,mes,totais};
+  if(typeof module!=='undefined'&&module.exports){module.exports=utils;return;}
+
+  const db = () => typeof _sb==='undefined' ? null : _sb;
+  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const COLS='id,data,tipo,categoria,descricao,valor_centavos,situacao,atualizado_em';
+  const SALDO='O resultado considera só valores recebidos e pagos no mês.';
+  const estados={pendente:'Pendente',realizado:'Realizado',cancelado:'Cancelado'};
+  const status=x=>x.situacao==='pendente'?(x.tipo==='entrada'?'A receber':'A pagar'):x.situacao==='realizado'?(x.tipo==='entrada'?'Recebido':'Pago'):'Cancelado';
+  async function permitido(){
+    if(!db()||root._portalConfig) return false;
+    const {data,error}=await db().from('glr_fin_socios_acesso').select('user_id').limit(1).maybeSingle();
+    return !error && data?.user_id || null;
+  }
+  const link=()=>document.getElementById('nav-fin-socios');
+  let revisaoLink=0;
+  function esconderLink(){revisaoLink++;if(link())link().style.display='none';}
+  async function atualizarLink(){
+    const rev=++revisaoLink;
+    try { const ok=await permitido(); if(rev===revisaoLink&&link())link().style.display=ok?'':'none'; }catch{}
+  }
+  db()?.auth.onAuthStateChange(ev=>{
+    esconderLink();
+    if(ev!=='SIGNED_OUT') setTimeout(atualizarLink,0);
+  });
+  root.addEventListener('hashchange',atualizarLink);
+  setTimeout(atualizarLink,0);
+
+  Router.register('financeiro-socios',(_,el)=>{
+    const tag = {};
+    root._glrFinSocios = tag;
+    if(root._portalConfig){el.textContent='Acesso restrito.';return;}
+    let m=hoje().slice(0,7), itens=[], ordem=0, filtro='', edit=null, chaveNovo=null, gravando=false, socioAtivo=null;
+    const atual=()=>root._glrFinSocios===tag&&Router.currentPage==='financeiro-socios'&&el.isConnected;
+    const limpar=()=>{itens=[];edit=null;chaveNovo=null;socioAtivo=null;ordem++;if(atual())el.textContent='Acesso restrito.';};
+    const auth=db()?.auth.onAuthStateChange((ev,session)=>{
+      if(!atual()){auth?.data?.subscription?.unsubscribe();return;}
+      if(ev==='SIGNED_OUT' || (socioAtivo && session?.user?.id !== socioAtivo)) { limpar(); return; }
+      if(ev==='USER_UPDATED') setTimeout(async()=>{
+        if (atual() && !await permitido().catch(()=>false)) limpar();
+      },0);
+    });
+    const isoBr=x=>x.split('-').reverse().join('/');
+    const mensagem=t=>{const a=el.querySelector('[data-fs-msg]');if(a)a.textContent=t;};
+    async function carregar(){
+      const r=++ordem;
+      itens=[]; edit=null; chaveNovo=null; el.innerHTML='<div class="page"><p role="status">Conferindo acesso…</p></div>';
+      try{
+        const usuario = await permitido();
+        if(!atual()||r!==ordem)return;
+        if(!usuario){limpar();esconderLink();return;}
+        socioAtivo=usuario;
+        const [ini,fim]=mes(m), lista=[];
+        for(let i=0;i<10000;i+=500){
+          const {data,error}=await db().from('glr_fin_socios_lancamentos').select(COLS)
+            .gte('data',ini).lt('data',fim).order('data',{ascending:false}).order('id').range(i,i+499);
+          if(!atual()||r!==ordem)return;
+          if(error||!Array.isArray(data))throw Error('Não consegui carregar os lançamentos.');
+          lista.push(...data);
+          if(data.length<500)break;
+          if(i===9500)throw Error('Há lançamentos demais para consolidar este mês.');
+        }
+        if(atual()&&r===ordem){itens=lista;render();}
+      }catch(e){if(atual()&&r===ordem){el.innerHTML='<div class="page"><p role="alert">Não consegui abrir o financeiro. Tente novamente.</p><button type="button" class="btn">Tentar novamente</button></div>';el.querySelector('button').onclick=carregar;}}
+    }
+    function render(){
+      const t=totais(itens), vis=itens.filter(x=>!filtro||x.tipo===filtro);
+      const kpi=(rot,num)=>`<div class="card fs-kpi"><span>${rot}</span><strong>${num}</strong></div>`;
+      el.innerHTML=`<div class="page fs">
+        <div class="fs-head"><div><h1>Financeiro dos sócios</h1><p>Caixa da GLR · acesso restrito</p></div>
+        <div class="fs-acoes"><label>Mês <input type="month" value="${esc(m)}" data-fs-mes></label><button type="button" class="btn btn-primary" data-fs-novo>Novo lançamento</button></div></div>
+        <div class="fs-kpis">${kpi('Recebido',moeda(t.recebidas))}${kpi('Pago',moeda(t.pagas))}${kpi('Resultado do mês',moeda(t.resultado))}
+          ${kpi('Margem',t.margem==null?'—':new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1}).format(t.margem))}
+          ${kpi('A receber',moeda(t.receber))}${kpi('A pagar',moeda(t.pagar))}</div>
+        <p>${SALDO}</p>
+        <section data-fs-form></section>
+        <div class="card fs-lista"><div class="fs-head"><h2>Lançamentos</h2><label>Movimentação <select data-fs-filtro><option value="">Todas</option><option value="entrada"${filtro==='entrada'?' selected':''}>Entradas</option><option value="saida"${filtro==='saida'?' selected':''}>Saídas</option></select></label></div>
+        <div class="fs-scroll"><table><thead><tr><th>Data</th><th>Movimentação</th><th>Plano de contas</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
+        ${vis.length?vis.map((x,i)=>`<tr><td>${isoBr(x.data)}</td><td>${x.tipo==='entrada'?'Entrada':'Saída'}</td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td>${moeda(x.valor_centavos)}</td><td>${status(x)}</td><td><button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
+        <style>
+        .fs h1{margin:0;font-size:22px}.fs h2{margin:0;font-size:16px}.fs p{font-size:13px;color:var(--text-muted)}
+        .fs-head,.fs-acoes{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+        .fs-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-top:14px}
+        .fs-kpi{padding:12px;display:grid;gap:4px}.fs-kpi span{font-size:12px;color:var(--text-muted)}.fs-kpi strong{font-size:17px}
+        .fs-lista,.fs-form{padding:14px;margin:14px 0}.fs-scroll{overflow:auto}
+        .fs table{width:100%;border-collapse:collapse;font-size:13px;min-width:680px;margin-top:8px}.fs th,.fs td{padding:8px;text-align:left;border-bottom:1px solid var(--border)}
+        .fs input,.fs select{color:var(--text-primary);background:var(--bg-card);border:1px solid var(--border);border-radius:7px;padding:7px;min-width:0}
+        .fs-form-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:10px 0}
+        .fs-form label{display:grid;gap:4px;font-size:12px}
+        </style></div>`;
+      el.querySelector('[data-fs-mes]').onchange=e=>{if(!gravando&&mes(e.target.value)){m=e.target.value;carregar();}};
+      el.querySelector('[data-fs-filtro]').onchange=e=>{if(!gravando){filtro=e.target.value;render();}};
+      el.querySelector('[data-fs-novo]').onclick=()=>{if(!gravando){edit={data:hoje().slice(0,7)===m?hoje():m+'-01',tipo:'entrada',situacao:'pendente'};chaveNovo=crypto.randomUUID();form();}};
+      el.querySelectorAll('[data-fs-editar]').forEach(b=>b.onclick=()=>{if(!gravando){edit=vis[Number(b.dataset.fsEditar)];chaveNovo=null;form();}});
+      form();
+    }
+    function form(){
+      const slot=el.querySelector('[data-fs-form]');if(!slot)return;
+      if(!edit){slot.innerHTML='';return;}
+      const x=edit;
+      slot.innerHTML=`<form class="card fs-form"><h2>${x.id?'Editar':'Novo'} lançamento</h2><div class="fs-form-fields">
+      <label>Data<input type="date" name="data" min="2000-01-01" max="2099-12-31" required value="${esc(x.data)}"></label>
+      <label>Movimentação<select name="tipo"><option value="entrada">Entrada</option><option value="saida"${x.tipo==='saida'?' selected':''}>Saída</option></select></label>
+      <label>Plano de contas<input name="categoria" maxlength="100" required value="${esc(x.categoria)}"></label>
+      <label>Descrição<input name="descricao" maxlength="300" value="${esc(x.descricao)}"></label>
+      <label>Valor (R$)<input name="valor" inputmode="decimal" required value="${x.valor_centavos?esc(moeda(x.valor_centavos).replace(/^R\$\s*/,'')):''}"></label>
+      <label>Situação<select name="situacao">${Object.entries(estados).map(([v,k])=>`<option value="${v}"${v===x.situacao?' selected':''}>${k}</option>`).join('')}</select></label></div>
+      <div class="fs-acoes"><button type="submit" class="btn btn-primary">Confirmar lançamento</button><button type="button" class="btn" data-fs-cancelar>Fechar</button></div><p role="status" data-fs-msg></p></form>`;
+      slot.querySelector('[data-fs-cancelar]').onclick=()=>{if(!gravando){edit=null;form();}};
+      slot.querySelector('form').onsubmit=async e=>{
+        e.preventDefault();if(gravando)return;
+        const f=new FormData(e.target), v=valor(f.get('valor')), cat=String(f.get('categoria')).trim();
+        if(!v||!cat){mensagem('Informe um valor positivo e o plano de contas. Ex.: 1.250,50.');return;}
+        const payload={data:f.get('data'),tipo:f.get('tipo'),categoria:cat,descricao:String(f.get('descricao')).trim(),valor_centavos:v,situacao:f.get('situacao')};
+        const btn=e.target.querySelector('[type=submit]');btn.disabled=true;gravando=true;mensagem('Confirmando…');
+        try{
+          if(!socioAtivo || await permitido() !== socioAtivo || !atual() || edit !== x){limpar();esconderLink();return;}
+          const t=db().from('glr_fin_socios_lancamentos');
+          const q=x.id?t.update(payload).eq('id',x.id).eq('atualizado_em',x.atualizado_em):t.insert({...payload,id:chaveNovo});
+          const {data,error}=await q.select('id').maybeSingle();
+          if(!atual())return;
+          if(error?.code==='23505'){mensagem('Este envio já pode ter sido registrado. Recarregue e confira antes de lançar de novo.');return;}
+          if(error||!data){mensagem(x.id?'Não confirmei a edição. Reabra o lançamento e confira a versão salva.':'Não confirmei o lançamento. Confira antes de tentar de novo.');return;}
+          m=payload.data.slice(0,7);await carregar();
+        }catch{mensagem('Não confirmei o salvamento. Confira o mês antes de repetir.');}
+        finally{gravando=false;btn.disabled=false;}
+      };
+    }
+    carregar();
+  });
+})(typeof window==='undefined'?globalThis:window);
