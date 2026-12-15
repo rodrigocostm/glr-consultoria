@@ -354,6 +354,10 @@ async function gravarAds(apiKey, shopId, de, ate) {
 }
 
 const pagamentosAprovadosML = o => (o.payments || []).filter(p => p && p.id && String(p.status || 'approved') === 'approved').map(p => p.id);
+// Pagamento que vale para o pedido: o comprador pode ter tentado antes com um cartão recusado
+// ou um Pix cancelado. O 1º da lista então tem recebimento 0 e o pedido ficava sem líquido e
+// sem frete para sempre. Usa o 1º aprovado; sem nenhum aprovado, o 1º da lista.
+const pagamentoDoPedidoML = o => pagamentosAprovadosML(o)[0] || o.payments?.[0]?.id || null;
 // Soma o net_received_amount de todos os pagamentos do pedido (null se algum não respondeu)
 async function netPagamentosML(apiKey, contaId, ids) {
   let total = 0;
@@ -388,7 +392,7 @@ function mapearPedidoML(contaId, o) {
     // líquido e frete do vendedor vêm depois, do recebimento (/collections)
     // Pedido pago com mais de um pagamento (saldo do Mercado Pago + cartão): o recebimento é a SOMA
     // dos pagamentos aprovados. Só o 1º virava "líquido" e o resto aparecia como frete (falso prejuízo).
-    taxas: { tarifa_venda: r2(itens.reduce((s, i) => s + i.tarifa_venda * i.qtd, 0)), pack_id: o.pack_id || null, payment_id: o.payments?.[0]?.id || null,
+    taxas: { tarifa_venda: r2(itens.reduce((s, i) => s + i.tarifa_venda * i.qtd, 0)), pack_id: o.pack_id || null, payment_id: pagamentoDoPedidoML(o),
       ...(o.shipping?.id ? { ml_envio_id: String(o.shipping.id) } : {}),
       ...(freteComprador > 0 && o.shipping?.id ? { ml_frete_comprador: freteComprador } : {}),
       ...(pagamentosAprovadosML(o).length > 1 ? { payment_ids: pagamentosAprovadosML(o) } : {}), ...(reembolsado > 0 ? { reembolsado } : {}),
@@ -649,7 +653,17 @@ async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
     const ids = Array.isArray(p.taxas?.payment_ids) && p.taxas.payment_ids.length ? p.taxas.payment_ids : (p.taxas?.payment_id ? [p.taxas.payment_id] : []);
     if (!ids.length) continue;
     try {
-      const net = await netPagamentosML(apiKey, contaId, ids);
+      let net = await netPagamentosML(apiKey, contaId, ids);
+      if (net != null && net <= 0) {
+        // pagamento guardado foi recusado/cancelado: relê o pedido e usa o(s) aprovado(s)
+        const r = await mcpCall(apiKey, 'raw', { method: 'GET', path: `/orders/${p.pedido_id}`, meliUserId: contaId });
+        const o = r?.data?.order || r?.data || r?.order || r;
+        const aprovados = o && String(o.id) === String(p.pedido_id) ? pagamentosAprovadosML(o) : [];
+        if (!aprovados.length || aprovados.every(id => ids.map(String).includes(String(id)))) continue;
+        net = await netPagamentosML(apiKey, contaId, aprovados);
+        p.taxas = { ...(p.taxas || {}), payment_id: aprovados[0], ...(aprovados.length > 1 ? { payment_ids: aprovados } : {}) };
+        if (aprovados.length < 2) delete p.taxas.payment_ids;
+      }
       if (net == null || net <= 0) continue;
       const conferido = await conferirFreteCompartilhado(p, net, path => {
         if (consultasFrete >= 24 || Date.now() > prazo) throw new Error('Orçamento de leitura de frete esgotado');

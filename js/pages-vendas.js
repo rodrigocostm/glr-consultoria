@@ -44,7 +44,7 @@ Router.register('vendas', async (params, el) => {
   let catalogoCusto= JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}'); // custo unitário fixo por produto — não precisa reaplicar a cada pedido novo
   const produtoKey = p => p.itens?.[0]?.itemId || p.produto || '';
   let linhasExt  = JSON.parse(localStorage.getItem(STORAGE_LINHAS)||'[]');
-  let produtosCusto = JSON.parse(localStorage.getItem('glr_produtos')||'[]');
+  let produtosCusto = JSON.parse(localStorage.getItem(portal ? 'glr_portal_produtos_cad' : 'glr_produtos')||'[]');
   let aliquotas = JSON.parse(localStorage.getItem('glr_aliquotas')||'{}'); // { [extId]: pct }
   let pedidos   = [];  // { id, plataforma, data, dataTs, produto, imagem, qtd, valor, status, itens[], taxas{} }
   let contas    = [];  // todas as contas da API
@@ -262,7 +262,8 @@ Router.register('vendas', async (params, el) => {
   // Engine do Analista GLR, num lugar só (evita as 3 implementações
   // divergentes que existiam antes).
   function calcLucro(p) {
-    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto });
+    // portal: o cliente é o do acesso (os vínculos da equipe não ficam no navegador do cliente)
+    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
   }
 
   function calcTotais(lista) {
@@ -357,6 +358,7 @@ Router.register('vendas', async (params, el) => {
   }
 
   window._vendasLimparContas = () => { if (!vigente()) return; filtroEmpresas = new Set(); filtroContasSel = new Set(contas.map(c => c.external_id)); renderFiltroEmpresaConta(); _filtroMudou(); };
+  window._vendasRecarregar = () => { if (vigente()) buscarPedidos({ forcar: true }); };
   function renderFiltroEmpresaConta() {
     const wrapEmp  = document.getElementById('filtro-empresa');
     const wrapCont = document.getElementById('filtro-conta');
@@ -1923,7 +1925,7 @@ Router.register('vendas', async (params, el) => {
     custos=JSON.parse(localStorage.getItem(STORAGE_CUSTOS)||'{}');
     catalogoCusto=JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}');
     aliquotas=JSON.parse(localStorage.getItem('glr_aliquotas')||'{}');
-    produtosCusto=JSON.parse(localStorage.getItem('glr_produtos')||'[]');
+    produtosCusto=JSON.parse(localStorage.getItem(portal ? 'glr_portal_produtos_cad' : 'glr_produtos')||'[]');
     if (abaAtiva === 'dashboard') renderDashboard();
     else if (abaAtiva === 'semanal') renderComparativoSemanal();
     else if (abaAtiva === 'oportunidades') renderOportunidades();
@@ -2183,10 +2185,13 @@ Router.register('vendas', async (params, el) => {
         : 0;
       linhasBreakdown = [
         { label:'Total do Pedido',                 v: l.receita,        cor:'var(--blue)', sinal:'+' },
-        freteML>0    ? { label:'Valor do Frete (pago pelo vendedor)', v: -freteML,   cor:'var(--orange)', sinal:'-' } : null,
+        // o frete aparece sempre: valor, R$ 0 quando o vendedor não pagou envio, ou "aguardando" quando o ML ainda não informou
+        tx.fretePendente ? { label:'Frete (aguardando o Mercado Livre)', texto:'a confirmar', cor:'var(--text-muted)', sinal:'' }
+          : freteML>0 ? { label:'Valor do Frete (pago pelo vendedor)', v: -freteML,   cor:'var(--orange)', sinal:'-' }
+          : { label: tx.freteComprador>0 ? 'Frete (pago pelo comprador)' : 'Frete (sem custo para o vendedor)', v: 0, cor:'var(--text-secondary)', sinal:'' },
         comissaoML>0 ? { label:'Comissão',          v: -comissaoML,      cor:'var(--red)', sinal:'-' } : null,
         outrasML>0.01? { label:'Outras taxas ML',   v: -outrasML,        cor:'var(--red)', sinal:'-' } : null,
-        l.liquido!=null? { label:'Líquido do Marketplace', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
+        l.liquido!=null? { label: tx.fretePendente ? 'Líquido estimado (sem o frete)' : 'Líquido do Marketplace', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
         { label:'Custo do Produto',                 v: -l.custo,         cor:'var(--red)', sinal:'-' },
         l.impVal>0 ? { label:`Imposto (${l.impPct}%)`,    v: -l.impVal,  cor:'var(--yellow)', sinal:'-' } : null,
         l.outros>0 ? { label:'Custos Extras',       v: -l.outros,        cor:'var(--orange)', sinal:'-' } : null,
@@ -2303,7 +2308,7 @@ Router.register('vendas', async (params, el) => {
           <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);">
             <span style="font-size:var(--fs-2);${r.bold?'font-weight:700;color:var(--text-primary);':'color:var(--text-secondary);'}">${/^Custo do [pP]roduto/.test(r.label) ? linkCusto(p, `${r.label} ✎`, 'color:inherit;text-decoration:underline dotted;text-underline-offset:3px;') : r.label}</span>
             <span style="font-size:var(--fs-3);font-weight:${r.bold?'800':'600'};color:${r.cor};">
-              ${r.sinal==='='?'= ':r.sinal==='+'?'+':'-'}${R$(Math.abs(r.v))}
+              ${r.texto != null ? r.texto : (r.sinal==='='?'= ':r.sinal==='+'?'+':r.sinal===''?'':'-')+R$(Math.abs(r.v))}
             </span>
           </div>`).join('')}
         <div style="margin-top:10px;padding-top:10px;border-top:2px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
@@ -2404,7 +2409,13 @@ Router.register('vendas', async (params, el) => {
     }
   }
 
+  // A situação gravada pela sincronização manda (ex.: Shein cancelado com código numérico)
   function pedidoDaBaseVendas(mkt, r, contaId) {
+    const p = _pedidoDaBaseVendas(mkt, r, contaId);
+    if (r.situacao && r.situacao !== 'valido') p.situacao = r.situacao;
+    return p;
+  }
+  function _pedidoDaBaseVendas(mkt, r, contaId) {
     const valor = parseFloat(r.valor_bruto) || 0;
     const status = r.situacao === 'devolvido' ? 'devolvido' : (r.status_original || '');
     const ts = Date.parse(r.criado_em);
@@ -2441,7 +2452,9 @@ Router.register('vendas', async (params, el) => {
       produto: itens[0]?.nome || '—', imagem: itens[0]?.imagem || '', qtd: itens.reduce((t, i) => t + i.qtd, 0), valor, status,
       paymentId: r.taxas?.payment_id || null, itens,
       // Sem recebimento ainda → líquido estimado = valor − tarifa (mesma regra da busca antiga e do Financeiro)
-      taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0 },
+      taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0,
+        // sem recebimento do ML ainda: o frete não é conhecido e o líquido é só uma estimativa
+        ...(liq == null ? { estimado: true, fretePendente: true } : {}), freteComprador: parseFloat(r.taxas?.ml_frete_comprador) || 0 },
       _base: true };
   }
 
@@ -2456,9 +2469,18 @@ Router.register('vendas', async (params, el) => {
     const todasDaPlat = contas.filter(daPlat);
     const fora = filtroContasSel.size ? todasDaPlat.filter(c => !filtroContasSel.has(c.external_id)).length : 0;
     const alvo = todasDaPlat.filter(c => !filtroContasSel.size || filtroContasSel.has(c.external_id));
-    const carregando = alvo.filter(c => !BaseDados.cobre(base[BaseDados.chave(BaseDados.mktDe(c.marketplace), idNaBase(c))], dataFrom));
+    const infoDe = c => base[BaseDados.chave(BaseDados.mktDe(c.marketplace), idNaBase(c))];
+    const naoCobre = alvo.filter(c => !BaseDados.cobre(infoDe(c), dataFrom));
+    // portal: loja com histórico que começa depois do início do período → mostra desde quando há dados
+    const parciais = portal ? naoCobre.filter(c => infoDe(c)?.historicoAte && infoDe(c)?.resumoEm) : [];
+    const carregando = naoCobre.filter(c => !parciais.includes(c));
     const plat = filtroPlat === 'todas' ? '' : ` de ${filtroPlat}`;
     const partes = [];
+    if (parciais.length) {
+      const desde = parciais.map(c => String(infoDe(c).historicoAte).slice(0, 10)).sort().pop();
+      const [a, m, d] = desde.split('-');
+      partes.push(`<span title="${parciais.map(contaNome).join(', ').replace(/"/g, '&quot;')}">ℹ️ ${parciais.length} loja(s) com vendas registradas só a partir de ${d}/${m}/${a}</span>`);
+    }
     if (fora) partes.push(`<span title="Estão fora da seleção de contas (filtro 🏬)." style="cursor:pointer;text-decoration:underline dotted" onclick="window._vendasLimparContas && window._vendasLimparContas()">⚠️ ${fora} conta(s)${plat} fora da seleção — ver todas do cliente</span>`);
     if (carregando.length) partes.push(`<span title="${carregando.map(contaNome).join(', ').replace(/"/g, '&quot;')}">⏳ ${carregando.length} conta(s)${plat} ainda carregando o histórico</span>`);
     return partes.length ? ` &nbsp;<span style="font-size:var(--fs-1);color:var(--yellow);">${partes.join(' · ')}</span>` : '';
@@ -2492,7 +2514,11 @@ Router.register('vendas', async (params, el) => {
     const out = { cobertas: new Set(), pedidos: [] };
     if (!vigente() || !contasAlvo.length || !window.BaseDados || typeof _sb === 'undefined') return out;
     const base = await BaseDados.carregar();
-    const ok = contasAlvo.filter(c => { const m = BaseDados.mktDe(c.marketplace); return m && BaseDados.cobre(base[BaseDados.chave(m, idNaBase(c))], dataFrom); });
+    const infoDe = c => { const m = BaseDados.mktDe(c.marketplace); return m ? base[BaseDados.chave(m, idNaBase(c))] : null; };
+    // Portal: a loja cujo histórico começa depois do início do período entra com o que a base
+    // tem (aviso "dados desde dd/mm" na linha de status). Antes ficava de fora e "Esse ano"
+    // mostrava R$ 0 — o cliente não tem a busca pela API como a equipe.
+    const ok = contasAlvo.filter(c => BaseDados.cobre(infoDe(c), dataFrom) || (portal && infoDe(c)?.historicoAte && infoDe(c)?.resumoEm));
     if (!ok.length) return out;
     const ini = new Date(`${dataFrom}T00:00:00-03:00`).toISOString();
     const fim = new Date(new Date(`${dataTo}T00:00:00-03:00`).getTime() + 86400000).toISOString();
@@ -2622,7 +2648,14 @@ Router.register('vendas', async (params, el) => {
           ainda: c => ger === _geracao || (!_semSelecao && doPeriodo() && (!filtroContasSel.size || filtroContasSel.has(c.external_id))),
         });
       }
-      catch (e) { console.warn('[Vendas] base indisponível, seguindo pela API:', e.message); }
+      catch (e) {
+        console.warn('[Vendas] base indisponível, seguindo pela API:', e.message);
+        // portal não busca pela API: sem a base, mostrar R$ 0 seria dizer que não vendeu nada
+        if (portal && vigente() && ger === _geracao) {
+          if (statusEl) statusEl.innerHTML = '<span style="color:var(--red)">Não consegui carregar suas vendas agora. Os números abaixo não estão atualizados.</span> <a href="#" onclick="event.preventDefault();window._vendasRecarregar&&window._vendasRecarregar()">Tentar de novo</a>';
+          return;
+        }
+      }
       if (!vigente() || ger !== _geracao) return; // o filtro mudou enquanto lia: a leitura nova é que desenha
       // Pedidos de contas fora da base (Amazon/Magalu, vindos da API/cache) são mantidos
       const deFora = pedidos.filter(p => !p._base && contaVisivel(p) && !viaBase.cobertas.has(p.contaId));
@@ -3091,7 +3124,8 @@ Router.register('vendas', async (params, el) => {
         ? `<span style="font-size:var(--fs-1);background:rgba(16,185,129,0.15);color:var(--green);padding:1px 7px;border-radius:8px;">base automática · atualiza sozinha</span>`
         : `<span style="font-size:var(--fs-1);background:rgba(16,185,129,0.15);color:var(--green);padding:1px 7px;border-radius:8px;">salvo</span>`;
       // Desenha primeiro; o aviso de contas fora da seleção entra logo depois
-      const status = `${pedidos.length} pedidos · ${dataFrom} a ${dataTo} · ${nTaxas} com taxas &nbsp;${selo}`;
+      const avisoCusto = portal && window._portalCustosErro ? ` &nbsp;<span style="font-size:var(--fs-1);color:var(--red);">⚠️ ${window._portalCustosErro}</span>` : '';
+      const status = `${pedidos.length} pedidos · ${dataFrom} a ${dataTo} · ${nTaxas} com taxas &nbsp;${selo}${avisoCusto}`;
       if (statusEl) statusEl.innerHTML = status;
       renderLista();
       completarImagens();

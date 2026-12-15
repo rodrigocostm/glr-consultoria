@@ -37,7 +37,8 @@ async function _portalSincronizarCustos() {
   if (!cli) return;
   try {
     const { data, error } = await _sb.from('glr_cliente_colecao').select('colecao, dados').eq('cliente_id', cli);
-    if (cfg !== window._portalConfig || error || !data) return;
+    if (cfg !== window._portalConfig) return;
+    if (error || !data) throw new Error(error?.message || 'sem resposta');
     const mapa = { custos: 'glr_vendas_custos', custo_catalogo: 'glr_vendas_custo_catalogo', custo_historico: 'glr_vendas_custo_historico', aliquotas: 'glr_aliquotas', vendas_linhas: 'glr_vendas_linhas' };
     const colecoes = Object.fromEntries(data.map(row => [row.colecao,row.dados]));
     // Somente os custos de anúncios deste cliente e das lojas do acesso atual.
@@ -61,7 +62,18 @@ async function _portalSincronizarCustos() {
     colecoes.custo_catalogo=soDoCliente(colecoes.custo_catalogo);
     colecoes.custo_historico=soDoCliente(colecoes.custo_historico);
     for(const [nome,chave] of Object.entries(mapa)) localStorage.setItem(chave,JSON.stringify(colecoes[nome] ?? (nome==='vendas_linhas'?[]:{})));
-  } catch(e) {}
+    // Cadastro de produtos da GLR (custo, custo extra, custo por variação): o mesmo que a tela
+    // Produtos mostra. Sem ele, Dashboard e Pedidos davam "sem custo" para produto com custo.
+    try {
+      const r = await MarketplaceAPI.call('glr_portal_produtos', {});
+      if (cfg === window._portalConfig && Array.isArray(r?.produtos)) localStorage.setItem('glr_portal_produtos_cad', JSON.stringify(r.produtos));
+    } catch (e) { console.warn('[portal] cadastro de produtos indisponível', e?.message || e); }
+    window._portalCustosErro = null;
+  } catch(e) {
+    // sem os custos o lucro sai alto demais: avisa na tela em vez de seguir calado
+    window._portalCustosErro = 'Não consegui carregar os custos dos produtos agora. O lucro pode aparecer maior do que é. Atualize a página em instantes.';
+    console.warn('[portal] custos indisponíveis', e?.message || e);
+  }
 }
 
 function _portalCustos() {

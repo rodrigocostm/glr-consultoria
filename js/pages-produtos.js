@@ -412,7 +412,7 @@ Router.register('produtos', (params, el) => {
   function carregarNcmPortal() {
     if (!st.anuncios.length) return;
     const leitura = ++consultaNcm;
-    MarketplaceAPI.call('glr_portal_ncm', { itens: st.anuncios.map(a => ({ id: a.id, conta: a.conta, mkt: a.mkt })) })
+    MarketplaceAPI.call('glr_portal_ncm', { itens: st.anuncios.filter(a => a.mkt === 'ml' || a.mkt === 'shopee').map(a => ({ id: a.id, conta: a.conta, mkt: a.mkt })) })
       .then(r => {
         if (!telaAtual() || leitura !== consultaNcm) return;
         st.ncmPortal = r.ncm || {};
@@ -1114,6 +1114,8 @@ Router.register('produtos', (params, el) => {
   const ncmCat = () => portal ? (st.ncmPortal || {}) : lerJSON('glr_ncm_catalogo', {});
   const ncmDe = r => { const c = ncmCat(); for (const a of r.anuncios || []) if (c[String(a.id)]) return c[String(a.id)]; return ''; };
   function celulaNcm(r, i) {
+    // portal: NCM só vale para ML e Shopee (as notas da GLR são dessas duas)
+    if (portal && !(r.anuncios || []).some(a => a.mkt === 'ml' || a.mkt === 'shopee')) return '<span class="pm-mut" title="O NCM é usado nas notas do Mercado Livre e da Shopee">—</span>';
     const v = ncmDe(r);
     return `<input class="pr-in pr-ncm ${v ? '' : 'vazio'}" id="pr-ncm-${i}" inputmode="numeric" maxlength="10" placeholder="NCM" value="${h(v)}" title="8 dígitos — obrigatório para emitir a nota"
       onchange="window._prNcm(${st.rows.indexOf(r)}, this)" onkeydown="if(event.key==='Enter')this.blur()">`;
@@ -1131,7 +1133,7 @@ Router.register('produtos', (params, el) => {
       inp.disabled = true;
       try {
         const porConta = new Map();
-        for (const a of r.anuncios || []) { const k = `${a.mkt}:${a.conta}`; if (!porConta.has(k)) porConta.set(k, { a, itens: [] }); porConta.get(k).itens.push({ id: a.id, ncm: n }); }
+        for (const a of (r.anuncios || []).filter(a => a.mkt === 'ml' || a.mkt === 'shopee')) { const k = `${a.mkt}:${a.conta}`; if (!porConta.has(k)) porConta.set(k, { a, itens: [] }); porConta.get(k).itens.push({ id: a.id, ncm: n }); }
         for (const { a, itens } of porConta.values()) await MarketplaceAPI.call('glr_portal_salvar_ncm', { [a.mkt === 'ml' ? 'meliUserId' : 'shopId']: a.conta, itens });
         st.ncmPortal ||= {};
         st.ncmEditados ||= new Map();
