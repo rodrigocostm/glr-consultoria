@@ -45,7 +45,12 @@
         // Sem recebimento ainda → líquido estimado = valor − tarifa (mesma regra da busca antiga e do Financeiro)
         taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0,
           // sem recebimento do ML ainda: o frete não é conhecido e o líquido é só uma estimativa
-          ...(liq == null ? { estimado: true, fretePendente: true } : {}), freteComprador: parseFloat(r.taxas?.ml_frete_comprador) || 0 },
+          ...(liq == null ? { estimado: true, fretePendente: true } : {}),
+          // envio pago pelo comprador: o conferido no custo do envio vale mais que o da ordem
+          freteComprador: parseFloat(r.taxas?.ml_frete_conciliado?.frete_comprador ?? r.taxas?.ml_frete_comprador) || 0,
+          // itens do "Informações da venda" do ML (gravados pela sincronização quando existem)
+          cupomVendedor: parseFloat(r.taxas?.ml_cupom_vendedor) || 0, parcelamento: parseFloat(r.taxas?.ml_parcelamento) || 0,
+          bonificacaoTarifa: parseFloat(r.taxas?.ml_bonificacao_tarifa) || 0 },
         _base: true };
   }
   const api = { mapear };

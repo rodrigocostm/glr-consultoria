@@ -13,7 +13,7 @@
 // pago (UNPAID) não entra — Vendas também não conta.
 // ============================================================
 const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
-const { conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador, cupomVendedor } = require('./_ml-frete');
+const { conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador, descontosML } = require('./_ml-frete');
 const { ratearFreteML, candidatosVendaDividida, grupoDoPack } = require('./_ml-rateio-frete');
 const { validarLote, auditarPedido } = require('./_ml-releitura-frete');
 const { waitUntil } = require('@vercel/functions');
@@ -118,7 +118,9 @@ async function mcpCall1(apiKey, action, params, signal) {
   const json = await r.json();
   if (!r.ok || (json.status && json.status !== 200) || (json.error && String(json.error).trim())) {
     if (json.code === 'PLAN_LIMIT_REACHED' || consumo.ehLimite(json.error)) consumo.marcarLimite();
-    throw new Error(json.error || json.message || `Erro na ação ${action}`);
+    const erro = new Error(json.error || json.message || json.data?.error || `Erro na ação ${action}`);
+    erro.status = Number(json.status || json.data?.status || r.status) || undefined;
+    throw erro;
   }
   return json;
 }
@@ -359,16 +361,25 @@ const pagamentosAprovadosML = o => (o.payments || []).filter(p => p && p.id && S
 // sem frete para sempre. Usa o 1º aprovado; sem nenhum aprovado, o 1º da lista.
 const pagamentoDoPedidoML = o => pagamentosAprovadosML(o)[0] || o.payments?.[0]?.id || null;
 // Soma o net_received_amount de todos os pagamentos do pedido (null se algum não respondeu)
-async function netPagamentosML(apiKey, contaId, ids) {
-  let total = 0;
+// Junto: cupom do vendedor (coupon_fee) e a taxa de parcelamento (finance_fee), que o
+// comprador paga a mais e o ML repassa a quem financia (entra e sai, não muda o líquido).
+async function detalhePagamentosML(apiKey, contaId, ids) {
+  let total = 0, cupom = 0, parcelamento = 0;
   for (const id of ids) {
     const r = await mcpCall(apiKey, 'raw', { method: 'GET', path: `/collections/${id}`, meliUserId: contaId });
-    const d = r.data || r;
+    const d = r.data || r, c = d.collection || d;
     const net = parseFloat(d.net_received_amount ?? d.collection?.net_received_amount);
     if (isNaN(net)) return null;
     total += net;
+    const cf = parseFloat(c.coupon_fee), ff = parseFloat(c.finance_fee);
+    if (cf > 0) cupom += cf;
+    if (ff > 0) parcelamento += ff;
   }
-  return r2(total);
+  return { net: r2(total), cupom: r2(cupom), parcelamento: r2(parcelamento) };
+}
+async function netPagamentosML(apiKey, contaId, ids) {
+  const d = await detalhePagamentosML(apiKey, contaId, ids);
+  return d ? d.net : null;
 }
 // ── Mercado Livre: mesma regra da tela de Vendas — valor = total_amount;
 //    cancelado/inválido fica fora do faturamento válido ──
@@ -397,7 +408,8 @@ function mapearPedidoML(contaId, o) {
       ...(freteComprador > 0 && o.shipping?.id ? { ml_frete_comprador: freteComprador } : {}),
       ...(pagamentosAprovadosML(o).length > 1 ? { payment_ids: pagamentosAprovadosML(o) } : {}), ...(reembolsado > 0 ? { reembolsado } : {}),
       // venda que o ML dividiu em pacotes: o frete de todos vem num pedido só (ver _ml-rateio-frete)
-      ...((o.tags || []).includes('splitted_order') ? { ml_dividido: true } : {}) },
+      ...((o.tags || []).includes('splitted_order') ? { ml_dividido: true } : {}),
+      ...((o.tags || []).includes('order_has_discount') ? { ml_desconto: true } : {}) },
     itens, sincronizado_em: new Date().toISOString(),
   };
 }
@@ -425,6 +437,7 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
           if (tx.ml_frete_conciliado) l.taxas.ml_frete_conciliado = tx.ml_frete_conciliado;
           if (tx.ml_frete_rateado) l.taxas.ml_frete_rateado = tx.ml_frete_rateado;
           if (tx.ml_custos) l.taxas.ml_custos = tx.ml_custos;
+          for (const k of ['ml_cupom_vendedor', 'ml_parcelamento', 'ml_bonificacao_tarifa']) if (tx[k] != null) l.taxas[k] = tx[k];
         }
         if (tx?.ml_grupo_frete) l.taxas.ml_grupo_frete = tx.ml_grupo_frete;
       }
@@ -653,7 +666,8 @@ async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
     const ids = Array.isArray(p.taxas?.payment_ids) && p.taxas.payment_ids.length ? p.taxas.payment_ids : (p.taxas?.payment_id ? [p.taxas.payment_id] : []);
     if (!ids.length) continue;
     try {
-      let net = await netPagamentosML(apiKey, contaId, ids);
+      const det = await detalhePagamentosML(apiKey, contaId, ids);
+      let net = det ? det.net : null;
       if (net != null && net <= 0) {
         // pagamento guardado foi recusado/cancelado: relê o pedido e usa o(s) aprovado(s)
         const r = await mcpCall(apiKey, 'raw', { method: 'GET', path: `/orders/${p.pedido_id}`, meliUserId: contaId });
@@ -670,10 +684,25 @@ async function enriquecerTaxasML(apiKey, contaId, t, prazo, cursor = {}) {
         consultasFrete++;
         return mcpCall(apiKey, 'raw', { method: 'GET', path, meliUserId: contaId });
       }).catch(() => null);
+      // Cupom do vendedor e parcelamento do recebimento (mesmo pagamento lido acima). O cupom
+      // sai do frete e fica em linha própria, como no "Informações da venda" do ML.
+      const extras = {};
+      let cupom = 0;
+      if (det && net === det.net && !conferido) {
+        const freteBruto = r2(Math.max(0, p.valor_bruto - net - (parseFloat(p.taxas?.tarifa_venda) || 0)));
+        if (det.cupom > 0 && det.cupom <= freteBruto + 0.01) { cupom = det.cupom; extras.ml_cupom_vendedor = det.cupom; }
+        if (det.parcelamento > 0) extras.ml_parcelamento = det.parcelamento;
+        // bonificação da tarifa: só nos pedidos com desconto de campanha (uma leitura a mais)
+        if (p.taxas?.ml_desconto && consultasFrete < 24) {
+          consultasFrete++;
+          const d = await mcpCall(apiKey, 'raw', { method: 'GET', path: `/orders/${p.pedido_id}/discounts`, meliUserId: contaId }).then(descontosML).catch(() => null);
+          if (d?.bonificacao > 0) extras.ml_bonificacao_tarifa = d.bonificacao;
+        }
+      }
       linhas.push({ marketplace: 'ml', conta_id: p.conta_id, pedido_id: p.pedido_id, criado_em: p.criado_em, situacao: p.situacao, valor_bruto: p.valor_bruto,
         liquido: conferido?.liquido ?? liquidoML(net, p.valor_bruto, p.taxas?.tarifa_venda),
-        frete: conferido?.frete ?? r2(Math.max(0, p.valor_bruto - net - (parseFloat(p.taxas?.tarifa_venda) || 0))),
-        taxas: conferido ? { ...p.taxas, ml_frete_conciliado: conferido.comprovacao } : (p.taxas || {}),
+        frete: conferido?.frete ?? r2(Math.max(0, p.valor_bruto - net - (parseFloat(p.taxas?.tarifa_venda) || 0) - cupom)),
+        taxas: conferido ? { ...p.taxas, ml_frete_conciliado: conferido.comprovacao } : { ...(p.taxas || {}), ...extras },
       });
     } catch (e) { falhas++; }
   }
@@ -729,9 +758,24 @@ async function conferirFreteCompradorML(apiKey, contaId, t, prazo, limiteConsult
       // não fechou: o cupom do vendedor também sai do recebimento; confere e tenta de novo.
       // Ainda sem fechar: 'nao_fechou2' (não relê mais)
       if (r?.status === 'nao_fechou') {
-        let cupom = 0;
-        for (const p of membros) { consultas++; cupom += cupomVendedor(await ler('/orders/' + p.pedido_id + '/discounts')); }
-        if (cupom > 0) r = abaterFreteComprador(membros, custos, contaId, cupom);
+        // cupom do vendedor (e bonificação da tarifa) do pedido: o cupom sai do recebimento
+        // junto com o frete. Lido uma vez só (pedido com cupom já gravado não relê).
+        if (!membros.some(p => p.taxas?.ml_cupom_vendedor != null)) {
+          const cupons = {}, bonus = {};
+          let cupom = 0;
+          for (const p of membros) {
+            consultas++;
+            // pedido sem desconto: o ML responde 404 (= nenhum cupom)
+            const d = descontosML(await ler('/orders/' + p.pedido_id + '/discounts').catch(e => {
+              if (e?.status === 404 || /404|not[_ ]found/i.test(String(e?.message || e))) return {};
+              throw e;
+            }));
+            cupons[p.pedido_id] = d.cupom; cupom += d.cupom;
+            if (d.bonificacao > 0) bonus[p.pedido_id] = d.bonificacao;
+          }
+          if (cupom > 0) r = abaterFreteComprador(membros, custos, contaId, cupons);
+          r?.linhas.forEach(l => { if (bonus[l.pedido_id]) l.taxas.ml_bonificacao_tarifa = bonus[l.pedido_id]; });
+        }
         if (r?.status === 'nao_fechou') r.linhas.forEach(l => { l.taxas.ml_custos = 'nao_fechou2'; });
       }
       if (!r) continue;
