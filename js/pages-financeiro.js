@@ -997,6 +997,10 @@ Router.register('financeiro', async (params, el) => {
       }
       const idsDaBase = new Set(viaBase.contas.map(c => c.external_id));
       contasParaBuscar = contasParaBuscar.filter(c => !idsDaBase.has(c.external_id));
+      // Portal: só a base. A busca direta nos marketplaces é da equipe (o portal não tem essas
+      // consultas); loja ainda carregando o histórico aparece no aviso em vez de dar erro.
+      const foraDaBasePortal = window._portalConfig ? contasParaBuscar.slice() : [];
+      if (window._portalConfig) contasParaBuscar = [];
       pedidos.push(...viaBase.pedidos);
       // ADS da base já entra antes do primeiro desenho: antes ficava o ADS antigo (cache/outro cliente)
       // na tela até o fim da busca (afiliados, payout, carteira Shopee), e o lucro saía sem o ADS certo.
@@ -1423,8 +1427,9 @@ Router.register('financeiro', async (params, el) => {
 
       // ── Afiliados: comissão via API (best-effort) ──
       afiliados = {};
-      if (statusEl) statusEl.textContent = 'Buscando dados de afiliados...';
-      try {
+      if (statusEl && !window._portalConfig) statusEl.textContent = 'Buscando dados de afiliados...';
+      // Portal: o relatório de afiliados não é por loja (traria o de outros clientes): fica de fora
+      if (!window._portalConfig) try {
         console.log('[Afiliados] Chamando API:', primeiroDia, 'a', dataTo);
         const af = await MarketplaceAPI.affiliateReports(primeiroDia, dataTo);
         console.log('[Afiliados] Resposta da API:', af);
@@ -1440,8 +1445,8 @@ Router.register('financeiro', async (params, el) => {
 
       // ── Payout/Carteira: informações de pagamento ──
       payout = {};
-      if (statusEl) statusEl.textContent = 'Buscando informações de payout...';
-      for (const conta of contasSelecionadas) {
+      if (statusEl && !window._portalConfig) statusEl.textContent = 'Buscando informações de payout...';
+      for (const conta of (window._portalConfig ? [] : contasSelecionadas)) { // dados bancários: só a equipe
         try {
           if (conta.marketplace === 'shopee') {
             const shopId = conta.param_to_use?.shopId||conta.external_id;
@@ -1517,7 +1522,9 @@ Router.register('financeiro', async (params, el) => {
         const visiveis = pedidosFiltrados(); // só os do cliente/conta selecionado
         const semTaxa = visiveis.filter(p => p._semTaxa).length;
         const fonteBase = viaBase.contas.length ? `${viaBase.contas.length} conta${viaBase.contas.length !== 1 ? 's' : ''} da base automática${semTaxa ? ` (${semTaxa} pedido${semTaxa !== 1 ? 's' : ''} ainda sem taxa real — o servidor está buscando)` : ''}` : '';
-        statusEl.innerHTML = `${visiveis.length} pedidos · ${[fonteBase, ...log].filter(Boolean).join(' | ')} · ${primeiroDia} a ${dataTo}${erroHtml}`;
+        const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+        const avisoPortal = foraDaBasePortal.length ? ` <span style="font-size:10px;color:var(--yellow);">⏳ ${foraDaBasePortal.length} loja(s) ainda carregando o histórico: ${esc(foraDaBasePortal.map(c => c.nickname || c.marketplace).join(', '))}</span>` : '';
+        statusEl.innerHTML = `${visiveis.length} pedidos · ${[fonteBase, ...log].filter(Boolean).join(' | ')} · ${primeiroDia} a ${dataTo}${erroHtml}${avisoPortal}`;
       }
       renderConteudo();
       console.log('[FLUXO] ✓ Concluído!');
