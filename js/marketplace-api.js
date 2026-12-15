@@ -51,6 +51,7 @@ const MarketplaceAPI = {
   // Chamada genérica à API. A Tiops às vezes recusa por um instante com 403 "Você tem N contas
   // conectadas. Seu plano cobre até 100" mesmo com o plano ativo e sem limite (05/11/2026): tenta
   // de novo sozinho algumas vezes antes de mostrar o erro.
+  AVISO_RECUSA: 'O Marketplace Connect recusou a consulta por um instante. Atualize a página em alguns minutos.',
   async call(action, params = {}) {
     // Uma resposta perdida não significa que o canal deixou de criar o anúncio.
     if (['create_item', 'shopee_create_item', 'tiktok_create_product'].includes(action)) return this._call(action, params);
@@ -62,8 +63,10 @@ const MarketplaceAPI = {
         // Repetir falhas transitórias apenas na consulta de produtos, que é de leitura.
         const falhaProdutos = action === 'ml_ads_items'
           && /\bHTTP (502|503|504)\b|\bconnection timeout\b/i.test(mensagem);
-        if (t >= (limiteInstavel ? 3 : 2) || (!limiteInstavel && !falhaProdutos)) throw e;
-        await new Promise(r => setTimeout(r, 1500 * (t + 1)));
+        // O texto da Tiops traz contato e pedido de upgrade: nunca vai para a tela.
+        if (limiteInstavel && t >= 5) throw new Error(this.AVISO_RECUSA);
+        if (!limiteInstavel && (t >= 2 || !falhaProdutos)) throw e;
+        await new Promise(r => setTimeout(r, (limiteInstavel ? 2000 : 1500) * (t + 1)));
       }
     }
   },

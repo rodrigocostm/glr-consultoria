@@ -340,7 +340,8 @@ Router.register('financeiro', async (params, el) => {
       : (!window._portalConfig && empresaSel !== 'todas') ? idsDaEmpresa() : null;
     for (const [contaId, c] of Object.entries(carteira || {})) {
       if (idsFoco && !idsFoco.has(String(contaId))) continue;
-      if (c?.erro && plats['Shopee']) plats['Shopee'].carteiraErro = c.erro;
+      // cache antigo pode ter o texto cru do provedor (link, contato, upgrade): troca pelo nosso aviso
+      if (c?.erro && plats['Shopee']) plats['Shopee'].carteiraErro = /https?:|wa\.me|www\.|plano|upgrade|contato/i.test(c.erro) ? 'não consegui ler agora. Atualize a página em alguns minutos.' : c.erro;
       if (!c?.total || !plats['Shopee']) continue;
       const a = plats['Shopee'];
       a.carteira += c.total;
@@ -624,7 +625,7 @@ Router.register('financeiro', async (params, el) => {
         if (a.custoProdDevolv>0)                    rows.push(sublinha('Custo produtos devolvidos', a.custoProdDevolv));
         if (a.imposto>0)                            rows.push(sublinha('Impostos', a.imposto));
         for (const x of Object.values(a.carteiraTipos || {})) if (Math.abs(x.valor) > 0.01) rows.push(sublinha(`${x.rotulo} (carteira, ${x.n})`, Math.abs(x.valor), x.valor < 0 ? '+' : '−'));
-        if (a.carteiraErro) rows.push(`<div class="fin-sub" style="color:var(--orange);"><span>⚠️ Carteira Shopee não lida — cobranças fora dos pedidos podem faltar:</span><em>${a.carteiraErro}</em></div>`);
+        if (a.carteiraErro) rows.push(`<div class="fin-sub" style="color:var(--orange);"><span>⚠️ Carteira Shopee não lida — cobranças fora dos pedidos podem faltar:</span><em>${String(a.carteiraErro).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}</em></div>`);
         rows.push(subfinal(lucroPlat[n]));
         return `<div class="fin-grupo">${rows.join('')}</div>`;
       }).join('')
@@ -1499,7 +1500,8 @@ Router.register('financeiro', async (params, el) => {
           if (window.BaseDados?.cobrancasCarteiraShopee) carteira[conta.external_id] = BaseDados.cobrancasCarteiraShopee(lista, devolvidos, perdidos);
         } catch (eCart) {
           console.warn('[Carteira] Erro em', conta.nickname || shopId, eCart.message);
-          carteira[conta.external_id] = { total: 0, porTipo: {}, erro: String(eCart.message || eCart).slice(0, 160) };
+          // Aviso nosso: o texto cru do provedor (links, contatos, pedidos de upgrade) não vai para a tela
+          carteira[conta.external_id] = { total: 0, porTipo: {}, erro: `${conta.nickname || 'Loja ' + shopId}: não consegui ler agora. Atualize a página em alguns minutos.` };
         }
       }
 
