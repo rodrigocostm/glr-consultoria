@@ -30,6 +30,8 @@
   const COLS='id,data,competencia,tipo,categoria,descricao,valor_centavos,situacao,atualizado_em';
   const SALDO='O resultado considera só valores recebidos e pagos no mês.';
   const estados={pendente:'Pendente',realizado:'Realizado',cancelado:'Cancelado'};
+  const tomMov=x=>x.tipo==='entrada'?'fs-verde':'fs-vermelho';
+  const tomStatus=x=>x.situacao==='realizado'?tomMov(x):x.situacao==='pendente'?'fs-pendente':'fs-neutro';
   const status=x=>x.situacao==='pendente'?(x.tipo==='entrada'?'A receber':'A pagar'):x.situacao==='realizado'?(x.tipo==='entrada'?'Recebido':'Pago'):'Cancelado';
   async function permitido(){
     if(!db()||root._portalConfig) return false;
@@ -123,23 +125,27 @@
     }
     function render(){
       const t=totais(itens), vis=itens.filter(x=>!filtro||x.tipo===filtro);
-      const kpi=(rot,num)=>`<div class="card fs-kpi"><span>${rot}</span><strong>${num}</strong></div>`;
+      const kpi=(rot,num,tom="")=>`<div class="card fs-kpi ${tom}"><span>${rot}</span><strong>${num}</strong></div>`;
       el.innerHTML=`<div class="page fs">
         <div class="fs-head"><div><h1>Contas a Pagar e Receber</h1><p>Caixa da GLR · acesso restrito</p></div>
         <div class="fs-acoes"><label>Mês <input type="month" value="${esc(m)}" data-fs-mes></label><button type="button" class="btn btn-primary" data-fs-novo>Novo lançamento</button></div></div>
-        <div class="fs-kpis">${kpi('Recebido',moeda(t.recebidas))}${kpi('Pago',moeda(t.pagas))}${kpi('Resultado do mês',moeda(t.resultado))}
+        <div class="fs-kpis">${kpi('Recebido',moeda(t.recebidas),'fs-verde')}${kpi('Pago',moeda(t.pagas),'fs-vermelho')}${kpi('Resultado do mês',moeda(t.resultado))}
           ${kpi('Margem',t.margem==null?'—':new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1}).format(t.margem))}
-          ${kpi('A receber',moeda(t.receber))}${kpi('A pagar',moeda(t.pagar))}</div>
+          ${kpi('A receber',moeda(t.receber),'fs-pendente')}${kpi('A pagar',moeda(t.pagar),'fs-pendente')}</div>
         <p>${SALDO}</p>
         <section data-fs-form></section>
         <div class="card fs-lista"><div class="fs-head"><h2>Lançamentos</h2><label>Movimentação <select data-fs-filtro><option value="">Todas</option><option value="entrada"${filtro==='entrada'?' selected':''}>Entradas</option><option value="saida"${filtro==='saida'?' selected':''}>Saídas</option></select></label></div>
         <div class="fs-scroll"><table><thead><tr><th>Data</th><th>Movimentação</th><th>Plano de contas</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
-        ${vis.length?vis.map((x,i)=>`<tr><td>${isoBr(x.data)}</td><td>${x.tipo==='entrada'?'Entrada':'Saída'}</td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td>${moeda(x.valor_centavos)}</td><td>${status(x)}</td><td><button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
+        ${vis.length?vis.map((x,i)=>`<tr><td>${isoBr(x.data)}</td><td><span class="fs-selo ${tomMov(x)}">${x.tipo==='entrada'?'Entrada':'Saída'}</span></td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td class="fs-valor ${tomMov(x)}">${moeda(x.valor_centavos)}</td><td><span class="fs-selo ${tomStatus(x)}">${status(x)}</span></td><td><button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
         <style>
         .fs h1{margin:0;font-size:22px}.fs h2{margin:0;font-size:16px}.fs p{font-size:13px;color:var(--text-muted)}
         .fs-head,.fs-acoes{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
         .fs-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-top:14px}
         .fs-kpi{padding:12px;display:grid;gap:4px}.fs-kpi span{font-size:12px;color:var(--text-muted)}.fs-kpi strong{font-size:17px}
+        .fs-verde{--fs-tom:var(--green,#16a34a)}.fs-vermelho{--fs-tom:var(--red,#dc2626)}.fs-pendente{--fs-tom:var(--yellow,#b45309)}.fs-neutro{--fs-tom:var(--text-muted,#64748b)}
+        .fs-selo,.fs-valor,.fs-kpi strong{color:color-mix(in srgb,var(--fs-tom,var(--text-primary)) 65%,var(--text-primary))}
+        .fs-selo{display:inline-block;white-space:nowrap;border-radius:99px;font-size:11px;font-weight:700;padding:3px 9px;background:color-mix(in srgb,var(--fs-tom) 14%,var(--bg-card))}
+        .fs-valor{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650}
         .fs-lista,.fs-form{padding:14px;margin:14px 0}.fs-scroll{overflow:auto}
         .fs table{width:100%;border-collapse:collapse;font-size:13px;min-width:680px;margin-top:8px}.fs th,.fs td{padding:8px;text-align:left;border-bottom:1px solid var(--border)}
         .fs input,.fs select{color:var(--text-primary);background:var(--bg-card);border:1px solid var(--border);border-radius:7px;padding:7px;min-width:0}

@@ -5,7 +5,7 @@ import os
 BASE=Path(__file__).resolve().parent.parent
 HTML=r'''
 <meta charset="utf-8"><meta name=viewport content="width=device-width, initial-scale=1">
-<button id="nav-fin-socios" style="display:none">Contas a Pagar e Receber</button><main></main>
+<style>:root{--text-primary:#111827;--bg-card:#fff;--green:#16a34a;--red:#dc2626;--yellow:#a16207}</style><button id="nav-fin-socios" style="display:none">Contas a Pagar e Receber</button><main></main>
 <script>
 window.Router={currentPage:'financeiro-socios',register(n,f){this[n]=f}};
 window.lancamentos=[];window.acessos=0;
@@ -71,6 +71,17 @@ with sync_playwright() as p:
         assert page.evaluate("lancamentos[0].data === null && /-01$/.test(lancamentos[0].competencia)")
         expect(page.get_by_role('row').filter(has_text='Contrato teste')).to_contain_text('<b>Dados fictícios</b>')
         expect(page.locator('.fs-kpi').filter(has_text='Resultado do mês')).to_contain_text('1.250,50')
+        entrada=page.get_by_role('row').filter(has_text='Contrato teste')
+        expect(entrada.locator('.fs-selo.fs-verde')).to_have_text(['Entrada','Recebido'])
+        page.get_by_role('button',name='Novo lançamento').click()
+        page.locator('select[name=tipo]').select_option('saida')
+        page.get_by_label('Plano de contas').fill('Despesa teste')
+        page.get_by_label('Valor (R$)').fill('100,00')
+        page.get_by_label('Situação').select_option('realizado')
+        page.get_by_role('button',name='Confirmar lançamento').click()
+        saida=page.get_by_role('row').filter(has_text='Despesa teste')
+        expect(saida.locator('.fs-selo.fs-vermelho')).to_have_text(['Saída','Pago'])
+        assert entrada.locator('.fs-selo').first.evaluate('e=>getComputedStyle(e).color') != saida.locator('.fs-selo').first.evaluate('e=>getComputedStyle(e).color')
         page.reload()
         expect(page.get_by_label('PIN')).to_be_visible()
         assert page.evaluate('acessos')==0
