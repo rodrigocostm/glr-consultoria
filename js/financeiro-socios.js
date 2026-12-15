@@ -70,7 +70,7 @@
       if(!atual())return;
       itens=[];edit=null;chaveNovo=null;cofre=null;
       el.innerHTML=`<div class="page"><section class="card" style="padding:20px;max-width:440px;margin:24px auto">
-        <h1>Financeiro dos sócios</h1><p>Digite o PIN para abrir esta área.</p>
+        <h1>Contas a Pagar e Receber</h1><p>Digite o PIN para abrir esta área.</p>
         <form><label>PIN <input name="pin" type="password" inputmode="numeric" autocomplete="off" pattern="[0-9]{4}" maxlength="4" required class="form-input"></label>
         <button type="submit" class="btn btn-primary" style="margin-top:12px">Desbloquear</button><p role="status" data-fs-msg></p></form></section></div>`;
       const f=el.querySelector('form'), input=f.elements.pin, btn=f.querySelector('button');
@@ -125,7 +125,7 @@
       const t=totais(itens), vis=itens.filter(x=>!filtro||x.tipo===filtro);
       const kpi=(rot,num)=>`<div class="card fs-kpi"><span>${rot}</span><strong>${num}</strong></div>`;
       el.innerHTML=`<div class="page fs">
-        <div class="fs-head"><div><h1>Financeiro dos sócios</h1><p>Caixa da GLR · acesso restrito</p></div>
+        <div class="fs-head"><div><h1>Contas a Pagar e Receber</h1><p>Caixa da GLR · acesso restrito</p></div>
         <div class="fs-acoes"><label>Mês <input type="month" value="${esc(m)}" data-fs-mes></label><button type="button" class="btn btn-primary" data-fs-novo>Novo lançamento</button></div></div>
         <div class="fs-kpis">${kpi('Recebido',moeda(t.recebidas))}${kpi('Pago',moeda(t.pagas))}${kpi('Resultado do mês',moeda(t.resultado))}
           ${kpi('Margem',t.margem==null?'—':new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1}).format(t.margem))}

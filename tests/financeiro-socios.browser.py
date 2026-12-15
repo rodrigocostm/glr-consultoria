@@ -5,7 +5,7 @@ import os
 BASE=Path(__file__).resolve().parent.parent
 HTML=r'''
 <meta charset="utf-8"><meta name=viewport content="width=device-width, initial-scale=1">
-<button id="nav-fin-socios" style="display:none">Financeiro dos sócios</button><main></main>
+<button id="nav-fin-socios" style="display:none">Contas a Pagar e Receber</button><main></main>
 <script>
 window.Router={currentPage:'financeiro-socios',register(n,f){this[n]=f}};
 window.lancamentos=[];window.acessos=0;
@@ -50,7 +50,7 @@ with sync_playwright() as p:
             expect(page.locator('#nav-fin-socios')).not_to_be_visible()
             assert page.evaluate('acessos')==0
         page.goto('http://socios.localhost/?socio')
-        expect(page.get_by_role('heading',name='Financeiro dos sócios')).to_be_visible()
+        expect(page.get_by_role('heading',name='Contas a Pagar e Receber')).to_be_visible()
         assert page.evaluate('acessos')==0
         page.get_by_label('PIN').fill('1111')
         page.get_by_role('button',name='Desbloquear').click()
