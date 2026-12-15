@@ -8,7 +8,9 @@
 //  • meus-ads        — visão geral do ADS (não é o agente)
 //  • meu-analitico   — mês a mês (~3 meses da base), marketplace, dia da semana,
 //                      ticket, cancelamentos, devoluções e vendas por estado
-//  • meus-reembolsos — produtos devolvidos/reembolsados no período, com a %
+//  • meus-reembolsos — produtos devolvidos/reembolsados no período, com a % e
+//                      o campo que abre com o ID de cada pedido devolvido
+//                      (soma em js/reembolsos-portal.js)
 //  • calculadora     — a Calculadora GLR (calculadora.html) no portal e no sistema
 //                      da equipe (menu ADS e preços). O vercel.json deixa só
 //                      essa página abrir dentro do próprio site (SAMEORIGIN).
@@ -95,6 +97,12 @@
     .px-leg{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--text-secondary);margin-bottom:6px} .px-leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
     .px-barra{height:10px;border-radius:99px;background:var(--bg-subtle);overflow:hidden;display:flex} .px-barra i{display:block;height:100%}
     .px-vazio{padding:28px;text-align:center;color:var(--text-secondary)} .px-nota{font-size:12px;color:var(--text-muted);margin:6px 0 0}
+    .px-dev-bt{border:1px solid var(--border);background:var(--bg-card);color:var(--text-secondary);border-radius:99px;padding:2px 10px;font:inherit;font-size:11.5px;cursor:pointer}
+    .px-dev-bt[aria-expanded="true"]{background:var(--text-primary);color:var(--bg-card);border-color:var(--text-primary)}
+    .px-dev-ped>td{background:var(--bg-subtle);padding:10px 12px}
+    .px-dev-box>b{display:block;font-size:12.5px;margin-bottom:6px} .px-dev-box .px-tab{font-size:12.5px;background:var(--bg-card);border-radius:8px}
+    .px-dev-id{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;user-select:all}
+    .px-dev-copiar{border:none;background:none;color:var(--accent);font:inherit;font-size:11.5px;cursor:pointer;padding:0 4px}
     .px-tag{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;background:color-mix(in srgb,var(--c) 14%,transparent);color:var(--c)}
   </style>`;
 
@@ -419,10 +427,10 @@
 
   // ── Reembolsos ────────────────────────────────────────────────
   Router.register('meus-reembolsos', async (params, el) => {
-    const st = { dias: (() => { try { return +localStorage.getItem('glr_px_reemb_dias') || 30; } catch (e) { return 30; } })(), busca: '', dados: null, erro: null };
+    const st = { dias: (() => { try { return +localStorage.getItem('glr_px_reemb_dias') || 30; } catch (e) { return 30; } })(), busca: '', dados: null, erro: null, abertos: new Set(), fechados: new Set() };
     el.innerHTML = `<div class="page px">${estilo}<div class="px-head"><div><h1>Reembolsos</h1><p>Produtos que tiveram devolução ou reembolso ao comprador no período, e quanto isso representa no que cada um vendeu.</p></div><div class="px-per" id="px-per"></div></div><div id="px-root"><div class="card px-vazio">Carregando…</div></div></div>`;
     async function carregar() {
-      st.dados = null; render();
+      st.dados = null; st.abertos = new Set(); st.fechados = new Set(); render();
       try {
         if (semCliente()) { st.dados = 'semcliente'; render(); return; }
         const lojas = await lojasDoAcesso();
@@ -431,24 +439,12 @@
         const linhas = [];
         for (const id of ids) {
           for (let off = 0; off < 60000; off += 1000) {
-            const { data, error } = await _sb.from('glr_pedidos').select('conta_id,situacao,valor_bruto,itens').eq('conta_id', id).in('situacao', ['valido', 'devolvido', 'reembolsado']).gte('criado_em', desde).range(off, off + 999);
+            const { data, error } = await _sb.from('glr_pedidos').select('marketplace,conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,itens').eq('conta_id', id).in('situacao', ['valido', 'devolvido', 'reembolsado']).gte('criado_em', desde).range(off, off + 999);
             if (error) throw error;
             linhas.push(...(data || [])); if ((data || []).length < 1000) break;
           }
         }
-        const prod = new Map(); let pedDev = 0, valDev = 0, valTot = 0, pedTot = 0;
-        for (const p of linhas) {
-          const dev = p.situacao === 'devolvido' || p.situacao === 'reembolsado', vb = +p.valor_bruto || 0; pedTot++; valTot += vb; if (dev) { pedDev++; valDev += vb; }
-          const itens = (p.itens || []).length ? p.itens : [{ item_id: '?', nome: 'Pedido sem item identificado', qtd: 1, preco: vb }];
-          const totalItens = itens.reduce((s, it) => s + (+it.preco || 0) * (+it.qtd || 1), 0) || 1;
-          for (const it of itens) {
-            const k = `${p.conta_id}:${it.item_id}`, x = prod.get(k) || { nome: it.nome || it.item_id, sku: it.sku || '', loja: lojaDe[p.conta_id], vendidas: 0, reemb: 0, fat: 0, valReemb: 0 };
-            const q = +it.qtd || 1, v = vb * ((+it.preco || 0) * q / totalItens);
-            x.vendidas += q; x.fat += v; if (dev) { x.reemb += q; x.valReemb += v; }
-            prod.set(k, x);
-          }
-        }
-        st.dados = { pedTot, pedDev, valTot, valDev, lista: [...prod.values()].filter(x => x.reemb > 0).sort((a, b) => b.valReemb - a.valReemb) };
+        st.dados = GLRReembolsos.agrupar(linhas, lojaDe);
       } catch (e) { st.erro = e.message || String(e); st.dados = 'erro'; }
       render();
     }
@@ -459,7 +455,8 @@
       if (st.dados === 'semcliente') { root.innerHTML = vazioSemCliente(); return; }
       if (st.dados === 'erro') { root.innerHTML = `<div class="card px-vazio">Não consegui ler os pedidos: ${h(st.erro)}</div>`; return; }
       const d = st.dados, q = st.busca.toLowerCase();
-      const lista = d.lista.filter(x => !q || `${x.nome} ${x.sku}`.toLowerCase().includes(q));
+      const lista = GLRReembolsos.filtrar(d.lista, q);
+      const linhaPedidos = x => `<tr class="px-dev-ped"><td colspan="7"><div class="px-dev-box"><b>Pedidos devolvidos (${N(x.pedidos.length)})</b>${x.pedidos.length ? `<table class="px-tab"><thead><tr><th>ID do pedido</th><th>Data</th><th>Status</th><th class="num">Unid.</th><th class="num">Valor</th></tr></thead><tbody>${x.pedidos.map(p => `<tr><td><code class="px-dev-id">${h(p.id)}</code> <button type="button" class="px-dev-copiar" title="Copiar o ID do pedido" data-id="${h(p.id)}" onclick="window._pxReembCopiar(this)">Copiar</button></td><td>${p.criado_em ? h(new Date(p.criado_em).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })) : '—'}</td><td>${h(p.status)}</td><td class="num">${N(p.qtd)}</td><td class="num">${R$(p.valor)}</td></tr>`).join('')}</tbody></table>` : '<div class="px-nota">O ID do pedido não veio na sincronização.</div>'}</div></td></tr>`;
       root.innerHTML = `
         <div class="px-kpis">
           ${kpi('Valor reembolsado', R$(d.valDev), `${N(d.pedDev)} pedido(s)`)}
@@ -468,12 +465,14 @@
           ${kpi('Produtos com reembolso', N(d.lista.length), '')}
         </div>
         <section class="card px-card">
-          <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><h3>Por produto</h3><input id="px-busca" class="form-input" style="max-width:260px" placeholder="Buscar produto ou SKU…" value="${h(st.busca)}" oninput="window._pxReembBusca(this.value)"></div>
+          <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><h3>Por produto</h3><input id="px-busca" class="form-input" style="max-width:260px" placeholder="Buscar produto, SKU ou ID do pedido…" value="${h(st.busca)}" oninput="window._pxReembBusca(this.value)"></div>
           ${lista.length ? `<div class="px-tab-w"><table class="px-tab" data-todas-colunas><thead><tr><th>Produto</th><th>Loja</th><th class="num">Unid. vendidas</th><th class="num">Unid. reembolsadas</th><th class="num">Total faturado</th><th class="num">Valor reembolsado</th><th class="num">% reembolso</th></tr></thead>
-            <tbody>${lista.slice(0, 300).map(x => { const p = x.fat > 0 ? x.valReemb / x.fat * 100 : null; return `<tr><td style="min-width:240px">${h(x.nome)}${x.sku ? `<div style="font-size:11px;color:var(--text-muted)">SKU ${h(x.sku)}</div>` : ''}</td><td>${x.loja ? `<span class="px-tag" style="--c:${COR[x.loja.mkt] || 'var(--accent)'}">${h(MKT[x.loja.mkt] || x.loja.mkt)}</span>` : ''}</td><td class="num">${N(x.vendidas)}</td><td class="num">${N(x.reemb)}</td><td class="num">${R$(x.fat)}</td><td class="num">${R$(x.valReemb)}</td><td class="num" style="font-weight:700;color:${p >= 10 ? 'var(--red)' : p >= 5 ? 'var(--yellow)' : 'var(--text-primary)'}">${pct(p)}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="px-vazio">Nenhum produto com devolução ou reembolso no período.</div>'}
-          <p class="px-nota">Reembolso = pedido devolvido ou com o dinheiro devolvido ao comprador (reclamação encerrada a favor dele, devolução aceita). Cancelamentos antes do envio não entram aqui. Valores pelo preço de venda dos itens.</p>
+            <tbody>${lista.slice(0, 300).map(x => { const p = x.fat > 0 ? x.valReemb / x.fat * 100 : null, ab = !st.fechados.has(x.chave) && (st.abertos.has(x.chave) || (!!q && x.pedidos.some(pd => pd.id.toLowerCase().includes(q)))); return `<tr><td style="min-width:240px">${h(x.nome)}${x.sku ? `<div style="font-size:11px;color:var(--text-muted)">SKU ${h(x.sku)}</div>` : ''}<div style="margin-top:4px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="px-tag" style="--c:var(--red)">Devolvido</span><button type="button" class="px-dev-bt" aria-expanded="${ab}" data-chave="${h(x.chave)}" onclick="window._pxReembAbrir(this.dataset.chave, this.getAttribute('aria-expanded') === 'true')">${ab ? 'Fechar' : 'Ver'} ID${x.pedidos.length === 1 ? '' : 's'} do pedido (${N(x.pedidos.length)})</button></div></td><td>${x.loja ? `<span class="px-tag" style="--c:${COR[x.loja.mkt] || 'var(--accent)'}">${h(MKT[x.loja.mkt] || x.loja.mkt)}</span>` : ''}</td><td class="num">${N(x.vendidas)}</td><td class="num">${N(x.reemb)}</td><td class="num">${R$(x.fat)}</td><td class="num">${R$(x.valReemb)}</td><td class="num" style="font-weight:700;color:${p >= 10 ? 'var(--red)' : p >= 5 ? 'var(--yellow)' : 'var(--text-primary)'}">${pct(p)}</td></tr>${ab ? linhaPedidos(x) : ''}`; }).join('')}</tbody></table></div>` : '<div class="px-vazio">Nenhum produto com devolução ou reembolso no período.</div>'}
+          <p class="px-nota">Reembolso = pedido devolvido ou com o dinheiro devolvido ao comprador (reclamação encerrada a favor dele, devolução aceita). Cancelamentos antes do envio não entram aqui. Valores pelo preço de venda dos itens. Toque em “Ver ID do pedido” para abrir os pedidos devolvidos de cada produto.</p>
         </section>`;
     }
+    window._pxReembAbrir = (k, aberto) => { if (aberto) { st.abertos.delete(k); st.fechados.add(k); } else { st.fechados.delete(k); st.abertos.add(k); } render(); };
+    window._pxReembCopiar = bt => { const id = bt.dataset.id; const ok = () => { bt.textContent = 'Copiado'; setTimeout(() => { bt.textContent = 'Copiar'; }, 1500); }; try { navigator.clipboard.writeText(id).then(ok, () => {}); } catch (e) {} };
     window._pxReembDias = n => { st.dias = n; try { localStorage.setItem('glr_px_reemb_dias', String(n)); } catch (e) {} carregar(); };
     window._pxReembBusca = v => { st.busca = v; clearTimeout(window._pxReembT); window._pxReembT = setTimeout(() => { render(); const i = el.querySelector('#px-busca'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }, 300); };
     carregar();
