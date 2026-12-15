@@ -56,7 +56,13 @@ async function _portalSincronizarCustos() {
         if(!aliases.has(id))aliases.set(id,[]);
         aliases.get(id).push(v);
       }
-      for(const [id,valores] of aliases)if(valores.length===1)mapaC[id]=valores[0];
+      // Custo único: a chave simples ("id"/"id#var") é a mesma da equipe e manda. A do portal
+      // só preenche o que não tem chave simples, e as telas que leem a chave do portal veem o mesmo valor.
+      for(const [id,valores] of aliases)if(valores.length===1&&!Object.hasOwn(mapaC,id))mapaC[id]=valores[0];
+      for(const k of Object.keys(mapaC))if(k.startsWith(prefixo)){
+        let id=k.split(':')[4]; try{id=decodeURIComponent(id);}catch(e){}
+        if(Object.hasOwn(mapaC,id)&&aliases.get(id)?.length===1)mapaC[k]=mapaC[id];
+      }
       return mapaC;
     };
     colecoes.custo_catalogo=soDoCliente(colecoes.custo_catalogo);

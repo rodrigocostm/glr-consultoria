@@ -99,8 +99,10 @@ test('portal confirma custo base e de variação da própria loja sem alterar an
  const okProprio=await salvar(pedido);
  const chaves={[`pv:p1:shopee:101:${item}`]:19.5,[`pv:p1:shopee:101:${item}#41`]:21.5};
  assert.equal(okProprio.code,200);assert.deepEqual(okProprio.body,{ok:true,chaves});
- assert.equal(grava.length,2);assert.deepEqual(grava[0].dados,{...outras,...chaves});
- assert.deepEqual(grava[1].dados,chaves);assert.match(grava[1].url,/cliente_id=eq\.p1&colecao=eq\.custo_catalogo&versao=eq\.5/);
+ // custo único: a chave simples ("id"/"id#var") recebe o mesmo valor, no catálogo e na coleção
+ const simples={[String(item)]:19.5,[`${item}#41`]:21.5};
+ assert.equal(grava.length,2);assert.deepEqual(grava[0].dados,{...outras,...chaves,...simples});
+ assert.deepEqual(grava[1].dados,{...chaves,...simples});assert.match(grava[1].url,/cliente_id=eq\.p1&colecao=eq\.custo_catalogo&versao=eq\.5/);
  assert.deepEqual(chamadas.map(x=>x.action),['shopee_get_items_batch','shopee_get_models']);
  const outra=await salvar({...pedido,shopId:'102'});
  assert.notEqual(outra.code,200);assert.equal(grava.length,2);assert.equal(chamadas.length,2);

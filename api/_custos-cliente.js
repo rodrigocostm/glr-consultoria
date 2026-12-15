@@ -14,7 +14,8 @@ function aplicarIds(cat, pares) {
   return out;
 }
 
-async function fundirCatalogo(pares, chaveStorage = 'glr_vendas_custo_catalogo') {
+// ajustar(base): pares extras calculados sobre a versão lida (refeitos a cada nova tentativa)
+async function fundirCatalogo(pares, chaveStorage = 'glr_vendas_custo_catalogo', ajustar) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key) throw new Error('Não consegui salvar o custo');
   const H = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
@@ -23,7 +24,7 @@ async function fundirCatalogo(pares, chaveStorage = 'glr_vendas_custo_catalogo')
     if (!r.ok) throw new Error('Não consegui ler o catálogo de custos');
     const row = (await r.json())[0];
     const base = row?.dados && typeof row.dados === 'object' && !Array.isArray(row.dados) ? row.dados : {};
-    const dados = aplicarIds(base, pares);
+    const dados = aplicarIds(base, ajustar ? [...pares, ...ajustar(base)] : pares);
     const agora = new Date().toISOString();
     if (!row) {
       const ins = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage`, {
@@ -92,4 +93,20 @@ async function lerColecao(clienteId, colecao) {
   return d && typeof d === 'object' && !Array.isArray(d) ? d : {};
 }
 
-module.exports = { aplicarIds, fundirCatalogo, fundirColecao, lerColecao };
+// Custo único: a chave do portal ("pv:cliente:mkt:conta:id[#var]") tem a gêmea simples
+// ("id[#var]") que a equipe e todas as telas leem. O nome da Magalu não é único entre
+// clientes: só vira chave simples se nenhum outro cliente tiver custo para o mesmo nome.
+function chaveSimplesLivre(base, clienteId, mkt, simples) {
+  if (mkt !== 'magalu') return true;
+  const meu = 'pv:' + encodeURIComponent(clienteId) + ':';
+  for (const k of Object.keys(base || {})) {
+    if (!k.startsWith('pv:') || k.startsWith(meu)) continue;
+    const p = k.split(':');
+    if (p.length !== 5 || p[2] !== 'magalu') continue;
+    let id = p[4]; try { id = decodeURIComponent(id); } catch (e) {}
+    if (id === simples || id.split('#')[0] === simples.split('#')[0]) return false;
+  }
+  return true;
+}
+
+module.exports = { chaveSimplesLivre, aplicarIds, fundirCatalogo, fundirColecao, lerColecao };
