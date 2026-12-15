@@ -155,9 +155,18 @@ async function espelharCliente(t, cli) {
   }
   if (!contas.size) return { cliente: cli, ativo: true, vendas: 0 };
   const lista = [...contas].map(x => x.split(':')[1]);
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_pedidos?conta_id=in.(${lista.map(encodeURIComponent).join(',')})&marketplace=in.(ml,shopee)&situacao=eq.valido&criado_em=gte.${encodeURIComponent(est.desde)}&select=marketplace,conta_id,pedido_id,itens&order=criado_em.asc&limit=1000`, { headers: svc(), signal: AbortSignal.timeout(15000) });
-  if (!r.ok) throw new Error('Não consegui ler as vendas');
-  const peds = await r.json();
+  // Janela de leitura MENOR que a memória de pedidos vistos (3 dias): antes lia desde a ativação
+  // com limite de 1000, então depois de 3 dias os pedidos antigos voltavam como venda nova e o
+  // estoque caía de novo; e passando de 1000 pedidos, as vendas novas nunca eram lidas.
+  const desde = new Date(Math.max(Date.parse(est.desde) || 0, Date.now() - 2 * 864e5)).toISOString();
+  const peds = [];
+  for (let off = 0; off < 20000; off += 1000) {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_pedidos?conta_id=in.(${lista.map(encodeURIComponent).join(',')})&marketplace=in.(ml,shopee)&situacao=eq.valido&criado_em=gte.${encodeURIComponent(desde)}&select=marketplace,conta_id,pedido_id,itens&order=criado_em.asc,pedido_id.asc&limit=1000&offset=${off}`, { headers: svc(), signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error('Não consegui ler as vendas');
+    const pg = await r.json();
+    peds.push(...pg);
+    if (pg.length < 1000) break;
+  }
   est.vistos = est.vistos || {};
   const mexidos = new Map(); // produto -> anúncio que vendeu (ele já desconta sozinho)
   let vendas = 0;

@@ -121,7 +121,8 @@ const BaseDados = (() => {
   // custo e 230 vendas contadas com custo zero). O cadastro vira a segunda fonte.
   let _pmRaw = null, _pm = {};
   function mapaCustoProdutos() {
-    let raw = null; try { raw = localStorage.getItem('glr_produtos'); } catch (e) {}
+    // portal: o cadastro vem do servidor (só os produtos e anúncios do cliente), na memória da aba
+    let raw = null; try { raw = localStorage.getItem(window._portalConfig ? 'glr_portal_produtos_cad' : 'glr_produtos'); } catch (e) {}
     if (!raw) return {};
     if (raw === _pmRaw) return _pm;
     const m = {};

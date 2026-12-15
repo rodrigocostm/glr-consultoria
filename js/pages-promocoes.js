@@ -30,7 +30,7 @@ function renderPage(params, container) {
   const portal = !!window._portalConfig;
   const aba = lerPref('glr_promo_aba');
   mktPromo = !portal && lerPref('glr_promo_mkt') === 'shopee' ? 'shopee' : 'ml';
-  abaPromo = ['auto','camp'].includes(aba) ? aba : portal ? 'auto' : 'agente';
+  abaPromo = portal ? 'auto' : ['auto','camp'].includes(aba) ? aba : 'agente';
   contaAtual = null;
   promocoes = [];
   container.innerHTML = `<div id="promo-root" style="padding:24px;max-width:1400px;margin:0 auto;"></div>`;
@@ -83,7 +83,7 @@ function renderShell() {
     <div class="pm-abas">
       ${window._portalConfig ? '' : `<button id="pm-aba-agente" class="pm-aba ${abaPromo === 'agente' ? 'on' : ''}" onclick="window._pmAba('agente')">Sugestões do agente</button>`}
       <button id="pm-aba-auto" class="pm-aba ${abaPromo === 'auto' ? 'on' : ''}" onclick="window._pmAba('auto')">Promoções por anúncio</button>
-      <button id="pm-aba-camp" class="pm-aba ${abaPromo === 'camp' ? 'on' : ''}" onclick="window._pmAba('camp')">Campanhas e cupons</button>
+      ${window._portalConfig ? '' : `<button id="pm-aba-camp" class="pm-aba ${abaPromo === 'camp' ? 'on' : ''}" onclick="window._pmAba('camp')">Campanhas e cupons</button>`}
     </div>
     <style>.pm-abas{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}.pm-aba{border:1px solid var(--border);background:var(--bg-card);color:var(--text-secondary);border-radius:99px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}.pm-aba.on{background:var(--accent);border-color:var(--accent);color:#fff}</style>
     <div id="pm-agente" style="${abaPromo === 'agente' ? '' : 'display:none'}"></div>
@@ -606,29 +606,29 @@ const PM = (() => {
         ${card('semcusto', 'Sem custo', semCusto.length, 'cadastre para ver a margem', 'var(--red)')}
         ${card('ativa', 'Em promoção', emPromo.length, 'promoção em vigor', 'var(--text-muted)')}
       </div>
-      ${htmlMassa(itens, lista, batem)}
+      ${window._portalConfig ? '<div class="card pm-mut" style="padding:10px 14px;margin-bottom:10px">Aqui você simula o preço e a margem de cada promoção. Para aplicar, fale com a GLR.</div>' : htmlMassa(itens, lista, batem)}
       <div class="pm-acoes">
         <span class="pm-mut">${lista.length} anúncio(s) · ordenado por vendas</span>
       </div>
       <div class="card" style="padding:0;overflow:hidden;"><div style="overflow-x:auto;">
         <table class="pm-tab">
-          <thead><tr><th class="pm-ck"><input type="checkbox" title="Marcar todos deste filtro" ${lista.length && lista.every(it => st.sel[it.id]) ? 'checked' : ''} ${st.emLote ? 'disabled' : ''} onchange="window._pmMarcarTodos(this.checked)"></th><th>Anúncio</th><th>Custo do produto</th><th>Em vigor</th><th>Promoção (preço recomendado)</th><th class="pm-n">Você recebe</th><th class="pm-n">Margem antes de Ads</th><th></th></tr></thead>
+          <thead><tr>${window._portalConfig ? '<th class="pm-ck"></th>' : `<th class="pm-ck"><input type="checkbox" title="Marcar todos deste filtro" ${lista.length && lista.every(it => st.sel[it.id]) ? 'checked' : ''} ${st.emLote ? 'disabled' : ''} onchange="window._pmMarcarTodos(this.checked)"></th>`}<th>Anúncio</th><th>Custo do produto</th><th>Em vigor</th><th>Promoção (preço recomendado)</th><th class="pm-n">Você recebe</th><th class="pm-n">Margem antes de Ads</th><th></th></tr></thead>
           <tbody>${lista.map(it => {
             const custo = custoDe(it.id), op = it.opcoes?.[st.escolha[it.id]], res = st.resultado[it.id];
             return `<tr class="${st.sel[it.id] ? 'pm-on' : ''}">
-              <td class="pm-ck"><input type="checkbox" ${st.sel[it.id] ? 'checked' : ''} ${st.emLote ? 'disabled' : ''} onchange="window._pmMarcar('${it.id}',this.checked)"></td>
+              <td class="pm-ck">${window._portalConfig ? '' : `<input type="checkbox" ${st.sel[it.id] ? 'checked' : ''} ${st.emLote ? 'disabled' : ''} onchange="window._pmMarcar('${it.id}',this.checked)">`}</td>
               <td class="pm-anuncio"><img src="${h(it.foto)}" alt="" loading="lazy"><div><a href="${h(it.link)}" target="_blank" rel="noopener">${h(it.titulo)}</a>
                 <div class="pm-mut">${h(it.id)} · ${R(it.preco)} · ${it.estoque ?? '—'} em estoque · ${it.vendidos || 0} vendidos</div>
                 <div class="pm-mut">${it.mercadoEnvios ? 'Frete: valor exato do ML no preço da promoção' : 'Fora do Mercado Envios: sem frete do ML'}</div></div></td>
               <td>${custo != null
                 ? `<div class="pm-custo"><b>${R(custo)}</b>${window._portalConfig ? '' : `<button class="pm-lapis" title="Alterar custo" onclick="window._pmEditarCusto('${it.id}')">✎</button>`}</div>`
-                : window._portalConfig ? `<div class="pm-sem">⚠️ sem custo</div><div class="pm-mut">peça para a GLR cadastrar</div>`
+                : window._portalConfig ? `<div class="pm-sem">⚠️ sem custo</div><div class="pm-mut">cadastre o custo em Produtos</div>`
                 : `<div class="pm-sem">⚠️ sem custo<input class="pm-inp" placeholder="R$ custo" onkeydown="if(event.key==='Enter')window._pmCusto('${it.id}',this.value)" onchange="window._pmCusto('${it.id}',this.value)"></div><div class="pm-mut">salva também em Vendas</div>`}</td>
               <td>${it.ativa ? `<div class="pm-mut">${h(TIPO[it.ativa.promo.type] || it.ativa.promo.type)}</div><b>${R(it.ativa.preco)}</b> ${chipM(it.ativa.margem)}` : '<span class="pm-mut">—</span>'}</td>
               <td>${it.erroPromo ? `<span class="pm-mut" style="color:var(--red)">erro ao buscar: ${h(it.erroPromo)}</span>` : it.opcoes?.length ? `<select class="pm-sel" onchange="window._pmEscolha('${it.id}',this.value)">${it.opcoes.map((o, i) => `<option value="${i}" ${i === st.escolha[it.id] ? 'selected' : ''}>${o.bate ? '✅' : o.margem == null ? '•' : '⚠️'} ${h(TIPO[o.promo.type] || o.promo.type)}${o.promo.name && o.promo.name !== TIPO[o.promo.type] ? ' · ' + h(o.promo.name) : ''} — ${R(o.preco)} (−${o.desconto.toFixed(0)}%)</option>`).join('')}</select>${op ? `<div class="pm-mut">${h(op.motivo)}${op.promo.finish_date ? ` · até ${new Date(op.promo.finish_date).toLocaleDateString('pt-BR')}` : ''}</div>` : ''}` : '<span class="pm-mut">sem promoção disponível</span>'}</td>
               <td class="pm-n">${op && op.recebe != null ? `<b>${R(op.recebe)}</b><div class="pm-mut">tarifa ${R(op.tarifa)}${op.frete ? ` · frete ${R(op.frete)}` : ''}${op.partePix ? ` · sua parte no Pix ${R(op.partePix)}` : ''}</div>` : '—'}</td>
               <td class="pm-n">${op ? chipM(op.margem) + (op.lucro != null ? `<div class="pm-mut">lucro ${R(op.lucro)}</div>` : '') : '—'}</td>
-              <td>${op ? `<button class="btn btn-sm ${op.bate ? 'btn-primary' : 'btn-secondary'}" ${st.aplicando[it.id] || st.emLote ? 'disabled' : ''} onclick="window._pmAplicar('${it.id}')" title="${op.bate ? 'Bate a margem mínima' : 'Fica abaixo da margem mínima'}">${st.aplicando[it.id] ? '⏳' : 'Aplicar'}</button>` : ''}
+              <td>${op && !window._portalConfig ? `<button class="btn btn-sm ${op.bate ? 'btn-primary' : 'btn-secondary'}" ${st.aplicando[it.id] || st.emLote ? 'disabled' : ''} onclick="window._pmAplicar('${it.id}')" title="${op.bate ? 'Bate a margem mínima' : 'Fica abaixo da margem mínima'}">${st.aplicando[it.id] ? '⏳' : 'Aplicar'}</button>` : ''}
                 ${res ? `<div class="pm-res" style="color:${!res.ok ? 'var(--red)' : res.aviso ? 'var(--yellow)' : 'var(--green)'}">${h(res.txt)}</div>` : ''}</td>
             </tr>`;
           }).join('') || '<tr><td colspan="8" class="pm-mut" style="padding:24px;text-align:center">Nada neste filtro.</td></tr>'}</tbody>
@@ -679,7 +679,7 @@ const PM = (() => {
   }
 
   window._pmAba = a => {
-    if (!['agente','auto','camp'].includes(a) || (a === 'agente' && window._portalConfig)) return;
+    if (!['agente','auto','camp'].includes(a) || (a !== 'auto' && window._portalConfig)) return;
     abaPromo = a; try { localStorage.setItem('glr_promo_aba', a); } catch (e) {}
     document.getElementById('pm-auto').style.display = a === 'auto' ? '' : 'none';
     document.getElementById('promo-body').style.display = a === 'camp' ? '' : 'none';

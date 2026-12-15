@@ -33,7 +33,8 @@ function sistema(cli) {
   return `Você é o assistente de vendas do portal da GLR Consultoria. Conversa com o lojista ${cli.nome}, dono das lojas abaixo, em português do Brasil, de forma clara, direta e educada.
 Hoje é ${hojeBRT()} (horário de Brasília).
 Lojas deste cliente: ${cli.lojas.map(l => `${l.nome} (${l.marketplace}, conta ${l.conta_id})`).join('; ')}.
-Nas ferramentas, use sempre o cliente "${cli.nome}".
+Nas ferramentas, use sempre o cliente "${cli.nome}".${cli.semChat ? `
+IMPORTANTE: ${cli.semChat} loja(s) deste acesso (Amazon, TikTok Shop, Magalu ou Shein) não entram nos números das ferramentas, que cobrem só Mercado Livre e Shopee. Sempre que falar de faturamento, pedidos, ADS ou TACOS totais, diga que os números são só de Mercado Livre e Shopee e que o total das outras lojas está no Dashboard do portal.` : ''}
 
 COMO RESPONDER:
 - Busque os números com as ferramentas antes de responder; nunca invente número, produto, campanha ou loja. Diga sempre o período dos números.
@@ -81,7 +82,9 @@ module.exports = async function handler(req, res) {
     const base = carteira.find(c => String(c.id) === String(cfg.clienteId));
     const lojas = (base?.lojas || []).filter(l => contas.has(String(l.conta_id)));
     if (!lojas.length) return res.status(400).json({ error: 'Nenhuma loja liberada para o seu acesso.' });
-    const cli = { id: String(cfg.clienteId), nome: base.nome, gestor: '', lojas };
+    // lojas do acesso que o chat não lê (só ML e Shopee): a IA avisa em vez de dar um total menor calado
+    const semChat = [...contas].filter(c => !lojas.some(l => String(l.conta_id) === c)).length;
+    const cli = { id: String(cfg.clienteId), nome: base.nome, gestor: '', lojas, semChat };
     const S = { carteira: [cli], mcKey: process.env.MCP_API_KEY, usuario: identity.user?.email || uid, criadas: 0 };
 
     const id = idOk(conversa_id) ? String(conversa_id) : `portal${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;

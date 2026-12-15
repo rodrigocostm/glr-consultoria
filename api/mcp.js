@@ -396,6 +396,12 @@ async function handler(req, res) {
   if (contasPermitidas) {
     // Portal: apenas consultas explicitamente permitidas e custo validado.
     if ((!ALLOWED_ACTIONS.has(action) && !CRIACAO_PORTAL.has(action) && action !== 'glr_portal_salvar_custo' && action !== 'glr_portal_produtos' && !/^glr_nfe_|^glr_estoque_|^glr_portal_(ncm|salvar_ncm)$/.test(action) && !CATALOGO_LIVRE.has(action)) || action === 'raw' || BLOQUEADAS_PORTAL.test(action)) return res.status(403).json({ error: 'Ação não disponível no portal' });
+    // Consulta de catálogo não precisa de conta, mas se vier uma, tem que ser do cliente
+    // (senão o cliente usaria a conexão de outra loja na Tiops).
+    if (CATALOGO_LIVRE.has(action)) {
+      const contasCat = CAMPOS_CONTA.map(k => p[k]).filter(v => v != null && v !== '').map(String);
+      if (contasCat.some(c => !contasPermitidas.has(c))) return res.status(403).json({ error: 'Conta não vinculada ao seu acesso' });
+    }
     if (action !== 'list_accounts' && action !== 'glr_portal_produtos' && !/^glr_nfe_|^glr_estoque_|^glr_portal_(ncm|salvar_ncm)$/.test(action) && !CATALOGO_LIVRE.has(action)) { // as ações glr_nfe_*/ncm conferem a conta por conta própria
       const contas = CAMPOS_CONTA.map(k => p[k]).filter(v => v != null && v !== '').map(String);
       if (!contas.length) return res.status(403).json({ error: 'Informe a conta da consulta' });
@@ -451,6 +457,7 @@ async function handler(req, res) {
       if (action === 'glr_portal_ncm') {
         const cat = await nfeMod.lerNcm();
         const pedidos = (Array.isArray(p.itens) ? p.itens : []).slice(0, 3000)
+          .filter(x => x && (x.mkt === 'ml' || x.mkt === 'shopee')) // NCM só existe para ML e Shopee
           .map(x => ({ conta: String(x.conta || ''), id: String(x.id || ''), ml: x.mkt === 'ml' }))
           .filter(x => x.conta && x.id && contasPermitidas.has(x.conta));
         const porConta = new Map();
@@ -459,7 +466,7 @@ async function handler(req, res) {
           g.ids.push(it.id); porConta.set(it.conta, g);
         }
         const out = {};
-        for (const [conta, g] of porConta) {
+        for (const [conta, g] of porConta) try {
           const donos = new Set();
           if (g.ml) for (let i = 0; i < g.ids.length; i += 20) {
             const r = await t('get_items', { meliUserId: conta, ids: g.ids.slice(i, i + 20) });
@@ -469,7 +476,7 @@ async function handler(req, res) {
             for (const d of (r?.data?.response?.item_list || r?.response?.item_list || [])) donos.add(String(d.item_id));
           }
           for (const id of donos) { const n = nfeMod.ncmDe(cat, conta, id); if (n) out[id] = n; }
-        }
+        } catch (e) { console.warn('[portal-ncm] conta sem leitura', e.message); } // uma loja com erro não apaga o NCM das outras
         return res.status(200).json({ ncm: out });
       }
       if (action === 'glr_portal_salvar_ncm') { // confere que cada anúncio é da conta do cliente (como o custo)

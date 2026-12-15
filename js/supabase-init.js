@@ -107,7 +107,7 @@ const _localGetItem = localStorage.getItem.bind(localStorage);
 const _localRemoveItem = localStorage.removeItem.bind(localStorage);
 // Custos e pedidos do portal ficam apenas na aba autenticada. Nunca leem a cópia
 // persistente global da equipe nem ficam disponíveis depois de uma troca de login.
-const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalogo','glr_vendas_custo_historico','glr_aliquotas','glr_vendas_linhas','glr_vendas_cache','glr_fin_cache']);
+const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalogo','glr_vendas_custo_historico','glr_aliquotas','glr_vendas_linhas','glr_vendas_cache','glr_fin_cache','glr_portal_produtos_cad']);
 let _abaDadosPortal = new Map();
 const _chaveDadosPortal = k => _chavesDadosPortal.has(k) || /^(glr_portal_vendas_v|glr_prod_anuncios_|glr_prod_var_v|glr_vm_dia_v)/.test(String(k));
 function _limparDadosPortal(){

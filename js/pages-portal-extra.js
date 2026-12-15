@@ -328,7 +328,7 @@
     }
     root.innerHTML = `
       <div class="px-kpis">
-        ${kpi('Faturamento do mês', R$(mUlt.fat), proj ? `projeção ${R0(proj)} no ritmo do mês` : '')}
+        ${kpi('Faturamento do mês', R$(mUlt.fat), proj && (!window._portalConfig || window._portalConfig.projecao === true) ? `projeção ${R0(proj)} no ritmo do mês` : '')}
         ${kpi('Pedidos no mês', N(mUlt.ped), `${N(mUlt.un)} unidades`)}
         ${kpi('Ticket médio', R$(tk(mUlt)), mAnt.ped ? `mês passado ${R$(tk(mAnt))}` : '')}
         ${kpi('ADS no mês', R$(mUlt.ads), mUlt.fat > 0 ? `TACOS ${pct(mUlt.ads / mUlt.fat * 100)}` : '')}
@@ -436,14 +436,18 @@
         const lojas = await lojasDoAcesso();
         const ids = lojas.map(l => l.id), lojaDe = Object.fromEntries(lojas.map(l => [l.id, l]));
         const desde = new Date(`${somaDias(hojeIso(), -(st.dias - 1))}T00:00:00-03:00`).toISOString();
-        const linhas = [];
-        for (const id of ids) {
+        // lojas em paralelo; páginas em ordem fixa (sem ordem, a sincronização no meio da leitura
+        // podia pular ou repetir justamente o pedido que acabou de virar devolvido)
+        const porLoja = await Promise.all(ids.map(async id => {
+          const out = [];
           for (let off = 0; off < 60000; off += 1000) {
-            const { data, error } = await _sb.from('glr_pedidos').select('marketplace,conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,itens').eq('conta_id', id).in('situacao', ['valido', 'devolvido', 'reembolsado']).gte('criado_em', desde).range(off, off + 999);
+            const { data, error } = await _sb.from('glr_pedidos').select('marketplace,conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,itens').eq('conta_id', id).in('situacao', ['valido', 'devolvido', 'reembolsado']).gte('criado_em', desde).order('criado_em').order('pedido_id').range(off, off + 999);
             if (error) throw error;
-            linhas.push(...(data || [])); if ((data || []).length < 1000) break;
+            out.push(...(data || [])); if ((data || []).length < 1000) break;
           }
-        }
+          return out;
+        }));
+        const linhas = porLoja.flat();
         st.dados = GLRReembolsos.agrupar(linhas, lojaDe);
       } catch (e) { st.erro = e.message || String(e); st.dados = 'erro'; }
       render();
