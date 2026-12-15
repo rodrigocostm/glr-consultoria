@@ -13,7 +13,7 @@
 // pago (UNPAID) não entra — Vendas também não conta.
 // ============================================================
 const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
-const { conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador } = require('./_ml-frete');
+const { conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador, cupomVendedor } = require('./_ml-frete');
 const { ratearFreteML, candidatosVendaDividida, grupoDoPack } = require('./_ml-rateio-frete');
 const { validarLote, auditarPedido } = require('./_ml-releitura-frete');
 const { waitUntil } = require('@vercel/functions');
@@ -692,7 +692,7 @@ async function conferirFreteCompradorML(apiKey, contaId, t, prazo, limiteConsult
   // Antigos: só abaixo de R$ 79 (onde o comprador paga o envio), para não gastar a
   // integração; dos últimos 15 dias, todos com frete.
   const recente = encodeURIComponent(new Date((t - 15 * DIA) * SEG).toISOString());
-  let rows = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&liquido=not.is.null&frete=gt.0&criado_em=gte.${desdeTaxas(t)}&or=(valor_bruto.lt.79,criado_em.gte.${recente})&taxas->>ml_custos=is.null&taxas->>ml_frete_conciliado=is.null&order=criado_em.desc,pedido_id&limit=300&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,liquido,frete,taxas`);
+  let rows = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&liquido=not.is.null&frete=gt.0&criado_em=gte.${desdeTaxas(t)}&and=(or(valor_bruto.lt.79,criado_em.gte.${recente},taxas->>ml_custos.eq.nao_fechou),or(taxas->>ml_custos.is.null,taxas->>ml_custos.eq.nao_fechou))&taxas->>ml_frete_conciliado=is.null&order=criado_em.desc,pedido_id&limit=300&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,liquido,frete,taxas`);
   // lista cortada: tira o último segundo, que pode ter só parte de uma venda
   if (rows.length === 300) { const ult = String(rows[rows.length - 1].criado_em).slice(0, 19); rows = rows.filter(p => String(p.criado_em).slice(0, 19) !== ult); }
   // unidade = o grupo do rateio (frete já repartido entre pedidos), o carrinho ou o pedido
@@ -725,7 +725,15 @@ async function conferirFreteCompradorML(apiKey, contaId, t, prazo, limiteConsult
         const c = await ler('/shipments/' + e + '/costs');
         custos.push(c?.data?.costs || c?.data || c?.costs || c);
       }
-      const r = abaterFreteComprador(membros, custos, contaId);
+      let r = abaterFreteComprador(membros, custos, contaId);
+      // não fechou: o cupom do vendedor também sai do recebimento; confere e tenta de novo.
+      // Ainda sem fechar: 'nao_fechou2' (não relê mais)
+      if (r?.status === 'nao_fechou') {
+        let cupom = 0;
+        for (const p of membros) { consultas++; cupom += cupomVendedor(await ler('/orders/' + p.pedido_id + '/discounts')); }
+        if (cupom > 0) r = abaterFreteComprador(membros, custos, contaId, cupom);
+        if (r?.status === 'nao_fechou') r.linhas.forEach(l => { l.taxas.ml_custos = 'nao_fechou2'; });
+      }
       if (!r) continue;
       const porId = new Map(membros.map(p => [p.pedido_id, p]));
       for (const l of r.linhas) {

@@ -59,7 +59,10 @@ function compradorNaOrdem(ordem) {
 // envio diz quanto coube a cada lado. membros: pedidos que dividem esse frete (um
 // pedido, um carrinho, ou a venda dividida em pacotes); custos: um por envio.
 // Devolve { status, linhas } com liquido, frete e taxas novos de cada membro.
-function abaterFreteComprador(membros, custos, vendedorId) {
+// cupom: parte do vendedor nos cupons do pedido (/orders/{id}/discounts, tipo coupon). O ML
+// também tira o cupom do recebimento; sem ele a conta não fechava e o frete ficava com o envio
+// do comprador + o cupom (pedido 2000020226622412: repasse 87,68 no lugar de 167,67).
+function abaterFreteComprador(membros, custos, vendedorId, cupom = 0) {
   if (!Array.isArray(membros) || !membros.length || !Array.isArray(custos) || !custos.length) return null;
   let comprador = 0, vendedor = 0;
   for (const c of custos) {
@@ -73,19 +76,35 @@ function abaterFreteComprador(membros, custos, vendedorId) {
   if (lista.some(p => centavos(p.liquido) == null)) return null;
   const fretes = lista.map(p => Math.max(0, centavos(p.frete) || 0));
   const total = fretes.reduce((s, v) => s + v, 0);
+  const cup = Math.max(0, centavos(cupom) || 0);
   const perto = (a, b) => Math.abs(a - b) <= 1;
   const marcar = status => lista.map(p => ({ pedido_id: p.pedido_id, liquido: p.liquido, frete: p.frete, taxas: { ...(p.taxas || {}), ml_custos: status } }));
-  if (!(comprador > 0) || !perto(total, comprador + vendedor) || total <= 0)
-    return { status: perto(total, vendedor) ? 'ok' : 'nao_fechou', linhas: marcar(perto(total, vendedor) ? 'ok' : 'nao_fechou') };
-  // tira a parte do comprador do frete de cada membro, na proporção do frete de cada um
-  let resto = comprador;
-  const comprovacao = { fonte: 'custos_mercado_envios', frete_total: total / 100, frete_comprador: comprador / 100, frete_vendedor: vendedor / 100 };
+  const semCompradorOk = perto(total, vendedor) || (cup > 0 && perto(total, vendedor + cup));
+  if (!(comprador > 0) || !perto(total, comprador + vendedor + cup) || total <= 0)
+    return { status: semCompradorOk ? 'ok' : 'nao_fechou', linhas: marcar(semCompradorOk ? 'ok' : 'nao_fechou') };
+  // tira a parte do comprador do frete de cada membro (e o cupom, que não é frete),
+  // na proporção do frete de cada um. O cupom continua fora do líquido, como no ML.
+  let resto = comprador, restoCup = cup;
+  const comprovacao = { fonte: 'custos_mercado_envios', frete_total: total / 100, frete_comprador: comprador / 100, frete_vendedor: vendedor / 100, ...(cup ? { cupom_vendedor: cup / 100 } : {}) };
   const linhas = lista.map((p, i) => {
-    const tira = i === lista.length - 1 ? resto : Math.round(comprador * fretes[i] / total);
-    resto -= tira;
-    return { pedido_id: p.pedido_id, liquido: (centavos(p.liquido) + tira) / 100, frete: (fretes[i] - tira) / 100,
-      taxas: { ...(p.taxas || {}), ml_custos: 'corrigido', ml_frete_conciliado: { ...comprovacao, liquido_anterior: centavos(p.liquido) / 100 } } };
+    const ult = i === lista.length - 1;
+    const tira = ult ? resto : Math.round(comprador * fretes[i] / total);
+    const tiraCup = ult ? restoCup : Math.round(cup * fretes[i] / total);
+    resto -= tira; restoCup -= tiraCup;
+    return { pedido_id: p.pedido_id, liquido: (centavos(p.liquido) + tira) / 100, frete: (fretes[i] - tira - tiraCup) / 100,
+      taxas: { ...(p.taxas || {}), ml_custos: 'corrigido', ...(tiraCup ? { ml_cupom_vendedor: tiraCup / 100 } : {}), ml_frete_conciliado: { ...comprovacao, liquido_anterior: centavos(p.liquido) / 100 } } };
   });
   return { status: 'corrigido', linhas };
 }
-module.exports = { conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador };
+// Soma a parte do vendedor nos cupons (resposta de /orders/{id}/discounts). Desconto de
+// campanha (funding sale_fee etc.) já está no preço e não entra.
+function cupomVendedor(resposta) {
+  const d = dados(resposta);
+  let total = 0;
+  for (const det of (Array.isArray(d?.details) ? d.details : [])) {
+    if (det?.type !== 'coupon') continue;
+    for (const it of (Array.isArray(det.items) ? det.items : [])) { const v = centavos(it?.amounts?.seller); if (v > 0) total += v; }
+  }
+  return total / 100;
+}
+module.exports = { cupomVendedor, conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador };

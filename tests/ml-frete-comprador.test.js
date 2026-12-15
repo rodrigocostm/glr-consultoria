@@ -54,7 +54,7 @@ test('sincronização: relê o envio dos pedidos antigos, confere os custos e gr
       throw new Error('inesperado ' + path);
     }
     if (init.method === 'POST') { gravados.push(...JSON.parse(init.body)); return ok(null); }
-    if (url.includes('/rest/v1/glr_pedidos')) { const q = decodeURIComponent(url); assert.match(q, /frete=gt\.0/); assert.match(q, /ml_custos=is\.null/); assert.match(q, /or=\(valor_bruto\.lt\.79,criado_em\.gte\./); return ok(rows); }
+    if (url.includes('/rest/v1/glr_pedidos')) { const q = decodeURIComponent(url); assert.match(q, /frete=gt\.0/); assert.match(q, /or\(taxas->>ml_custos\.is\.null,taxas->>ml_custos\.eq\.nao_fechou\)/); assert.match(q, /or\(valor_bruto\.lt\.79,criado_em\.gte\./); return ok(rows); }
     return ok([]);
   };
   const n = await S.conferirFreteCompradorML('mock', '116070881', Math.floor(Date.now() / 1000), Date.now() + 60000);
