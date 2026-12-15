@@ -29,7 +29,7 @@
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const COLS='id,data,competencia,tipo,categoria,descricao,valor_centavos,situacao,atualizado_em';
   const SALDO='O resultado considera só valores recebidos e pagos no mês.';
-  const estados={pendente:'Pendente',realizado:'Realizado',cancelado:'Cancelado'};
+  const estados=['pendente','realizado','cancelado'];
   const tomMov=x=>x.tipo==='entrada'?'fs-verde':'fs-vermelho';
   const tomStatus=x=>x.situacao==='realizado'?tomMov(x):x.situacao==='pendente'?'fs-pendente':'fs-neutro';
   const status=x=>x.situacao==='pendente'?(x.tipo==='entrada'?'A receber':'A pagar'):x.situacao==='realizado'?(x.tipo==='entrada'?'Recebido':'Pago'):'Cancelado';
@@ -168,9 +168,16 @@
       <label>Plano de contas<input name="categoria" maxlength="100" required value="${esc(x.categoria)}"></label>
       <label>Descrição<input name="descricao" maxlength="300" value="${esc(x.descricao)}"></label>
       <label>Valor (R$)<input name="valor" inputmode="decimal" required value="${x.valor_centavos?esc(moeda(x.valor_centavos).replace(/^R\$\s*/,'')):''}"></label>
-      <label>Situação<select name="situacao">${Object.entries(estados).map(([v,k])=>`<option value="${v}"${v===x.situacao?' selected':''}>${k}</option>`).join('')}</select></label></div>
+      <label>Situação<select name="situacao">${estados.map(v=>`<option value="${v}"${v===x.situacao?' selected':''}>${status({tipo:x.tipo,situacao:v})}</option>`).join('')}</select></label></div>
       <div class="fs-acoes"><button type="submit" class="btn btn-primary">Confirmar lançamento</button><button type="button" class="btn" data-fs-cancelar>Fechar</button></div><p role="status" data-fs-msg></p></form>`;
       slot.querySelector('[data-fs-cancelar]').onclick=()=>{if(!gravando){edit=null;form();}};
+      const campoTipo=slot.querySelector('[name="tipo"]');
+      const campoSituacao=slot.querySelector('[name="situacao"]');
+      campoTipo.onchange=()=>{
+        for(const op of campoSituacao.options){
+          op.textContent=status({tipo:campoTipo.value,situacao:op.value});
+        }
+      };
       slot.querySelector('form').onsubmit=async e=>{
         e.preventDefault();if(gravando)return;
         const f=new FormData(e.target), v=valor(f.get('valor')), cat=String(f.get('categoria')).trim();
