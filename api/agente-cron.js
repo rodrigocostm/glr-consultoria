@@ -57,6 +57,7 @@ const resultadoZion = require('./_gestor-ia-resultado');
 const rodadaGestor = require('./_gestor-ia-rodada');
 const limiteZion = require('./_gestor-ia-corte-zion');
 const margemZion = require('./_gestor-ia-margem-zion');
+const cotacaoZion=require('./_gestor-ia-variacoes-zion');
 const {montarEntregas: entregasZion} = require('./_gestor-ia-zion');
 async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
   if(String(shopId)!==resultadoZion.ZION) return d;
@@ -877,7 +878,12 @@ module.exports = async function handler(req, res) {
   // Gerente de Conta: ?rodada=gerente (agenda das 08:00, uma vez por dia) ou
   // ?rodada=gerente&cliente_id=X ("Gerar plano agora" na tela Plano de ação)
   if (req.query?.rodada === 'gerente') {
-    const ajud = { sbSelect, sbUpsert, sbUpdate, lerStorage, anthropicKey, Anthropic };
+    const ajud = { sbSelect, sbUpsert, sbUpdate, lerStorage, anthropicKey, Anthropic,
+      cotarMargemZion:({anuncio,preco})=>cotacaoZion.cotar({anuncio,preco,read:(acao,params)=>mcpCall(mcApiKey,acao,params),docs:async()=>{
+        const keys={glr_vendas_custo_catalogo:'custos',glr_aliquotas:'aliquotas',glr_vendas_linhas:'extras'};
+        const rows=await sbSelect('glr_storage','chave=in.(glr_vendas_custo_catalogo,glr_aliquotas,glr_vendas_linhas)&select=chave,dados');
+        return Object.fromEntries(rows.filter(r=>Object.hasOwn(keys,r.chave)).map(r=>[keys[r.chave],r.dados]));
+      }}) };
     try {
       // a tela manda a meta que acabou de salvar (o glr_storage pode ainda não ter recebido)
       const metaNova = req.query?.meta != null || req.query?.meta_pedidos != null || req.query?.meta_tacos != null ? { cliente: req.query.cliente_id, meta: req.query.meta, metaPedidos: req.query.meta_pedidos, metaTacos: req.query.meta_tacos } : null;
