@@ -51,9 +51,9 @@ const Router = {
       return;
     }
     // Endereços antigos da equipe abrem a central sem criar uma entrada no histórico.
-    if (!window._portalConfig && path === 'piloto-lucro') {
+    if (!window._portalConfig && (path === 'gestor-ia' || path === 'piloto-lucro')) {
       this.currentParams = {};
-      window.location.replace('#gestor-ia');
+      window.location.replace('#dashboard?tim=execucao');
       return;
     }
     // Modo Cliente: tela que vive dentro da Casa do cliente abre na aba dela

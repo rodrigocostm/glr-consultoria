@@ -26,15 +26,16 @@
    return {clientes:cs,tarefas:ts};
  }
  if(typeof module==='object'){module.exports={gestor,tipo,recorte};return;}
- let ativo=null, chaveAtiva='';
+ let ativo=null, chaveAtiva='', atualizarAbaAtiva=null;
+ const abaURL=()=>new URLSearchParams(window.location.hash.split('?')[1]||'').get('tim');
  window.GLROraculo={montar(el,ctx={}){
   if(window._portalConfig||window._glrAcessoPronto!==true){el.textContent='Tela exclusiva da equipe GLR.';return;}
   const g=gestor(window._glrEmailEquipe,GLR.gestores||[]);
   const carteira=g?(GLR.clientes||[]).filter(c=>String(c.gestorId)===String(g.id)&&!GLR.clienteInativo?.(c)).map(c=>String(c.id)).sort().join(','):'';
   const chave=String(window._glrEmailEquipe||'')+'|'+String(g?.id||'')+'|'+String(ctx.foco||'')+'|'+carteira;
-  if(g&&ativo&&chave===chaveAtiva){el.replaceChildren(ativo);return;}
+  if(g&&ativo&&chave===chaveAtiva){el.replaceChildren(ativo);atualizarAbaAtiva?.();return;}
   const E=(k,c,t)=>{const e=document.createElement(k);if(c)e.className=c;if(t!=null)e.textContent=t;return e};
-  const root=E('main','tr-ia'),style=E('style',null,`.tr-ia{max-width:1150px;margin:auto;display:grid;gap:14px;padding:4px 0 22px}.tr-ia h1,.tr-ia h2,.tr-ia p{margin:0}.tr-ia h1{font-size:clamp(1.7rem,5vw,2.4rem)}.tr-ia h2{font-size:1.05rem}.tr-box{border:1px solid var(--border);background:var(--bg-card);border-radius:15px;padding:14px;display:grid;gap:9px;min-width:0}.tr-top{border-left:4px solid var(--accent)}.tr-note{color:var(--text-secondary);font-size:.86rem;overflow-wrap:anywhere}.tr-controls{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.tr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:9px}.tr-brief{padding:10px 0;border-top:1px solid var(--border);display:grid;gap:3px}.tr-ia summary{font-weight:700;cursor:pointer}.tr-ia ul{padding-left:20px;margin:5px 0}.tr-ia li{padding:3px 0;overflow-wrap:anywhere}.tr-chat{display:grid;gap:8px;min-width:0}.tr-replies{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;display:grid;gap:7px}.tr-msg{background:var(--bg-subtle);border-radius:10px;padding:8px 10px}.tr-chat textarea{width:100%;min-height:67px}.tr-ia .tr-replies:empty{display:none}.tr-urgente{font-weight:650;color:var(--text-primary)}`);
+  const root=E('section','tr-ia'),style=E('style',null,`.tr-ia{max-width:1150px;margin:auto;display:grid;gap:14px;padding:4px 0 22px}.tr-ia h1,.tr-ia h2,.tr-ia p{margin:0}.tr-ia h1{font-size:clamp(1.7rem,5vw,2.4rem)}.tr-ia h2{font-size:1.05rem}.tr-box{border:1px solid var(--border);background:var(--bg-card);border-radius:15px;padding:14px;display:grid;gap:9px;min-width:0}.tr-top{border-left:4px solid var(--accent)}.tr-note{color:var(--text-secondary);font-size:.86rem;overflow-wrap:anywhere}.tr-controls{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.tr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:9px}.tr-brief{padding:10px 0;border-top:1px solid var(--border);display:grid;gap:3px}.tr-ia summary{font-weight:700;cursor:pointer}.tr-ia ul{padding-left:20px;margin:5px 0}.tr-ia li{padding:3px 0;overflow-wrap:anywhere}.tr-chat{display:grid;gap:8px;min-width:0}.tr-replies{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;display:grid;gap:7px}.tr-msg{background:var(--bg-subtle);border-radius:10px;padding:8px 10px}.tr-chat textarea{width:100%;min-height:67px}.tr-ia .tr-replies:empty{display:none}.tr-urgente{font-weight:650;color:var(--text-primary)}`);
   ativo=root;chaveAtiva=chave;
   style.textContent+=`.tr-ia .tr-top{background:linear-gradient(122deg,color-mix(in srgb,#6551df 13%,var(--bg-card)),var(--bg-card) 72%);box-shadow:0 8px 22px #4933ab15;border-left-color:#7964f0}.tr-kicker{font-size:.68rem;font-weight:800;color:var(--accent);letter-spacing:.12em;text-transform:uppercase}.tr-ia details.tr-box{cursor:default}.tr-ia details.tr-box>summary{color:var(--text-primary)}.tr-ia .tr-board{grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}.tr-stat{padding:8px 10px;background:color-mix(in srgb,#7964f0 8%,var(--bg-card));border:1px solid var(--border);border-radius:11px}.tr-stat b{display:block;font-size:1.15rem}.tr-ia .tr-mini{font-size:.78rem;color:var(--text-secondary)}`;
   style.textContent+=".tr-ia{--ora-indigo:#6651db;--ora-blue:#3c68d9;--ora-lilac:#a36cda;--ora-turq:#22a787;max-width:none;gap:12px}.tr-ia h1{letter-spacing:-.055em;font-weight:800}.tr-ia .tr-top{position:relative;isolation:isolate;overflow:hidden;min-height:120px;border:1px solid color-mix(in srgb,var(--ora-indigo) 30%,var(--border));border-left:0;background:radial-gradient(ellipse at 90% -35%,color-mix(in srgb,var(--ora-lilac) 28%,transparent),transparent 57%),linear-gradient(120deg,color-mix(in srgb,var(--ora-blue) 12%,var(--bg-card)),color-mix(in srgb,var(--ora-indigo) 8%,var(--bg-card)));box-shadow:0 12px 26px #4633a314;padding:18px 19px}.tr-ia .tr-top::after{content:\"\";pointer-events:none;position:absolute;z-index:-1;inset:auto -40px -74px auto;width:210px;height:130px;border:1px solid color-mix(in srgb,var(--ora-indigo) 23%,transparent);border-radius:50%;transform:rotate(-12deg);box-shadow:0 0 0 16px color-mix(in srgb,var(--ora-blue) 7%,transparent),0 0 0 37px color-mix(in srgb,var(--ora-lilac) 5%,transparent)}.tr-ia .ora-heading{display:flex;align-items:center;gap:12px}.tr-ia .ora-glyph,.tr-ia .ora-icon{display:grid;place-items:center;flex:none;color:#fff;border-radius:14px;font-weight:750}.tr-ia .ora-glyph{width:47px;height:47px;font-size:26px;background:linear-gradient(145deg,#4836af,#7955ed 69%,#6199ff);box-shadow:0 7px 18px #6e53e84c}.tr-ia .tr-kicker{color:color-mix(in srgb,var(--ora-indigo) 68%,var(--text-primary))}.tr-ia .ora-columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(245px,.47fr);gap:12px;align-items:start}.tr-ia .ora-left{display:grid;gap:11px;min-width:0}.tr-ia .ora-agents{grid-template-columns:repeat(4,minmax(0,1fr))}.tr-ia .ora-tile{display:grid;gap:7px;background:linear-gradient(160deg,color-mix(in srgb,var(--ora-tone) 7%,var(--bg-card)),var(--bg-card));border:1px solid color-mix(in srgb,var(--ora-tone) 24%,var(--border));border-radius:13px;padding:12px;text-align:left;color:var(--text-primary);font:inherit;min-width:0;transition:border-color .16s,transform .16s;cursor:pointer}.tr-ia .ora-tile:hover,.tr-ia .ora-tile:focus-visible{border-color:var(--ora-tone);transform:translateY(-1px)}.tr-ia .ora-tile b,.tr-ia .ora-tile span{white-space:normal;overflow-wrap:anywhere}.tr-ia .ora-icon{width:35px;height:35px;background:var(--ora-tone);font-size:19px}.tr-ia .ora-num{font-size:1.24rem;font-weight:800;letter-spacing:-.04em}.tr-ia .ora-cap{font-size:.67rem;color:var(--text-secondary);font-weight:800;text-transform:uppercase;letter-spacing:.11em}.tr-ia .ora-smallgrid{grid-template-columns:1fr 1fr}.tr-ia .ora-flow{display:grid;grid-template-columns:1fr auto;gap:4px 9px;align-items:center;font-size:.83rem}.tr-ia .ora-flow progress{grid-column:1/-1;width:100%;height:7px;appearance:none;border:0;border-radius:12px;overflow:hidden;background:var(--bg-subtle);color:var(--ora-tone)}.tr-ia .ora-flow progress::-webkit-progress-bar{background:color-mix(in srgb,var(--ora-tone) 12%,var(--bg-subtle))}.tr-ia .ora-flow progress::-webkit-progress-value{background:linear-gradient(90deg,var(--ora-tone),color-mix(in srgb,var(--ora-tone) 55%,#bca4ff));border-radius:8px}.tr-ia .ora-chatbox{background:linear-gradient(160deg,color-mix(in srgb,var(--ora-indigo) 10%,var(--bg-card)),var(--bg-card) 65%);border-color:color-mix(in srgb,var(--ora-indigo) 28%,var(--border));box-shadow:0 8px 26px #4633a30c}.tr-ia .ora-bubble{margin:0;padding:10px 11px;border-radius:14px 14px 14px 5px;color:var(--text-primary);background:color-mix(in srgb,var(--ora-indigo) 11%,var(--bg-card));font-size:.86rem}.tr-ia .ora-chatbox .btn-primary{background:linear-gradient(115deg,#5140bd,#6d51dd);color:#fff;border-color:transparent}.tr-ia .ora-task{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;border-top:1px solid var(--border);padding-top:7px;font-size:.82rem;overflow-wrap:anywhere}.tr-ia .ora-chip{border-radius:100px;background:color-mix(in srgb,#d68734 19%,var(--bg-card));color:var(--text-primary);padding:2px 7px;align-self:start;font-size:.69rem;font-weight:750;white-space:nowrap}.tr-ia .ora-sections{display:grid;gap:9px}.tr-ia .ora-allactions{display:flex;flex-wrap:wrap;gap:6px}.dash-oraculo-theme #dash-aba-conteudo>.dx-linha>.card,.dash-oraculo-theme #dash-aba-conteudo>.card{border-radius:15px;border-color:color-mix(in srgb,#7b68d7 15%,var(--border));box-shadow:0 4px 16px #3f2e7910}.dash-oraculo-theme #dash-oraculo{margin-bottom:13px}@media(max-width:1050px){.tr-ia .ora-agents{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:760px){.tr-ia .ora-columns{grid-template-columns:1fr}.tr-ia .ora-chatbox{order:-1}.tr-ia .ora-smallgrid{grid-template-columns:1fr}.tr-ia .tr-top{padding:13px 12px}.tr-ia .ora-tile{padding:9px}}@media(prefers-reduced-motion:reduce){.tr-ia .ora-tile{transition:none}.tr-ia .ora-tile:hover,.tr-ia .ora-tile:focus-visible{transform:none}}";
@@ -47,6 +48,52 @@
   const abertas=ts=>ts.filter(t=>t&&t.status!=='concluida'&&t.status!=='cancelada');
   const urgente=t=>t.status==='atrasada'||['alta','urgente'].includes(String(t.prioridade||'').toLowerCase());
   const bloco=(tag,t,sub)=>{const x=E('section','tr-box tr-top'),head=E('div','ora-heading'),tx=E('div');tx.append(E('div','tr-kicker',tag),E('h1',null,t));head.append(E('span','ora-glyph','✦'),tx);x.append(head,E('p','tr-note',sub));return x;};
+  function instalarAbas(){
+    const abas=[['conversa','Conversa'],['execucao','Execução'],['resultados','Resultados']];
+    const trilho=E('div','tim-tabs');trilho.setAttribute('role','tablist');trilho.setAttribute('aria-label','Áreas do Tim');
+    const paineis={},botoes={},foco=String(ctx.foco||'');
+    const zionVisivel=()=>!window._portalConfig&&window._glrAcessoPronto===true&&
+      String(GLR.ctx?.cliente?.()||'')===foco&&(!foco||foco==='11')&&
+      (!g||(GLR.clientes||[]).some(c=>String(c.id)==='11'&&String(c.gestorId)===String(g.id)&&GLR.clienteInativo?.(c)!==true));
+    const vivo=()=>ativo===root&&root.isConnected&&Router.currentPage==='dashboard'&&zionVisivel();
+    let carregado=false;
+    for(const [id,rotulo] of abas){
+      const b=btn(rotulo,()=>abrir(id,true));b.id='tim-tab-'+id;b.setAttribute('role','tab');
+      b.setAttribute('aria-controls','tim-painel-'+id);trilho.append(b);botoes[id]=b;
+      const p=E('div','tim-pane');p.id='tim-painel-'+id;p.setAttribute('role','tabpanel');
+      p.setAttribute('aria-labelledby',b.id);p.tabIndex=0;paineis[id]=p;
+    }
+    const indisponivel=()=>E('p','tr-note tr-box',foco&&foco!=='11'
+      ?'A execução integrada ao Tim ainda está disponível apenas para a Zion. Este cliente não será alterado.'
+      :'A execução integrada à Zion não está disponível nesta carteira.');
+    function abrir(id,gravar=false){
+      if(!Object.hasOwn(paineis,id))id='conversa';
+      for(const [nome] of abas){const ligado=nome===id;paineis[nome].hidden=!ligado;
+        botoes[nome].setAttribute('aria-selected',String(ligado));botoes[nome].tabIndex=ligado?0:-1;}
+      if(gravar){
+        const params=new URLSearchParams(window.location.hash.split('?')[1]||'');
+        if(id==='conversa')params.delete('tim');else params.set('tim',id);
+        const q=params.toString();window.history.replaceState(window.history.state,'','#dashboard'+(q?'?'+q:''));
+      }
+      if(id!=='conversa'&&!carregado){
+        if(!vivo()) for(const p of [paineis.execucao,paineis.resultados])p.replaceChildren(indisponivel());
+        else if(window.GLRTimOperacao){
+          carregado=true;
+          window.GLRTimOperacao.montar(paineis.execucao,paineis.resultados,vivo);
+        }else for(const p of [paineis.execucao,paineis.resultados])p.replaceChildren(E('p','tr-note tr-box','Não consegui abrir esta área. Recarregue o dashboard e tente novamente.'));
+      }
+    }
+    trilho.addEventListener('keydown',e=>{
+      const i=abas.findIndex(([id])=>botoes[id]===e.target);
+      const alvo=e.key==='ArrowRight'?(i+1)%abas.length:e.key==='ArrowLeft'?(i+abas.length-1)%abas.length:e.key==='Home'?0:e.key==='End'?abas.length-1:-1;
+      if(i<0||alvo<0)return;e.preventDefault();const id=abas[alvo][0];abrir(id,true);botoes[id].focus();
+    });
+    style.textContent+='.tr-ia .tim-tabs{display:flex;gap:5px;flex-wrap:wrap;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--bg-card)}.tr-ia .tim-tabs button{min-height:38px;border-radius:8px;flex:1 1 95px}.tr-ia .tim-tabs button[aria-selected="true"]{background:linear-gradient(115deg,#5140bd,#6d51dd);color:#fff;border-color:transparent}.tr-ia .tim-pane{display:grid;gap:12px;min-width:0}.tr-ia .tim-pane[hidden]{display:none!important}';
+    root.append(trilho,paineis.conversa,paineis.execucao,paineis.resultados);
+    atualizarAbaAtiva=()=>abrir(abaURL());
+    atualizarAbaAtiva();
+    return {conversa:paineis.conversa,irPara:id=>{abrir(id,true);botoes[id].focus();}};
+  }
   function visaoTime(ts){
     const ab=abertas(ts),wrap=E('div','ora-left'),time=panel('Agentes e frentes'),grid=E('div','tr-grid ora-agents');
     for(const [i,[k,n,ico,sub,rota]] of cards.entries()){
@@ -66,10 +113,10 @@
   if(!g){
     const x=bloco('GLR · Central da operação','Tim','Oráculo da Operação · Agentes, fila de trabalho e conversa no mesmo lugar.');
     const board=E('div','tr-grid tr-board');for(const [rot,n] of [[ctx.foco?'Clientes neste recorte':'Clientes com dados',ctx.clientes],['Clientes em atenção',ctx.atencao],['Tarefas abertas',ctx.pendentes]]){const t=E('div','tr-stat');t.append(E('b',null,Number.isFinite(n)?n:'—'),E('span','tr-mini',rot));board.append(t);}
-    x.append(board);root.append(x);
+    x.append(board);root.append(x);const tabs=instalarAbas();
     const layout=E('div','ora-columns'),chat=panel('Converse com Tim','ora-chatbox');
-    chat.append(E('span','ora-cap','Assistente da equipe'),E('p','ora-bubble','O que merece atenção agora? Consulte uma conta, peça uma leitura das vendas ou abra as entregas já registradas.'),btn('Conversar com Tim',()=>{if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')},true),nav('Ver trabalho planejado','plano-acao'),nav('Ver execução piloto da Zion','gestor-ia'));
-    layout.append(visaoTime(Array.isArray(ctx.tarefas)?ctx.tarefas:[]),chat);root.append(layout);return;
+    chat.append(E('span','ora-cap','Assistente da equipe'),E('p','ora-bubble','O que merece atenção agora? Consulte uma conta, peça uma leitura das vendas ou abra as entregas já registradas.'),btn('Conversar com Tim',()=>{if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')},true),nav('Ver trabalho planejado','plano-acao'),btn('Ver execução piloto da Zion',()=>tabs.irPara('execucao')));
+    layout.append(visaoTime(Array.isArray(ctx.tarefas)?ctx.tarefas:[]),chat);tabs.conversa.append(layout);return;
   }
   const rec=recorte(g,GLR.clientes||[],GLR.tarefas||[],c=>GLR.clienteInativo?.(c)===true);
   const f=rec.clientes.find(c=>String(c.id)===String(ctx.foco||''));
@@ -83,7 +130,7 @@
   for(const [rot,n] of [[f?'Cliente neste recorte':'Clientes na sua carteira',cs.length],['Tarefas em aberto',open.length],['Hoje ou atrasadas',open.filter(urg).length]]){
     const p=E('div','tr-stat');p.append(E('b',null,n),E('span','tr-mini',rot));board.append(p);
   }
-  topo.append(board,btn('Atualizar meu turno',()=>{chaveAtiva='';window.GLROraculo.montar(root.parentElement,ctx);}));root.append(topo);
+  topo.append(board,btn('Atualizar meu turno',()=>{chaveAtiva='';window.GLROraculo.montar(root.parentElement,ctx);}));root.append(topo);const tabs=instalarAbas();
   const chat=panel('Dê a direção para o Tim','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
   log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Ex.: quais trabalhos de catálogo estão travando este cliente?';field.maxLength=1200;
   let op=E('option',null,'Selecione um cliente da sua carteira');op.value='';select.append(op);
@@ -102,8 +149,8 @@
    }catch(e){if(atual()&&n===numero){status.textContent=String(e.message||e);field.value=msg;}}
    finally{if(n===numero)ocupado=false}
   };
-  form.append(select,log,field,send,status);chat.append(form,E('p','tr-note','O chat consulta e prepara a decisão. Só os fluxos já autorizados executam mudanças; nenhum comando amplia as permissões.'));const layout=E('div','ora-columns');layout.append(visaoTime(ts),chat);root.append(layout);
-  const proj=E('details','tr-box');const contas=E('div');proj.append(E('summary',null,'Projeções da sua carteira'),contas);root.append(proj);
+  form.append(select,log,field,send,status);chat.append(form,E('p','tr-note','O chat consulta e prepara a decisão. Só os fluxos já autorizados executam mudanças; nenhum comando amplia as permissões.'));const layout=E('div','ora-columns');layout.append(visaoTime(ts),chat);tabs.conversa.append(layout);
+  const proj=E('details','tr-box');const contas=E('div');proj.append(E('summary',null,'Projeções da sua carteira'),contas);tabs.conversa.append(proj);
   const ps=new Map();
   const BR=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}),br=v=>Number.isFinite(v)?BR.format(v):'sem base';
   function paint(m){
@@ -123,8 +170,8 @@
     const x=panel(nome);x.append(E('p','tr-note',rs.length+' em aberto · '+rs.filter(urg).length+' com prazo hoje ou atrasadas'));
     if(rs.length){const d=E('details'), ul=E('ul');d.append(E('summary',null,'Ver '+rs.length+' tarefas da frente'));for(const t of rs){ul.append(E('li',urg(t)?'tr-urgente':'',t.titulo||'Tarefa sem título'))}d.append(ul);x.append(d);}
     x.append(nav(id==='catalogo'?'Abrir cópia de anúncios':id==='logistica'?'Abrir estoque e margem':'Abrir trabalho da frente',rota));grid.append(x);
-  }fila.append(grid);root.append(fila);
-  if(cs.some(c=>String(c.id)==='11')){const z=panel('Execuções e entregas da Zion');z.append(E('p','tr-note','Acompanhe os cortes confirmados na Shopee, a fila de reposição e a conferência de margem por variação.'),nav('Abrir execução e recibos','gestor-ia'));root.append(z);}
+  }fila.append(grid);tabs.conversa.append(fila);
+  if(cs.some(c=>String(c.id)==='11')){const z=panel('Execuções e entregas da Zion');z.append(E('p','tr-note','Acompanhe os cortes confirmados na Shopee, a fila de reposição e a conferência de margem por variação.'),btn('Ver resultados da Zion',()=>tabs.irPara('resultados')));tabs.conversa.append(z);}
   if(!cs.length){paint('Você ainda não tem clientes ativos vinculados.');return;}
   paint('Buscando planos das suas contas…');
   (async()=>{try{
