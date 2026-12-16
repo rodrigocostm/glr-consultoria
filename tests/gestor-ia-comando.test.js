@@ -22,12 +22,13 @@ test('ROAS para baixo e retomada são expansão; proteção e somente avisar res
  a.equal(decidir({...base,acao:'pausar',contexto:{lucro:{em,agentes:{ads:{modo:'avisa'}}}}}).codigo,'modo_avisa');
  a.equal(decidir({...base,acao:'criar_campanha'}).ok,false);
 });
-test('promoção autorizada só como sugestão e espelho exige vínculo válido',()=>{
+test('promoção ainda é sugestão; espelho da Zion exige revisão até com vínculo válido',()=>{
  const ml={...base,mkt:'ml',conta:'3295870160'};
  a.equal(decidir({...ml,acao:'promocao_rascunho'}).codigo,'revisar_promocao');
  a.equal(decidir({...ml,acao:'publicar_promocao'}).ok,false);
  a.equal(decidir({...base,acao:'estoque_espelho',vinculosOk:false}).ok,false);
- a.equal(decidir({...base,acao:'estoque_espelho',vinculosOk:true}).ok,true);
+ a.equal(decidir({...base,acao:'estoque_espelho',vinculosOk:true}).codigo,'estoque_revisao_humana');
+ a.equal(decidir({...ml,acao:'estoque_espelho',vinculosOk:true}).codigo,'estoque_revisao_humana');
 });
 test('simulação não grava; registro repetido deduplica; falha de leitura conserva bloqueio',async()=>{
  const logs=[];

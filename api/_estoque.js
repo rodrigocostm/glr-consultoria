@@ -125,6 +125,10 @@ async function salvarProduto(t, cli, { chave, nome, sku, estoque, anuncios }) {
 }
 // Ativar: cada produto com mais de um anúncio começa no MENOR estoque entre as lojas
 async function ativar(t, cli, ativo, produtos) {
+  const { noEscopo } = require('./_gestor-ia-comando');
+  if(ativo&&(String(cli)==='11'||(Array.isArray(produtos)&&produtos.some(p=>(p?.anuncios||[]).some(a=>noEscopo(a.mkt,a.conta)))))){
+    throw new Error('O estoque da Zion exige revisão humana por ajuste. O espelho automático não pode ser ativado.');
+  }
   const est = await lerEstado(cli);
   est.ativo = !!ativo;
   const res = [];
@@ -154,13 +158,15 @@ async function espelharCliente(t, cli, decidirGestorIA) {
     for (const a of p.anuncios || []) { porAnuncio.set(`${a.mkt}:${a.id}`, porAnuncio.get(`${a.mkt}:${a.id}`) || k); contas.add(`${a.mkt}:${a.conta}`); }
   }
   if (!contas.size) return { cliente: cli, ativo: true, vendas: 0 };
-  // Antes de ler/consumir vendas, valide todo o cadastro vinculado da Zion.
-  // Se o Gestor segurar, não avance o cursor dos pedidos vistos.
-  if (String(cli) === '11' && decidirGestorIA) {
-    const permitidas = require('./_gestor-ia-comando').noEscopo;
-    const vinculosOk = [...contas].every(x=>{ const [m,c]=x.split(':');return permitidas(m,c); });
-    const r=await decidirGestorIA({mkt:'shopee',conta:'1784778033',acao:'estoque_espelho',alvo:'cadastro',vinculosOk});
-    if(!r.ok)return { cliente:cli,ativo:true,segurado_pelo_gestor:true,motivo:r.motivo };
+  // Zion: reposição e ajustes são preparados para revisão; o cron não
+  // desconta, grava ou consome o cursor. Mesmo uma associação indevida bloqueia o lote.
+  const politica=require('./_gestor-ia-comando');
+  const contaZion=[...contas].find(x=>{ const [m,c]=x.split(':');return politica.noEscopo(m,c); });
+  if(String(cli)==='11'||contaZion){
+    const [m,c]=(contaZion||'shopee:1784778033').split(':');
+    const entrada={mkt:m,conta:c,acao:'estoque_espelho',alvo:'cadastro'};
+    const r=decidirGestorIA?await decidirGestorIA(entrada):politica.decidir(entrada);
+    return {cliente:cli,ativo:true,segurado_pelo_gestor:true,motivo:r.motivo};
   }
   const lista = [...contas].map(x => x.split(':')[1]);
   // Janela de leitura MENOR que a memória de pedidos vistos (3 dias): antes lia desde a ativação
