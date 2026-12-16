@@ -196,7 +196,8 @@ window.glrMarkdown = (function () {
       const tab = []; while (i < linhas.length && ehTab(linhas[i])) tab.push(linhas[i++]); i--;
       const cel = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
       const [cab, ...resto] = tab.filter(r => !/^\s*\|?\s*:?-{2,}/.test(r));
-      blocos.push(`<div class="ch-tab"><table><thead><tr>${cel(cab).map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${resto.map(r => `<tr>${cel(r).map(c => `<td>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      const rot = cel(cab).map(c => h(c.replace(/[*_`]/g, '')));
+      blocos.push(`<div class="ch-tab"><table><thead><tr>${cel(cab).map(c => `<th>${inline(c)}</th>`).join('')}</tr></thead><tbody>${resto.map(r => `<tr>${cel(r).map((c, k) => `<td data-rot="${rot[k] || ''}"${c ? '' : ' data-vazio="1"'}>${inline(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
       continue;
     }
     const tit = l.match(/^(#{1,4})\s+(.*)$/);
