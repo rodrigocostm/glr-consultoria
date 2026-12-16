@@ -577,6 +577,7 @@ Router.register('dashboard', (params, el) => {
       </div>
     </div>
 
+    ${!window._portalConfig && window._glrAcessoPronto===true ? '<div id="dash-oraculo"></div>' : ''}
     <!-- KPIs principais: 4 números, cada um com o contexto embaixo -->
     <div class="kpi-grid dx-kpis dx-kpis-4">
       <div class="kpi-flash" data-kpi="fatAtual" data-kpi-val="${faturamentoAtual}">${kpiCard('Faturamento do mês', faturamentoAtual > 0 ? GLR.formatCurrency(faturamentoAtual) : '—', faturamentoAtual > 0 ? `${qtdPedidosAtual.toLocaleString('pt-BR')} pedidos até agora` : 'carregando…', true, '', '💵', '', false, 'neutro')}</div>
@@ -684,6 +685,8 @@ Router.register('dashboard', (params, el) => {
     </div>
 
 `;
+  const elOraculo = document.getElementById('dash-oraculo');
+  if (elOraculo && !window._portalConfig && window._glrAcessoPronto === true) window.GLROraculo?.montar(elOraculo, { foco, clientes: clientes.length, atencao: risco + queda, pendentes: tarefasPendentes });
   window.GLRDashClientes?.montar(document.getElementById('dash-clientes'));
   _dashCarregarHoje(foco);
 
