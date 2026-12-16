@@ -469,7 +469,7 @@ Router.register('dashboard', (params, el) => {
 
   // Página única — Visão Geral e Análises da Carteira ficam empilhadas na mesma
   // rolagem, não mais em abas separadas.
-  el.innerHTML = `<div class="page dash-v2">
+  el.innerHTML = `<div class="page dash-v2${!window._portalConfig && window._glrAcessoPronto===true ? ' dash-oraculo-theme' : ''}">
     <div id="dash-aba-conteudo"></div>
     <!-- O painel antigo de análises continua montado (é ele que busca as projeções que os
          cards acima usam), mas não aparece: repetia meta, projeção, ranking e status -->
@@ -686,7 +686,7 @@ Router.register('dashboard', (params, el) => {
 
 `;
   const elOraculo = document.getElementById('dash-oraculo');
-  if (elOraculo && !window._portalConfig && window._glrAcessoPronto === true) window.GLROraculo?.montar(elOraculo, { foco, clientes: clientes.length, atencao: risco + queda, pendentes: tarefasPendentes });
+  if (elOraculo && !window._portalConfig && window._glrAcessoPronto === true) window.GLROraculo?.montar(elOraculo, { foco, clientes: clientes.length, atencao: risco + queda, pendentes: tarefasPendentes, tarefas: tarefasEscopo });
   window.GLRDashClientes?.montar(document.getElementById('dash-clientes'));
   _dashCarregarHoje(foco);
 
