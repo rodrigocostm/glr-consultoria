@@ -49,7 +49,7 @@ const TOOLS = [
     discount_id: { type: 'string', description: 'Shopee: desconto da loja em andamento/programado para incluir o anúncio' },
     nova_campanha: { type: 'object', description: 'Shopee: criar desconto novo (começa no mínimo 1 h depois)', properties: { nome: { type: 'string' }, dias: { type: 'integer', description: 'duração, 1 a 30 (padrão 7)' } } },
   }, required: ['conta_id', 'item_id'] } },
-  { name: 'preparar_prazo', description: 'PREPARA a mudança do prazo de postagem/despacho de um anúncio (nada muda agora). Shopee: liga a pré-venda com N dias de prazo (1 a 30). Mercado Livre: prazo de fabricação/disponibilidade de N dias (1 a 45; anúncio no Full não aceita). dias = 0 tira o prazo (volta ao normal). O servidor relê o anúncio e guarda o plano; a pessoa vê o cartão "Confirmar e executar" e só esse clique muda o anúncio, que é relido depois. Use quando pedirem para colocar, mudar ou tirar prazo, pré-venda ou prazo de fabricação. Até 10 por resposta. Nunca diga que já mudou.', input_schema: { type: 'object', properties: {
+  { name: 'preparar_prazo', description: 'PREPARA a mudança do prazo de postagem/despacho de um anúncio (nada muda agora). Shopee: liga a pré-venda com N dias de prazo (1 a 30; a faixa real depende da categoria, ex.: 3 a 15, e o servidor confere). Mercado Livre: prazo de fabricação/disponibilidade de N dias (1 a 45; anúncio no Full não aceita). dias = 0 tira o prazo (volta ao normal). O servidor relê o anúncio e guarda o plano; a pessoa vê o cartão "Confirmar e executar" e só esse clique muda o anúncio, que é relido depois. Use quando pedirem para colocar, mudar ou tirar prazo, pré-venda ou prazo de fabricação. Até 10 por resposta. Nunca diga que já mudou.', input_schema: { type: 'object', properties: {
     conta_id: { type: 'string' }, item_id: { type: 'string', description: 'MLB… no ML; número do item na Shopee' },
     dias: { type: 'integer', description: 'novo prazo em dias; 0 tira o prazo' },
   }, required: ['conta_id', 'item_id', 'dias'] } },
@@ -242,6 +242,8 @@ async function prepararPrazo(S, i) {
     if (!b) throw new Error('Não consegui ler esse anúncio na Shopee.');
     if (b.item_status && b.item_status !== 'NORMAL') throw new Error('O anúncio não está ativo na Shopee.');
     titulo = limpa(b.item_name, 70); atual = Prazo.prazoShopee(b);
+    const fora = Prazo.foraDaFaixa(await Prazo.faixaShopee(t, loja.conta_id, b.category_id), dias);
+    if (fora) throw new Error(fora.charAt(0).toUpperCase() + fora.slice(1) + '.');
   }
   if (atual === dias) throw new Error(dias ? `O anúncio já está com ${dias} dias de prazo. Nada a fazer.` : 'O anúncio já está sem prazo. Nada a fazer.');
   const txt = d => d ? `${d} dias${ml ? '' : ' (pré-venda)'}` : 'sem prazo';
