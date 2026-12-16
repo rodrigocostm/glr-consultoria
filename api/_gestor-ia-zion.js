@@ -18,6 +18,28 @@ const texto = (v,n=180) => String(v ?? '').replace(/\s+/g,' ').trim().slice(0,n)
 const num = v => typeof v === 'number' && Number.isFinite(v) ? v : null;
 const pronto = (stamp, rec, now) => { const t = typeof stamp === 'number' ? stamp : Date.parse(stamp || ''); return t <= now && now-t <= TTL[rec]*36e5; };
 const elegivel = c => String(c?.id) === CLIENTE && /^zion(?:\s|$)/i.test(String(c?.nome||'').trim());
+// Entregas montadas a partir das leituras sincronizadas. Não são alertas nem
+// alteração de estoque/custo: a equipe recebe a lista já ordenada e exportável.
+function montarEntregas(fontes,agora){
+  const alvo=new Set(['shopee:1784778033','ml:3295870160']);
+  const lojas=fontes.filter(L=>alvo.has(L.mkt+':'+String(L.conta)));
+  const ids=new Set(), tabelas=[];
+  for(const L of lojas){
+    if(!pronto(L.idade?.sinais??L.sinais?.em,'sinais',agora)||!Object.keys(L.sinais?.itens||{}).length)continue;
+    const canal=L.mkt==='ml'?'Mercado Livre':'Shopee';
+    ids.add(L.mkt);
+    const itens=Object.entries(L.sinais.itens).filter(([ref,x])=>/^[A-Za-z0-9_-]{1,60}$/.test(ref)&&x&&typeof x.n==='string')
+      .map(([ref,x])=>({ref,produto:texto(x.n,100),estoque:num(x.e),giro:num(x.vd),dias:num(x.d),situacao:x.ne,custo:num(x.c)}));
+    const ordenar=(a,b)=>(b.giro??0)-(a.giro??0)||a.ref.localeCompare(b.ref);
+    const repor=itens.filter(i=>i.estoque!=null&&['zerado','critico'].includes(i.situacao))
+      .sort((a,b)=>(a.situacao==='zerado'?0:1)-(b.situacao==='zerado'?0:1)||ordenar(a,b))
+      .map(({ref,produto,estoque,giro,dias,situacao})=>({ref,produto,estoque,giro,dias,situacao}));
+    const custos=itens.filter(i=>!(i.custo>0)&&i.giro>0).sort(ordenar).map(({ref,produto,giro})=>({ref,produto,giro}));
+    tabelas.push({canal,em:new Date(L.idade?.sinais??L.sinais.em).toISOString(),itens_lidos:itens.length,
+      estoque:{total:repor.length,linhas:repor.slice(0,40)},custos:{total:custos.length,linhas:custos.slice(0,40)}});
+  }
+  return {versao:1,em:new Date(agora).toISOString(),canais_pendentes:['shopee','ml'].filter(c=>!ids.has(c)),tabelas};
+}
 function montar({plano, lojas=[], outras=[], lucro=null, ultimaLeituraAds={}, orquestracao=null, agora=Date.now(), ate=null}={}) {
   if(!elegivel(plano?.cliente)) return null;
   const fontes = lojas.filter(L => ['shopee','ml'].includes(L.mkt) && L.conta);
@@ -70,8 +92,8 @@ function montar({plano, lojas=[], outras=[], lucro=null, ultimaLeituraAds={}, or
   return {
     versao:1,modo:'sombra',em:new Date(agora).toISOString(),ate,canais,
     numeros:{faturamento:bases?num(m.faturamento):null,projecao:bases?num(m.projecao):null,meta_faturamento:num(m.meta),tacos:bases?mAds:null,referencia_tacos:num(m.metaTacos),teto_tacos:teto,lucro:lucroCompleto?num(lucro.lucro):null,projecao_lucro:lucroCompleto?num(lucro.lucro_projetado):null,meta_lucro:fin?num(lucro.meta_lucro):null,cobertura_custos:custos},
-    setores,decisoes,conflitos,
+    setores,decisoes,conflitos,entregas:montarEntregas(fontes,agora),
     limite:'Em sombra: nenhuma ação deste plano é executada. Agentes e permissões já existentes seguem como antes.',
   };
 }
-module.exports = { CLIENTE, elegivel, montar };
+module.exports = { CLIENTE, elegivel, montar, montarEntregas };

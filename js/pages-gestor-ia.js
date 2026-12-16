@@ -16,7 +16,7 @@ Router.register('gestor-ia', (_params, el) => {
   const style=E('style','', '.gi-wrap{max-width:1160px;margin:auto;padding:12px 6px 28px}.gi-wrap h1,.gi-wrap h2,.gi-wrap p{margin:0}.gi-wrap h1{font-size:clamp(1.65rem,4vw,2.15rem);letter-spacing:-.04em}.gi-wrap h2{font-size:1.1rem}.gi-head,.gi-section,.gi-cell{background:var(--bg-card);border:1px solid var(--border);border-radius:13px;padding:15px}.gi-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}.gi-mini{color:var(--text-secondary);font-size:.87rem;overflow-wrap:anywhere}.gi-kicker{font-size:.75rem;letter-spacing:.09em;font-weight:760;color:var(--text-secondary)}.gi-head-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.gi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:8px;margin:12px 0}.gi-cell{display:grid;gap:4px;align-content:start}.gi-cell strong{font-size:1.12rem}.gi-section{margin:12px 0}.gi-list{list-style:none;padding:0;margin:8px 0 0}.gi-list li{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--border)}.gi-list li>div{flex:1 1 230px;min-width:0;overflow-wrap:anywhere}.gi-pill{display:inline-block;justify-self:start;font-size:.77rem;font-weight:700;background:var(--bg-base);border-radius:99px;padding:4px 9px;white-space:nowrap}.gi-pill.warn{background:#fff0d0;color:#624600}.gi-pill.ok{background:#deefe5;color:#174b34}.gi-wrap details summary{cursor:pointer;font-weight:650;margin-top:10px}.gi-note{margin:9px 0 0!important}@media(max-width:470px){.gi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.gi-cell{padding:10px}}');
   style.textContent+='.gi-lead{border-left:4px solid var(--border);padding:14px 16px}.gi-lead[data-modo="avisa"]{border-left-color:#b67a14}.gi-lead h2{font-size:clamp(1.25rem,5vw,1.7rem)}.gi-run-line{font-weight:700}.gi-wrap .gi-note+.gi-head-actions{margin-top:12px}.gi-cell strong.gi-missing{font-size:.91rem;font-weight:650}.gi-source{margin-top:4px;color:var(--text-secondary);font-size:.78rem}.gi-followup{display:grid;gap:5px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}';
   const main=E('div','gi-wrap'), header=E('header','gi-head'), title=E('div'), actions=E('div','gi-head-actions'), body=E('div');
-  title.append(E('span','gi-kicker','GESTOR DE IA'),E('h1','','Operação da Zion'));
+  title.append(E('span','gi-kicker','GESTOR DE IA'),E('h1','','Operação da Zion'),E('p','gi-mini','Vendas, estoque, custos, catálogo, atendimento e Ads. Revise entregas prontas e veja o que cada frente conseguiu concluir.'));
   actions.append(link('Abrir chat','#chat'));header.append(title,actions);main.append(style,header,body);el.replaceChildren(main);
   const section=t=>{const x=E('section','gi-section');x.append(E('h2','',t));return x;};
   const failures=msg=>{
@@ -71,9 +71,9 @@ Router.register('gestor-ia', (_params, el) => {
   function comando(info,revisao,n){
     const modo=info?.modo, manual=info?.rodada;
     const antiga=revisao?.data;
-    const x=section(modo==='avisa'?'Ads Shopee está no modo Só avisa':modo==='executa'?'Ads Shopee pode agir dentro das regras':'Execução de Ads Shopee não verificada');
+    const x=section(modo==='corte_limitado'?'Ads Shopee: cortes automáticos limitados':modo==='avisa'?'Ads Shopee está no modo Só avisa':modo==='executa'?'Ads Shopee pode agir dentro das regras':'Execução de Ads Shopee não verificada');
     x.classList.add('gi-lead');x.dataset.modo=modo||'';
-    const p=E('p','gi-mini gi-note',modo==='avisa'?'O agente analisa campanhas e gera alertas. Neste modo, ele não altera campanhas.':modo==='executa'?'O agente só altera campanhas se as regras de lucro e de Ads permitirem.':'O modo atual não pôde ser consultado. Nenhuma rodada pode ser iniciada por aqui agora.');
+    const p=E('p','gi-mini gi-note',modo==='corte_limitado'?'Corta até 15% do orçamento, com custo e desempenho validados. Uma campanha por dia, intervalo mínimo de 3 dias na mesma campanha, confirmação na Shopee.':modo==='avisa'?'O agente analisa campanhas e gera alertas. Neste modo, ele não altera campanhas.':modo==='executa'?'O agente só altera campanhas se as regras de lucro e de Ads permitirem.':'O modo atual não pôde ser consultado. Nenhuma rodada pode ser iniciada por aqui agora.');
     const usarManual=manual?.estado==='concluida'&&(!antiga||Date.parse(manual.fim)>Date.parse(antiga.criado_em));
     const ultima=usarManual?{...manual,em:manual.fim}:antiga?{...antiga,em:antiga.criado_em}:null;
     const count=v=>Number.isInteger(v)&&v>=0?v:null;
@@ -90,10 +90,10 @@ Router.register('gestor-ia', (_params, el) => {
     next.append(E('strong','','O que falta para medir resultado'),E('p','gi-mini',Number.isFinite(n.lucro)?'Acompanhar o lucro depois de Ads e conferir na Shopee as alterações registradas.':'Validar o lucro depois de Ads, com os custos dos produtos completos. Sem isso, não dá para afirmar que a operação ficou melhor.'));
     x.append(next);
 
-    const b=E('button','btn btn-primary','Rodar agora · Zion Shopee');b.type='button';b.disabled=(modo!=='avisa'&&modo!=='executa')||rodando;
+    const b=E('button','btn btn-primary','Rodar agora · Zion Shopee');b.type='button';b.disabled=(!['corte_limitado','avisa','executa'].includes(modo))||rodando;
     b.onclick=async()=>{
       if(!atual()||b.disabled)return;
-      if(!window.confirm('Rodar só a Zion Shopee? O agente mantém as permissões atuais. No modo Só avisa, não altera as campanhas.'))return;
+      if(!window.confirm('Rodar só a Zion Shopee? No modo de cortes limitados, pode reduzir o orçamento de uma campanha elegível. Não aumenta verba, pausa ou muda ROAS.'))return;
       b.disabled=true;status.textContent='Rodando a Zion Shopee. Nenhuma outra loja foi disparada.';
       try{
         const r=await window.glrApiFetch('/api/agente-cron?rodada=gestor-ia-comando',{method:'POST'});
@@ -106,6 +106,34 @@ Router.register('gestor-ia', (_params, el) => {
     const atualizar=E('button','btn btn-secondary','Atualizar estado');atualizar.type='button';atualizar.onclick=carregar;
     const botoes=E('div','gi-head-actions');botoes.append(b,atualizar);
     x.append(botoes);return x;
+  }
+  function entregasBox(ent){
+    const x=section('Entregas para revisar');
+    const ts=Array.isArray(ent?.tabelas)?ent.tabelas:[];
+    if(!ts.length){x.append(E('p','gi-mini gi-note','A próxima leitura válida prepara as entregas de Estoque e Custos. Não é uma lista de alertas.'));return x;}
+    x.append(E('p','gi-mini gi-note','O agente já cruzou e ordenou os itens. O gestor confere o arquivo pronto; nada foi enviado à loja nem alterado no financeiro.'));
+    const csvCell=v=>{let t=String(v??'');if(/^[=+@\u0009\u000d\u000a-]/.test(t)&&typeof v!=='number')t="'"+t;return '"'+t.replace(/"/g,'""')+'"';};
+    for(const t of ts){
+      for(const tipo of ['estoque','custos']){
+        const out=t[tipo], linhas=Array.isArray(out?.linhas)?out.linhas:[];
+        const titulo=tipo==='estoque'?'Fila de reposição':'Produtos com venda e sem custo';
+        const part=E('details','gi-section');
+        part.append(E('summary','',t.canal+' · '+titulo+' ('+(out?.total??'—')+')'),E('p','gi-mini gi-note',t.itens_lidos+' anúncios lidos em '+clock(t.em)+' (Brasília).'));
+        if(!linhas.length){part.append(E('p','gi-mini gi-note','Nenhum item nessa categoria na leitura disponível.'));x.append(part);continue;}
+        const campos=tipo==='estoque'?[['Referência','ref'],['Produto','produto'],['Estoque','estoque'],['Giro por dia','giro'],['Dias de estoque','dias'],['Situação','situacao']]:[['Referência','ref'],['Produto','produto'],['Giro por dia','giro']];
+        const lista=E('ul','gi-list');
+        for(const r of linhas.slice(0,6)){const li=E('li'),t=E('div');t.append(E('strong','',r.produto),E('p','gi-mini',r.ref+' · '+(tipo==='estoque'?r.situacao+' · '+r.estoque+' em estoque':'giro diário: '+r.giro)));li.append(t);lista.append(li);}
+        part.append(lista);
+        const btn=E('button','btn btn-secondary','Baixar lista ('+linhas.length+' itens)');btn.type='button';
+        btn.onclick=()=>{if(!atual())return;const data=[campos.map(([k])=>csvCell(k)).join(';'),...linhas.map(r=>campos.map(([,k])=>csvCell(r[k])).join(';'))].join('\r\n');
+          const url=URL.createObjectURL(new Blob(['\ufeff',data],{type:'text/csv;charset=utf-8'}));const a=E('a');
+          a.href=url;a.download='zion-'+tipo+'-'+(t.canal==='Shopee'?'shopee':'ml')+'.csv';part.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        };
+        part.append(btn);x.append(part);
+      }
+    }
+    if(ent.canais_pendentes?.length)x.append(E('p','gi-mini gi-note','Sem base recente para entregas em: '+ent.canais_pendentes.map(c=>c==='ml'?'Mercado Livre':'Shopee').join(', ')+'.'));
+    return x;
   }
   function mostrar(g,auditoria,exec,info,revisao){
     const n=g.numeros||{},d=Array.isArray(g.decisoes)?g.decisoes.filter(Boolean):[], setores=Array.isArray(g.setores)?g.setores.filter(Boolean):[];
@@ -131,7 +159,7 @@ Router.register('gestor-ia', (_params, el) => {
     else if(auditoria?.data?.length)auditoriaBox.append(lista(auditoria.data.map(x=>({acao:x.titulo,motivo:x.explicacao+' · '+clock(x.criado_em),loja:x.marketplace==='ml'?'Mercado Livre':'Shopee',natureza:x.decisao==='segurada'?'nao_avancar':'politica_ok'}))));
     else auditoriaBox.append(E('p','gi-mini gi-note','Ainda não houve proposta automática registrada pela política.'));
     const detalhes=E('details','gi-section');detalhes.append(E('summary','','Ver plano, bloqueios e cobertura'),hoje,barreiras,auditoriaBox,cobertura);
-    body.replaceChildren(comando(info,revisao,n),placar,execucaoBox(exec),detalhes);
+    body.replaceChildren(entregasBox(info?.entregas||g.entregas),placar,comando(info,revisao,n),execucaoBox(exec),detalhes);
   }
   async function carregar(){
     if(!atual())return;
