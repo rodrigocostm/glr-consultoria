@@ -49,6 +49,62 @@
     tx.append(E('div','tr-kicker',tag),E('h1',null,t),E('p','tr-note',sub));
     head.append(face,tx);x.append(head);return x;
   };
+  // Palco do Tim (referência visual do dono, 16/12/2026): frentes à esquerda, o Tim no
+  // centro com a fala, o que ele executa e exemplos de pedido à direita. Exemplo clicado
+  // vai para a caixa de mensagem (não envia sozinho).
+  const FRENTES=[
+   {id:'promo',nome:'Promoções e descontos',sub:'Prepara e executa com sua confirmação',ex:['Coloca 10% de desconto no produto mais vendido da Shopee','Quais promoções do ML cabem na margem no meu top 5?','Aplica a campanha do ML que estiver disponível no anúncio com mais estoque parado']},
+   {id:'margem',nome:'Margem e preço',sub:'Mostra onde o lucro está vazando',ex:['O que está segurando o lucro desta conta?','Quais produtos estão vendendo com margem abaixo de 8%?']},
+   {id:'ads',nome:'Ads',sub:'Lê campanhas e sugere ajustes na Caixa',ex:['Quais campanhas gastam sem vender nos últimos 15 dias?','O TACOS do mês está dentro do teto?']},
+   {id:'estoque',nome:'Estoque',sub:'Avisa ruptura e estoque parado',ex:['Quais produtos acabam em menos de 15 dias?','Onde tem estoque parado que vale promoção?']},
+   {id:'meta',nome:'Vendas e meta',sub:'Caminho até a meta do mês',ex:['Quanto falta para a meta e o que fazer esta semana?','O que caiu nas últimas 2 semanas e por quê?']},
+  ];
+  const CAPACIDADES=[['Promoção no Mercado Livre','executa'],['Desconto na Shopee','executa'],['Diagnóstico de margem','analisa'],['Leitura de Ads','sugere'],['Plano até a meta','analisa']];
+  function preencher(texto){
+    const campo=root.querySelector('.tr-chat textarea');
+    if(campo){campo.value=texto;campo.focus();return;}
+    if(window.GLRPainelIA?.abrir)window.GLRPainelIA.abrir('chat');
+    setTimeout(()=>{const ta=document.getElementById('ch-in');if(ta){ta.value=texto;ta.dispatchEvent(new Event('input'));ta.focus();}},120);
+  }
+  function montarPalco(central,irConversa){
+    const frag=document.createDocumentFragment();
+    const esq=E('div','tim-col tim-esq'),centro=E('div','tim-centro'),dir=E('div','tim-col tim-dir');
+    // esquerda: frentes (escolha muda os exemplos) e como o Tim age
+    const cf=E('section','tim-card');cf.append(E('h2','tim-card-t','Frentes do Tim'));
+    const lista=E('div','tim-frentes');lista.setAttribute('role','radiogroup');lista.setAttribute('aria-label','Frente de trabalho');
+    const exemplos=E('div','tim-exemplos');
+    let atual=FRENTES[0].id;const botoes={};
+    const pintarEx=()=>{exemplos.replaceChildren();for(const t of FRENTES.find(f=>f.id===atual).ex){const b=E('button','tim-ex',t);b.type='button';b.onclick=()=>{irConversa();preencher(t);};exemplos.append(b);}};
+    for(const f of FRENTES){
+      const b=E('button','tim-frente');b.type='button';b.setAttribute('role','radio');
+      b.append(E('b',null,f.nome),E('small',null,f.sub));
+      b.onclick=()=>{atual=f.id;for(const [k,x] of Object.entries(botoes))x.setAttribute('aria-checked',String(k===atual));pintarEx();};
+      botoes[f.id]=b;lista.append(b);
+    }
+    botoes[atual].setAttribute('aria-checked','true');for(const [k,x] of Object.entries(botoes))if(k!==atual)x.setAttribute('aria-checked','false');
+    cf.append(lista);
+    const cm=E('section','tim-card');cm.append(E('h2','tim-card-t','Como o Tim age'));
+    for(const [t,s] of [['Você confirma antes','Ele prepara, mostra o de/para e só aplica no seu clique'],['Confere e registra','Relê o anúncio depois e guarda no histórico']]){const r=E('div','tim-regra');r.append(E('b',null,t),E('small',null,s));cm.append(r);}
+    esq.append(cf,cm);
+    // centro: o Tim no palco com a fala
+    const tela=E('div','tim-tela'),rot=E('div','tim-rotulo','✦ TIM · OPERADOR DAS CONTAS'),holo=E('img','tim-holo');
+    holo.src='/img/tim-holo.svg';holo.alt='';holo.decoding='async';
+    const fala=E('div','tim-fala');
+    fala.append(E('span',null,'Olá! Eu sou o '),E('b',null,'Tim.'),E('span',null,ctx.foco?' O que vamos executar hoje em '+(ctx.contaNome||'esta conta')+'?':' Escolha uma conta no topo e me diga o resultado que você quer.'));
+    const chips=E('div','tim-chips');for(const c of ['Prepara','Executa','Confere'])chips.append(E('span','tim-chip',c));
+    tela.append(rot,holo,fala,chips);
+    const base=E('div','tim-base');base.setAttribute('aria-hidden','true');
+    centro.append(tela,base);
+    if(central){central.querySelector('.tim-face')?.remove();centro.append(central);}
+    // direita: o que executa e exemplos de pedido
+    const cc=E('section','tim-card');cc.append(E('h2','tim-card-t','O que o Tim faz'));
+    const ul=E('ul','tim-caps');for(const [n,m] of CAPACIDADES){const li=E('li');li.append(E('span',null,n),E('em','tim-cap-'+m,m));ul.append(li);}
+    cc.append(ul);
+    const ce=E('section','tim-card');ce.append(E('h2','tim-card-t','Peça assim'),exemplos);pintarEx();
+    dir.append(cc,ce);
+    frag.append(esq,centro,dir);
+    return frag;
+  }
   function instalarAbas(){
     const indicadores=()=>document.getElementById('dash-indicadores');
     const abas=[['conversa','Conversa'],['execucao','Execução'],['resultados','Resultados']];
@@ -100,11 +156,11 @@
       if(i<0||alvo<0)return;e.preventDefault();const id=abas[alvo][0];abrir(id,true);botoes[id].focus();
     });
     style.textContent+='.tr-ia .tim-tabs{display:flex;gap:5px;flex-wrap:wrap;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--bg-card)}.tr-ia .tim-tabs button{min-height:38px;border-radius:8px;flex:1 1 95px}.tr-ia .tim-tabs button[aria-selected="true"]{background:linear-gradient(115deg,#5140bd,#6d51dd);color:#fff;border-color:transparent}.tr-ia .tim-pane{display:grid;gap:12px;min-width:0}.tr-ia .tim-pane[hidden]{display:none!important}';
-    const palco=E('section','tim-nexus'),orbita=E('div','tim-orbita'),central=root.querySelector('.tim-hub');
-    orbita.setAttribute('aria-hidden','true');
-    const arte=E('img');arte.src='/img/tim-conexoes.svg';arte.alt='';arte.decoding='async';orbita.append(arte);
-    palco.append(orbita,central,trilho);
-    root.append(palco,paineis.conversa,paineis.execucao,paineis.resultados);
+    const palco=E('section','tim-nexus tim-palco'),central=root.querySelector('.tim-hub');
+    palco.setAttribute('aria-label','Tim, operador das contas');
+    palco.append(montarPalco(central,id=>{abrir('conversa',true);}));
+    trilho.classList.add('tim-dock');
+    root.append(palco,trilho,paineis.conversa,paineis.execucao,paineis.resultados);
     atualizarAbaAtiva=()=>abrir(abaURL());
     atualizarAbaAtiva();
     return {conversa:paineis.conversa,vivo,irPara:id=>{abrir(id,true);botoes[id].focus();}};

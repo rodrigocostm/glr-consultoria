@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 260">
+ <defs>
+  <linearGradient id="corpo" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8fd8ff" stop-opacity=".95"/><stop offset=".55" stop-color="#5f7dff" stop-opacity=".75"/><stop offset="1" stop-color="#7b4cff" stop-opacity=".15"/></linearGradient>
+  <linearGradient id="borda" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#c8f4ff"/><stop offset=".6" stop-color="#7fa2ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient>
+  <radialGradient id="rosto" cx=".5" cy=".42" r=".6"><stop stop-color="#1d3f8f"/><stop offset="1" stop-color="#0a1433"/></radialGradient>
+  <pattern id="linhas" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1.2" fill="#c8ecff" opacity=".16"/></pattern>
+  <filter id="brilho" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+ </defs>
+ <g filter="url(#brilho)">
+  <!-- ombros e tronco -->
+  <path d="M30 258c2-46 22-72 62-80h56c40 8 60 34 62 80z" fill="url(#corpo)" stroke="url(#borda)" stroke-width="1.6"/>
+  <path d="M30 258c2-46 22-72 62-80h56c40 8 60 34 62 80z" fill="url(#linhas)"/>
+  <path d="M96 178l24 30 24-30" fill="none" stroke="#d6f3ff" stroke-width="1.6" stroke-opacity=".8"/>
+  <path d="M120 208v50" stroke="#d6f3ff" stroke-width="1.2" stroke-opacity=".5"/>
+  <!-- pescoço -->
+  <path d="M104 150h32v30h-32z" fill="#4d74e6" fill-opacity=".55" stroke="url(#borda)" stroke-width="1.2"/>
+  <!-- cabeça -->
+  <path d="M120 30c34 0 56 22 56 58 0 34-20 64-56 64s-56-30-56-64c0-36 22-58 56-58z" fill="url(#corpo)" stroke="url(#borda)" stroke-width="2"/>
+  <path d="M120 30c34 0 56 22 56 58 0 34-20 64-56 64s-56-30-56-64c0-36 22-58 56-58z" fill="url(#linhas)"/>
+  <!-- viseira -->
+  <path d="M76 82q44-20 88 0l2 24q-4 22-46 24-42-2-46-24z" fill="url(#rosto)" stroke="#9cc8ff" stroke-width="1.4"/>
+  <path d="M96 100q7-6 14 0M130 100q7-6 14 0" fill="none" stroke="#b8fbff" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M108 120q12 7 24 0" fill="none" stroke="#a9c6ff" stroke-width="2.4" stroke-linecap="round"/>
+  <!-- fone e antena -->
+  <path d="M64 92h-6v26h6M176 92h6v26h-6" fill="#6f8cff" fill-opacity=".6" stroke="url(#borda)" stroke-width="1.4"/>
+  <path d="M182 118q0 22-24 30" fill="none" stroke="#a9c6ff" stroke-width="1.6"/>
+  <circle cx="156" cy="149" r="3.2" fill="#c8f4ff"/>
+  <path d="M120 30V12" stroke="#b48bff" stroke-width="2"/>
+  <circle cx="120" cy="9" r="4.5" fill="#d2f6ff"/>
+ </g>
+ <g fill="#cdefff" opacity=".8"><circle cx="34" cy="70" r="1.8"/><circle cx="206" cy="48" r="2.2"/><circle cx="214" cy="140" r="1.4"/><circle cx="22" cy="160" r="1.2"/></g>
+</svg>
