@@ -1062,9 +1062,10 @@ function renderAgentePromo() {
   if (!pa.contas.length) { el.innerHTML = `<div class="card" style="padding:22px"><b>O Agente de Promoções ainda não rodou.</b><div class="pa-sub" style="margin-top:6px">Ele analisa cada loja uma vez por dia, depois das 06:00, usando o cálculo de estoque e margem (tela Estoque e margem). Sem custo cadastrado, o produto fica de fora.</div>${pa.erro ? `<div class="pa-sub" style="color:var(--red)">${paH(pa.erro)}</div>` : ''}</div>`; return; }
   const d = pa.dados, mkt = d?.mkt;
   const itens = d ? Object.entries(d.itens || {}).map(([id, x]) => ({ id, ...x })) : [];
-  const sug = itens.filter(x => x.melhor).sort((a, b) => (b.parado - a.parado) || (b.melhor.m - a.melhor.m));
+  const zion = (mkt==='ml'&&String(d?.conta)==='3295870160')||(mkt==='shopee'&&String(d?.conta)==='1784778033');
+  const sug = itens.filter(x => x.melhor && (!zion || Number.isFinite(x.melhor.m)&&x.melhor.m>=11)).sort((a, b) => (b.parado - a.parado) || (b.melhor.m - a.melhor.m));
   const emPromo = itens.filter(x => x.emPromo).sort((a, b) => (a.emPromo.m ?? 999) - (b.emPromo.m ?? 999));
-  const mMin = d?.margem_minima ?? 5;
+  const mMin = zion ? 8 : (d?.margem_minima ?? 5);
   const quando = d?.em ? new Date(d.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
   const link = x => mkt === 'ml' ? `https://produto.mercadolivre.com.br/${String(x.id).replace(/^MLB/, 'MLB-')}` : `https://shopee.com.br/product/${paH(d.conta)}/${paH(x.id)}`;
   const est = x => x.e == null ? '—' : `${x.e} un.${x.d != null ? ` · ${x.d > 365 ? '+1 ano' : Math.round(x.d) + ' d'}` : ''}`;
@@ -1109,6 +1110,7 @@ window._paTentar = () => carregarAgentePromo(true);
 window._paConta = k => { pa.conta = k; try { localStorage.setItem('glr_pa_conta', k); } catch (e) {} GLR.ctx?.definirPorConta(...k.split(':')); carregarAgentePromo(); };
 window._paAplicar = async id => {
   const d = pa.dados, x = d?.itens?.[id], o = x?.melhor; if (!o || d.mkt !== 'ml') return;
+  if(String(d.conta)==='3295870160'&&(!Number.isFinite(o.m)||o.m<11))return;
   if (!(await GLR.confirmar(`Aplicar "${o.rot}${o.nome ? ' — ' + o.nome : ''}" em ${x.n.slice(0, 60)} por ${paR(o.preco)} (${paP(o.desconto)} de desconto)?
 
 Margem estimada ${paP(o.m)}. O valor exato (tarifa e frete no preço novo) aparece na aba "Promoções por anúncio".`))) return;
