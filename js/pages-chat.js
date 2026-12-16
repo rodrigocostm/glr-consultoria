@@ -98,8 +98,8 @@ Router.register('chat', (params, el) => {
   const SUG_CLIENTE = n => [
     `Onde a ${n} está perdendo venda e o que fazer hoje?`,
     `Monte um plano para a ${n} bater a meta do mês`,
-    `Quais campanhas da ${n} posso acelerar sem estourar o TACOS?`,
     `Quais produtos da ${n} têm visita e não vendem?`,
+    `Coloca 10% de desconto no produto mais vendido da ${n} na Shopee`,
   ];
   const SUG_ADVISER = [
     'Quanto falta para o próximo marco e o que mais aproxima a GLR dele este mês?',
@@ -145,9 +145,9 @@ Router.register('chat', (params, el) => {
     if (!st.msgs.length && !st.enviando) {
       const sug = nome ? SUG_CLIENTE(nome) : SUG_CARTEIRA;
       return `<div class="ch-inicio">
-        <div class="ch-logo" aria-hidden="true">G</div>
-        <h2>Como posso ajudar a escalar ${nome ? `a ${h(nome)}` : 'a carteira'} hoje?</h2>
-        <p>Eu leio o que todos os agentes sabem — plano e meta, funil de visitas e conversão, vendas, ADS, estoque e margem, campanhas e a Caixa de decisões — e respondo com números e próximos passos. Se você pedir, preparo as ações na Caixa de decisões para você aprovar.</p>
+        <div class="ch-logo tim" aria-hidden="true"></div>
+        <h2>O que o Tim executa ${nome ? `na ${h(nome)}` : 'na carteira'} hoje?</h2>
+        <p>Eu leio plano e meta, vendas, ADS, estoque e margem de todas as lojas e respondo com números. Peça uma promoção e eu preparo e aplico no Mercado Livre ou na Shopee assim que você confirmar.</p>
         <div class="ch-sugs">${sug.map(s => `<button onclick="window._chUsar(this.textContent)">${h(s)}</button>`).join('')}</div>
       </div>`;
     }

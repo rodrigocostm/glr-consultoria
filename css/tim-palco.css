@@ -24,7 +24,7 @@
 .tr-ia .tim-tela{position:relative;width:100%;display:grid;justify-items:center;gap:10px;padding:14px 14px 18px;border-radius:18px;border:1px solid #5a6ee07a;
   background:radial-gradient(ellipse at 50% 55%,#3657d455,transparent 62%),linear-gradient(180deg,#121c4fcc,#0c1238cc);box-shadow:inset 0 0 40px #4b6bff22,0 0 30px #3a4fd022}
 .tr-ia .tim-rotulo{justify-self:start;font-size:.78rem;font-weight:800;letter-spacing:.06em;padding:6px 11px;border-radius:9px;border:1px solid #6f7fe0;background:#151f58;color:#dfe6ff}
-.tr-ia .tim-holo{width:min(210px,60%);margin-right:24%;height:auto;filter:drop-shadow(0 0 18px #5f8bff88);animation:tim-flutua 5s ease-in-out infinite}
+.tr-ia .tim-holo{width:min(250px,64%);margin-right:24%;height:auto;filter:drop-shadow(0 0 18px #5f8bff88);animation:tim-flutua 5s ease-in-out infinite}
 @keyframes tim-flutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
 .tr-ia .tim-fala{position:absolute;right:10px;top:64px;max-width:38%;padding:10px 12px;border-radius:12px 12px 12px 3px;background:#101a4ae6;border:1px solid #6b7fe8;font-size:.82rem;line-height:1.4;color:#e8edff}
 .tr-ia .tim-fala b{color:#b9a3ff}
@@ -59,3 +59,35 @@
   .tr-ia .tim-holo{width:150px;margin-right:0}
 }
 @media(prefers-reduced-motion:reduce){.tr-ia .tim-holo{animation:none}}
+
+/* Conversa, Execução e Resultados no mesmo tom do palco (16/12/2026). As variáveis do
+   tema são trocadas só dentro do painel: cartões, botões e pílulas acompanham sozinhos. */
+.tr-ia .tim-pane{
+  --bg-card:#0e1638;--bg-subtle:#151e4a;--bg-base:#151e4a;--bg-surface:#0e1638;--border:#34408a;
+  --text-primary:#e9efff;--text-secondary:#aab6e4;--text-muted:#8793c7;--accent:#8f7bff;
+  color:var(--text-primary);padding:clamp(12px,2vw,20px);border-radius:22px;border:1px solid #33408a;
+  background:radial-gradient(ellipse at 50% 0,#2a3fa040,transparent 60%),linear-gradient(170deg,#070b22,#0b0d2b 70%,#120a2e);
+}
+.tr-ia .tim-pane .gi-section,.tr-ia .tim-pane .gi-cell,.tr-ia .tim-pane .gi-head,.tr-ia .tim-pane .tr-box{background:#0e1638cc;border-color:#3a4690;border-radius:14px}
+.tr-ia .tim-pane .gi-section{margin-top:12px}
+.tr-ia .tim-pane .gi-section>h2{font-size:.72rem;letter-spacing:.14em;text-transform:uppercase;color:#aab6e4;font-weight:800}
+.tr-ia .tim-pane .gi-section h3{font-size:1rem;margin:8px 0 2px;color:#fff}
+.tr-ia .tim-pane .gi-grid{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.tr-ia .tim-pane .gi-cell{display:grid;gap:4px;align-content:start;background:linear-gradient(160deg,#18225a,#0e1638);border-color:#4b58b0}
+.tr-ia .tim-pane .gi-cell strong{font-size:1.45rem;letter-spacing:-.02em;color:#fff;font-variant-numeric:tabular-nums}
+.tr-ia .tim-pane .gi-cell[data-estado="vazio"]{background:#0e1638;border-style:dashed}
+.tr-ia .tim-pane .gi-cell strong.gi-missing{font-size:.86rem;color:#aab6e4;font-weight:600}
+.tr-ia .tim-pane .gi-source{color:#8f9be0;font-size:.74rem}
+.tr-ia .tim-pane .gi-pill{background:#1d2760;color:#dfe5ff}
+.tr-ia .tim-pane .gi-pill.ok{background:#11463a;color:#bff5df}
+.tr-ia .tim-pane .gi-pill.warn{background:#4a3410;color:#ffdca6}
+.tr-ia .tim-pane .gi-lead{border-left:4px solid #8f7bff}
+.tr-ia .tim-pane .btn-secondary{background:#151e4a;color:#e3e9ff;border-color:#4b58b0}
+.tr-ia .tim-pane .btn-secondary:hover{border-color:#9d8bff}
+.tr-ia .tim-pane .btn-primary{background:linear-gradient(115deg,#4a37c0,#6d51dd);border-color:transparent;color:#fff}
+.tr-ia .tim-pane details>summary{color:#dfe5ff}
+.tr-ia .tim-pane .ora-chatbox{background:transparent;border:0;box-shadow:none;padding:4px}
+.tr-ia .tim-pane .ora-bubble{background:#151e4a;border:1px solid #4b58b0;color:#e9efff;font-size:.95rem}
+.tr-ia .tim-pane .tr-msg{background:#151e4a;font-size:.95rem;line-height:1.55}
+.tr-ia .tim-pane textarea,.tr-ia .tim-pane select{background:#0b1230;color:#e9efff;border-color:#4b58b0;font-size:.95rem}
+.tr-ia .tim-pane .gi-wrap{width:100%;margin:0;max-width:none}

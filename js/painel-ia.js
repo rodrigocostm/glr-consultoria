@@ -41,12 +41,23 @@
     painel.innerHTML = `<div class="painel-ia-topo">
         <div class="tabs painel-ia-abas" role="tablist" aria-label="Assistentes">${ABAS.map(a => `<button type="button" role="tab" class="tab-btn" data-aba="${a.id}">${esc(a.nome)}</button>`).join('')}</div>
         <span class="painel-ia-ctx" aria-live="polite"></span>
+        <button type="button" class="icon-btn painel-ia-expandir" aria-pressed="false" aria-label="Abrir o chat em tela cheia" title="Tela cheia">⤢</button>
         <button type="button" class="icon-btn painel-ia-fechar" aria-label="Fechar o painel de IA" title="Fechar (Esc)">✕</button>
       </div>
       <div class="painel-ia-corpo"></div>`;
     document.body.appendChild(painel);
     painel.querySelectorAll('.painel-ia-abas [data-aba]').forEach(b => { b.onclick = () => abrir(b.dataset.aba); });
     painel.querySelector('.painel-ia-fechar').onclick = fechar;
+    // tela cheia: o chat ocupa a tela inteira, com a lista de conversas ao lado (lembrado)
+    const exp = painel.querySelector('.painel-ia-expandir');
+    const cheio = on => {
+      painel.classList.toggle('cheio', on); document.body.classList.toggle('painel-ia-cheio', on && !painel.hidden);
+      exp.setAttribute('aria-pressed', String(on)); exp.textContent = on ? '⤡' : '⤢';
+      exp.setAttribute('aria-label', on ? 'Voltar o chat para o lado da tela' : 'Abrir o chat em tela cheia');
+      try { localStorage.setItem('glr_painel_ia_cheio', on ? '1' : '0'); } catch (e) {}
+    };
+    exp.onclick = () => cheio(!painel.classList.contains('cheio'));
+    try { if (localStorage.getItem('glr_painel_ia_cheio') === '1') cheio(true); } catch (e) {}
     // Esc fecha (menos quando há um diálogo ou a busca ⌘K por cima)
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || e.defaultPrevented || painel.hidden) return;
@@ -72,6 +83,7 @@
     if (!jaAberto) voltarFoco = document.activeElement;
     painel.hidden = false;
     document.body.classList.add('com-painel-ia');
+    document.body.classList.toggle('painel-ia-cheio', painel.classList.contains('cheio'));
     painel.classList.toggle('largo', a.largo);
     document.body.classList.toggle('painel-ia-largo', a.largo);
     painel.querySelectorAll('.painel-ia-abas [data-aba]').forEach(b => { const on = b.dataset.aba === a.id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
@@ -94,7 +106,7 @@
   function fechar() {
     if (!painel || painel.hidden) return;
     painel.hidden = true;
-    document.body.classList.remove('com-painel-ia', 'painel-ia-largo');
+    document.body.classList.remove('com-painel-ia', 'painel-ia-largo', 'painel-ia-cheio');
     if (voltarFoco && voltarFoco.isConnected) voltarFoco.focus();
     voltarFoco = null;
   }
