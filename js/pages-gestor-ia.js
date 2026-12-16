@@ -145,6 +145,9 @@ Router.register('gestor-ia', (_params, el) => {
       const c=E('div','gi-cell');c.append(E('span','gi-mini',k),E('strong',v==='—'?'gi-missing':'',v==='—'?motivos[k]:v));metricas.append(c);
     }
     placar.append(metricas,origin);
+    const politica=section('Preço e promoção');
+    const faixa=info?.preco_promocao;
+    politica.append(E('p','gi-mini gi-note',Number.isFinite(faixa?.piso)?'Piso: '+pctOf(faixa.piso)+' antes de Ads, por produto ou variação. Publicação automática bloqueada até confirmar custo, taxas, frete e impostos no preço proposto.':'Regra de preço e promoção indisponível.'));
     const hoje=section('Prioridades do dia');
     hoje.append(d.length?lista(d.slice(0,4)):E('p','gi-mini gi-note','Nenhuma prioridade com a base disponível.'));
     if(d.length>4){const more=E('details');more.append(E('summary','','Ver mais '+(d.length-4)+' decisões'),lista(d.slice(4)));hoje.append(more);}
@@ -159,7 +162,7 @@ Router.register('gestor-ia', (_params, el) => {
     else if(auditoria?.data?.length)auditoriaBox.append(lista(auditoria.data.map(x=>({acao:x.titulo,motivo:x.explicacao+' · '+clock(x.criado_em),loja:x.marketplace==='ml'?'Mercado Livre':'Shopee',natureza:x.decisao==='segurada'?'nao_avancar':'politica_ok'}))));
     else auditoriaBox.append(E('p','gi-mini gi-note','Ainda não houve proposta automática registrada pela política.'));
     const detalhes=E('details','gi-section');detalhes.append(E('summary','','Ver plano, bloqueios e cobertura'),hoje,barreiras,auditoriaBox,cobertura);
-    body.replaceChildren(entregasBox(info?.entregas||g.entregas),placar,comando(info,revisao,n),execucaoBox(exec),detalhes);
+    body.replaceChildren(entregasBox(info?.entregas||g.entregas),placar,politica,comando(info,revisao,n),execucaoBox(exec),detalhes);
   }
   async function carregar(){
     if(!atual())return;

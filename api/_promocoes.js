@@ -19,6 +19,7 @@
 // Arquivo com "_" na frente: não vira rota na Vercel.
 // ============================================================
 
+const {piso}=require('./_gestor-ia-margem-zion');
 const MAX_ITENS_ML = 60;
 const ESTOQUE_PARADO_DIAS = 60;
 const DESCONTO_MAX_SUGERIDO = 15; // Shopee: desconto sugerido para girar estoque parado
@@ -62,7 +63,7 @@ async function promocoesML(ctx, conta, sinais) {
     if (ativa) {
       const preco = parseFloat(ativa.price), meli = (parseFloat(ativa.meli_percentage) || 0) * (parseFloat(ativa.original_price) || original) / 100;
       const m = margemNo(x, preco + meli, aliq);
-      emPromo = { tipo: TIPO[ativa.type] || ativa.type, nome: ativa.name || '', preco: r2(preco), recebido: r2(preco + meli), m, aa: m == null ? null : Math.max(0, r1(m - mMin)), fim: ativa.finish_date || null };
+      emPromo = { tipo: TIPO[ativa.type] || ativa.type, nome: ativa.name || '', preco: r2(preco), recebido: r2(preco + meli), m, aa: m == null ? null : Math.max(0, r1(m - (sinais.margem_minima_ads ?? mMin))), fim: ativa.finish_date || null };
     }
     // candidatas que cabem na margem
     const opcoes = [];
@@ -84,7 +85,7 @@ async function promocoesML(ctx, conta, sinais) {
       const recebido = preco + meli, m = margemNo(x, recebido, aliq);
       if (m == null || m < mMin + FOLGA_ADS - 0.05) continue;
       opcoes.push({ id: p.id || null, ref: p.ref_id || null, tipo: p.type, rot: TIPO[p.type] || p.type, nome: p.name || '', preco: r2(preco), recebido: r2(recebido),
-        desconto: orig > 0 ? r1((1 - preco / orig) * 100) : null, m, aa: Math.max(0, r1(m - mMin)), fim: p.finish_date || null, ini: p.start_date || null });
+        desconto: orig > 0 ? r1((1 - preco / orig) * 100) : null, m, aa: Math.max(0, r1(m - (sinais.margem_minima_ads ?? mMin))), fim: p.finish_date || null, ini: p.start_date || null });
     }
     // a mais competitiva que ainda deixa a margem: menor preço ao comprador
     opcoes.sort((a, b) => a.preco - b.preco);
@@ -113,14 +114,14 @@ async function promocoesShopee(ctx, conta, sinais) {
       let emPromo = null, melhor = null;
       if (emDesconto && atual > 0) {
         const m = margemNo(x, atual, aliq);
-        emPromo = { tipo: 'Desconto da loja', nome: '', preco: r2(atual), recebido: r2(atual), m, aa: m == null ? null : Math.max(0, r1(m - mMin)), desconto: orig > 0 ? r1((1 - atual / orig) * 100) : null };
+        emPromo = { tipo: 'Desconto da loja', nome: '', preco: r2(atual), recebido: r2(atual), m, aa: m == null ? null : Math.max(0, r1(m - (sinais.margem_minima_ads ?? mMin))), desconto: orig > 0 ? r1((1 - atual / orig) * 100) : null };
       } else if (parado && x.c && atual > 0) {
         const piso = precoParaMargem(x, mMin + FOLGA_ADS, aliq);
         if (piso != null && piso < atual) {
           const desc = Math.min(DESCONTO_MAX_SUGERIDO, Math.floor((1 - piso / atual) * 100));
           if (desc >= 5) {
             const preco = r2(atual * (1 - desc / 100)), m = margemNo(x, preco, aliq);
-            melhor = { tipo: 'SHOPEE_DISCOUNT', rot: 'Desconto da loja', preco, recebido: preco, desconto: desc, m, aa: Math.max(0, r1(m - mMin)) };
+            melhor = { tipo: 'SHOPEE_DISCOUNT', rot: 'Desconto da loja', preco, recebido: preco, desconto: desc, m, aa: Math.max(0, r1(m - (sinais.margem_minima_ads ?? mMin))) };
           }
         }
       }
@@ -132,6 +133,7 @@ async function promocoesShopee(ctx, conta, sinais) {
 
 // ctx: { mcpCall, apiKey, prazo }; sinais: cursor do agente de Estoque/Margem
 async function calcularPromocoes(ctx, mkt, conta, sinais) {
+  sinais={...sinais,margem_minima_ads:sinais?.margem_minima??5,margem_minima:piso(mkt,conta,sinais?.margem_minima)};
   const { itens, colab } = mkt === 'ml' ? await promocoesML(ctx, conta, sinais) : await promocoesShopee(ctx, conta, sinais);
   const lista = Object.entries(itens).map(([id, x]) => ({ id, ...x }));
   const mMin = sinais.margem_minima ?? 5;
