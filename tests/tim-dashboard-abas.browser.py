@@ -11,7 +11,7 @@ HTML = '''
 <div id="page-title"></div><button class="nav-item" data-page="gestor-ia"
   onclick="Router.navigate('gestor-ia')">Gestor de IA</button>
 <main id="page-content"></main>
-<script src="/js/router.js"></script><script src="/js/pages-oraculo.js"></script>
+<script src="/js/router.js"></script><script src="/js/tim-revisao.js"></script><script src="/js/pages-oraculo.js"></script>
 <script src="/js/pages-gestor-ia.js"></script>
 <script>
 const modo=new URLSearchParams(location.search).get('modo');
@@ -19,7 +19,7 @@ window._glrAcessoPronto=true;
 window._glrEmailEquipe=modo==='gestor'?'gestor@example.test':'admin@example.test';
 window._portalConfig=modo==='portal'?{clienteId:22}:null;
 window.PORTAL_ROTAS=['meus-pedidos'];
-window.foco=modo==='outro'?'22':'';
+window.foco=modo==='outro'?'22':['zion','incerta'].includes(modo)?'11':'';
 window.GLR={ctx:{cliente:()=>foco},clientes:[{id:11,gestorId:2,nome:'Zion'},{id:22,gestorId:1,nome:'Outro'}],
   gestores:[{id:1,email:'gestor@example.test',nome:'Gestor'}],tarefas:[],clienteInativo:()=>false};
 window.chamadas=[];
@@ -28,7 +28,10 @@ window.glrApiFetch=async (url,options={})=>{
   chamadas.push([url,options.method||'GET']);
   const confirmacao={estado:'confirmado',campo:'orcamento',observado:61.42,em:'2026-12-16T12:00:00Z'};
   const data=url.includes('conferir')?{confirmacao}:options.method==='POST'?
-    {ok:true,resultado:{decisoes:0}}:{modo:'corte_limitado',preco_promocao:{piso:8}};
+    {ok:true,resultado:modo==='zion'?{conta_id:'1784778033',campanhas:19,decisoes:1,
+      recibo_corte:{estado:'confirmado',campanha:'Campanha teste',de:72.25,para:61.42}}:
+      modo==='incerta'?{conta_id:'1784778033',campanhas:19,decisoes:0,recibo_corte:{estado:'incerto'}}:
+      {decisoes:0}}:{ok:true,modo:'corte_limitado',preco_promocao:{piso:8}};
   return {ok:true,json:async()=>data};
 };
 window._sb={from:table=>{
@@ -71,7 +74,7 @@ with sync_playwright() as p:
         expect(page.get_by_role('tab',name='Conversa')).to_have_attribute('aria-selected','true')
         expect(page.get_by_text('Faturamento detalhado')).not_to_be_visible()
         expect(page.locator('.tim-face')).to_be_visible()
-        expect(page.locator('.tim-fila')).not_to_have_attribute('open','')
+        expect(page.get_by_text('Fila da equipe')).to_have_count(0)
         page.get_by_role('tab',name='Indicadores').click()
         expect(page.get_by_text('Faturamento detalhado')).to_be_visible()
         expect(page.get_by_role('button',name='Conversar com Tim',exact=True)).not_to_be_visible()
@@ -105,6 +108,28 @@ with sync_playwright() as p:
         expect(page.get_by_role('tab',name='Conversa')).to_be_focused()
         expect(page.get_by_role('tab',name='Conversa')).to_have_attribute('aria-selected','true')
         page.close()
+        for modo in ('zion','incerta'):
+            page=page_for(browser,width,f'?modo={modo}#dashboard')
+            revisar=page.get_by_role('button',name='Revisar Ads da Zion')
+            expect(revisar).to_be_visible()
+            expect(page.get_by_text('cortes automáticos limitados ativos',exact=False)).to_be_visible()
+            assert page.evaluate('chamadas.filter(x=>x[1]==="POST").length')==0
+            revisar.click()
+            confirmar=page.get_by_role('button',name='Confirmar revisão da Zion')
+            expect(confirmar).to_be_visible()
+            page.get_by_role('button',name='Cancelar',exact=True).click()
+            assert page.evaluate('chamadas.filter(x=>x[1]==="POST").length')==0
+            revisar.click()
+            confirmar.click()
+            if modo=='zion':
+                expect(page.get_by_text('Shopee confirmou o corte',exact=False)).to_be_visible()
+                expect(page.get_by_text('impacto no lucro ainda não foi medido',exact=False)).to_be_visible()
+            else:
+                expect(page.get_by_text('não foi confirmado',exact=False)).to_be_visible()
+                expect(page.get_by_role('button',name='Preparar nova revisão')).to_have_count(0)
+            assert page.evaluate('chamadas.filter(x=>x[1]==="POST").length')==1
+            expect(page.get_by_role('tab',name='Conversa')).to_have_attribute('aria-selected','true')
+            page.close()
         for suffix in ('?modo=outro#dashboard?tim=execucao','?modo=gestor#gestor-ia'):
             page=page_for(browser,width,suffix)
             expect(page.get_by_role('tab',name='Execução')).to_have_attribute('aria-selected','true')
