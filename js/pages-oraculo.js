@@ -47,9 +47,16 @@
   const cards=[['catalogo','Catálogo','▦','Anúncios e variações','copiar-anuncios'],['vendas','Vendas','↗','Projeções e desempenho','plano-acao'],['ads','Ads','◎','Campanhas e desempenho','agente'],['logistica','Operação','◫','Estoque, pedidos e fiscal','estoque-margem']];
   const abertas=ts=>ts.filter(t=>t&&t.status!=='concluida'&&t.status!=='cancelada');
   const urgente=t=>t.status==='atrasada'||['alta','urgente'].includes(String(t.prioridade||'').toLowerCase());
-  const bloco=(tag,t,sub)=>{const x=E('section','tr-box tr-top'),head=E('div','ora-heading'),tx=E('div');tx.append(E('div','tr-kicker',tag),E('h1',null,t));head.append(E('span','ora-glyph','✦'),tx);x.append(head,E('p','tr-note',sub));return x;};
+  const bloco=(tag,t,sub)=>{
+    const x=E('section','tr-box tr-top tim-hub'),head=E('div','ora-heading tim-intro'),tx=E('div'),face=E('img','tim-face');
+    face.src='/img/tim-avatar.svg';face.alt='';face.width=108;face.height=108;face.decoding='async';
+    tx.append(E('div','tr-kicker',tag),E('h1',null,t),E('p','tr-note',sub));
+    head.append(face,tx);x.append(head);return x;
+  };
   function instalarAbas(){
+    const indicadores=()=>document.getElementById('dash-indicadores');
     const abas=[['conversa','Conversa'],['execucao','Execução'],['resultados','Resultados']];
+    if(indicadores())abas.push(['indicadores','Indicadores']);
     const trilho=E('div','tim-tabs');trilho.setAttribute('role','tablist');trilho.setAttribute('aria-label','Áreas do Tim');
     const paineis={},botoes={},foco=String(ctx.foco||'');
     const zionVisivel=()=>!window._portalConfig&&window._glrAcessoPronto===true&&
@@ -59,7 +66,8 @@
     let carregado=false;
     for(const [id,rotulo] of abas){
       const b=btn(rotulo,()=>abrir(id,true));b.id='tim-tab-'+id;b.setAttribute('role','tab');
-      b.setAttribute('aria-controls','tim-painel-'+id);trilho.append(b);botoes[id]=b;
+      b.setAttribute('aria-controls',id==='indicadores'?'dash-indicadores':'tim-painel-'+id);trilho.append(b);botoes[id]=b;
+      if(id==='indicadores')continue;
       const p=E('div','tim-pane');p.id='tim-painel-'+id;p.setAttribute('role','tabpanel');
       p.setAttribute('aria-labelledby',b.id);p.tabIndex=0;paineis[id]=p;
     }
@@ -67,15 +75,22 @@
       ?'A execução integrada ao Tim ainda está disponível apenas para a Zion. Este cliente não será alterado.'
       :'A execução integrada à Zion não está disponível nesta carteira.');
     function abrir(id,gravar=false){
-      if(!Object.hasOwn(paineis,id))id='conversa';
-      for(const [nome] of abas){const ligado=nome===id;paineis[nome].hidden=!ligado;
+      if(!Object.hasOwn(botoes,id))id='conversa';
+      const numeros=indicadores();
+      if(numeros){
+        numeros.hidden=id!=='indicadores';
+        numeros.setAttribute('role','tabpanel');numeros.setAttribute('aria-labelledby','tim-tab-indicadores');
+        numeros.tabIndex=0;
+      }
+      root.dataset.timAba=id;
+      for(const [nome] of abas){const ligado=nome===id;if(paineis[nome])paineis[nome].hidden=!ligado;
         botoes[nome].setAttribute('aria-selected',String(ligado));botoes[nome].tabIndex=ligado?0:-1;}
       if(gravar){
         const params=new URLSearchParams(window.location.hash.split('?')[1]||'');
         if(id==='conversa')params.delete('tim');else params.set('tim',id);
         const q=params.toString();window.history.replaceState(window.history.state,'','#dashboard'+(q?'?'+q:''));
       }
-      if(id!=='conversa'&&!carregado){
+      if((id==='execucao'||id==='resultados')&&!carregado){
         if(!vivo()) for(const p of [paineis.execucao,paineis.resultados])p.replaceChildren(indisponivel());
         else if(window.GLRTimOperacao){
           carregado=true;
@@ -110,13 +125,23 @@
     else for(const t of pr.slice(0,4)){const row=E('div','ora-task');row.append(E('span',null,t.titulo||'Tarefa sem título'),E('span','ora-chip',t.status==='atrasada'?'Atrasada':'Alta'));pend.append(row);}
     pend.append(nav('Abrir tarefas','tarefas'));gg.append(fluxo,pend);wrap.append(gg);return wrap;
   }
+  function filaDobrav(el,ts,total){
+    const d=E('details','tr-box tim-fila');
+    d.append(E('summary',null,'Fila da equipe'+(Number.isFinite(total)?' · '+total+' em aberto':'')),visaoTime(ts));
+    el.append(d);
+  }
   if(!g){
-    const x=bloco('GLR · Central da operação','Tim','Oráculo da Operação · Agentes, fila de trabalho e conversa no mesmo lugar.');
-    const board=E('div','tr-grid tr-board');for(const [rot,n] of [[ctx.foco?'Clientes neste recorte':'Clientes com dados',ctx.clientes],['Clientes em atenção',ctx.atencao],['Tarefas abertas',ctx.pendentes]]){const t=E('div','tr-stat');t.append(E('b',null,Number.isFinite(n)?n:'—'),E('span','tr-mini',rot));board.append(t);}
+    const x=bloco('GLR / CENTRAL DE OPERAÇÕES','Tim','Comece pelo objetivo da conta. Acompanhe o que foi executado e o que deu resultado.');
+    const board=E('div','tr-grid tr-board'),brl=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
+    const valores=[['Faturamento do mês',ctx.faturado>0?brl.format(ctx.faturado):'—'],['Clientes em atenção',Number.isFinite(ctx.atencao)?ctx.atencao:'—'],['Tarefas em aberto',Number.isFinite(ctx.pendentes)?ctx.pendentes:'—']];
+    for(const [rot,n] of valores){const t=E('div','tr-stat');t.append(E('b',null,n),E('span','tr-mini',rot));board.append(t);}
     x.append(board);root.append(x);const tabs=instalarAbas();
-    const layout=E('div','ora-columns'),chat=panel('Converse com Tim','ora-chatbox');
-    chat.append(E('span','ora-cap','Assistente da equipe'),E('p','ora-bubble','O que merece atenção agora? Consulte uma conta, peça uma leitura das vendas ou abra as entregas já registradas.'),btn('Conversar com Tim',()=>{if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')},true),nav('Ver trabalho planejado','plano-acao'),btn('Ver execução piloto da Zion',()=>tabs.irPara('execucao')));
-    layout.append(visaoTime(Array.isArray(ctx.tarefas)?ctx.tarefas:[]),chat);tabs.conversa.append(layout);return;
+    const chat=panel('Converse com Tim','ora-chatbox tim-comando');
+    const abrir=()=>{if(window.GLRPainelIA?.abrir)window.GLRPainelIA.abrir('chat');else if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')};
+    chat.append(E('p','ora-bubble',ctx.foco?'Conta em foco: '+(ctx.contaNome||'cliente selecionado')+'. Peça um diagnóstico de margem, anúncios ou Ads.':'Selecione uma conta no topo ou peça ao Tim uma leitura da carteira.'),btn('Conversar com Tim',abrir,true));
+    tabs.conversa.append(chat);
+    filaDobrav(tabs.conversa,Array.isArray(ctx.tarefas)?ctx.tarefas:[],ctx.pendentes);
+    return;
   }
   const rec=recorte(g,GLR.clientes||[],GLR.tarefas||[],c=>GLR.clienteInativo?.(c)===true);
   const f=rec.clientes.find(c=>String(c.id)===String(ctx.foco||''));
@@ -125,7 +150,7 @@
   const partes=Object.fromEntries(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
   const hoje=partes.year+'-'+partes.month+'-'+partes.day;
   const urg=t=>t.status==='atrasada'||(/^20\d\d-\d\d-\d\d$/.test(t.prazo||'')&&t.prazo<=hoje);
-  const topo=bloco('GLR · Turno do gestor','Tim','Oráculo da Operação · Agentes, fila de trabalho e conversa no mesmo lugar.');
+  const topo=bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e dê a direção. Veja o que foi feito e o que precisa de você.');
   const board=E('div','tr-grid tr-board');
   for(const [rot,n] of [[f?'Cliente neste recorte':'Clientes na sua carteira',cs.length],['Tarefas em aberto',open.length],['Hoje ou atrasadas',open.filter(urg).length]]){
     const p=E('div','tr-stat');p.append(E('b',null,n),E('span','tr-mini',rot));board.append(p);
@@ -149,7 +174,7 @@
    }catch(e){if(atual()&&n===numero){status.textContent=String(e.message||e);field.value=msg;}}
    finally{if(n===numero)ocupado=false}
   };
-  form.append(select,log,field,send,status);chat.append(form,E('p','tr-note','O chat consulta e prepara a decisão. Só os fluxos já autorizados executam mudanças; nenhum comando amplia as permissões.'));const layout=E('div','ora-columns');layout.append(visaoTime(ts),chat);tabs.conversa.append(layout);
+  form.append(select,log,field,send,status);chat.append(form,E('p','tr-note','O chat consulta e prepara decisões. Execuções autorizadas ficam na aba Execução.'));chat.classList.add('tim-comando');tabs.conversa.append(chat);filaDobrav(tabs.conversa,ts,open.length);
   const proj=E('details','tr-box');const contas=E('div');proj.append(E('summary',null,'Projeções da sua carteira'),contas);tabs.conversa.append(proj);
   const ps=new Map();
   const BR=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}),br=v=>Number.isFinite(v)?BR.format(v):'sem base';

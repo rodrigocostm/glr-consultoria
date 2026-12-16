@@ -36,7 +36,7 @@
 }
 .dash-oraculo-theme .dx-kpis .kpi-value{font-size:clamp(1.3rem,2.5vw,2.02rem);letter-spacing:-.042em;font-weight:785}
 .dash-oraculo-theme .dx-kpis .kpi-icon{background:color-mix(in srgb,var(--opd-tom) 15%,var(--bg-card));border-radius:12px}
-.dash-oraculo-theme #dash-aba-conteudo>.card,.dash-oraculo-theme #dash-aba-conteudo>.dx-linha>.card,.dash-oraculo-theme #dash-clientes>.card{
+.dash-oraculo-theme #dash-indicadores>.card,.dash-oraculo-theme #dash-indicadores>.dx-linha>.card,.dash-oraculo-theme #dash-clientes>.card{
   min-width:0;border:1px solid var(--opd-traco);border-radius:18px;background:var(--bg-card);box-shadow:var(--opd-sombra);margin:0
 }
 .dash-oraculo-theme #dash-hoje{
@@ -79,5 +79,8 @@
 @media(max-width:370px){.dash-oraculo-theme .dx-kpis-4{grid-template-columns:minmax(0,1fr)!important}}
 @media print{
  .dash-oraculo-theme #dash-oraculo{display:none}
- .dash-oraculo-theme #dash-aba-conteudo>.card,.dash-oraculo-theme #dash-aba-conteudo>.dx-linha>.card{box-shadow:none}
+ .dash-oraculo-theme #dash-indicadores>.card,.dash-oraculo-theme #dash-indicadores>.dx-linha>.card{box-shadow:none}
 }
+
+.dash-oraculo-theme .dash-indicadores{display:grid;gap:14px;min-width:0}
+.dash-oraculo-theme .dash-indicadores[hidden]{display:none!important}
