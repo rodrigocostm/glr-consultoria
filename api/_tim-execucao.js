@@ -20,6 +20,7 @@
 // ============================================================
 const PromoML = require('../js/promocoes-ml-aplicar');
 const shopeeDesc = require('./_shopee-discount-create');
+const Prazo = require('./_prazo-despacho');
 
 const PISO_MARGEM = 8;
 const VALIDADE_MS = 30 * 60e3;
@@ -48,9 +49,14 @@ const TOOLS = [
     discount_id: { type: 'string', description: 'Shopee: desconto da loja em andamento/programado para incluir o anúncio' },
     nova_campanha: { type: 'object', description: 'Shopee: criar desconto novo (começa no mínimo 1 h depois)', properties: { nome: { type: 'string' }, dias: { type: 'integer', description: 'duração, 1 a 30 (padrão 7)' } } },
   }, required: ['conta_id', 'item_id'] } },
+  { name: 'preparar_prazo', description: 'PREPARA a mudança do prazo de postagem/despacho de um anúncio (nada muda agora). Shopee: liga a pré-venda com N dias de prazo (1 a 30). Mercado Livre: prazo de fabricação/disponibilidade de N dias (1 a 45; anúncio no Full não aceita). dias = 0 tira o prazo (volta ao normal). O servidor relê o anúncio e guarda o plano; a pessoa vê o cartão "Confirmar e executar" e só esse clique muda o anúncio, que é relido depois. Use quando pedirem para colocar, mudar ou tirar prazo, pré-venda ou prazo de fabricação. Até 10 por resposta. Nunca diga que já mudou.', input_schema: { type: 'object', properties: {
+    conta_id: { type: 'string' }, item_id: { type: 'string', description: 'MLB… no ML; número do item na Shopee' },
+    dias: { type: 'integer', description: 'novo prazo em dias; 0 tira o prazo' },
+  }, required: ['conta_id', 'item_id', 'dias'] } },
 ];
 
-const GUIA = `\nEXECUTAR PROMOÇÕES: quando pedirem para fazer, aplicar ou colocar promoção/desconto, você mesmo prepara: ache o anúncio (estoque_margem ou produtos), leia as opções (promocoes_disponiveis) e chame preparar_promocao para cada anúncio. A execução só acontece quando a pessoa clicar em "Confirmar e executar" no cartão que aparece abaixo da sua resposta. Responda curto: o que preparou (anúncio, preço de/para, margem estimada) e que falta confirmar. Se a margem bloquear, diga o menor desconto que respeita o piso. Nunca diga que já aplicou.`;
+const GUIA = `\nEXECUTAR PROMOÇÕES: quando pedirem para fazer, aplicar ou colocar promoção/desconto, você mesmo prepara: ache o anúncio (estoque_margem ou produtos), leia as opções (promocoes_disponiveis) e chame preparar_promocao para cada anúncio. A execução só acontece quando a pessoa clicar em "Confirmar e executar" no cartão que aparece abaixo da sua resposta. Responda curto: o que preparou (anúncio, preço de/para, margem estimada) e que falta confirmar. Se a margem bloquear, diga o menor desconto que respeita o piso. Nunca diga que já aplicou.
+PRAZO DE POSTAGEM / PRÉ-VENDA: quando pedirem para colocar, mudar ou tirar prazo (ex.: "coloca 9 dias de prazo"), chame preparar_prazo com o anúncio da conversa. Não crie ação informativa na Caixa para isso e não mande a pessoa ao Seller Centre: o cartão "Confirmar e executar" faz a mudança.`;
 
 // ── Apoio ──
 function lojaDe(S, conta_id) {
@@ -211,6 +217,42 @@ async function prepararPromocao(S, i) {
       linhas: [`Loja: ${loja.nome} (Shopee)`, `Anúncio: ${item_id}`, `Preço: ${faixa}`, campanha.discount_id ? `No desconto "${campanha.nome}" (até ${dataBRT(campanha.fim)})` : `Desconto novo "${campanha.nome}": ${dataBRT(campanha.ini)} até ${dataBRT(campanha.fim)}`, margem != null ? `Margem estimada depois: ${String(margem).replace('.', ',')}%` : null].filter(Boolean),
       margem, aviso, exec: { ...base, ...campanha } };
   }
+  return guardarPlano(S, loja, cliente, plano);
+}
+
+// ── Ferramenta 3: preparar prazo de postagem (não altera nada no marketplace) ──
+async function prepararPrazo(S, i) {
+  if ((S.execucoes || []).length >= MAX_POR_RESPOSTA) throw new Error(`Limite de ${MAX_POR_RESPOSTA} preparos por resposta.`);
+  const { loja, cliente } = lojaDe(S, i.conta_id), t = S.tiops, ml = loja.marketplace === 'ml';
+  const n = Number(i.dias);
+  if (!Number.isInteger(n) || n < 0) throw new Error('Informe dias: número inteiro de dias (0 tira o prazo).');
+  const dias = Prazo.validarDias(loja.marketplace, n === 0 ? null : n);
+  let item_id, titulo, atual;
+  if (ml) {
+    item_id = idItemML(i.item_id); if (!item_id) throw new Error('item_id do ML inválido (ex.: MLB1234567890).');
+    const b = corpo(await t('raw_read', { method: 'GET', path: `/items/${item_id}?attributes=id,title,status,seller_id,sale_terms,shipping`, meliUserId: loja.conta_id }));
+    if (!b || String(b.id || '').toUpperCase() !== item_id) throw new Error('Não consegui ler esse anúncio no Mercado Livre.');
+    if (b.seller_id != null && String(b.seller_id) !== String(loja.conta_id)) throw new Error('Esse anúncio não é desta conta do Mercado Livre.');
+    if (b.shipping?.logistic_type === 'fulfillment') throw new Error('O anúncio está no Full, e o Mercado Livre não aceita prazo nele.');
+    titulo = limpa(b.title, 70); atual = Prazo.prazoML(b);
+  } else {
+    item_id = idNum(i.item_id); if (!item_id) throw new Error('item_id da Shopee inválido.');
+    const d = corpo(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_base_info?item_id_list=${item_id}`, marketplace: 'shopee', shopId: loja.conta_id }));
+    const b = (d?.item_list || []).find(x => String(x?.item_id) === item_id);
+    if (!b) throw new Error('Não consegui ler esse anúncio na Shopee.');
+    if (b.item_status && b.item_status !== 'NORMAL') throw new Error('O anúncio não está ativo na Shopee.');
+    titulo = limpa(b.item_name, 70); atual = Prazo.prazoShopee(b);
+  }
+  if (atual === dias) throw new Error(dias ? `O anúncio já está com ${dias} dias de prazo. Nada a fazer.` : 'O anúncio já está sem prazo. Nada a fazer.');
+  const txt = d => d ? `${d} dias${ml ? '' : ' (pré-venda)'}` : 'sem prazo';
+  const plano = { tipo: 'prazo', titulo: `${dias ? `Prazo de ${dias} dias` : 'Tirar o prazo'} em ${titulo}`,
+    linhas: [`Loja: ${loja.nome} (${ml ? 'Mercado Livre' : 'Shopee'})`, `Anúncio: ${item_id}`, `Prazo de postagem: ${txt(atual)} → ${txt(dias)}`],
+    margem: null, aviso: dias && !ml ? 'Com pré-venda a Shopee mostra o prazo maior ao comprador e pode limitar quantos anúncios da loja ficam em pré-venda.' : null,
+    exec: { mkt: loja.marketplace, conta: loja.conta_id, item_id, dias, anterior: atual } };
+  return guardarPlano(S, loja, cliente, plano);
+}
+
+async function guardarPlano(S, loja, cliente, plano) {
   const agora = Date.now(), id = `${agora.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const registro = { ...plano, id, uid: S.uid, usuario: S.usuario, status: 'pendente', cliente: cliente.nome, conta_id: loja.conta_id, marketplace: loja.marketplace, conversa_id: S.conversaId || null, criado_em: new Date(agora).toISOString(), expira_em: new Date(agora + VALIDADE_MS).toISOString() };
   await salvar(S.sbUpsert, registro);
@@ -256,6 +298,14 @@ async function executarShopee(t, e) {
   return { ok: false, texto: r?.mensagem || 'A Shopee não confirmou a inclusão.' };
 }
 
+// Mesmo fluxo da tela Prazo de despacho: grava e relê o anúncio.
+async function executarPrazo(t, e) {
+  const { resultados } = await Prazo.aplicar(t, { mkt: e.mkt, conta: e.conta, itens: [{ id: e.item_id, dias: e.dias }] });
+  const x = resultados?.[0];
+  if (x?.ok) return { ok: true, texto: e.dias ? `Prazo de ${e.dias} dias gravado e conferido no anúncio.` : 'Prazo retirado e conferido no anúncio.' };
+  return { ok: false, texto: `Não mudou o prazo: ${x?.erro || 'o canal não confirmou'}.` };
+}
+
 // deps: { t, sbSelect, sbUpsert, sbPatch, registrar }
 async function executar(deps, uid, id) {
   const r = await ler(deps.sbSelect, uid, id);
@@ -264,7 +314,7 @@ async function executar(deps, uid, id) {
   if (Date.parse(r.expira_em) < Date.now()) { await salvar(deps.sbUpsert, { ...r, status: 'expirada' }); return { ok: false, status: 410, texto: 'Passaram 30 minutos e os preços podem ter mudado. Peça ao Tim para preparar de novo.' }; }
   if (!(await reservar(deps.sbPatch, r))) return { ok: false, status: 409, texto: 'Esta execução já foi iniciada.' };
   let resultado;
-  try { resultado = r.tipo === 'ml_promocao' ? await executarML(deps.t, r.exec) : await executarShopee(deps.t, r.exec); }
+  try { resultado = r.tipo === 'prazo' ? await executarPrazo(deps.t, r.exec) : r.tipo === 'ml_promocao' ? await executarML(deps.t, r.exec) : await executarShopee(deps.t, r.exec); }
   catch (e) { resultado = { ok: false, texto: (r.tipo === 'ml_promocao' ? 'Não aplicou: ' + PromoML.explicarErro(e.message, r.exec.promo, r.exec.preco, R) : 'Não aplicou: ' + String(e.message || e)).slice(0, 400) }; }
   const final = { ...r, status: resultado.ok ? 'executada' : 'falhou', resultado, concluido_em: new Date().toISOString() };
   await salvar(deps.sbUpsert, final).catch(() => {});
@@ -281,8 +331,8 @@ async function cancelar(deps, uid, id) {
 // Linha de auditoria em glr_agente_log (aparece no histórico dos agentes e nos Resultados).
 const logDe = r => ({ conta_id: r.conta_id, cliente_nome: r.cliente, tipo: 'decisao', titulo: `Tim: ${r.titulo}`.slice(0, 200),
   explicacao: `${r.linhas.join(' · ')}. ${r.resultado.texto} (pedido no chat por ${r.usuario}, confirmado na tela)`.slice(0, 1500),
-  dados: { via: 'tim', execucao_id: r.id, tipo: r.tipo, marketplace: r.marketplace, item_id: r.exec.item_id, preco: r.exec.preco ?? null, margem: r.margem ?? null, ok: r.resultado.ok },
+  dados: { via: 'tim', execucao_id: r.id, tipo: r.tipo, marketplace: r.marketplace, item_id: r.exec.item_id, preco: r.exec.preco ?? null, ...(r.tipo === 'prazo' ? { dias: r.exec.dias, dias_antes: r.exec.anterior } : {}), margem: r.margem ?? null, ok: r.resultado.ok },
   resultado: r.resultado.ok ? 'executado' : 'so_alerta', origem: 'analista' });
 
-module.exports = { TOOLS, GUIA, EXEC: { promocoes_disponiveis: promocoesDisponiveis, preparar_promocao: prepararPromocao }, ROTULO: { promocoes_disponiveis: 'promoções do anúncio', preparar_promocao: 'execução preparada' },
+module.exports = { TOOLS, GUIA, EXEC: { promocoes_disponiveis: promocoesDisponiveis, preparar_promocao: prepararPromocao, preparar_prazo: prepararPrazo }, ROTULO: { promocoes_disponiveis: 'promoções do anúncio', preparar_promocao: 'execução preparada', preparar_prazo: 'prazo preparado' },
   executar, cancelar, logDe, margemApos, PISO_MARGEM, VALIDADE_MS };

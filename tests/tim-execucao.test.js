@@ -94,3 +94,34 @@ test('Shopee: prepara inclusão em desconto existente com todas as variações',
   assert.deepEqual(salvo.exec.modelos.map(m => m.preco_centavos), [18000, 19800]);
   assert.equal(salvo.exec.discount_id, 77);
 });
+
+test('Shopee: prepara prazo de 9 dias (pré-venda) e só grava no confirmar, relendo o anúncio', async () => {
+  const chamadas = [];
+  let pre = { is_pre_order: false, days_to_ship: 2 };
+  const t = async (a, q) => {
+    chamadas.push(a + ':' + (q.path || '').split('?')[0]);
+    if (a === 'raw_read') return { data: { response: { item_list: [{ item_id: 58224537615, item_name: 'Armário Multiuso', item_status: 'NORMAL', pre_order: pre }] } } };
+    if (a === 'raw_write') { assert.deepEqual(q.body, { item_id: 58224537615, pre_order: { is_pre_order: true, days_to_ship: 9 } }); pre = q.body.pre_order; return { data: { response: {} } }; }
+    throw new Error('inesperado ' + a);
+  };
+  const db = banco();
+  const S = { carteira, foco: null, tiops: t, uid: 'u1', usuario: 'a@glr', ...db };
+  const r = await tim.EXEC.preparar_prazo(S, { conta_id: '1784778033', item_id: '58224537615', dias: 9 });
+  assert.equal(r.ok, true);
+  assert.ok(!chamadas.some(c => c.startsWith('raw_write')), 'preparar não pode gravar');
+  assert.match(S.execucoes[0].linhas.join(' '), /sem prazo → 9 dias/);
+  const ex = await tim.executar({ t, ...db }, 'u1', S.execucoes[0].id);
+  assert.equal(ex.ok, true, ex.texto);
+  assert.match(ex.texto, /9 dias gravado e conferido/);
+  assert.equal(tim.logDe(ex.plano).dados.dias, 9);
+  const de2 = await tim.executar({ t, ...db }, 'u1', S.execucoes[0].id);
+  assert.equal(de2.status, 409);
+});
+
+test('prazo: recusa fora da faixa, anúncio no Full e loja de outro cliente', async () => {
+  const t = async (a, q) => ({ data: { id: 'MLB1234567890', title: 'Mesa', seller_id: 3295870160, shipping: { logistic_type: 'fulfillment' }, sale_terms: [] } });
+  const S = { carteira, foco: carteira[0], tiops: t, uid: 'u1', usuario: 'a@glr', ...banco() };
+  await assert.rejects(tim.EXEC.preparar_prazo(S, { conta_id: '1784778033', item_id: '123456', dias: 31 }), /1 a 30 dias/);
+  await assert.rejects(tim.EXEC.preparar_prazo(S, { conta_id: '3295870160', item_id: 'MLB1234567890', dias: 10 }), /Full/);
+  await assert.rejects(tim.EXEC.preparar_prazo(S, { conta_id: '999', item_id: 'MLB1234567890', dias: 10 }), /não é do cliente/);
+});
