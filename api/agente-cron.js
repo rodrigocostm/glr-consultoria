@@ -65,6 +65,7 @@ async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
   return { ...d, confirmacao_execucao };
 }
 const fiscalZion = () => comandoZion.criarFiscal({ sbSelect, sbInsert, lerSinais });
+const central = require('./_central');
 async function lerSinais(mkt, conta) {
   const rows = await sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=in.(sinais,promocoes,reputacao,qualidade)&select=recurso,cursor`).catch(() => []);
   const c = rows.find(r => r.recurso === 'sinais')?.cursor;
@@ -877,6 +878,11 @@ module.exports = async function handler(req, res) {
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
 
+  // ?rodada=central — refaz agora o retrato da carteira da Central de operação (só lê a base e grava o retrato)
+  if (req.query?.rodada === 'central') {
+    try { return res.status(200).json({ ok: true, ...(await atualizarCentral()) }); } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
+
   // ?rodada=autonomia — recalcula os níveis de autonomia pelo resultado medido (não mexe em campanha)
   if (req.query?.rodada === 'autonomia') {
     try { return res.status(200).json({ ok: true, ...(await avaliarAutonomia()) }); } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
@@ -924,7 +930,7 @@ module.exports = async function handler(req, res) {
         .then(() => fetch(`${base}/api/agente-cron?conta_id=${encodeURIComponent(cfg.conta_id)}&fundo=1`, { headers: secret ? { authorization: `Bearer ${secret}` } : {} }))
         .then(r => ({ conta_id: cfg.conta_id, marketplace: 'ml', disparada: r.status }))
         .catch(e => ({ conta_id: cfg.conta_id, marketplace: 'ml', erro: e.message }));
-      waitUntil((rodada === 'completa' ? avaliarAutonomia().catch(e => console.error('[autonomia]', e)).then(() => atualizarPilotoLucro().catch(e => console.error('[piloto-lucro]', e))).then(() => promocoesPelaMeta(mcApiKey).catch(e => console.error('[promo-meta]', e))) : Promise.resolve()).then(() => Promise.all(configs.map(cfg => ehML(cfg)
+      waitUntil((rodada === 'completa' ? avaliarAutonomia().catch(e => console.error('[autonomia]', e)).then(() => atualizarPilotoLucro().catch(e => console.error('[piloto-lucro]', e))).then(() => atualizarCentral().catch(e => console.error('[central]', e))).then(() => promocoesPelaMeta(mcApiKey).catch(e => console.error('[promo-meta]', e))) : Promise.resolve()).then(() => Promise.all(configs.map(cfg => ehML(cfg)
         ? dispararML(cfg)
         : rodada === 'completa'
           ? processarConta(cfg, mcApiKey, anthropicKey, ontem, dataBRT(Math.max(1, cfg.regra_pausa_dias || 3)))
@@ -1213,6 +1219,32 @@ async function atualizarPilotoLucro() {
     feitos.push({ cliente: cli, lucro: cursor.lucro, modo: cursor.agentes.ads.modo });
   }
   return { clientes: feitos.length, feitos };
+}
+
+// Central de operação: retrato da carteira inteira (api/_central.js). Só lê a
+// base (e a margem calculada no banco por glr_central_margens) e grava
+// glr_sync_estado sistema/central/carteira, que a tela lê.
+async function atualizarCentral() {
+  const chaves = ['glr_clientes', 'glr_gestores', 'glr_metas', 'glr_metas_tacos', 'glr_mc_vinculos', 'glr_tarefas', 'glr_contratos', 'glr_autonomia_auto', 'glr_piloto_lucro'];
+  const [clientes, gestores, metas, tetos, vinc, tarefas, contratos, autonomia, pilotoDoc] = await Promise.all(chaves.map(k => lerStorage(k).catch(() => null)));
+  const { dia: hoje } = agoraBRT();
+  const ontem = dataBRT(1).iso, ini = ontem.slice(0, 8) + '01';
+  const desde = new Date(`${ini}T00:00:00-03:00`).toISOString(), ate = new Date(`${hoje}T00:00:00-03:00`).toISOString();
+  const pagina = async (tabela, qs) => { const out = []; for (let off = 0; off < 20000; off += 1000) { const pg = await sbSelect(tabela, `${qs}&limit=1000&offset=${off}`); out.push(...pg); if (pg.length < 1000) break; } return out; };
+  const rpc = await fetch(`${SUPABASE_URL}/rest/v1/rpc/glr_central_margens`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }, body: JSON.stringify({ p_desde: desde, p_ate: ate }) });
+  if (!rpc.ok) throw new Error(`margens da central: HTTP ${rpc.status} ${(await rpc.text().catch(() => '')).slice(0, 200)}`);
+  const [margens, resumos, sinais, logsRaw, pilotos] = await Promise.all([
+    rpc.json(),
+    pagina('glr_sync_estado', 'recurso=eq.resumo&select=conta_id,dias:cursor->dias&order=conta_id'),
+    pagina('glr_sync_estado', 'recurso=eq.sinais&select=conta_id,marketplace,itens:cursor->itens&order=conta_id'),
+    pagina('glr_agente_log', `tipo=eq.decisao&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.parse(desde) - 7 * 864e5).toISOString())}&dados->medicao->>veredito=not.is.null&select=conta_id,titulo,medicao:dados->medicao,origem:dados->origem&order=criado_em`),
+    sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.piloto_lucro&select=conta_id,cursor').catch(() => []),
+  ]);
+  const logs = logsRaw.map(l => ({ conta_id: l.conta_id, titulo: l.titulo, dados: { medicao: l.medicao, origem: l.origem } }));
+  const pilotoEstados = Object.fromEntries((pilotos || []).map(r => [String(r.conta_id).replace(/^piloto:/, ''), r.cursor || {}]));
+  const cursor = central.montarCarteira({ clientes, gestores, metas, tetos, vinc, resumos, margens, sinais, logs, tarefas, contratos, autonomia, pilotoDoc, pilotoEstados, hoje });
+  await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: 'central', recurso: 'carteira', cursor, ultimo_sucesso: new Date().toISOString() }, 'marketplace,conta_id,recurso');
+  return { clientes: cursor.clientes.length, periodo: cursor.periodo, tot: cursor.tot };
 }
 
 // ── Situação da meta do cliente: o que todos os agentes leem ──
