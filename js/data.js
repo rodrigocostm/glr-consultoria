@@ -333,6 +333,96 @@ GLR.tarefaInserida = (t, agora = new Date()) => {
   };
 };
 
+// ---- Cliente e tipo da tarefa pelo título ----
+// Os gestores escrevem o cliente só no título ("Otimização ADS Shopee Tridico",
+// "projeçao casad", "Rc - 9 Anuncios"). Sem cliente na tarefa nada é medido por
+// cliente. Aqui o sistema reconhece o cliente e o tipo pelo texto, sem inventar:
+// com dois clientes empatados ou nenhum, devolve null.
+const _TF_PARADA = new Set(['e', 'de', 'da', 'do', 'das', 'dos', 'a', 'o']);
+const _TF_GENERICO = new Set(['moveis', 'movei', 'loja', 'shop', 'store', 'pool', 'shopee', 'agricola', 'calcado', 'decoracoe', 'decoracao', 'tapecaria', 'grupo']);
+const _tfTokens = txt => String(txt || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+  .replace(/(\w)&(\w)/g, '$1$2').replace(/[^a-z0-9]+/g, ' ').trim().split(' ')
+  .filter(w => w && !_TF_PARADA.has(w)).map(w => w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w);
+// Erro de digitação de 1 letra em palavra longa ("Pestillo" = "Pestilio", "Ominimix" = "Ominimixx").
+function _tfUmaLetra(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0, j = 0, erros = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++erros > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return erros + (a.length - i) + (b.length - j) <= 1;
+}
+const _tfIgual = (t, k) => t === k || (k.length >= 6 && t.length >= 6 && t.slice(0, 2) === k.slice(0, 2) && _tfUmaLetra(t, k));
+// Palavras comuns demais para identificar um cliente sozinhas.
+const _TF_COMUM = new Set(['full', 'decor', 'home', 'casa', 'compra', 'comprador', 'meu', 'toque', 'madeira', 'mai', 'doce', 'festa', 'rei', 'obra', 'lar', 'loft', 'jardim', 'mega', 'facil', 'star', 'cristal', 'espelho', 'steel', 'encanto', 'colchoe', 'agricola', 'ello', 'store', 'pool']);
+function _tfContem(tt, kk) {
+  for (let i = 0; i + kk.length <= tt.length; i++) if (kk.every((k, j) => _tfIgual(tt[i + j], k))) return true;
+  // nome junto escrito separado ou ao contrário ("Lojas 3 B" = "Lojas 3B", "casad" = "CASA D")
+  if (kk.length === 1) for (let i = 0; i < tt.length; i++) for (let n = 2; n <= 3 && i + n <= tt.length; n++) if (_tfIgual(tt.slice(i, i + n).join(''), kk[0])) return true;
+  return false;
+}
+GLR.clienteDaTarefa = (titulo, clientes = GLR.clientes) => {
+  const tt = _tfTokens(titulo);
+  if (!tt.length) return null;
+  const juntos = new Set(tt);
+  const nomes = (clientes || []).map(c => _tfTokens(c && c.nome));
+  // palavra que só um cliente tem no nome ("colina" = MHF COLINA, "rafa" = LD - Rafa)
+  const usos = {};
+  nomes.forEach(n => new Set(n).forEach(w => { usos[w] = (usos[w] || 0) + 1; }));
+  let melhor = null, nota = 0, empate = false;
+  (clientes || []).forEach((c, ci) => {
+    const nome = nomes[ci];
+    if (!nome.length) return;
+    const red = nome.filter(w => !_TF_GENERICO.has(w));
+    const chaves = [nome, red.length ? red : null, [nome.join('')], red.length ? [red.join('')] : null].filter(Boolean);
+    if (nome.length > 1) nome.forEach(w => { if (w.length >= 3 && usos[w] === 1 && !_TF_GENERICO.has(w) && !_TF_COMUM.has(w) && !/^\d+$/.test(w)) chaves.push([w]); });
+    let n = 0;
+    for (const k of chaves) {
+      const tam = k.join('').length;
+      if (tam < 2 || tam <= n) continue;
+      if (tam === 2 ? (k.length === 1 && juntos.has(k[0])) : _tfContem(tt, k)) n = tam;
+    }
+    if (!n) return;
+    if (n > nota) { melhor = c; nota = n; empate = false; } else if (n === nota && melhor !== c) empate = true;
+  });
+  return melhor && !empate ? melhor : null;
+};
+GLR.TIPOS_TAREFA = [
+  ['Projeção', /\bproje/],
+  ['ADS', /\bads\b|campanha/],
+  ['Promoção', /promo|oferta|desconto|cupom/],
+  ['Anúncios', /anunci|dobrar|replicar|migr|duplicar|catalog|subir (?:os |as )?produt/],
+  ['Preço e custo', /precif|custo|preco|reajust|\d+ ?%/],
+  ['Estoque', /estoque/],
+  ['Prazo', /\bprazo/],
+  ['Reunião', /reun|reuin|treinamento/],
+  ['Queda de vendas', /queda|recuperar venda|parou de vender/],
+  ['Etiquetas', /etiqueta|\bet\b/],
+  ['Chamado e conta', /chamado|vincul|acesso|cnpj|conta nova|reconect|associar|upseller|nota|\bnf|ncm|fiscal|bling/],
+];
+GLR.tipoDaTarefa = (titulo) => {
+  const t = String(titulo || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const achado = GLR.TIPOS_TAREFA.find(([, re]) => re.test(t));
+  return achado ? achado[0] : null;
+};
+// Preenche cliente e categoria só onde a tarefa ainda está como "Interno" (o que o
+// gestor escolheu à mão nunca é trocado). Devolve true se mudou algo.
+GLR.completarTarefa = (t, clientes = GLR.clientes) => {
+  if (!t) return false;
+  let mudou = false;
+  if ((!t.cliente || t.cliente === 'Interno') && !t.clienteId) {
+    const c = GLR.clienteDaTarefa(t.titulo, clientes);
+    if (c) { t.cliente = c.nome; t.clienteId = c.id; mudou = true; }
+  }
+  if (!t.categoria || t.categoria === 'Interno') {
+    const tipo = GLR.tipoDaTarefa(t.titulo);
+    if (tipo) { t.categoria = tipo; mudou = true; }
+  }
+  return mudou;
+};
+
 // ---- Log de alterações (auditoria) ----
 // Registro genérico de "quem mudou o quê" — usado hoje pela tela de
 // Integrações (API key, vínculos, apelidos, alíquotas, importações), mas

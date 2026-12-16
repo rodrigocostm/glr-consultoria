@@ -1,0 +1,61 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+require('../js/pages-prazo-despacho.js');
+const { planejar, guardarAnteriores } = globalThis.GLRPrazo;
+const mod = require('../api/_prazo-despacho');
+
+const itens = [
+  { id: 'A', titulo: 'a', prazo: null },
+  { id: 'B', titulo: 'b', prazo: 3 },
+  { id: 'C', titulo: 'c', prazo: 10 },
+  { id: 'F', titulo: 'full', prazo: null, full: true },
+];
+
+test('pôr prazo pula o Full e o que já está no prazo', () => {
+  assert.deepEqual(planejar(itens, 'por', 10).map(x => [x.id, x.de, x.dias]), [['A', null, 10], ['B', 3, 10]]);
+});
+test('tirar prazo só mexe em quem tem prazo', () => {
+  assert.deepEqual(planejar(itens, 'tirar').map(x => x.id), ['B', 'C']);
+});
+test('voltar usa o prazo guardado e ignora anúncio sem registro', () => {
+  const g = { A: null, B: 3 };
+  const agora = [{ id: 'A', prazo: 10 }, { id: 'B', prazo: 10 }, { id: 'Z', prazo: 10 }];
+  assert.deepEqual(planejar(agora, 'voltar', null, g).map(x => [x.id, x.dias]), [['A', null], ['B', 3]]);
+  assert.deepEqual(planejar(agora, 'voltar', null, null), []);
+});
+test('guardar não troca o prazo original na segunda aplicação', () => {
+  const g1 = guardarAnteriores({}, planejar(itens, 'por', 10));
+  assert.deepEqual(g1, { A: null, B: 3 });
+  const depois = [{ id: 'A', prazo: 10 }, { id: 'B', prazo: 10 }];
+  const g2 = guardarAnteriores(g1, planejar(depois, 'por', 15));
+  assert.deepEqual(g2, { A: null, B: 3 });
+});
+test('leitura do prazo no ML e na Shopee', () => {
+  assert.equal(mod.prazoML({ sale_terms: [{ id: 'WARRANTY_TIME', value_name: '3 meses' }, { id: 'MANUFACTURING_TIME', value_name: '15 dias' }] }), 15);
+  assert.equal(mod.prazoML({ sale_terms: [] }), null);
+  assert.equal(mod.prazoShopee({ pre_order: { is_pre_order: false, days_to_ship: 2 } }), null);
+  assert.equal(mod.prazoShopee({ pre_order: { is_pre_order: true, days_to_ship: 7 } }), 7);
+});
+test('limites de dias', () => {
+  assert.throws(() => mod.validarDias('ml', 46));
+  assert.throws(() => mod.validarDias('shopee', 0));
+  assert.equal(mod.validarDias('ml', null), null);
+});
+test('aplicar no ML mantém os outros termos e confere depois', async () => {
+  const chamadas = [];
+  let prazo = null;
+  const t = async (a, q) => {
+    chamadas.push([a, q]);
+    if (a === 'raw_read') return { id: 'MLB1234567', sale_terms: [{ id: 'WARRANTY_TYPE', value_id: '2230279', value_name: 'Garantia de fábrica' }, ...(prazo ? [{ id: 'MANUFACTURING_TIME', value_name: `${prazo} dias` }] : [])], shipping: { logistic_type: 'xd_drop_off' } };
+    if (a === 'raw_write') { prazo = 8; return { id: 'MLB1234567' }; }
+  };
+  const r = await mod.aplicar(t, { mkt: 'ml', conta: '123', itens: [{ id: 'MLB1234567', dias: 8 }] });
+  assert.deepEqual(r.resultados, [{ id: 'MLB1234567', ok: true, prazo: 8 }]);
+  const corpo = chamadas.find(c => c[0] === 'raw_write')[1].body;
+  assert.deepEqual(corpo.sale_terms, [{ id: 'WARRANTY_TYPE', value_id: '2230279' }, { id: 'MANUFACTURING_TIME', value_name: '8 dias' }]);
+});
+test('aplicar diz erro quando o canal não mostra o prazo novo', async () => {
+  const t = async (a) => a === 'raw_read' ? { response: { item_list: [{ pre_order: { is_pre_order: false, days_to_ship: 2 } }] } } : { response: {} };
+  const r = await mod.aplicar(t, { mkt: 'shopee', conta: '999', itens: [{ id: '123456', dias: 7 }] });
+  assert.match(r.resultados[0].erro, /não mostrou o prazo novo/);
+});

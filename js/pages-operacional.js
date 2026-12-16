@@ -43,9 +43,12 @@ const TAREFA_PRIORIDADE = {
 Router.register('tarefas', (params, el) => {
   let filtroResp   = '';
   let filtroStatus = '';
+  let filtroCliente = '';
+  let filtroTipo   = '';
   let semanaOffset = 0;
   let recemCriada = null; // tarefa criada agora fica no topo até sair da página
   const hoje = hojeISO();
+  const clientesOrdenados = [...(GLR.clientes || [])].sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
 
   function semanaRange(offset) {
     const d = new Date();
@@ -61,6 +64,8 @@ Router.register('tarefas', (params, el) => {
     return GLR.tarefas.filter(t => {
       if (filtroResp   && t.responsavel !== filtroResp) return false;
       if (filtroStatus && (t.status || 'pendente') !== filtroStatus) return false;
+      if (filtroCliente && String(t.clienteId ?? '') !== filtroCliente) return false;
+      if (filtroTipo && (t.categoria || 'Interno') !== filtroTipo) return false;
       return true;
     }).sort((a, b) => {
       if (a.id === recemCriada || b.id === recemCriada) return a.id === recemCriada ? -1 : 1;
@@ -104,7 +109,15 @@ Router.register('tarefas', (params, el) => {
       <td style="padding:8px 10px;min-width:220px;">
         <input value="${(t.titulo || '').replace(/"/g,'&quot;')}" onblur="_tarefaSetCampo(${t.id},'titulo',this.value)"
           style="width:100%;background:transparent;border:none;color:${concluida?'var(--text-muted)':'var(--text-primary)'};font-size:13px;font-weight:600;padding:4px 2px;${concluida?'text-decoration:line-through;':''}">
-        ${t.cliente && t.cliente !== 'Interno' ? `<div style="font-size:10.5px;color:var(--text-muted);margin:0 0 0 4px;">${t.cliente}</div>` : ''}
+        <div style="display:flex;align-items:center;gap:6px;margin:0 0 0 2px;">
+          <select onchange="_tarefaSetCliente(${t.id},this.value)" title="Cliente da tarefa"
+            style="max-width:170px;background:transparent;border:none;color:${t.clienteId ? 'var(--text-secondary)' : 'var(--text-muted)'};font-size:10.5px;padding:0;cursor:pointer;">
+            <option value="">${t.clienteId ? 'Interno' : 'Sem cliente'}</option>
+            ${clientesOrdenados.map(c => `<option value="${c.id}" ${String(t.clienteId) === String(c.id) ? 'selected' : ''}>${c.nome}</option>`).join('')}
+          </select>
+          ${t.auto ? `<span title="Criada pelo sistema com os dados da semana" style="font-size:10px;font-weight:700;color:var(--accent-light);">automática</span>` : ''}
+          ${t.categoria && t.categoria !== 'Interno' ? `<span style="font-size:10px;font-weight:600;color:var(--text-muted);background:var(--bg-base);border:1px solid var(--border);border-radius:99px;padding:0 7px;">${t.categoria}</span>` : ''}
+        </div>
       </td>
       <td style="padding:8px 6px;text-align:center;">${avatarCell(t)}</td>
       <td style="padding:8px 6px;min-width:130px;">
@@ -168,8 +181,24 @@ Router.register('tarefas', (params, el) => {
       </div>`;
   }
 
+  // Tarefas antigas com o cliente só no título: o sistema reconhece e o gestor confirma.
+  function aCompletar() {
+    return GLR.tarefas.filter(t => GLR.completarTarefa({ ...t }));
+  }
+  function renderAviso() {
+    const n = aCompletar().length;
+    const box = document.getElementById('tarefas-aviso-cliente');
+    if (!box) return;
+    box.style.display = n ? '' : 'none';
+    box.innerHTML = n ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div style="font-size:12.5px;color:var(--text-secondary);">${n} tarefa${n !== 1 ? 's têm' : ' tem'} o cliente ou o tipo só no título. Preenchendo, dá para filtrar e medir por cliente.</div>
+        <button class="btn btn-sm btn-primary" onclick="_tarefaCompletarTodas()">Preencher cliente e tipo</button>
+      </div>` : '';
+  }
+
   function renderTudo() {
     const lista = tarefasFiltradas();
+    renderAviso();
     document.getElementById('tarefas-tbody').innerHTML = lista.map(renderLinha).join('') + `
       <tr>
         <td colspan="9" style="padding:10px 14px;">
@@ -194,6 +223,7 @@ Router.register('tarefas', (params, el) => {
     </div>
 
     <div class="card" style="padding:16px 20px;margin-bottom:16px;" id="tarefas-semana-bar"></div>
+    <div class="card" style="padding:12px 20px;margin-bottom:16px;display:none;" id="tarefas-aviso-cliente"></div>
 
     <div class="filters">
       <select class="filter-select" id="tf-filter-resp" onchange="_tarefaFiltrar()">
@@ -203,6 +233,14 @@ Router.register('tarefas', (params, el) => {
       <select class="filter-select" id="tf-filter-status" onchange="_tarefaFiltrar()">
         <option value="">Todos os status</option>
         ${Object.entries(TAREFA_STATUS).map(([k,v]) => `<option value="${k}">${v.label}</option>`).join('')}
+      </select>
+      <select class="filter-select" id="tf-filter-cliente" onchange="_tarefaFiltrar()">
+        <option value="">Todos os clientes</option>
+        ${clientesOrdenados.map(c => `<option value="${c.id}">${c.nome}</option>`).join('')}
+      </select>
+      <select class="filter-select" id="tf-filter-tipo" onchange="_tarefaFiltrar()">
+        <option value="">Todos os tipos</option>
+        ${[...GLR.TIPOS_TAREFA.map(x => x[0]), 'Interno'].map(k => `<option value="${k}">${k === 'Interno' ? 'Sem tipo' : k}</option>`).join('')}
       </select>
     </div>
 
@@ -231,9 +269,27 @@ Router.register('tarefas', (params, el) => {
   window._tarefaSetCampo = (id, campo, valor) => {
     const t = GLR.tarefas.find(x => x.id === id);
     if (!t) return;
+    if (t[campo] === valor) return;
     t[campo] = valor;
+    if (campo === 'titulo') GLR.completarTarefa(t);
     salvarTarefas();
     renderTudo();
+  };
+  window._tarefaSetCliente = (id, cid) => {
+    const t = GLR.tarefas.find(x => x.id === id);
+    if (!t) return;
+    const c = GLR.clientes.find(x => String(x.id) === String(cid));
+    t.cliente = c ? c.nome : 'Interno';
+    t.clienteId = c ? c.id : null;
+    salvarTarefas();
+    renderTudo();
+  };
+  window._tarefaCompletarTodas = () => {
+    let n = 0;
+    GLR.tarefas.forEach(t => { if (GLR.completarTarefa(t)) n++; });
+    if (n) salvarTarefas();
+    renderTudo();
+    if (n && GLR.avisar) GLR.avisar(`${n} tarefa${n !== 1 ? 's' : ''} com cliente e tipo preenchidos. Confira e troque no seletor se algum estiver errado.`, 'sucesso');
   };
   window._tarefaToggleConcluida = (id, marcado) => {
     window._tarefaSetCampo(id, 'status', marcado ? 'concluida' : 'pendente');
@@ -263,6 +319,8 @@ Router.register('tarefas', (params, el) => {
   window._tarefaFiltrar = () => {
     filtroResp   = document.getElementById('tf-filter-resp').value;
     filtroStatus = document.getElementById('tf-filter-status').value;
+    filtroCliente = document.getElementById('tf-filter-cliente').value;
+    filtroTipo   = document.getElementById('tf-filter-tipo').value;
     renderTudo();
   };
 

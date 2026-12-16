@@ -199,7 +199,7 @@ Router.register('copiar-anuncios', (params, el) => {
   async function criarRascunhosDe() {
     const o = contaOrigem(); if (!o || st.criando) return;
     const itens = st.itens.filter(i => st.sel.has(i.id));
-    const destinos = [...st.destinos].map(k => { const [m, id] = k.split(':'); return { mkt: m, conta: id, nome: nomeConta(m, id) }; }).filter(d => !(d.mkt === o.mkt && d.conta === o.id));
+    const destinos = [...st.destinos].map(k => { const [m, id] = k.split(':'); return { mkt: m, conta: id, nome: nomeConta(m, id) }; }).filter(d => !(d.mkt === o.mkt && d.conta === o.id) || o.mkt === 'ml');
     if (!itens.length || !destinos.length) return;
     const op = { ajuste: st.ajuste, estoque: st.estoqueModo === 'fixo' ? (st.estoqueFixo || '0') : 'origem' };
     st.criando = { total: itens.length * destinos.length, feitos: 0, erros: [] }; render();
@@ -216,6 +216,9 @@ Router.register('copiar-anuncios', (params, el) => {
       for (const d of destinos) {
         const m = d.mkt, mesmo = m === prod.mkt;
         const estado = C.paraEstado(prod, m, op), cn = estado.canal[m];
+        // "Dobrar anúncio" no ML: na mesma conta a cópia sai no outro tipo (Clássico ↔ Premium).
+        const duplicar = m === 'ml' && o.mkt === 'ml' && String(d.conta) === String(o.id);
+        if (duplicar) cn.tipo = C.tipoOposto(prod.tipoML);
         let aviso = '';
         try {
           const cat = mesmo && prod.categoria.id ? { id: prod.categoria.id, nome: prod.categoria.nome || `Categoria ${prod.categoria.id}` } : await sugerirCategoria(m, d.conta, prod);
@@ -232,7 +235,7 @@ Router.register('copiar-anuncios', (params, el) => {
           id: `cp${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, criado: Date.now(), status: 'rascunho',
           origem: { mkt: o.mkt, conta: o.id, contaNome: nomeConta(o.mkt, o.id), itemId: prod.itemId, titulo: prod.titulo, capa: prod.fotos[0] || item.imagem || '', link: prod.link || '' },
           destino: { mkt: m, conta: d.conta, contaNome: d.nome },
-          estado, catSugerida: !mesmo, pend: pend.map(x => ({ t: x.t, leve: !!x.leve })), aviso,
+          estado, catSugerida: !mesmo, pend: pend.map(x => ({ t: x.t, leve: !!x.leve })), aviso: duplicar ? [`Duplicado na mesma conta como ${cn.tipo === 'gold_pro' ? 'Premium' : 'Clássico'}.`, aviso].filter(Boolean).join(' ') : aviso,
         };
         // Não substitui uma cópia inconclusiva da mesma origem para o mesmo destino.
         const mesma = x => x.origem.mkt === reg.origem.mkt && String(x.origem.conta) === String(reg.origem.conta) && x.origem.itemId === reg.origem.itemId && x.destino.mkt === m && String(x.destino.conta) === String(d.conta);
@@ -340,11 +343,13 @@ Router.register('copiar-anuncios', (params, el) => {
   function telaDestino(o) {
     const cliO = GLR.ctx?.clienteDaConta?.(o.mkt, o.id) || '';
     const mesmoCli = c => cliO && GLR.ctx.clienteDaConta(c.mkt, c.id) === cliO;
-    const caixa = c => { const k = `${c.mkt}:${c.id}`, eu = c.mkt === o.mkt && c.id === o.id; return `<label class="cp-conta${st.destinos.has(k) ? ' on' : ''}${eu ? ' off' : ''}"><input type="checkbox" ${eu ? 'disabled' : ''} ${st.destinos.has(k) ? 'checked' : ''} onchange="_cp.destino('${h(k)}',this.checked)">${h(c.nome)}${eu ? ' <em>(origem)</em>' : ''}</label>`; };
+    // Mesma conta só no Mercado Livre ("dobrar": a cópia sai no outro tipo, Clássico ↔ Premium).
+    // Na Shopee e no TikTok anúncio repetido na mesma loja é proibido.
+    const caixa = c => { const k = `${c.mkt}:${c.id}`, eu = c.mkt === o.mkt && c.id === o.id, dobra = eu && c.mkt === 'ml', off = eu && !dobra; return `<label class="cp-conta${st.destinos.has(k) ? ' on' : ''}${off ? ' off' : ''}"><input type="checkbox" ${off ? 'disabled' : ''} ${st.destinos.has(k) ? 'checked' : ''} onchange="_cp.destino('${h(k)}',this.checked)">${h(c.nome)}${dobra ? ' <em>(mesma conta: dobrar no outro tipo, Clássico ↔ Premium)</em>' : eu ? ' <em>(origem)</em>' : ''}</label>`; };
     const col = m => { const l = st.contas.filter(c => c.mkt === m).sort((a, b) => (mesmoCli(b) - mesmoCli(a)) || a.nome.localeCompare(b.nome, 'pt-BR'));
       const meus = l.filter(mesmoCli), outros = l.filter(c => !mesmoCli(c));
       return `<div class="cp-col"><h5 style="--c:${COR[m]}">${NOME[m]}${m !== o.mkt ? ' <em>outro canal</em>' : ''}</h5>${meus.map(caixa).join('')}${outros.length ? `<details ${meus.length ? '' : 'open'}><summary>${meus.length ? 'Outras lojas' : 'Lojas'} (${outros.length})</summary>${outros.map(caixa).join('')}</details>` : ''}</div>`; };
-    const n = st.sel.size * [...st.destinos].filter(k => k !== st.origem).length;
+    const n = st.sel.size * [...st.destinos].filter(k => k !== st.origem || o.mkt === 'ml').length;
     const foraCanais = [...new Set(st.contas.filter(c => !c.mkt && FORA[c.mktBruto]).map(c => FORA[c.mktBruto]))];
     return `<section class="cp-destino"><h4>Para quais lojas copiar ${st.sel.size} anúncio(s)?</h4>
       <div class="cp-cols">${['ml', 'shopee', 'tiktok'].map(col).join('')}</div>

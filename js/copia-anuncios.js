@@ -184,6 +184,9 @@
     };
   }
 
+  // Mercado Livre: Clássico (gold_special) ↔ Premium (gold_pro). Outro tipo (grátis etc.) vira Premium.
+  const tipoOposto = t => t === 'gold_pro' ? 'gold_special' : 'gold_pro';
+
   // nomes iguais em português e inglês (a Shopee devolve o nome do campo em inglês)
   const SINONIMOS = [['marca', 'brand'], ['cor', 'color', 'cores', 'colour'], ['material', 'materiais'], ['modelo', 'model'], ['altura', 'height'], ['largura', 'width'],
     ['profundidade', 'depth'], ['comprimento', 'length'], ['peso', 'weight'], ['voltagem', 'voltage', 'tensao'], ['tamanho', 'size'], ['garantia', 'warranty duration', 'tempo de garantia'],
@@ -363,7 +366,7 @@
     gravar(d);
   }
 
-  const api = { K, atualizar, marcarErro, exigeConferencia, textoConferencia, publicarRascunho, fotosOpcoes, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
+  const api = { K, tipoOposto, atualizar, marcarErro, exigeConferencia, textoConferencia, publicarRascunho, fotosOpcoes, TITULO_MAX, FOTOS_MAX, norm, textoPlano, cortarTitulo, deML, deShopee, deTikTok, paraEstado, casarFicha, compactarCanal, ler, gravar, marcarPublicado };
   raiz.GLRCopia = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
