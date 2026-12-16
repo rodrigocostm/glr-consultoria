@@ -167,7 +167,7 @@ Router.register('chat', (params, el) => {
         <div class="ch-topo">
           <button class="ch-menu" onclick="window._chLista()" aria-label="Conversas">☰</button>
           <div class="ch-agentes" role="tablist" aria-label="Com quem conversar">
-            <button role="tab" aria-selected="${!ehAdviser()}" class="${!ehAdviser() ? 'on' : ''}" onclick="window._chAgente('copiloto')">Copiloto das contas</button>
+            <button role="tab" aria-selected="${!ehAdviser()}" class="${!ehAdviser() ? 'on' : ''}" onclick="window._chAgente('copiloto')">Tim · Copiloto das contas</button>
             <button role="tab" aria-selected="${ehAdviser()}" class="${ehAdviser() ? 'on' : ''}" onclick="window._chAgente('adviser')">Adviser · estratégia GLR</button>
           </div>
           <span class="ch-foco">${ehAdviser() ? 'Receita da GLR, contratos, retenção e missões' : nome ? `Falando sobre <b>${h(nome)}</b> <small>· troque no seletor de cliente do topo</small>` : 'Falando sobre <b>a carteira inteira</b> <small>· troque no seletor de cliente do topo</small>'}</span>
