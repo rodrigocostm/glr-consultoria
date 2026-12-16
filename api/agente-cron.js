@@ -817,8 +817,15 @@ module.exports = async function handler(req, res) {
       const slot = `${agoraBRT().dia}-resumo`;
       if (req.query?.agora !== '1' && !(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
       await limparDecisoes().catch(e => console.error('[limpeza]', e)); // o número de pendências do resumo já sai limpo
+      // tarefas automáticas dos gestores (queda de vendas e ADS acima da meta, api/_tarefas-auto.js)
+      waitUntil(require('./_tarefas-auto').gerar({ sbSelect, sbUpsert, lerStorage }).then(r => console.log('[tarefas-auto]', JSON.stringify(r))).catch(e => console.error('[tarefas-auto] falhou', e)));
       return res.status(200).json({ ok: true, rodada: 'resumo', ...(await relatorio.resumoDaManha({ sbSelect })) });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
+  // ?rodada=tarefas — tarefas automáticas dos gestores; roda sozinha com o resumo das 08:00. &simular=1 só lista
+  if (req.query?.rodada === 'tarefas') {
+    try { return res.status(200).json({ ok: true, rodada: 'tarefas', ...(await require('./_tarefas-auto').gerar({ sbSelect, sbUpsert, lerStorage }, req.query?.simular === '1')) }); }
+    catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
   // ?rodada=relatorio — relatório semanal por cliente (segunda 08:00); &cliente_id=X gera só o dele ("Gerar agora" na tela)
   if (req.query?.rodada === 'relatorio') {

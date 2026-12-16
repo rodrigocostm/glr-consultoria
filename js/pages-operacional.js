@@ -115,6 +115,7 @@ Router.register('tarefas', (params, el) => {
             <option value="">${t.clienteId ? 'Interno' : 'Sem cliente'}</option>
             ${clientesOrdenados.map(c => `<option value="${c.id}" ${String(t.clienteId) === String(c.id) ? 'selected' : ''}>${c.nome}</option>`).join('')}
           </select>
+          ${t.auto ? `<span title="Criada pelo sistema com os dados da semana" style="font-size:10px;font-weight:700;color:var(--accent-light);">automática</span>` : ''}
           ${t.categoria && t.categoria !== 'Interno' ? `<span style="font-size:10px;font-weight:600;color:var(--text-muted);background:var(--bg-base);border:1px solid var(--border);border-radius:99px;padding:0 7px;">${t.categoria}</span>` : ''}
         </div>
       </td>
