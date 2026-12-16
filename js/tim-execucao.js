@@ -45,7 +45,7 @@
         ok.onclick = async () => {
           ok.disabled = nao.disabled = true; x.status = 'executando'; pintar();
           try { const r = await chamar({ acao: 'executar', execucao_id: x.id }); x.status = r.status || (r.ok ? 'executada' : 'falhou'); x.resultado = r.texto; }
-          catch (e) { x.status = 'falhou'; x.resultado = 'Não consegui falar com o servidor. Confira na tela de Promoções antes de tentar de novo.'; }
+          catch (e) { x.status = 'falhou'; x.resultado = 'Não consegui falar com o servidor. Confira no anúncio antes de tentar de novo.'; }
           pintar();
         };
         nao.onclick = async () => {
