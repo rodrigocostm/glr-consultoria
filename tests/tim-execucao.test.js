@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const tim = require('../api/_tim-execucao');
+require('../api/_prazo-despacho')._esperas([0, 1, 1, 1]);
 
 const carteira = [{ id: '11', nome: 'Zion', lojas: [{ marketplace: 'shopee', conta_id: '1784778033', nome: 'Zion Shopee' }, { marketplace: 'ml', conta_id: '3295870160', nome: 'Zion ML' }] },
   { id: '12', nome: 'Outro', lojas: [{ marketplace: 'ml', conta_id: '999', nome: 'Outro ML' }] }];

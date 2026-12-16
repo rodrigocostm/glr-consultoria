@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 require('../js/pages-prazo-despacho.js');
 const { planejar, guardarAnteriores } = globalThis.GLRPrazo;
 const mod = require('../api/_prazo-despacho');
+mod._esperas([0, 1, 1, 1]); // sem esperar segundos nos testes
 
 const itens = [
   { id: 'A', titulo: 'a', prazo: null },
@@ -55,7 +56,21 @@ test('aplicar no ML mantém os outros termos e confere depois', async () => {
   assert.deepEqual(corpo.sale_terms, [{ id: 'WARRANTY_TYPE', value_id: '2230279' }, { id: 'MANUFACTURING_TIME', value_name: '8 dias' }]);
 });
 test('aplicar diz erro quando o canal não mostra o prazo novo', async () => {
-  const t = async (a) => a === 'shopee_get_items_batch' ? { response: { item_list: [{ pre_order: { is_pre_order: false, days_to_ship: 2 } }] } } : { response: {} };
+  const t = async (a) => a === 'shopee_get_items_batch' ? { response: { item_list: [{ item_id: 123456, pre_order: { is_pre_order: false, days_to_ship: 2 } }] } } : { response: {} };
   const r = await mod.aplicar(t, { mkt: 'shopee', conta: '999', itens: [{ id: '123456', dias: 7 }] });
   assert.match(r.resultados[0].erro, /não mostrou o prazo novo/);
+});
+
+test('Shopee: espera o prazo aparecer na releitura antes de dar erro', async () => {
+  mod._esperas([0, 1, 1, 1]);
+  let leituras = 0, gravado = false;
+  const t = async (a, q) => {
+    if (a === 'shopee_update_item') { gravado = true; return { response: {} }; }
+    if (a === 'shopee_get_items_batch') { leituras++; return { response: { item_list: [{ item_id: 123456, pre_order: gravado && leituras >= 3 ? { is_pre_order: true, days_to_ship: 9 } : { is_pre_order: false, days_to_ship: 2 } }] } }; }
+    throw new Error('inesperado ' + a);
+  };
+  const r = await mod.aplicar(t, { mkt: 'shopee', conta: '999', itens: [{ id: '123456', dias: 9 }] });
+  assert.deepEqual(r.resultados[0], { id: '123456', ok: true, prazo: 9 });
+  assert.equal(leituras, 3);
+
 });
