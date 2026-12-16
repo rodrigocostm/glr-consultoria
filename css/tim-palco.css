@@ -1,0 +1,61 @@
+/* Palco do Tim (16/12/2026): frentes | Tim no centro | o que faz e exemplos. Só dashboard interno. */
+.tr-ia .tim-palco{
+  --tp-borda:#4d5fc475;--tp-card:#0d1534cc;--tp-txt:#e9efff;--tp-mudo:#a9b5e3;--tp-lilas:#9d7bff;--tp-ciano:#7fdcff;
+  display:grid;grid-template-columns:minmax(210px,1fr) minmax(300px,1.35fr) minmax(210px,1fr);gap:16px;align-items:start;
+  min-height:0;padding:clamp(14px,2.2vw,24px);border-radius:22px;border:1px solid #33408a;
+  background:radial-gradient(ellipse at 50% 30%,#2a3fa055,transparent 55%),radial-gradient(ellipse at 50% 100%,#5b34b855,transparent 50%),linear-gradient(160deg,#070b22,#0b0d2b 60%,#120a2e);
+  color:var(--tp-txt);box-shadow:0 18px 46px #0a0f3040;
+}
+.tr-ia .tim-palco .tim-col{display:grid;gap:12px;min-width:0}
+.tr-ia .tim-palco .tim-card{background:var(--tp-card);border:1px solid var(--tp-borda);border-radius:14px;padding:12px;display:grid;gap:8px;backdrop-filter:blur(6px)}
+.tr-ia .tim-palco .tim-card-t{font-size:.7rem;letter-spacing:.14em;text-transform:uppercase;color:var(--tp-mudo);font-weight:800}
+.tr-ia .tim-frentes{display:grid;gap:6px}
+.tr-ia .tim-frente{display:grid;gap:2px;text-align:left;padding:9px 34px 9px 11px;border-radius:10px;border:1px solid transparent;background:#ffffff08;color:var(--tp-txt);font:inherit;cursor:pointer;position:relative;min-width:0}
+.tr-ia .tim-frente b{font-size:.86rem}
+.tr-ia .tim-frente small,.tr-ia .tim-regra small{color:var(--tp-mudo);font-size:.74rem;overflow-wrap:anywhere}
+.tr-ia .tim-frente:hover{border-color:#6b78d8}
+.tr-ia .tim-frente[aria-checked="true"]{background:linear-gradient(110deg,#3a2c9a,#2a2d84);border-color:#8f7bff;box-shadow:0 0 18px #7a5cff40}
+.tr-ia .tim-frente[aria-checked="true"]::before{content:"";position:absolute;right:10px;top:50%;transform:translateY(-50%);width:18px;height:18px;border-radius:50%;border:1.5px solid #c3b5ff}
+.tr-ia .tim-frente[aria-checked="true"]::after{content:"";position:absolute;right:16px;top:calc(50% - 5px);width:5px;height:8px;border:solid #e3dcff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.tr-ia .tim-frente:focus-visible,.tr-ia .tim-ex:focus-visible{outline:2px solid #b8d8ff;outline-offset:2px}
+.tr-ia .tim-regra{display:grid;gap:1px;padding:7px 9px;border-radius:9px;background:#ffffff07}
+.tr-ia .tim-regra b{font-size:.84rem}
+.tr-ia .tim-centro{display:grid;justify-items:center;gap:0;min-width:0}
+.tr-ia .tim-tela{position:relative;width:100%;display:grid;justify-items:center;gap:10px;padding:14px 14px 18px;border-radius:18px;border:1px solid #5a6ee07a;
+  background:radial-gradient(ellipse at 50% 55%,#3657d455,transparent 62%),linear-gradient(180deg,#121c4fcc,#0c1238cc);box-shadow:inset 0 0 40px #4b6bff22,0 0 30px #3a4fd022}
+.tr-ia .tim-rotulo{justify-self:start;font-size:.78rem;font-weight:800;letter-spacing:.06em;padding:6px 11px;border-radius:9px;border:1px solid #6f7fe0;background:#151f58;color:#dfe6ff}
+.tr-ia .tim-holo{width:min(210px,60%);margin-right:24%;height:auto;filter:drop-shadow(0 0 18px #5f8bff88);animation:tim-flutua 5s ease-in-out infinite}
+@keyframes tim-flutua{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+.tr-ia .tim-fala{position:absolute;right:10px;top:64px;max-width:38%;padding:10px 12px;border-radius:12px 12px 12px 3px;background:#101a4ae6;border:1px solid #6b7fe8;font-size:.82rem;line-height:1.4;color:#e8edff}
+.tr-ia .tim-fala b{color:#b9a3ff}
+.tr-ia .tim-chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.tr-ia .tim-chip{padding:5px 12px;border-radius:9px;border:1px solid #6474d6;background:#131c50;font-size:.74rem;font-weight:700;letter-spacing:.04em;color:#dbe3ff}
+.tr-ia .tim-base{width:82%;height:46px;margin-top:-14px;border-radius:50%;background:radial-gradient(ellipse at center,#9fe6ffcc 0,#5d7dff99 22%,#3b2b9f55 48%,transparent 70%);box-shadow:0 0 0 6px #4e63d433,0 0 0 16px #4e63d41a,0 10px 30px #6a7dff55}
+.tr-ia .tim-palco .tim-hub{grid-area:auto;width:100%;pointer-events:auto;padding:10px 0 0;margin:0;background:none;border:0;box-shadow:none;text-align:center;justify-items:center}
+.tr-ia .tim-palco .tim-hub h1{font-size:clamp(1.3rem,3vw,1.7rem)}
+.tr-ia .tim-palco .tim-hub .tim-intro{display:grid;justify-items:center;gap:4px}
+.tr-ia .tim-palco .tim-hub .tr-board{grid-template-columns:minmax(0,1fr);width:min(100%,280px)}
+.tr-ia .tim-caps{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.tr-ia .tim-caps li{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 2px;border-bottom:1px solid #ffffff0f;font-size:.84rem}
+.tr-ia .tim-caps em{font-style:normal;font-size:.68rem;font-weight:800;text-transform:uppercase;letter-spacing:.08em;padding:2px 7px;border-radius:20px;white-space:nowrap}
+.tr-ia .tim-cap-executa{background:#3d2fb0;color:#e9e3ff}
+.tr-ia .tim-cap-analisa{background:#13405a;color:#bdeeff}
+.tr-ia .tim-cap-sugere{background:#4a3410;color:#ffdca6}
+.tr-ia .tim-exemplos{display:grid;gap:7px}
+.tr-ia .tim-ex{text-align:left;padding:9px 11px;border-radius:10px;border:1px solid #4f5cb8;background:#ffffff08;color:var(--tp-txt);font:inherit;font-size:.82rem;cursor:pointer;line-height:1.35}
+.tr-ia .tim-ex:hover{border-color:#9d8bff;background:#2a237566}
+/* abas embaixo, como uma barra de navegação */
+.tr-ia .tim-tabs.tim-dock{justify-self:center;width:min(100%,640px);background:#0b1030;border-color:#36428c;border-radius:14px;padding:6px}
+.tr-ia .tim-tabs.tim-dock button[data-tim-porta]{color:#cfd8ff;background:transparent;border:1px solid transparent;text-align:center;padding:9px 12px}
+.tr-ia .tim-tabs.tim-dock button[data-tim-porta][aria-selected="true"]{background:linear-gradient(115deg,#3a2c9a,#5a3fd0);border-color:#9f8bff;color:#fff;box-shadow:0 0 16px #7a5cff55}
+.tr-ia[data-tim-aba="indicadores"] .tim-palco{display:none}
+@media(max-width:1050px){
+  .tr-ia .tim-palco{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .tr-ia .tim-palco .tim-centro{grid-column:1/-1;order:-1}
+}
+@media(max-width:640px){
+  .tr-ia .tim-palco{grid-template-columns:minmax(0,1fr);padding:12px}
+  .tr-ia .tim-fala{position:static;max-width:none}
+  .tr-ia .tim-holo{width:150px;margin-right:0}
+}
+@media(prefers-reduced-motion:reduce){.tr-ia .tim-holo{animation:none}}
