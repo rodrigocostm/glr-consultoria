@@ -22,7 +22,9 @@ function montar({plano, lojas=[], outras=[], lucro=null, ultimaLeituraAds={}, or
   if(!elegivel(plano?.cliente)) return null;
   const fontes = lojas.filter(L => ['shopee','ml'].includes(L.mkt) && L.conta);
   const capacidade = (L,rec) => rec === 'log' ? pronto(ultimaLeituraAds[String(L.conta)],rec,agora)
-    : Boolean(L[rec]) && pronto(L.idade?.[rec] ?? L[rec]?.em,rec,agora);
+    : Boolean(L[rec]) && pronto(L.idade?.[rec] ?? L[rec]?.em,rec,agora)
+      && (rec !== 'resumo' || Boolean(ate && L.resumo?.dias?.[ate] != null))
+      && (rec !== 'sinais' || (Number(L.sinais?.resumo?.produtos) > 0 && Object.keys(L.sinais?.itens || {}).length > 0));
   const contasEsperadas = new Set(['shopee:1784778033','ml:3295870160']);
   const canaisPresentes = new Set(fontes.map(L => L.mkt+':'+String(L.conta)));
   const coberturaContas = [...contasEsperadas].every(k => canaisPresentes.has(k));
