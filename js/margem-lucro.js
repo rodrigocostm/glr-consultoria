@@ -43,7 +43,8 @@ window.GLR_Margem = {
     const fixa = window.BaseDados?.taxaFixaPorPlataforma?.(p.plataforma);
     const taxaConta = fixa ?? contexto?.taxaMedia?.[p.contaId];
     if (liquido == null && taxaConta != null && ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma)) {
-      liquido = Math.round(receita * (1 - taxaConta) * 100) / 100; liquidoEstimado = true;
+      const repasse = window.BaseDados?.estimarRepasse?.(p.plataforma, receita, taxaConta, p.descontoPlataforma) ?? receita * (1 - taxaConta);
+      liquido = Math.round(repasse * 100) / 100; liquidoEstimado = true;
     }
 
     const c = custos[p.id] || {};

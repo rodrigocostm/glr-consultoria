@@ -273,6 +273,14 @@ const BaseDados = (() => {
     return mkt === 'tiktok' ? 0.14975339487240866 : null;
   }
 
+  // Só para repasses pendentes. O comprador paga menos, mas o cupom do
+  // TikTok recompõe a base do vendedor. O desconto da loja já saiu dos itens.
+  function estimarRepasse(plataforma, valor, taxa, credito = 0) {
+    if (taxaFixaPorPlataforma(plataforma) == null) return valor * (1 - taxa);
+    const base = Math.round((valor + Math.max(0, Number(credito) || 0)) * 100);
+    return (base - Math.round(base * taxa)) / 100;
+  }
+
   function taxaMediaPorConta(lista) {
     const soma = {};
     for (const x of lista || []) {
@@ -383,7 +391,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, estimarRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();

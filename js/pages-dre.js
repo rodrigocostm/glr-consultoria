@@ -51,6 +51,7 @@ Router.register('dre', (params, el) => {
       const pad = n => String(n).padStart(2, '0');
       const key = `${ano}-${pad(mes + 1)}`;
       if (c.mesKey !== key) return null;
+      if (c.pedidos?.some(p => p.plataforma === 'TikTok Shop' && p._liqEstimar && p.descontoPlataforma == null)) return null;
       return c;
     } catch(e) { return null; }
   }
@@ -99,7 +100,7 @@ Router.register('dre', (params, el) => {
     const liq = filtrados.reduce((s, p) => {
       const tx = p.taxas || {}, valor = parseFloat(p.valor) || 0;
       const taxa = BaseDados.taxaFixaPorPlataforma?.(p.plataforma) ?? taxaMedia[p.contaId];
-      if (p._liqEstimar && taxa != null) return s + valor * (1 - taxa);
+      if (p._liqEstimar && taxa != null) return s + BaseDados.estimarRepasse(p.plataforma, valor, taxa, p.descontoPlataforma);
       return s + (tx.liquido != null ? parseFloat(tx.liquido) : valor) + recargaDe(tx);
     }, 0);
     // Cobranças da carteira Shopee fora dos pedidos (devolução depois do repasse etc.) entram nas taxas
@@ -192,7 +193,7 @@ Router.register('dre', (params, el) => {
         const pedidos = [];
         for (let off = 0; off < 200000; off += 1000) {
           const { data, error } = await _sb.from('glr_pedidos')
-            .select('pedido_id,situacao,status_original,valor_bruto,liquido,taxas,itens,criado_em')
+            .select('pedido_id,situacao,status_original,valor_bruto,valor_itens,liquido,taxas,itens,criado_em')
             .eq('marketplace', mkt).eq('conta_id', id)
             .gte('criado_em', new Date(`${ini}T00:00:00-03:00`).toISOString())
             .lt('criado_em', new Date(new Date(`${fim}T00:00:00-03:00`).getTime() + 86400000).toISOString())
@@ -273,7 +274,7 @@ Router.register('dre', (params, el) => {
         // tarifa do pedido (ML/Magalu) ou, se não houver, a taxa média da conta
         const tarifa = parseFloat(p.taxas?.tarifa_venda) || 0;
         if (p.liquido != null) liq += parseFloat(p.liquido) + BaseDados.recargaAdsDoRepasse(p.taxas);
-        else { liq += !(tarifa > 0) && taxaMedia != null ? valor * (1 - taxaMedia) : valor - tarifa; semTaxa++; }
+        else { liq += !(tarifa > 0) && taxaMedia != null ? BaseDados.estimarRepasse(d.mkt, valor, taxaMedia, (parseFloat(p.valor_itens) || 0) - valor) : valor - tarifa; semTaxa++; }
         const cst = custos[p.pedido_id] || {};
         imposto += valor * (parseFloat(cst.imposto) || parseFloat(aliquotas[c.external_id] || 0)) / 100; // imposto do escrow Shopee já está no líquido
         custoProd += BaseDados.custoProdutosPedido(d.mkt, p.itens, cst.custo, catalogo, p.pedido_id, Date.parse(p.criado_em)); // custo unitário × quantidade, item a item

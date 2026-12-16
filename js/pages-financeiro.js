@@ -156,7 +156,7 @@ Router.register('financeiro', async (params, el) => {
   }
   const salvarManual = () => localStorage.setItem(STORAGE_MANUAL, JSON.stringify(manualAll));
 
-  const CACHE_VER = 29; // bump quando a estrutura de taxas muda — invalida caches antigos
+  const CACHE_VER = 30; // bump quando a estrutura de taxas muda — invalida caches antigos
   // ADS, afiliados e payout do cache são do cliente/conta da última busca — só valem para o mesmo filtro
   // (sem isto o Financeiro de um cliente abria com o ADS de outro até a busca nova terminar).
   const escopoAtual = () => `${empresaSel}|${contaSel}`;
@@ -251,7 +251,7 @@ Router.register('financeiro', async (params, el) => {
       if (!plats[nome]) plats[nome] = {
         fat:0, liquido:0,
         recargaAds:0,   // recarga de ADS tirada do repasse (somada de volta: já está em Investimento em ADS)
-        taxaEstimada:0, nEstimados:0, // pedidos ainda sem taxa real: taxa média da conta
+        creditoTikTok:0, taxaEstimada:0, nEstimados:0, // pedidos ainda sem taxa real: taxa média da conta
         carteira:0, carteiraTipos:{}, // cobranças da carteira fora dos pedidos (devolução depois do repasse etc.)
         frete:0,        // frete descontado do vendedor
         comissao:0,     // comissão % (sale_fee / commission_fee)
@@ -279,7 +279,11 @@ Router.register('financeiro', async (params, el) => {
       let taxaEst   = 0;
       const fixa = p._liqEstimar ? BD.taxaFixaPorPlataforma?.(nome) : null;
       const taxa = fixa ?? taxaMedia[p.contaId];
-      if (p._liqEstimar && taxa != null) { taxaEst = valor * taxa; liq = valor - taxaEst; }
+      const credito = nome === 'TikTok Shop' ? (+p.descontoPlataforma || 0) : 0;
+      if (p._liqEstimar && taxa != null) {
+        liq = BD.estimarRepasse(nome, valor, taxa, credito);
+        taxaEst = valor + credito - liq;
+      }
       else if (p._liqEstimar && p.plataforma !== 'Shopee' && !isCancelado(p) && !isDevolvido(p)) { (plats[p.plataforma] || {}).semTaxaReal = ((plats[p.plataforma] || {}).semTaxaReal || 0) + 1; }
       const custo = custoPedido(p);
       const extra = custoExtrasPedido(p);
@@ -302,6 +306,7 @@ Router.register('financeiro', async (params, el) => {
       a.unidades = (a.unidades||0) + ((Array.isArray(p.itensCusto) ? p.itensCusto : []).reduce((t,i)=>t+(parseInt(i?.qtd)||1),0) || 1);
       a.fat         += valor;
       a.liquido     += liq;
+      a.creditoTikTok += credito; // informativo: o líquido já inclui o subsídio
       a.recargaAds  += recarga;
       if (taxaEst) {
         a.taxaEstimada += taxaEst; a.nEstimados++;
@@ -338,7 +343,7 @@ Router.register('financeiro', async (params, el) => {
     for (const nome in plats) {
       const a = plats[nome];
       const conhecidas = a.frete + a.comissao + a.taxaServico + a.taxaCartao + a.taxaTransacao;
-      a.outras = Math.max(0, (a.fat - a.liquido) - conhecidas);
+      a.outras = Math.max(0, (a.fat + a.creditoTikTok - a.liquido) - conhecidas);
     }
     // Cobranças da carteira Shopee fora dos pedidos, só das contas em foco (mesmo filtro dos pedidos)
     const idsFoco = contaSel !== 'todas' ? new Set([String(contaSel)])
@@ -511,6 +516,7 @@ Router.register('financeiro', async (params, el) => {
           if (a.comissao > 0.01)    rows.push(sublinha('Comissão', a.comissao));
           if (a.taxaServico > 0.01) rows.push(sublinha('Taxa de serviço', a.taxaServico));
           if (a.frete > 0.01)       rows.push(sublinha('Frete descontado', a.frete));
+          if (a.creditoTikTok > 0) rows.push(sublinha('Desconto financiado pelo TikTok', a.creditoTikTok, '+'));
           if (a.voucher > 0.01)     rows.push(sublinha('Voucher', a.voucher, '+'));
           if (a.taxaEstimada > 0.01) rows.push(sublinha(`Taxas estimadas — ${a.nEstimados} pedido${a.nEstimados>1?'s':''} ainda sem acerto (${a.nFixos ? (a.nFixos === a.nEstimados ? "taxa fixa de " + (a.taxaFixa * 100).toFixed(2).replace(".", ",") + "% · referência GLR" : "taxas por conta") : "média da conta"})`, a.taxaEstimada));
           if (a.outras - a.taxaEstimada > 1) rows.push(sublinha('Outras taxas', a.outras - a.taxaEstimada));
@@ -547,6 +553,7 @@ Router.register('financeiro', async (params, el) => {
                 <div style="font-size:10px;color:var(--orange);font-weight:600;margin-bottom:6px;">TAXAS MARKETPLACE:</div>
                 ${a.comissao > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Comissão:</span><strong style="color:var(--red);">- ${R$(a.comissao)}</strong></div>` : ''}
                 ${a.taxaServico > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Taxa de Serviço:</span><strong style="color:var(--red);">- ${R$(a.taxaServico)}</strong></div>` : ''}
+                ${a.creditoTikTok > 0 ? `<div class="fin-row"><span>Desconto financiado pelo TikTok</span><strong>+ ${R$(a.creditoTikTok)}</strong></div>` : ''}
                 ${a.taxaEstimada > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Taxas estimadas (${a.nEstimados} pedidos sem acerto):</span><strong style="color:var(--red);">- ${R$(a.taxaEstimada)}</strong></div>` : ''}
                 ${a.frete > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Frete Descontado:</span><strong style="color:var(--red);">- ${R$(a.frete)}</strong></div>` : ''}
                 ${a.taxaCartao > 0.01 ? `<div class="fin-row"><span style="padding-left:12px;">Taxa Cartão de Crédito:</span><strong style="color:var(--red);">- ${R$(a.taxaCartao)}</strong></div>` : ''}
@@ -838,7 +845,7 @@ Router.register('financeiro', async (params, el) => {
       // Amazon/TikTok ainda não acertados: valor − taxa estimada pela média da conta
       const tarifa = parseFloat(r.taxas?.tarifa_venda ?? r.taxas?.comissao) || 0;
       const liq = r.liquido != null ? parseFloat(r.liquido) : (tarifa > 0 ? valor - tarifa : valor);
-      return { id: r.pedido_id, itensCusto: itensDeCusto(r.itens), plataforma: { amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' }[mkt] || mkt, contaId, dataTs: Date.parse(r.criado_em), valor, status,
+      return { id: r.pedido_id, itensCusto: itensDeCusto(r.itens), descontoPlataforma: mkt === 'tiktok' ? Math.max(0, (parseFloat(r.valor_itens) || 0) - valor) : 0, plataforma: { amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' }[mkt] || mkt, contaId, dataTs: Date.parse(r.criado_em), valor, status,
         taxas: { liquido: liq, comissao: tarifa, taxaServico: parseFloat(r.taxas?.taxa_servico) || 0, imposto: 0, frete: 0, voucher: 0 }, _base: true, _semTaxa: r.liquido == null && r.situacao === 'valido' && mkt !== 'magalu', _liqEstimar: r.liquido == null && !(tarifa > 0) }; // estimada ainda conta como sem taxa real
     }
     if (mkt === 'shopee') {
@@ -872,7 +879,7 @@ Router.register('financeiro', async (params, el) => {
       const contaDe = Object.fromEntries(doMkt.map(c => [idNaBase(c), c.external_id]));
       for (let off = 0; off < 200000; off += 1000) {
         const { data, error } = await _sb.from('glr_pedidos')
-          .select('conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,frete,liquido,taxas,itens')
+          .select('conta_id,pedido_id,criado_em,status_original,situacao,valor_bruto,valor_itens,frete,liquido,taxas,itens')
           .eq('marketplace', mkt).in('conta_id', ids).gte('criado_em', ini).lt('criado_em', fim)
           .order('criado_em').order('pedido_id').range(off, off + 999);
         if (error) throw error;

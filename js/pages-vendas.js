@@ -2081,7 +2081,7 @@ Router.register('vendas', async (params, el) => {
          </div>`;
 
     const liqCell = l.liquido != null
-      ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--purple);">${R$(l.liquido)}<br><span style="font-size:var(--fs-1);color:var(--text-muted);font-weight:400;" title="${l.liquidoEstimado ? 'Taxa média da conta: o marketplace ainda não acertou este pedido' : p.taxas?.estimado ? 'Valor que a Shopee informa que vai pagar; confirmado quando o pedido for concluído' : ''}">${l.liquidoEstimado || p.taxas?.estimado ? 'estimado' : 'após taxas'}</span></div>`
+      ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:var(--purple);">${R$(l.liquido)}<br><span style="font-size:var(--fs-1);color:var(--text-muted);font-weight:400;" title="${l.liquidoEstimado ? 'O marketplace ainda não confirmou o repasse deste pedido' : p.taxas?.estimado ? 'Valor que a Shopee informa que vai pagar; confirmado quando o pedido for concluído' : ''}">${l.liquidoEstimado || p.taxas?.estimado ? 'estimado' : 'após taxas'}</span></div>`
       : p.taxasPendente ? `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-1);color:var(--yellow);" title="O marketplace ainda não informou as taxas deste pedido — a sincronização busca nos próximos minutos">aguardando<br>taxa</div>`
       : `<div data-rotulo="Líquido" style="text-align:right;font-size:var(--fs-2);color:var(--text-secondary);">—</div>`;
 
@@ -2299,19 +2299,23 @@ Router.register('vendas', async (params, el) => {
         !impDeEscrowDetalhe && l.impVal>0 ? { label:`Imposto (${l.impPct}%)`, v: -l.impVal, cor:'var(--yellow)', sinal:'-' } : null,
         l.outros>0 ? { label:'Outros Custos',    v: -l.outros,            cor:'var(--orange)', sinal:'-' } : null,
         l.extra>0  ? { label:'Linhas Extras',   v: -l.extra,             cor:'var(--purple)', sinal:'-' } : null,
-        { label:l.liquidoEstimado ? 'Lucro estimado — taxa média da conta' : p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
+        { label:l.liquidoEstimado ? (p.plataforma === 'TikTok Shop' ? 'Lucro estimado até o repasse' : 'Lucro estimado — taxa média da conta') : p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
       ].filter(Boolean);
     } else {
       linhasBreakdown = [
         ...(p.taxasPendente && !l.liquidoEstimado ? [{ label:'Taxas TikTok e afiliado: aguardando acerto', v:0, cor:'var(--yellow)', sinal:'' }] : []),
         { label:'Total do Pedido',               v: l.receita,            cor:'var(--blue)', sinal:'+' },
-        ...(l.liquidoEstimado ? [{ label:'Taxas estimadas (média da conta, até o marketplace acertar)', v: -(l.receita - l.liquido), cor:'var(--red)', sinal:'-' },
+        ...(l.liquidoEstimado && p.plataforma === 'TikTok Shop' && p.descontoPlataforma > 0 ? [
+          { label:'Desconto financiado pelo TikTok', v:+p.descontoPlataforma, cor:'var(--green)', sinal:'+' },
+          { label:'Base do vendedor', v:l.receita + (+p.descontoPlataforma), cor:'var(--blue)', sinal:'=', bold:true }
+        ] : []),
+        ...(l.liquidoEstimado ? [{ label:p.plataforma === 'TikTok Shop' ? 'Taxa estimada sobre a base do vendedor' : 'Taxas estimadas (média da conta, até o marketplace acertar)', v: -(l.receita + (p.plataforma === 'TikTok Shop' ? +p.descontoPlataforma || 0 : 0) - l.liquido), cor:'var(--red)', sinal:'-' },
           { label:'Líquido estimado', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true }] : []),
         { label:'Custo do Produto',              v: -l.custo,             cor:'var(--red)', sinal:'-' },
         l.impVal>0 ? { label:`Imposto (${l.impPct}%)`, v: -l.impVal,     cor:'var(--yellow)', sinal:'-' } : null,
         l.outros>0 ? { label:'Outros Custos',    v: -l.outros,            cor:'var(--orange)', sinal:'-' } : null,
         l.extra>0  ? { label:'Linhas Extras',   v: -l.extra,             cor:'var(--purple)', sinal:'-' } : null,
-        { label:l.liquidoEstimado ? 'Lucro estimado — taxa média da conta' : p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
+        { label:l.liquidoEstimado ? (p.plataforma === 'TikTok Shop' ? 'Lucro estimado até o repasse' : 'Lucro estimado — taxa média da conta') : p.taxasPendente ? 'Resultado parcial — taxas pendentes' : tx.estimado ? 'Lucro estimado — taxas médias' : '✅ Lucro Bruto',                   v: l.lucro,              cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
       ].filter(Boolean);
     }
 
