@@ -399,6 +399,30 @@ Router.register('plano-acao', (params, el) => {
     </style>`;
   }
 
+  function renderGestorIA(p) {
+    const g = p.gestorIA;
+    if (window._portalConfig) return '';
+    if (!g || g.modo !== 'sombra') return String(p.cliente.id) === '11'
+      ? '<div class="card pl-painel" style="margin:12px 0"><b>Gestor IA · Zion</b><p class="pl-sub">O primeiro plano em sombra aparece na próxima rodada do Gerente, ou com Gerar plano agora.</p></div>' : '';
+    const n = g.numeros || {};
+    const sts = { leitura_disponivel: 'Base disponível', parcial: 'Base parcial', sem_base: 'Sem base atual', fora_da_cobertura: 'Não monitorado' };
+    const tipos = { acao_do_cliente: 'Depende da loja', validar_dados: 'Validar dados', revisao_humana: 'Revisar com a equipe', nao_avancar: 'Segurar' };
+    const stamp = new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short',timeZone:'America/Sao_Paulo'}).format(new Date(g.em));
+    const labels = [['Faturamento',R$(n.faturamento)],['Projeção de vendas',R$(n.projecao)],['TACOS',pct(n.tacos)],['Lucro em R$',n.lucro == null?'Sem base completa':R$(n.lucro)]];
+    return `<section class="card pl-painel" style="margin:12px 0" aria-label="Gestor IA Zion">
+      <h2 style="margin:0 0 4px">Gestor IA · Zion</h2><p class="pl-sub">Modo sombra · Shopee e Mercado Livre · ${h(stamp)} (Brasília). Dados até ${h(g.ate || '—')}. Nada deste plano é aplicado automaticamente.</p>
+      <div style="display:flex;flex-wrap:wrap;gap:8px 20px;margin:12px 0">
+        ${labels.map(([k,v])=>`<div><div class="pl-sub">${h(k)}</div><strong>${h(v)}</strong></div>`).join('')}
+      </div>
+      <h3>O que eu priorizaria</h3>
+      ${g.decisoes?.length ? `<ol style="padding-left:20px">${g.decisoes.slice(0,4).map(a=>`<li style="margin:7px 0"><b>${h(a.acao)}</b> <small>· ${h(tipos[a.natureza] || 'Revisar')}</small><div class="pl-sub">${h(a.motivo)} ${a.loja ? `· ${h(a.loja)}` : ''}</div></li>`).join('')}</ol>` : '<p class="pl-sub">Nenhuma decisão priorizada com a base disponível.</p>'}
+      <details><summary>Ver cobertura dos agentes e demais decisões</summary>
+        <ul style="padding-left:20px">${(g.setores || []).map(a=>`<li>${h(a.nome)}: <b>${h(sts[a.status] || 'Sem base')}</b></li>`).join('')}</ul>
+        ${(g.decisoes || []).slice(4).map(a=>`<p><b>${h(a.acao)}</b> · ${h(tipos[a.natureza] || 'Revisar')}<br><span class="pl-sub">${h(a.motivo)}</span></p>`).join('')}
+      </details>
+    </section>`;
+  }
+
   function renderPlano(p) {
     const abertas = pendentesDe(p).length, c = p.caminho;
     const ABAS = [['acoes', `O que fazer${abertas ? ` <b>${abertas}</b>` : ''}`], ['oportunidades', 'Oportunidades'], ['caminho', `Caminho da meta${c && !c.atinge && c.cobertura != null ? ` <small>${c.cobertura}%</small>` : ''}`], ['plano90', `90 dias${p.plano90 ? ` <small>dia ${p.plano90.dia}</small>` : ''}`],
@@ -411,6 +435,7 @@ Router.register('plano-acao', (params, el) => {
         <select class="form-control" style="max-width:280px" onchange="window._plAbrir(this.value)">${lista().map(x => `<option value="${h(x.cliente.id)}" ${String(x.cliente.id) === String(p.cliente.id) ? 'selected' : ''}>${h(x.cliente.nome)}</option>`).join('')}</select>
       </div>`}
       ${renderHero(p)}
+      ${renderGestorIA(p)}
       <div class="pl-seg" role="tablist">${ABAS.map(([k, t]) => `<button role="tab" aria-selected="${k === aba}" class="${k === aba ? 'on' : ''}" onclick="window._plAba('${k}')">${t}</button>`).join('')}</div>
       <div class="card pl-painel">${corpo}</div>`;
   }
