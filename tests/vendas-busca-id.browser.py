@@ -9,25 +9,29 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parent.parent
 INDEX = (ROOT / 'index.html').read_text()
 MODULES = [p for p in re.findall(r'<script src="([^"]+)"></script>', INDEX)
-           if re.search(r'/(?:status-pedido|product-cost-resolver|margem-lucro|pages-vendas)\.js\?', p)]
+           if re.search(r'/(?:status-pedido|pedido-base|product-cost-resolver|margem-lucro|pages-vendas)\.js\?', p)]
 STUB = """
 <script>
 const portal = location.search.includes('portal');
 window._portalConfig = portal ? {clienteId:'1'} : null;
 if (portal) document.body.classList.add('modo-portal');
-window.GLR = {clientes:[{id:'1',nome:'Loja A'}],ctx:{cliente:()=>'1'},contasClientesInativos:()=>new Set()};
+window.GLR = {clientes:[{id:'1',nome:'Loja A'}],ctx:{cliente:()=>'1',clienteDaConta:(_,conta)=>["10","loja-a"].includes(String(conta))?'1':''},
+  contasClientesInativos:()=>new Set(),contaGeraComissao:()=>true,contaPorPedido:()=>false,
+  comissao:{modelo:()=>({modelo:'venda',valor:4}),dePedido:(_,__,q)=>4*q}};
 window.Router = {routes:{},register(n,f){this.routes[n]=f}};
-window.BaseDados = {mktDe:m=>m,carregar:async()=>({}),cobre:()=>true,chave:(m,i)=>m+':'+i,iniciarTempoReal(){}};
+window.BaseDados = {mktDe:m=>m,carregar:async()=>({}),cobre:()=>true,chave:(m,i)=>m+':'+i,iniciarTempoReal(){},taxaMediaPorConta:()=>({})};
 const a = {marketplace:'shopee',external_id:'loja-a',param_to_use:{shopId:'10'},name:'Loja A'};
 const b = {marketplace:'shopee',external_id:'loja-b',param_to_use:{shopId:'20'},name:'Loja B'};
 window.MarketplaceAPI = {call:async () => ({data:{accounts:portal?[a]:[a,b]}})};
+localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({'Produto teste':71}));
+localStorage.setItem('glr_aliquotas',JSON.stringify({'loja-a':1.2}));
 localStorage.setItem('glr_mc_vinculos', JSON.stringify({1:[a],2:[b]}));
 localStorage.setItem(portal ? 'glr_vendas_cache' : 'glr_vendas_cache_cliente',
   JSON.stringify({dataFrom:'2026-12-10',dataTo:'2026-12-10',clienteId:'1',pedidos:[]}));
 const order = (id, account, day, status='COMPLETED') => ({
   conta_id:account,pedido_id:id,criado_em:day+'T12:00:00-03:00',status_original:status,
-  situacao:status==='CANCELLED'?'cancelado':'valido',valor_bruto:150,liquido:120,
-  taxas:{liquido:120},itens:[{nome:'Produto teste',preco:150,qtd:1}]
+  situacao:status==='CANCELLED'?'cancelado':'valido',valor_bruto:149.99,liquido:108.99,
+  taxas:{liquido:108.99},itens:[{nome:'Produto teste',preco:149.99,qtd:1}]
 });
 window.exactReads = [];
 window._sb = {from:table=>{
@@ -80,6 +84,15 @@ with sync_playwright() as p:
         rows = page.locator('.vd-pedido-row')
         normal = page.locator('.vd-pedido-row[data-id="DIA-123"]')
         expect(normal).to_be_visible()
+        if portal:
+            expect(normal.locator('[data-rotulo="Margem"]')).to_have_text('24.1%')
+        else:
+            expect(normal.locator('[data-rotulo="Lucro"]')).to_have_text('R$ 32,19')
+            expect(normal.locator('[data-rotulo="Margem"]')).to_have_text('21.5%')
+            expect(page.locator('#vendas-kpis')).to_contain_text('Margem: 21.5%')
+            normal.locator('.vd-pedido-produto').click()
+            expect(page.locator('.vd-pedido-valores')).to_contain_text('Margem s/ receita (após GLR)')
+            expect(page.locator('.vd-pedido-valores')).to_contain_text('21.5%')
         before = page.locator('#vendas-kpis').inner_text()
 
         def search(text):
@@ -113,6 +126,7 @@ with sync_playwright() as p:
         search('CANCELADO')
         expect(status).to_have_text('1 pedido encontrado.')
         expect(rows.first).to_have_attribute('data-id', 'CANCELADO')
+        expect(rows.first.locator('[data-rotulo="Margem"]')).to_have_text('—')
         search('FORA')
         expect(status).to_contain_text('Nenhum pedido encontrado')
         expect(rows).to_have_count(0)

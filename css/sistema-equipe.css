@@ -1,0 +1,68 @@
+/* Acabamento da equipe. Sem regras no portal, menu, cabeçalho ou impressão. */
+@media screen {
+  body:not(.modo-portal) #page-content[data-visual-equipe] {
+    --ve-tom:#7552db;
+    --ve-sec:#4171dd;
+    --ve-primaria:#5c42bd;
+    --ve-hover:#49329d;
+    --ve-traco:color-mix(in srgb,var(--ve-tom) 21%,var(--border));
+    --ve-fundo:color-mix(in srgb,var(--ve-tom) 7%,var(--bg-card));
+    --ve-sombra:0 6px 20px color-mix(in srgb,#483677 9%,transparent);
+    background:radial-gradient(ellipse 80% 420px at 94% 0%, color-mix(in srgb,var(--ve-tom) 9%,transparent),transparent);
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:is([data-visual-equipe="vendas"],[data-visual-equipe="vendometro"],[data-visual-equipe="analytics"],[data-visual-equipe="projecao"],[data-visual-equipe="relatorios"],[data-visual-equipe="diretoria"],[data-visual-equipe="relatorio-semanal"]) { --ve-tom:#4171dd; }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:is([data-visual-equipe="produtos"],[data-visual-equipe^="anuncios"],[data-visual-equipe="criar-anuncio"],[data-visual-equipe="copiar-anuncios"],[data-visual-equipe="promocoes"],[data-visual-equipe^="precos"],[data-visual-equipe="estoque-margem"]) { --ve-tom:#228875; }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:is([data-visual-equipe="financeiro"],[data-visual-equipe="financeiro-socios"],[data-visual-equipe="dre"],[data-visual-equipe="conciliacao"],[data-visual-equipe="rentabilidade"]) { --ve-tom:#7964ca; }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.section-title,.pr-tit,.vm-titulo,.fs-head h1,.fs-head h2) {
+    letter-spacing:-.032em;
+    text-wrap:pretty;
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.section-header,.pr-topo,.vm-topo,.fs-head) {
+    border-bottom:1px solid var(--ve-traco);
+    padding-bottom:11px;
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) .section-subtitle { line-height:1.55; }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.card,.kpi-card,.vm-card,.fin-card,.pr-modal,.modal) {
+    border-color:var(--ve-traco);
+    box-shadow:var(--ve-sombra);
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.kpi-card,.fs-kpi,.vm-total) {
+    background:linear-gradient(145deg,var(--ve-fundo),var(--bg-card) 72%);
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.kpi-value,.fs-kpi strong,.vm-cli-v,.fin-valor,td,[data-rotulo]) {
+    font-variant-numeric:tabular-nums;
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.chart-wrapper,.vg-area) {
+    background:linear-gradient(165deg,var(--ve-fundo),transparent 75%);
+    border-radius:12px;
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(thead th,.vd-pedidos-resumo,.vd-pedidos-colunas) {
+    background-color:var(--ve-fundo);
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe="vendas"] .vd-pedidos-resumo {
+    background-image:linear-gradient(100deg,var(--ve-fundo),transparent);
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.form-input,.form-select,.form-control,.form-textarea) {
+    border-color:color-mix(in srgb,var(--ve-tom) 24%,var(--border-strong));
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) .btn-primary:not(:is(.btn-danger,.btn-success,[disabled])) {
+    --action-fill:var(--ve-primaria);
+    --action-hover:var(--ve-hover);
+    background-color:var(--action-fill);
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) .btn-primary:not(:is(.btn-danger,.btn-success,[disabled])):hover {
+    background-color:var(--action-hover);
+  }
+  body:not(.modo-portal) #page-content[data-visual-equipe] :is(.btn,.form-input,.form-select,a):focus-visible {
+    outline:2px solid color-mix(in srgb,var(--ve-tom) 70%,var(--text-primary));
+    outline-offset:2px;
+  }
+  @media (max-width:640px) {
+    body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.section-header,.pr-topo,.vm-topo) {
+      padding-bottom:8px;
+    }
+    body:not(.modo-portal) #page-content[data-visual-equipe]:not([data-visual-equipe="dashboard"]) :is(.card,.kpi-card,.vm-card,.fin-card) {
+      box-shadow:0 2px 12px color-mix(in srgb,#483677 8%,transparent);
+    }
+  }
+}
