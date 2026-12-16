@@ -10,7 +10,7 @@
 // ============================================================
 (() => {
   const E = (tag, cls, texto) => { const e = document.createElement(tag); if (cls) e.className = cls; if (texto != null) e.textContent = texto; return e; };
-  const ROT = { pendente: 'Aguardando sua confirmação', executando: 'Executando…', executada: 'Executado', falhou: 'Não executado', cancelada: 'Cancelado', expirada: 'Expirado' };
+  const ROT = { pendente: 'Aguardando sua confirmação', executando: 'Executando…', executada: 'Executado', falhou: 'Não executado', cancelada: 'Cancelado', expirada: 'Expirado', nao_confirmada: 'Pausa não confirmada', ja_pausada: 'Já pausado' };
 
   async function chamar(corpo) {
     let r;
@@ -32,7 +32,7 @@
       box.dataset.status = st;
       box.replaceChildren();
       const topo = E('div', 'tim-exec-topo');
-      topo.append(E('b', null, x.titulo || 'Promoção'), E('span', 'tim-exec-st', ROT[st] || st));
+      topo.append(E('b', null, x.titulo || 'Promoção'), E('span', 'tim-exec-st', (x.tipo === 'shopee_pausa_anuncio' && st === 'executada') ? 'Pausado' : (ROT[st] || st)));
       const ul = E('ul', 'tim-exec-linhas');
       for (const l of x.linhas || []) ul.append(E('li', null, l));
       box.append(topo, ul);

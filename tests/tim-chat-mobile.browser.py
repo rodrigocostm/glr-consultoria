@@ -20,17 +20,22 @@ const vv=new EventTarget();Object.assign(vv,{height:innerHeight,offsetTop:0,scal
 Object.defineProperty(window,'visualViewport',{value:vv,configurable:true});
 window.keyboard=(altura,topo)=>{vv.height=altura;vv.offsetTop=topo;vv.dispatchEvent(new Event('resize'));};
 let ctl;
+window.acoesChat=[];
 const fetch=(url,opt)=>{
   const req=JSON.parse(opt.body);
+  if(req.acao==='executar'){
+    acoesChat.push(req);
+    return Promise.resolve(new Response(JSON.stringify({ok:true,status:'executada',texto:'Anúncio pausado. Conferi na Shopee: está desativado.'}),{headers:{'Content-Type':'application/json'}}));
+  }
   if(!req.stream)return Promise.resolve(new Response(JSON.stringify({conversas:[]}),{headers:{'Content-Type':'application/json'}}));
   const stream=new ReadableStream({start(c){ctl=c;}});
   return Promise.resolve(new Response(stream,{headers:{'Content-Type':'text/event-stream'}}));
 };
 window.emitChat=(ev,d)=>{ctl.enqueue(new TextEncoder().encode('event: '+ev+'\ndata: '+JSON.stringify(d)+'\n\n'));};
 window.readyChat=()=>Boolean(ctl);
-window.finishChat=()=>{emitChat('fim',{conversa_id:'1',resposta:'Resposta final'});ctl.close();};
+window.finishChat=()=>{emitChat('fim',{conversa_id:'1',resposta:'Resposta final',execucoes:[{id:'pausa123',tipo:'shopee_pausa_anuncio',titulo:'Pausar: Puff de teste',linhas:['Loja: Teste (Shopee)','Anúncio: 58206296481'],status:'pendente'}]});ctl.close();};
 </script>
-<script src="/js/pages-chat.js"></script><script src="/js/painel-ia.js"></script>
+<script src="/js/tim-execucao.js"></script><script src="/js/pages-chat.js"></script><script src="/js/painel-ia.js"></script>
 '''
 
 def serve(route):
@@ -81,6 +86,13 @@ with sync_playwright() as p:
         assert pg.evaluate("initialInput===document.getElementById('ch-in') && document.getElementById('ch-msgs').scrollTop<50")
         pg.evaluate('finishChat()')
         expect(pg.get_by_text('Resposta final',exact=True)).to_be_visible()
+        confirm = pg.get_by_role('button',name='Confirmar e executar')
+        expect(confirm).to_be_visible()
+        assert pg.evaluate('acoesChat.length') == 0
+        confirm.click()
+        expect(pg.get_by_text('Pausado',exact=True)).to_be_visible()
+        expect(pg.get_by_text('Anúncio pausado. Conferi na Shopee: está desativado.')).to_be_visible()
+        assert pg.evaluate('acoesChat') == [{'acao':'executar','execucao_id':'pausa123'}]
         pg.get_by_role('button',name='Fechar o painel de IA').click()
         expect(pg.get_by_role('button',name='Conversar com Tim')).to_be_focused()
         assert not errs,errs

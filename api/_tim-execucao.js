@@ -49,6 +49,10 @@ const TOOLS = [
     discount_id: { type: 'string', description: 'Shopee: desconto da loja em andamento/programado para incluir o anúncio' },
     nova_campanha: { type: 'object', description: 'Shopee: criar desconto novo (começa no mínimo 1 h depois)', properties: { nome: { type: 'string' }, dias: { type: 'integer', description: 'duração, 1 a 30 (padrão 7)' } } },
   }, required: ['conta_id', 'item_id'] } },
+  { name: 'preparar_pausa_anuncio', description: 'PREPARA desativar um anúncio de produto da Shopee (retirar da vitrine, sem excluir). Não serve para campanhas de Ads. Resolva o anúncio e a loja pelo contexto ou ferramentas antes de chamar; se houver dúvida, pergunte. Não pede escrita no marketplace até a pessoa confirmar no cartão do chat.', input_schema: { type: 'object', properties: {
+    conta_id: { type: 'string', description: 'shopId da loja Shopee da conversa' },
+    item_id: { type: 'string', description: 'ID exato do anúncio do produto na Shopee' },
+  }, required: ['conta_id', 'item_id'] } },
   { name: 'preparar_prazo', description: 'PREPARA a mudança do prazo de postagem/despacho de um anúncio (nada muda agora). Shopee: liga a pré-venda com N dias de prazo (1 a 30; a faixa real depende da categoria, ex.: 3 a 15, e o servidor confere). Mercado Livre: prazo de fabricação/disponibilidade de N dias (1 a 45; anúncio no Full não aceita). dias = 0 tira o prazo (volta ao normal). O servidor relê o anúncio e guarda o plano; a pessoa vê o cartão "Confirmar e executar" e só esse clique muda o anúncio, que é relido depois. Use quando pedirem para colocar, mudar ou tirar prazo, pré-venda ou prazo de fabricação. Até 10 por resposta. Nunca diga que já mudou.', input_schema: { type: 'object', properties: {
     conta_id: { type: 'string' }, item_id: { type: 'string', description: 'MLB… no ML; número do item na Shopee' },
     dias: { type: 'integer', description: 'novo prazo em dias; 0 tira o prazo' },
@@ -57,7 +61,8 @@ const TOOLS = [
 
 const GUIA = `\nEXECUTAR PROMOÇÕES: quando pedirem para fazer, aplicar ou colocar promoção/desconto, você mesmo prepara: ache o anúncio (estoque_margem ou produtos), leia as opções (promocoes_disponiveis) e chame preparar_promocao para cada anúncio. A execução só acontece quando a pessoa clicar em "Confirmar e executar" no cartão que aparece abaixo da sua resposta. Responda curto: o que preparou (anúncio, preço de/para, margem estimada) e que falta confirmar. Se a margem bloquear, diga o menor desconto que respeita o piso. Nunca diga que já aplicou.
 PRAZO DE POSTAGEM / PRÉ-VENDA: quando pedirem para colocar, mudar ou tirar prazo (ex.: "coloca 9 dias de prazo"), chame preparar_prazo com o anúncio da conversa. Não crie ação informativa na Caixa para isso e não mande a pessoa ao Seller Centre: o cartão "Confirmar e executar" faz a mudança.
-APLICAR SUGESTÃO DA CAIXA: se pedirem para aplicar uma sugestão informativa que seja de promoção ou de prazo, prepare você mesmo com preparar_promocao ou preparar_prazo (com o anúncio e o valor da sugestão) em vez de mandar a pessoa ao painel do marketplace.`;
+PAUSAR ANÚNCIO SHOPEE: quando a pessoa pedir para pausar, tirar do ar ou desativar um anúncio de produto da Shopee, identifique loja e item pelo contexto ou busque pelas ferramentas. Se a loja ou o item estiverem ambíguos, pergunte; não adivinhe. Chame preparar_pausa_anuncio para cada item solicitado e deixe a confirmação no cartão do próprio chat. Não use propor_acao, não mande à Caixa, não trate como campanha de Ads e não diga que pausou antes da confirmação. Se a ferramenta não preparar, explique o bloqueio sem gerar sugestão no lugar.
+APLICAR SUGESTÃO DA CAIXA: se a sugestão for para pausar anúncio de produto Shopee, use preparar_pausa_anuncio no chat, seguindo as regras acima. se pedirem para aplicar uma sugestão informativa que seja de promoção ou de prazo, prepare você mesmo com preparar_promocao ou preparar_prazo (com o anúncio e o valor da sugestão) em vez de mandar a pessoa ao painel do marketplace.`;
 
 // ── Apoio ──
 function lojaDe(S, conta_id) {
@@ -254,11 +259,70 @@ async function prepararPrazo(S, i) {
   return guardarPlano(S, loja, cliente, plano);
 }
 
+// Pausa de um anúncio da vitrine (não mexe em Ads, estoque nem preço).
+async function estadoPausa(t, conta, id) {
+  const lista = await Prazo.baseShopee(t, conta, [id]);
+  const item = lista.find(x => String(x?.item_id) === id);
+  if (!item?.item_status || (item.shop_id != null && String(item.shop_id) !== conta)) {
+    throw new Error('Não consegui confirmar o anúncio e o status nesta loja da Shopee.');
+  }
+  return item;
+}
+async function prepararPausaAnuncio(S, i) {
+  if (S.escopoTurno) throw new Error('A pausa de anúncios está disponível na conversa do Tim.');
+  if ((S.execucoes || []).length >= MAX_POR_RESPOSTA) throw new Error(`Limite de ${MAX_POR_RESPOSTA} preparos por resposta.`);
+  const conta = String(i.conta_id ?? '').trim();
+  const clientes = S.foco ? [S.foco] : S.carteira;
+  const vinculos = clientes.flatMap(cliente => cliente.lojas
+    .filter(loja => loja.marketplace === 'shopee' && loja.conta_id === conta).map(loja => ({ loja, cliente })));
+  if (vinculos.length !== 1) throw new Error('A loja Shopee não é única nesta conversa. Confirme o cliente e a loja.');
+  const { loja, cliente } = vinculos[0];
+  const item_id = idNum(i.item_id);
+  if (!item_id || !Number.isSafeInteger(Number(item_id)) || String(Number(item_id)) !== item_id) throw new Error('ID do anúncio Shopee inválido.');
+  const b = await estadoPausa(S.tiops, conta, item_id);
+  if (b.item_status === 'UNLIST') return { ok: true, texto: 'Este anúncio já está desativado na Shopee. Nada foi alterado.' };
+  if (b.item_status !== 'NORMAL') throw new Error('O anúncio não está ativo para pausa. Nada foi alterado.');
+  const duplicado = (S.execucoes || []).find(x => x.tipo === 'shopee_pausa_anuncio' && x.linhas.includes(`Anúncio: ${item_id}`));
+  if (duplicado) return { ok: true, preparado: duplicado.titulo, falta: 'Confirme no cartão já preparado. Nada foi alterado.' };
+  return guardarPlano(S, loja, cliente, {
+    tipo: 'shopee_pausa_anuncio', titulo: `Pausar: ${limpa(b.item_name, 85) || item_id}`,
+    linhas: [`Cliente: ${cliente.nome}`, `Loja: ${loja.nome} (Shopee · ${conta})`, `Anúncio: ${item_id}`, 'Status: ativo → desativado'],
+    aviso: 'O produto sai da vitrine após a confirmação. O anúncio não é excluído.',
+    exec: { conta, item_id, cliente_id: cliente.id, anterior: 'NORMAL', novo: 'UNLIST' },
+  });
+}
+
+const ESPERAS_PAUSA = [0, 1200, 2400];
+async function executarPausa(deps, e) {
+  if (!await deps.validarLojaPausa?.(e.cliente_id, e.conta)) throw new Error('A loja não está mais vinculada ao cliente. Nada foi alterado.');
+  const antes = await estadoPausa(deps.t, e.conta, e.item_id);
+  if (antes.item_status === 'UNLIST') return { ok: true, jaPausado: true, texto: 'A Shopee já mostra o anúncio desativado. Nenhuma nova alteração foi feita.' };
+  if (antes.item_status !== e.anterior) throw new Error('O status do anúncio mudou antes da confirmação. Nada foi alterado.');
+  let rejeicao = null;
+  try {
+    const r = await deps.t('shopee_unlist_item', { shopId: e.conta, params: { item_list: [{ item_id: Number(e.item_id), unlist: true }] } });
+    const d = corpo(r);
+    const falha = d?.failure_list?.find?.(x => String(x?.item_id) === e.item_id);
+    const erro = r?.error || r?.data?.error || d?.error || (r?.ok === false && (r.message || 'solicitação rejeitada'));
+    if (falha || erro) rejeicao = limpa(falha?.fail_message || falha?.message || falha?.failed_reason || falha?.reason || r?.message || r?.data?.message || erro || 'item rejeitado', 200);
+  } catch (e) {
+    // Uma falha pode ocorrer depois do envio. Relê, mas não repete a escrita.
+    rejeicao = null;
+  }
+  for (const ms of (deps.esperasPausa || ESPERAS_PAUSA)) {
+    if (ms) await new Promise(resolve => setTimeout(resolve, ms));
+    const depois = await estadoPausa(deps.t, e.conta, e.item_id).catch(() => null);
+    if (depois?.item_status === 'UNLIST') return { ok: true, texto: 'Anúncio pausado. Conferi na Shopee: está desativado.' };
+  }
+  if (rejeicao) return { ok: false, texto: `A Shopee recusou a pausa: ${rejeicao}.` };
+  return { ok: false, incerto: true, texto: 'A Shopee ainda não confirmou a pausa. Confira o anúncio antes de tentar de novo.' };
+}
+
 async function guardarPlano(S, loja, cliente, plano) {
   const agora = Date.now(), id = `${agora.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   const registro = { ...plano, id, uid: S.uid, usuario: S.usuario, status: 'pendente', cliente: cliente.nome, conta_id: loja.conta_id, marketplace: loja.marketplace, conversa_id: S.conversaId || null, criado_em: new Date(agora).toISOString(), expira_em: new Date(agora + VALIDADE_MS).toISOString() };
   await salvar(S.sbUpsert, registro);
-  const cartao = { id, titulo: registro.titulo, linhas: registro.linhas, aviso: registro.aviso, expira_em: registro.expira_em, status: 'pendente' };
+  const cartao = { id, ...(registro.tipo === 'shopee_pausa_anuncio' ? { tipo: registro.tipo } : {}), titulo: registro.titulo, linhas: registro.linhas, aviso: registro.aviso, expira_em: registro.expira_em, status: 'pendente' };
   (S.execucoes = S.execucoes || []).push(cartao);
   return { ok: true, preparado: registro.titulo, detalhes: registro.linhas, aviso: registro.aviso, falta: 'A pessoa precisa clicar em "Confirmar e executar" no cartão abaixo da sua resposta. Nada foi alterado ainda.' };
 }
@@ -273,9 +337,9 @@ async function ler(sbSelect, uid, id) {
   return (await sbSelect('glr_sync_estado', `marketplace=eq.sistema&recurso=eq.tim_exec&conta_id=eq.${encodeURIComponent(chave(uid, id))}&select=cursor`).catch(() => []))[0]?.cursor || null;
 }
 // Troca pendente → executando só se ainda estiver pendente (dois cliques não executam duas vezes).
-async function reservar(sbPatch, r) {
+async function reservar(sbPatch, r, alteracao = { status: 'executando', iniciado_em: new Date().toISOString() }) {
   const filtro = `marketplace=eq.sistema&recurso=eq.tim_exec&conta_id=eq.${encodeURIComponent(chave(r.uid, r.id))}&cursor->>status=eq.pendente`;
-  const linhas = await sbPatch('glr_sync_estado', filtro, { cursor: { ...r, status: 'executando', iniciado_em: new Date().toISOString() } });
+  const linhas = await sbPatch('glr_sync_estado', filtro, { cursor: { ...r, ...alteracao } });
   return Array.isArray(linhas) && linhas.length === 1;
 }
 
@@ -312,13 +376,13 @@ async function executarPrazo(t, e) {
 async function executar(deps, uid, id) {
   const r = await ler(deps.sbSelect, uid, id);
   if (!r || r.uid !== uid) return { ok: false, status: 404, texto: 'Execução não encontrada.' };
-  if (r.status !== 'pendente') return { ok: r.status === 'executada', status: 409, texto: r.resultado?.texto || `Esta execução já está ${r.status}.`, plano: r };
-  if (Date.parse(r.expira_em) < Date.now()) { await salvar(deps.sbUpsert, { ...r, status: 'expirada' }); return { ok: false, status: 410, texto: 'Passaram 30 minutos e os preços podem ter mudado. Peça ao Tim para preparar de novo.' }; }
+  if (r.status !== 'pendente') return { ok: ['executada', 'ja_pausada'].includes(r.status), status: 409, texto: r.resultado?.texto || `Esta execução já está ${r.status}.`, plano: r };
+  if (Date.parse(r.expira_em) < Date.now()) { await salvar(deps.sbUpsert, { ...r, status: 'expirada' }); return { ok: false, status: 410, texto: 'Passaram 30 minutos. Peça ao Tim para preparar de novo.' }; }
   if (!(await reservar(deps.sbPatch, r))) return { ok: false, status: 409, texto: 'Esta execução já foi iniciada.' };
   let resultado;
-  try { resultado = r.tipo === 'prazo' ? await executarPrazo(deps.t, r.exec) : r.tipo === 'ml_promocao' ? await executarML(deps.t, r.exec) : await executarShopee(deps.t, r.exec); }
+  try { resultado = r.tipo === 'shopee_pausa_anuncio' ? await executarPausa(deps, r.exec) : r.tipo === 'prazo' ? await executarPrazo(deps.t, r.exec) : r.tipo === 'ml_promocao' ? await executarML(deps.t, r.exec) : await executarShopee(deps.t, r.exec); }
   catch (e) { resultado = { ok: false, texto: (r.tipo === 'ml_promocao' ? 'Não aplicou: ' + PromoML.explicarErro(e.message, r.exec.promo, r.exec.preco, R) : 'Não aplicou: ' + String(e.message || e)).slice(0, 400) }; }
-  const final = { ...r, status: resultado.ok ? 'executada' : 'falhou', resultado, concluido_em: new Date().toISOString() };
+  const final = { ...r, status: resultado.incerto ? 'nao_confirmada' : resultado.jaPausado ? 'ja_pausada' : resultado.ok ? 'executada' : 'falhou', resultado, concluido_em: new Date().toISOString() };
   await salvar(deps.sbUpsert, final).catch(() => {});
   if (deps.registrar) await deps.registrar(final).catch(() => {});
   return { ok: resultado.ok, aviso: !!resultado.aviso, texto: resultado.texto, plano: final };
@@ -327,14 +391,14 @@ async function cancelar(deps, uid, id) {
   const r = await ler(deps.sbSelect, uid, id);
   if (!r || r.uid !== uid) return { ok: false, texto: 'Execução não encontrada.' };
   if (r.status !== 'pendente') return { ok: false, texto: `Esta execução já está ${r.status}.` };
-  await salvar(deps.sbUpsert, { ...r, status: 'cancelada', concluido_em: new Date().toISOString() });
-  return { ok: true, texto: 'Cancelado. Nada foi alterado.' };
+  if (!await reservar(deps.sbPatch, r, { status: 'cancelada', concluido_em: new Date().toISOString() })) return { ok: false, texto: 'A execução não está mais pendente.' };
+  return { ok: true, texto: 'Cancelado. Nada foi alterado.', conversaId: r.conversa_id };
 }
 // Linha de auditoria em glr_agente_log (aparece no histórico dos agentes e nos Resultados).
 const logDe = r => ({ conta_id: r.conta_id, cliente_nome: r.cliente, tipo: 'decisao', titulo: `Tim: ${r.titulo}`.slice(0, 200),
   explicacao: `${r.linhas.join(' · ')}. ${r.resultado.texto} (pedido no chat por ${r.usuario}, confirmado na tela)`.slice(0, 1500),
-  dados: { via: 'tim', execucao_id: r.id, tipo: r.tipo, marketplace: r.marketplace, item_id: r.exec.item_id, preco: r.exec.preco ?? null, ...(r.tipo === 'prazo' ? { dias: r.exec.dias, dias_antes: r.exec.anterior } : {}), margem: r.margem ?? null, ok: r.resultado.ok },
-  resultado: r.resultado.ok ? 'executado' : 'so_alerta', origem: 'analista' });
+  dados: { via: 'tim', execucao_id: r.id, tipo: r.tipo, marketplace: r.marketplace, item_id: r.exec.item_id, preco: r.exec.preco ?? null, ...(r.tipo === 'shopee_pausa_anuncio' ? { status_antes: r.exec.anterior, status_pedido: r.exec.novo, confirmada: r.resultado.ok, ja_pausado: !!r.resultado.jaPausado } : {}), ...(r.tipo === 'prazo' ? { dias: r.exec.dias, dias_antes: r.exec.anterior } : {}), margem: r.margem ?? null, ok: r.resultado.ok },
+  resultado: r.resultado.ok && !r.resultado.jaPausado ? 'executado' : 'so_alerta', origem: 'analista' });
 
-module.exports = { TOOLS, GUIA, EXEC: { promocoes_disponiveis: promocoesDisponiveis, preparar_promocao: prepararPromocao, preparar_prazo: prepararPrazo }, ROTULO: { promocoes_disponiveis: 'promoções do anúncio', preparar_promocao: 'execução preparada', preparar_prazo: 'prazo preparado' },
+module.exports = { TOOLS, GUIA, EXEC: { promocoes_disponiveis: promocoesDisponiveis, preparar_promocao: prepararPromocao, preparar_prazo: prepararPrazo, preparar_pausa_anuncio: prepararPausaAnuncio }, ROTULO: { promocoes_disponiveis: 'promoções do anúncio', preparar_promocao: 'execução preparada', preparar_prazo: 'prazo preparado', preparar_pausa_anuncio: 'pausa de anúncio preparada' },
   executar, cancelar, logDe, margemApos, PISO_MARGEM, VALIDADE_MS };
