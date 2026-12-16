@@ -40,7 +40,8 @@ window.GLR_Margem = {
     // Sem a taxa real ainda (o TikTok acerta semanas depois): taxa média da conta, a mesma
     // regra do Financeiro. Sem ela o líquido ficava vazio e o lucro saía como se não houvesse taxa.
     let liquidoEstimado = false;
-    const taxaConta = contexto?.taxaMedia?.[p.contaId];
+    const fixa = p.plataforma === 'TikTok Shop' ? window.BaseDados?.taxaFixaTikTok?.(p.contaId) : null;
+    const taxaConta = fixa ?? contexto?.taxaMedia?.[p.contaId];
     if (liquido == null && taxaConta != null && ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma)) {
       liquido = Math.round(receita * (1 - taxaConta) * 100) / 100; liquidoEstimado = true;
     }

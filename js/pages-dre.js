@@ -98,7 +98,8 @@ Router.register('dre', (params, el) => {
       .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + recargaDe(p.taxas) })));
     const liq = filtrados.reduce((s, p) => {
       const tx = p.taxas || {}, valor = parseFloat(p.valor) || 0;
-      if (p._liqEstimar && taxaMedia[p.contaId] != null) return s + valor * (1 - taxaMedia[p.contaId]);
+      const taxa = (p.plataforma === 'TikTok Shop' ? BaseDados.taxaFixaTikTok?.(p.contaId) : null) ?? taxaMedia[p.contaId];
+      if (p._liqEstimar && taxa != null) return s + valor * (1 - taxa);
       return s + (tx.liquido != null ? parseFloat(tx.liquido) : valor) + recargaDe(tx);
     }, 0);
     // Cobranças da carteira Shopee fora dos pedidos (devolução depois do repasse etc.) entram nas taxas
@@ -262,7 +263,7 @@ Router.register('dre', (params, el) => {
       // Cobranças da carteira Shopee fora dos pedidos (lidas pelo Financeiro do mesmo mês)
       carteiraTot += parseFloat(finCache?.carteira?.[String(c.external_id)]?.total) || 0;
       // Taxa média real da conta para os pedidos que ainda não têm a taxa do marketplace
-      const taxaMedia = BaseDados.taxaMediaPorConta(d.pedidos.filter(p => GLRStatusPedido.valido(p) && p.liquido != null)
+      const taxaMedia = BaseDados.taxaFixaTikTok?.(c.external_id) ?? BaseDados.taxaMediaPorConta(d.pedidos.filter(p => GLRStatusPedido.valido(p) && p.liquido != null)
         .map(p => ({ conta: 'c', valor: p.valor_bruto, liquido: parseFloat(p.liquido) + BaseDados.recargaAdsDoRepasse(p.taxas) }))).c;
       for (const p of d.pedidos) {
         if (!GLRStatusPedido.valido(p)) continue; // cancelado/devolvido fora (mesma regra de antes)
