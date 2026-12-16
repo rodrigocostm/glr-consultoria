@@ -28,3 +28,44 @@
 /* o Tim com o rosto dele (robô), também na tela Chat */
 .ch-logo.tim{width:76px;height:76px;border-radius:22px;background:#0a1030 url(../img/tim-holo.svg) center 30%/115% no-repeat;box-shadow:0 0 26px #5f8bff55}
 .ch-av:not(.adv){background:#0a1030 url(../img/tim-holo.svg) center 25%/130% no-repeat;color:transparent}
+.ch-fechar-lista{display:none}
+@media(max-width:860px){
+  html:has(body.com-painel-ia),body.com-painel-ia{overflow:hidden;overscroll-behavior:none}
+  #glr-painel-ia,#glr-painel-ia.cheio,#glr-painel-ia.largo{
+    inset:var(--tim-vv-topo,0px) 0 auto;width:100%;height:var(--tim-vv-altura,100dvh);border:0;transition:none;box-sizing:border-box;
+  }
+  #glr-painel-ia .painel-ia-topo{
+    display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:2px 6px;
+    padding:max(5px,env(safe-area-inset-top)) max(8px,env(safe-area-inset-right)) 5px max(8px,env(safe-area-inset-left));
+  }
+  #glr-painel-ia .painel-ia-abas{display:flex;min-width:0;overflow-x:auto;white-space:nowrap}
+  #glr-painel-ia .painel-ia-abas .tab-btn{font-size:12px;min-height:42px;padding:5px 8px;flex:0 0 auto}
+  #glr-painel-ia .painel-ia-ctx{grid-column:1/-1;grid-row:2;max-width:100%;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #glr-painel-ia .painel-ia-fechar{grid-column:2;grid-row:1;width:44px;height:44px}
+  #glr-painel-ia .painel-ia-expandir{display:none}
+  #glr-painel-ia[data-aba="chat"] .painel-ia-corpo{overflow:hidden;display:flex;min-width:0}
+  #glr-painel-ia .ch,#glr-painel-ia.cheio .ch{width:100%;height:100%;min-height:0;grid-template-columns:minmax(0,1fr);overflow:hidden}
+  #glr-painel-ia .ch-lista,#glr-painel-ia.cheio .ch-lista{position:absolute;z-index:20;top:0;bottom:0;left:0;width:min(310px,90%);transform:translateX(-105%);visibility:hidden;box-shadow:0 0 42px #0005}
+  #glr-painel-ia .ch-lista.aberta,#glr-painel-ia.cheio .ch-lista.aberta{transform:none;visibility:visible}
+  #glr-painel-ia .ch-fechar-lista{display:block;min-height:44px;color:var(--text-primary);background:var(--bg-card);border:1px solid var(--border);border-radius:9px}
+  #glr-painel-ia .ch-menu,#glr-painel-ia.cheio .ch-menu{display:inline-block;width:44px;height:44px}
+  #glr-painel-ia .ch-topo{padding:4px 10px;gap:3px 8px;flex:none}
+  #glr-painel-ia .ch-topo .ch-foco,#glr-painel-ia .ch-agente-extra{display:none}
+  #glr-painel-ia .ch-agentes button{min-height:38px;max-width:100%;white-space:normal}
+  #glr-painel-ia .ch-msgs{min-height:0;padding:12px 10px;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+  #glr-painel-ia .ch-m{gap:8px;margin-bottom:15px}
+  #glr-painel-ia .ch-av{width:27px;height:27px}
+  #glr-painel-ia .ch-md{font-size:16px;line-height:1.58;overflow-wrap:anywhere}
+  #glr-painel-ia .ch-u .ch-b{max-width:92%}
+  #glr-painel-ia .ch-inicio{padding:5px 0 8px;gap:6px}
+  #glr-painel-ia .ch-logo{width:42px;height:42px;border-radius:12px}
+  #glr-painel-ia .ch-inicio h2{font-size:18px;margin:0}
+  #glr-painel-ia .ch-inicio p{display:none}
+  #glr-painel-ia .ch-sugs{grid-template-columns:minmax(0,1fr);margin-top:7px}
+  #glr-painel-ia .ch-sugs button:nth-child(n+3){display:none}
+  #glr-painel-ia .ch-comp{flex:none;background:var(--bg-surface);padding:5px max(8px,env(safe-area-inset-right)) max(7px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
+  #glr-painel-ia .ch-caixa{padding:4px 5px 4px 11px;border-radius:16px}
+  #glr-painel-ia .ch-caixa textarea{font-size:16px;line-height:1.5;min-width:0;min-height:38px;max-height:min(96px,24dvh);padding:7px 0}
+  #glr-painel-ia .ch-env{width:44px;height:44px}
+  #glr-painel-ia .ch-nota{display:none}
+}
