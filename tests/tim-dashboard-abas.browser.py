@@ -24,7 +24,7 @@ window.foco=modo==='outro'?'22':['zion','incerta'].includes(modo)?'11':'';
 window.GLR={ctx:{cliente:()=>foco},clientes:[{id:11,gestorId:2,nome:'Zion'},{id:22,gestorId:1,nome:'Outro'}],
   gestores:[{id:1,email:'gestor@example.test',nome:'Gestor'}],tarefas:[],clienteInativo:()=>false};
 window.chamadas=[];
-window.GLRPainelIA={alternar:tab=>{window.abriuChat=tab}};
+
 window.glrApiFetch=async (url,options={})=>{
   chamadas.push([url,options.method||'GET']);
   const confirmacao={estado:'confirmado',campo:'orcamento',observado:61.42,em:'2026-12-16T12:00:00Z'};
@@ -49,8 +49,12 @@ Router.register('dashboard',(_,el)=>{const a=document.createElement('section');a
   const i=document.createElement('section');i.id='dash-indicadores';i.textContent='Faturamento detalhado';
   el.replaceChildren(a,i);window.GLROraculo.montar(a,{foco,clientes:1,tarefas:[],faturado:20000,projecao:45000});});
 Router.register('meus-pedidos',(_,el)=>el.textContent='Pedidos do portal');
-Router.init();
+Router.register('chat', (_,el)=>el.innerHTML='<textarea aria-label="Mensagem"></textarea>');
+Router.register('adviser', (_,el)=>el.textContent='Área do Adviser');
+Router.register('vendas', (_,el)=>el.textContent='Página de vendas');
 </script>
+<script src="/js/painel-ia.js"></script>
+<script>Router.init();</script>
 '''
 
 def serve(route):
@@ -74,7 +78,8 @@ with sync_playwright() as p:
         page=page_for(browser,width,'#dashboard')
         expect(page.get_by_role('tab',name='Conversa')).to_have_attribute('aria-selected','true')
         expect(page.get_by_text('Faturamento detalhado')).not_to_be_visible()
-        expect(page.locator('.tim-holo')).to_be_visible()
+        expect(page.locator('#dash-oraculo textarea')).to_have_count(0)
+        expect(page.get_by_role('button',name='Conversar com Tim',exact=True)).to_have_count(1)
         if width < 670:
             expect(page.get_by_role('heading',name='Frentes do Tim')).not_to_be_visible()
             expect(page.get_by_role('button',name='Conversar com Tim',exact=True)).to_be_in_viewport()
@@ -88,7 +93,15 @@ with sync_playwright() as p:
         page.get_by_role('tab',name='Conversa').click()
         expect(page.get_by_text('Faturamento detalhado')).not_to_be_visible()
         page.get_by_role('button',name='Conversar com Tim',exact=True).click()
-        assert page.evaluate('abriuChat')=='chat'
+        expect(page.get_by_role('textbox',name='Mensagem')).to_be_visible()
+        expect(page.get_by_role('textbox',name='Mensagem')).to_have_count(1)
+        page.evaluate("Router.navigate('vendas')")
+        expect(page.get_by_text('Página de vendas')).to_be_visible()
+        expect(page.get_by_role('textbox',name='Mensagem')).not_to_be_visible()
+        page.evaluate("Router.navigate('adviser')")
+        expect(page.get_by_text('Área do Adviser')).to_be_visible()
+        assert page.url.endswith('#dashboard')
+        page.get_by_role('button',name='Fechar o painel de IA').click()
         assert page.evaluate('chamadas.length')==0
         page.get_by_role('button',name='Gestor de IA').click()
         expect(page.get_by_role('tab',name='Execução')).to_have_attribute('aria-selected','true')
@@ -143,6 +156,7 @@ with sync_playwright() as p:
         page=page_for(browser,width,'?modo=portal#gestor-ia')
         expect(page.get_by_text('Pedidos do portal')).to_be_visible()
         expect(page.get_by_role('tab',name='Execução')).to_have_count(0)
+        expect(page.locator('#glr-painel-ia')).to_have_count(0)
         assert page.evaluate('chamadas.length')==0
         page.close()
         print(f'Tim: abas, atalho, execução simulada, confirmação e escopo: {width}px OK')

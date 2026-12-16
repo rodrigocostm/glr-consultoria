@@ -136,15 +136,6 @@
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>
         Plano de ação
       </button>
-      <button class="nav-item" data-page="gestor-ia" onclick="Router.navigate('gestor-ia')"><svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 13h8m-8 4h4"/></svg> Gestor de IA</button>
-      <button class="nav-item" data-page="adviser" onclick="Router.navigate('adviser')"><svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/></svg>
-        Adviser</button>
-      <button class="nav-item" data-page="segundo-cerebro" onclick="Router.navigate('segundo-cerebro')"><svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 3a4 4 0 0 0-4 4 4 4 0 0 0-3 6.5A4 4 0 0 0 9 20h1V3zM14 3a4 4 0 0 1 4 4 4 4 0 0 1 3 6.5A4 4 0 0 1 15 20h-1V3z"/></svg>
-        Segundo Cérebro</button>
-      <button class="nav-item" data-page="escritorio" onclick="Router.navigate('escritorio')">
-        <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="2" y="4" width="9" height="7" rx="1"/><rect x="13" y="4" width="9" height="7" rx="1"/><path d="M4 15h16M6 15v5M18 15v5"/></svg>
-        Escritório dos agentes
-      </button>
       <button class="nav-item" data-page="fotos" onclick="Router.navigate('fotos')">
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
         Gerador de Fotos
@@ -316,10 +307,6 @@
 
     <div class="sidebar-section">
       <div class="sidebar-section-title">Inteligência</div>
-      <button class="nav-item" data-page="chat" onclick="Router.navigate('chat')">
-        <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/><path d="M8 9h8M8 13h5"/></svg>
-        Chat com os agentes
-      </button>
       <button class="nav-item" data-page="sistema" onclick="Router.navigate('sistema')">
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71"/></svg>
         Sistema
@@ -383,9 +370,6 @@
         <span id="glr-notification-count" hidden style="position:absolute;right:-5px;top:-5px;background:var(--red);color:white;border-radius:12px;padding:1px 4px;font-size:9px"></span></button>
         <button class="icon-btn" id="push-toggle" onclick="_handlePushToggle()" title="Notificações de vendas (push)">
           <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-        </button>
-        <button class="icon-btn" id="painel-ia-toggle" onclick="GLRPainelIA.alternar('chat')" title="Assistente de IA (Chat, Adviser e Segundo Cérebro)" aria-label="Abrir o assistente de IA">
-          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 15a2 2 0 01-2 2H7l-4 4V5a2 2 0 012-2h14a2 2 0 012 2z"/></svg>
         </button>
         <div id="header-avatar" title="Seu perfil" style="width:32px;height:32px;border-radius:50%;background:var(--accent);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:650;color:var(--on-accent);cursor:pointer;margin-left:4px;">DS</div>
       </div>
@@ -557,12 +541,12 @@
   atualizarBadges();
 </script>
 <script src="js/router.js?v=20261216-tim-abas"></script>
-<script src="js/nav.js?v=20261124-prejuizo1-busca1-a11y-orf-modos-un2-rm-lab-topo1-cel1-ltr1-vidro1-calc1-copia1-gestoria2"></script>
+<script src="js/nav.js?v=20261124-prejuizo1-busca1-a11y-orf-modos-un2-rm-lab-topo1-cel1-ltr1-vidro1-calc1-copia1-gestoria2-ia-unica"></script>
 <script src="js/ui.js?v=9-tabela-cartao"></script>
 <script src="js/dash-clientes.js?v=tend-proj-2-foco1-est-totais1-inativos2"></script>
 <script src="js/tim-revisao.js?v=1"></script>
 <script src="js/tim-execucao.js?v=3-pausa"></script>
-<script src="js/pages-oraculo.js?v=11-chat-legivel"></script>
+<script src="js/pages-oraculo.js?v=12-ia-unica"></script>
 <script src="js/pages-dashboard.js?v=20261216-cache15"></script>
 <script src="js/comissao-faixas-glr.js?v=20261215-distribuicao"></script>
 <script src="js/pages-gestores.js?v=20261215-distribuicao-comissao"></script>
@@ -615,7 +599,7 @@
 <script src="js/pages-copiar-anuncios.js?v=20261216-dobrar"></script>
 <script src="js/pages-prazo-despacho.js?v=20261216-prazo"></script>
 <script src="js/pages-preco-lote.js?v=20261216-preco"></script>
-<script src="js/pages-tiops-market.js?v=8-grid"></script>
+<script src="js/pages-tiops-market.js?v=9-sem-atalho-ia"></script>
 <script src="js/pages-expansao.js?v=2b-av2-est"></script>
 <script src="js/pages-retencao.js?v=1-av2-est"></script>
 <script src="js/pages-conversao.js?v=1-av2-est"></script>
@@ -672,7 +656,7 @@
 <script src="js/pages-agente-fotos.js?v=1-av2-est"></script>
 <script src="js/pages-anuncios-novos.js?v=2-un"></script>
 <script src="js/telas-unidas.js?v=2"></script>
-<script src="js/painel-ia.js?v=viewport-mobile"></script>
+<script src="js/painel-ia.js?v=so-em-hoje"></script>
 <script>
   // ---- App Init ----
   document.addEventListener('DOMContentLoaded', () => {

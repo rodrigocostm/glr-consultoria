@@ -1,11 +1,10 @@
 // ============================================================
 // GLR Consultoria — Painel único de IA (lateral)
 // ------------------------------------------------------------
-// Chat, Adviser e Segundo Cérebro abrem num painel ao lado da tela, sem sair
-// dela. O chat usa a mesma conversa em SSE de /api/chat-central e recebe o
+// Chat, Adviser, Segundo Cérebro e Escritório ficam na Central Hoje. O chat usa a mesma conversa em SSE de /api/chat-central e recebe o
 // cliente em foco (seletor do topo) e a tela em que a pessoa está.
 // Os endereços antigos (#chat, #adviser, #segundo-cerebro, #ia) abrem o painel
-// por cima da tela anterior. O portal do cliente não usa este painel.
+// em Hoje, nunca sobre outras páginas. O portal do cliente não usa este painel.
 // ============================================================
 (function () {
   if (typeof Router === 'undefined') return;
@@ -13,6 +12,7 @@
     { id: 'chat', nome: 'Chat', largo: false },
     { id: 'adviser', nome: 'Adviser', largo: true },
     { id: 'segundo-cerebro', nome: 'Segundo Cérebro', largo: true },
+    { id: 'escritorio', nome: 'Escritório', largo: true },
   ];
   Router.embutiveis = Router.embutiveis || {};
   ABAS.forEach(a => { if (Router.routes[a.id]) Router.embutiveis[a.id] = Router.embutiveis[a.id] || Router.routes[a.id]; });
@@ -95,9 +95,16 @@
     el.textContent = [nome || 'Carteira toda', telaAtual()].filter(Boolean).join(' · ');
   }
 
+  const rotaAtual = () => (window.location.hash.slice(1) || 'dashboard').split('?')[0];
+  let abrirEmHoje = null;
   function abrir(id) {
     if (window._portalConfig) return;
     const a = ABAS.find(x => x.id === id) || ABAS[0];
+    if (Router.currentPage !== 'dashboard' || rotaAtual() !== 'dashboard') {
+      abrirEmHoje = a.id;
+      window.location.replace('#dashboard');
+      return;
+    }
     montar();
     const jaAberto = !painel.hidden;
     if (!jaAberto) voltarFoco = document.activeElement;
@@ -130,33 +137,37 @@
     },0);
   }
 
-  function fechar() {
+  function fechar(restaurarFoco = true) {
     if (!painel || painel.hidden) return;
     painel.hidden = true;
     document.body.classList.remove('com-painel-ia', 'painel-ia-largo', 'painel-ia-cheio');
-    if (voltarFoco && voltarFoco.isConnected) voltarFoco.focus();
+    if (restaurarFoco && voltarFoco && voltarFoco.isConnected) voltarFoco.focus();
     voltarFoco = null;
   }
   const alternar = id => (painel && !painel.hidden && (!id || id === aba)) ? fechar() : abrir(id || aba || 'chat');
 
   window.GLRPainelIA = { abrir, fechar, alternar, telaAtual, aberto: () => !!painel && !painel.hidden };
 
-  // endereço antigo → painel aberto por cima da tela anterior
-  let anterior = '';
-  window.addEventListener('hashchange', e => {
-    const h = String(e.oldURL || '').split('#')[1] || '';
-    if (h && !ABAS.some(a => h.split('?')[0] === a.id) && h.split('?')[0] !== 'ia') anterior = h;
-  });
+  // Links antigos continuam válidos, mas abrem dentro de Hoje.
   const abrirPorEndereco = id => (params, el) => {
     if (window._portalConfig) { el.innerHTML = ''; return; }
-    try { history.replaceState(null, '', '#' + (anterior || 'dashboard')); } catch (e) {}
     abrir(id);
-    setTimeout(() => Router.resolve(), 0);
   };
   ABAS.forEach(a => { if (Router.embutiveis[a.id]) Router.register(a.id, abrirPorEndereco(a.id)); });
   Router.register('ia', abrirPorEndereco('chat'));
 
-  // o contexto do topo acompanha a troca de cliente e de tela
   window.addEventListener('glr:cliente', () => { if (painel && !painel.hidden) contexto(); });
-  window.addEventListener('hashchange', () => setTimeout(() => { if (painel && !painel.hidden) contexto(); }, 50));
+  window.addEventListener('hashchange', () => {
+    if (rotaAtual() !== 'dashboard') {
+      fechar(false);
+      return;
+    }
+    setTimeout(() => {
+      if (rotaAtual() !== 'dashboard' || Router.currentPage !== 'dashboard') return;
+      if (abrirEmHoje) {
+        const id = abrirEmHoje; abrirEmHoje = null;
+        abrir(id);
+      } else if (painel && !painel.hidden) contexto();
+    }, 0);
+  });
 })();

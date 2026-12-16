@@ -61,8 +61,8 @@
   ];
   const CAPACIDADES=[['Promoção no Mercado Livre','executa'],['Desconto na Shopee','executa'],['Diagnóstico de margem','analisa'],['Leitura de Ads','sugere'],['Plano até a meta','analisa']];
   function preencher(texto){
-    const campo=root.querySelector('.tr-chat textarea');
-    if(campo){root.querySelector(".glr-recursos").open=false;campo.value=texto;campo.focus();return;}
+    const recursos=root.querySelector('.glr-recursos');
+    if(recursos)recursos.open=false;
     if(window.GLRPainelIA?.abrir)window.GLRPainelIA.abrir('chat');
     setTimeout(()=>{const ta=document.getElementById('ch-in');if(ta){ta.value=texto;ta.dispatchEvent(new Event('input'));ta.focus();}},120);
   }
@@ -172,10 +172,7 @@
     recursos.append(E('summary',null,'Ferramentas e exemplos'),palco);
     paineis.conversa.classList.add('glr-central');
     root.append(trilho);
-    const historyBtn=btn('◷  Histórico',()=>window.GLRPainelIA?.abrir('chat'));
-    historyBtn.className='glr-history';
-    historyBtn.setAttribute("aria-label","Abrir histórico de conversas");
-    root.append(historyBtn,paineis.conversa,paineis.execucao,paineis.resultados);
+    root.append(paineis.conversa,paineis.execucao,paineis.resultados);
     style.textContent+=`
 #dash-oraculo .tr-ia{--paper:#10192b;--ink:#f4f6ff;--soft:#c4cbe1;--violet:#b09aff;position:relative;gap:0;min-width:0;max-width:none}
 body.light #dash-oraculo .tr-ia{--paper:white;--ink:#0c182b;--soft:#46556a;--violet:#6734e4}
@@ -220,87 +217,24 @@ body.light :is(.page.dash-oraculo-theme,#dash-aba-conteudo,#dash-oraculo):has(.t
     const valores=[['Faturamento do mês',ctx.faturado>0?brl.format(ctx.faturado):'—']];
     for(const [rot,n] of valores){const t=E('div','tr-stat');t.append(E('b',null,n),E('span','tr-mini',rot));board.append(t);}
     x.append(board);root.append(x);const tabs=instalarAbas();
-    montarChat(tabs,[]);
+    montarEntrada(tabs);
     return;
   }
-  const rec=recorte(g,GLR.clientes||[],[],c=>GLR.clienteInativo?.(c)===true);
-  const f=rec.clientes.find(c=>String(c.id)===String(ctx.foco||''));
   root.append(bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e diga qual resultado você quer.'));
-  montarChat(instalarAbas(),f?[f]:rec.clientes);
-  function montarChat(tabs,cs){
-  const chat=E('section','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
-  log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Pergunte ou peça uma ação à GLR IA…';field.maxLength=1200;
-  let op=E('option',null,'Selecione um cliente da sua carteira');op.value='';select.append(op);
-  for(const c of [...cs].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'))){let o=E('option',null,c.nome);o.value=String(c.id);select.append(o)}
-  if(cs.length===1)select.value=String(cs[0].id);
-  let conv=null,numero=0,ocupado=false;const atual=()=>root.isConnected&&!window._portalConfig&&Router.currentPage==='dashboard';
-  let timer;
-  function espera(ligada){
-    clearInterval(timer);
-    ocupado=ligada;
-    send.disabled=ligada;
-    send.textContent=ligada?'…':'↑';
-    send.setAttribute('aria-label',ligada?'Aguardando resposta':'Enviar mensagem');
-    status.replaceChildren();
-    status.className='glr-status';
-    if(!ligada)return;
-    const inicio=Date.now(),tempo=E('span','glr-time','0 s');
-    tempo.setAttribute('aria-hidden','true');
-    status.className+=' glr-thinking';
-    status.append(E('span',null,'GLR IA está pensando…'),tempo);
-    timer=setInterval(()=>{
-      if(!root.isConnected){clearInterval(timer);return;}
-      const t=Math.floor((Date.now()-inicio)/1000);
-      tempo.textContent=t<60?t+' s':Math.floor(t/60)+' min '+t%60+' s';
-    },1000);
+  montarEntrada(instalarAbas());
+  function montarEntrada(tabs){
+    const chat=E('section','ora-chatbox tim-comando'),intro=E('div','glr-intro');
+    const hora=new Date().getHours();
+    const nome=String(g?.nome||document.querySelector('.user-info strong')?.textContent||'').trim().split(/\s+/)[0];
+    const saudacao=(hora<12?'Bom dia':hora<18?'Boa tarde':'Boa noite')+(/^[\p{L}'-]+$/u.test(nome)?', '+nome:'')+'.';
+    intro.append(E('h2',null,saudacao),E('p',null,'O que vamos fazer hoje?'));
+    const abrir=btn('Conversar com Tim',()=>window.GLRPainelIA?.abrir('chat'),true);
+    abrir.id='tim-abrir-chat';abrir.style.minHeight='44px';
+    intro.append(abrir);abrir.style.marginTop='15px';
+    const foot=E('div','glr-foot');
+    foot.append(E('p','tr-note',ctx.foco?(ctx.contaNome||'Cliente selecionado'):'Todos os clientes'),tabs.recursos);
+    chat.append(intro,foot);tabs.conversa.append(chat);addRevisao(chat,tabs);
   }
-  select.onchange=()=>{numero++;conv=null;espera(false);log.replaceChildren();};
-  log.setAttribute('aria-label','Conversa com GLR IA');
-  status.className='glr-status';
-  const send=btn('↑',()=>form.requestSubmit(),true);
-  send.setAttribute('aria-label','Enviar mensagem');
-  field.rows=1;
-  field.oninput=()=>{field.style.height='auto';field.style.height=Math.min(180,field.scrollHeight)+'px';};
-  form.onsubmit=async ev=>{
-   ev.preventDefault();const cliente=cs.find(c=>String(c.id)===select.value),msg=field.value.trim();if((g&&!cliente)||!msg||ocupado||!atual()){if(g&&!cliente)status.textContent='Selecione um cliente para começar.';return;}
-   const n=++numero;
-   field.value='';field.style.height='';
-   tabs.recursos.open=false;
-   const pergunta=E('div','tr-msg glr-pergunta',msg);
-   pergunta.setAttribute('aria-label','Você');
-   log.append(pergunta);
-   espera(true);
-   log.scrollTop=log.scrollHeight;
-   status.scrollIntoView?.({block:'nearest'});
-   try{const r=await window.glrApiFetch('/api/chat-central',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'enviar',fundo:false,escopo_turno:!!g,cliente_id:g?String(cliente.id):(ctx.foco||null),conversa_id:conv,mensagem:msg})});
-    const j=await r.json();if(!atual()||n!==numero)return;
-    if(!r.ok||!j.resposta)throw Error(j.error||'Resposta não recebida.');
-    conv=j.conversa_id||null;
-    const resposta=E('article','tr-msg glr-resposta'),texto=E('div','glr-texto',j.resposta);
-    try{if(window.glrMarkdown)texto.innerHTML=window.glrMarkdown(j.resposta);}catch{}
-    resposta.append(E('strong','glr-autor','GLR IA'),texto);
-    const acompanhar=log.scrollHeight-log.scrollTop-log.clientHeight<60;
-    log.append(resposta);
-    espera(false);
-    if(acompanhar)log.scrollTop=Math.max(0,resposta.offsetTop-16);
-    if(j.execucoes?.length&&window.GLRTimExec){
-      try{window.GLRTimExec.montar(log,j.execucoes);}catch{status.textContent='Não foi possível exibir os detalhes da execução.';}
-    }
-   }catch(e){if(atual()&&n===numero){espera(false);status.textContent='Sem confirmação da resposta. '+String(e.message||e);if(!field.value)field.value=msg;}}
-   finally{if(n===numero&&ocupado)espera(false)}
-  };
-  const intro=E('div','glr-intro');
-  const hora=new Date().getHours();
-  const nome=String(g?.nome||document.querySelector('.user-info strong')?.textContent||'').trim().split(/\s+/)[0];
-  const saudacao=(hora<12?'Bom dia':hora<18?'Boa tarde':'Boa noite')+(/^[\p{L}'-]+$/u.test(nome)?', '+nome:'')+'.';
-  intro.append(E('h2',null,saudacao),E('p',null,'O que vamos fazer hoje?'));
-  const foot=E("div","glr-foot"),input=E("div","glr-input");input.append(field,send);
-  if(g)foot.append(select);
-  else foot.append(E('p','tr-note',ctx.foco?(ctx.contaNome||'Cliente selecionado'):'Todos os clientes'));
-  foot.append(tabs.recursos);
-  field.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&window.matchMedia('(pointer:fine)').matches){e.preventDefault();form.requestSubmit();}};
-  form.append(log,status,input,foot);chat.append(intro,form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
-  return chat;
-  }
+
  }};
 })();
