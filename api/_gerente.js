@@ -719,6 +719,26 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
           })),
         ]);
         plano.gestorIA = gestorIA.montar({ plano: { ...plano, acoes: todas }, lojas, outras, lucro: pil[0]?.cursor, ultimaLeituraAds: Object.fromEntries(leiturasAds), orquestracao: orquestracaoSombra, ate: ontem });
+        // A operação audita uma proposta real, sem esperar um comando da equipe.
+        // Não persiste valores privados da cotação num cursor de leitura ampla.
+        const loja=lojas.find(l=>l.mkt==='ml'&&String(l.conta)==='3295870160');
+        const agora=Date.now(), carimbo=Date.parse(loja?.idade?.promocoes||'')||Number(loja?.promocoes?.em)||0;
+        const candidatos=agora>=carimbo&&agora-carimbo<=36*36e5?Object.entries(loja?.promocoes?.itens||{}).flatMap(([id,x])=>
+          /^MLB[1-9]\d{5,17}$/.test(id)&&x?.melhor?.tipo==='PRICE_DISCOUNT'&&Number.isFinite(x.melhor.preco)&&x.melhor.preco>0&&x.melhor.preco<x.p?
+          [{anuncio:id,preco:x.melhor.preco,prioridade:Number(loja?.sinais?.itens?.[id]?.vd)||0}]:[]):[];
+        let recibo={estado:'sem_candidata',em:new Date(agora).toISOString()};
+        if(candidatos.length&&typeof h.cotarMargemZion==='function'){
+          let timer;
+          try{
+            const candidato=candidatos.sort((a,b)=>b.prioridade-a.prioridade||a.anuncio.localeCompare(b.anuncio))[0];
+            const r=await Promise.race([h.cotarMargemZion(candidato),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('prazo de cotação')),8000)})]);
+            if(r.status!==200||!Array.isArray(r.linhas)||!r.linhas.length)throw Error('sem confirmação da base');
+            const cont={total:r.linhas.length,atingem:r.linhas.filter(l=>l.estado==='atinge_piso').length,abaixo:r.linhas.filter(l=>l.estado==='abaixo_do_piso').length,sem_base:r.linhas.filter(l=>l.estado==='sem_base').length};
+            recibo={...recibo,...cont,estado:cont.sem_base?'dados_incompletos':cont.abaixo?'margem_insuficiente':'margens_conferidas'};
+          }catch(_){recibo.estado='cotacao_indisponivel';}
+          finally{clearTimeout(timer);}
+        }
+        plano.gestorIA.cotacao_variacoes=recibo;
       } catch (e) { console.warn('[gestor-ia-zion] plano em sombra indisponível:', e.message); }
     }
     // Segundo Cérebro: a nota "Agentes · <Cliente>" com o que os agentes sabem e aprenderam
