@@ -1359,6 +1359,9 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
         conta_id: shopId, cliente_nome: cfg.cliente_nome || null,
         tipo, titulo, explicacao, dados: dados || {}, resultado: resultado || 'executado', origem: 'cron',
       });
+      if (tipo === 'decisao' && (resultado || 'executado') === 'executado' && dados?.campaign_id != null) {
+        Promise.resolve().then(() => require('./_executor-fila').espelharShopee({ shopId, clienteNome: cfg.cliente_nome, titulo, dados })).catch(() => {});
+      }
     } catch (e) { /* não deixa falha de log derrubar a revisão */ }
   }
 
@@ -2265,6 +2268,9 @@ async function processarAcompanhamentoShopee(cfg, mcApiKey) {
   async function logar(tipo, titulo, explicacao, dados, resultado) {
     try {
       await sbInsert('glr_agente_log', { conta_id: shopId, cliente_nome: cfg.cliente_nome || null, tipo, titulo, explicacao, dados: dados || {}, resultado: resultado || 'executado', origem: 'cron' });
+      if (tipo === 'decisao' && (resultado || 'executado') === 'executado' && dados?.campaign_id != null) {
+        Promise.resolve().then(() => require('./_executor-fila').espelharShopee({ shopId, clienteNome: cfg.cliente_nome, titulo, dados })).catch(() => {});
+      }
     } catch (e) {}
   }
   try {

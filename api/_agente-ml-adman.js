@@ -290,7 +290,10 @@ async function rodadaConta(cfg, h, opc = {}) {
         antes: a.antes, depois: a.depois, metricas: a.metricas, periodo7: dados.periodo7, periodo14: dados.periodo14, erro },
       resultado, origem: 'adman',
     };
-    if (!opc.semRegistro) await h.sbInsert('glr_agente_log', linha).catch(e => console.warn('[adman] log:', e.message));
+    if (!opc.semRegistro) {
+      await h.sbInsert('glr_agente_log', linha).catch(e => console.warn('[adman] log:', e.message));
+      if (resultado === 'executado') Promise.resolve().then(() => require('./_executor-fila').espelharAdman({ contaId: cfg.conta_id, clienteNome: cfg.cliente_nome, acao: a, motivo: a.motivo })).catch(() => {});
+    }
     saida.push({ ...a, resultado, erro });
   }
   return { conta_id: cfg.conta_id, modo: executar ? 'execucao' : 'simulacao', acoes: saida, ignoradas, tacos_conta_7d: num(dados.conta7?.tacos), acos_conta_7d: num(dados.conta7?.acos), periodo7: dados.periodo7 };
