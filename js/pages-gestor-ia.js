@@ -29,7 +29,43 @@ Router.register('gestor-ia', (_params, el) => {
       li.append(t,E('span','gi-pill '+(['nao_avancar','validar_dados'].includes(a.natureza)?'warn':''),labels[a.natureza]||'Revisar'));l.append(li);
     }return l;
   };
-  function mostrar(g,auditoria){
+  function execucaoBox(exec){
+    const x=section('O que o agente executou');
+    if(exec?.error){x.append(E('p','gi-mini gi-note','Não consegui ler as execuções registradas.'));return x;}
+    const rows=Array.isArray(exec?.data)?exec.data:[];
+    if(!rows.length){x.append(E('p','gi-mini gi-note','Nenhuma execução autônoma registrada na Shopee para mostrar. Propostas não entram aqui.'));return x;}
+    const renderValue=(campo,v)=>campo==='status'?({ongoing:'Ativa',paused:'Pausada'}[v]||v||'—'):campo==='orcamento'?moneyPreciso(v):Number.isFinite(Number(v))&&v!==null&&v!==''?pct.format(v)+'×':'—';
+    const moneyPreciso=v=>Number.isFinite(Number(v))&&v!==null&&v!==''?new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v))+'/dia':'—';
+    const card=row=>{
+      const box=E('div','gi-section');box.append(E('h3','',row.titulo),E('p','gi-mini','Agente Ads Shopee · '+clock(row.criado_em)+' (Brasília)'));
+      const campo=row.budget_para!=null?'orcamento':row.roas_para!=null?'roas':row.confirmacao?.campo||'status';
+      const antes=campo==='orcamento'?row.budget_de:campo==='roas'?row.roas_de:null;
+      const depois=campo==='orcamento'?row.budget_para:campo==='roas'?row.roas_para:row.confirmacao?.esperado;
+      if(antes!=null&&depois!=null)box.append(E('p','gi-note',renderValue(campo,antes)+' → '+renderValue(campo,depois)));
+      const sel=E('p','gi-note');sel.setAttribute('role','status');
+      const proof=c=>{
+        if(c?.estado==='confirmado')sel.textContent='Shopee confirmou '+renderValue(c.campo,c.observado)+' em '+clock(c.em)+' (Brasília).';
+        else if(c?.estado==='diferente')sel.textContent='A Shopee mostra '+renderValue(c.campo,c.observado)+' em '+clock(c.em)+', diferente do registro. Pode ter havido outro ajuste depois.';
+        else sel.textContent='Registrado pelo agente; sem confirmação independente da Shopee.';
+      };
+      proof(row.confirmacao);box.append(sel);
+      const med=row.medicao||{};
+      const impacto=med.veredito==='melhorou'?'Melhorou':med.veredito==='piorou'?'Piorou':med.veredito==='neutro'?'Sem mudança relevante':null;
+      box.append(E('p','gi-mini gi-note',impacto?'Desempenho observado: '+impacto+(med.resumo?' · '+med.resumo:'')+'. Não prova ganho causado pela ação.':'Impacto em vendas e lucro: ainda sem medição válida.'));
+      if(typeof window.glrApiFetch==='function'){
+        const verificar=E('button','btn btn-secondary','Conferir agora na Shopee');verificar.type='button';
+        verificar.onclick=async()=>{if(!atual())return;verificar.disabled=true;sel.textContent='Consultando a Shopee…';
+          try{const r=await window.glrApiFetch('/api/agente-cron?rodada=gestor-ia-conferir&registro='+encodeURIComponent(row.id));const a=await r.json();if(atual())proof(r.ok?a.confirmacao:null);}
+          catch(_){if(atual())proof(null);}finally{verificar.disabled=false;}};
+        box.append(verificar);
+      }
+      return box;
+    };
+    x.append(card(rows[0]));
+    if(rows.length>1){const more=E('details');more.append(E('summary','','Ver outras execuções registradas'));for(const r of rows.slice(1))more.append(card(r));x.append(more);}
+    return x;
+  }
+  function mostrar(g,auditoria,exec){
     const n=g.numeros||{},d=Array.isArray(g.decisoes)?g.decisoes.filter(Boolean):[], setores=Array.isArray(g.setores)?g.setores.filter(Boolean):[];
     const origin=E('p','gi-mini','Plano de '+clock(g.em)+' (Brasília) · vendas até '+date(g.ate)+' · “—” significa sem base validada.');
     const metricas=E('div','gi-grid');metricas.setAttribute('aria-label','Números da Zion');
@@ -49,23 +85,27 @@ Router.register('gestor-ia', (_params, el) => {
     if(auditoria?.error)auditoriaBox.append(E('p','gi-mini gi-note','Não foi possível carregar os registros de coordenação.'));
     else if(auditoria?.data?.length)auditoriaBox.append(lista(auditoria.data.map(x=>({acao:x.titulo,motivo:x.explicacao+' · '+clock(x.criado_em),loja:x.marketplace==='ml'?'Mercado Livre':'Shopee',natureza:x.decisao==='segurada'?'nao_avancar':'politica_ok'}))));
     else auditoriaBox.append(E('p','gi-mini gi-note','Ainda não houve proposta automática registrada pela política.'));
-    body.replaceChildren(origin,metricas,hoje,barreiras,auditoriaBox,cobertura,E('p','gi-mini','No chat, experimente: “Qual é a prioridade do Gestor de IA da Zion hoje?”'));
+    const detalhes=E('details','gi-section');detalhes.append(E('summary','','Ver plano, bloqueios e cobertura'),hoje,barreiras,auditoriaBox,cobertura);
+    body.replaceChildren(origin,metricas,execucaoBox(exec),detalhes);
   }
   async function carregar(){
     if(!atual())return;
     const s=E('p','gi-section','Buscando o último plano em sombra…');s.setAttribute('role','status');body.replaceChildren(s);
     try{
-      const [{data,error},auditoria]=await Promise.all([
+      const [{data,error},auditoria,exec]=await Promise.all([
         _sb.from('glr_sync_estado').select('gestor:cursor->gestorIA')
           .eq('marketplace','sistema').eq('conta_id','cliente:11').eq('recurso','plano').maybeSingle(),
         _sb.from('glr_agente_log').select('titulo,explicacao,criado_em,decisao:dados->>decisao,marketplace:dados->>marketplace')
           .eq('origem','gestor_ia').in('conta_id',['1784778033','3295870160'])
           .order('criado_em',{ascending:false}).limit(8),
+        _sb.from('glr_agente_log').select('id,titulo,criado_em,budget_de:dados->budget_de,budget_para:dados->budget_para,roas_de:dados->roas_de,roas_para:dados->roas_para,confirmacao:dados->confirmacao_execucao,medicao:dados->medicao')
+          .eq('conta_id','1784778033').eq('origem','cron').eq('tipo','decisao').eq('resultado','executado')
+          .order('criado_em',{ascending:false}).limit(5),
       ]);
       if(!atual())return;
       if(error){failures('Não foi possível carregar o plano.');return;}
       if(data?.gestor?.modo!=='sombra'){failures('Ainda não há plano em sombra disponível.');return;}
-      mostrar(data.gestor,auditoria);
+      mostrar(data.gestor,auditoria,exec);
     }catch(_){if(atual())failures('Não foi possível carregar o plano.');}
   }
   carregar();
