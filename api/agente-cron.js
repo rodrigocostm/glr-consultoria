@@ -1765,7 +1765,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
         if(!opc.soMomento&&!opc.simular&&piloto.ads&&baseCobre(base,inicioJanela.iso)&&!!cfg.meta_acos&&
            Number.isFinite(acosJanela)&&acosJanela*100>metaEf*contrato.P.contem&&!quedaDeVenda(settings.item_id_list)){
           const prop=limiteZion.candidato({conta:shopId,cliente:contrato.cliente,ativo:cfg.ativo,fase:'completa',
-            contratoPermite:contrato.ajusteContratual,diasEsperados:diasZion,diario:{...diario,gmvLiquido:gmvAj},sinais,itens:(settings.item_id_list||[]).map(String),
+            contratoPermite:contrato.ajusteContratual,diasEsperados:diasZion,diario:{...diario,gmvLiquido:gmvAj},sinais,itens:Array.isArray(settings.item_id_list)?settings.item_id_list.map(String):[],
             status,orcamento:budgetAtual,piso:Number(cfg.orcamento_min)||0,alvo:c.campaign_id,limitePct:Number(cfg.alerta_variacao_pct)||0,idadeOk:!!inicioTs&&!emMaturacao,queda:false});
           if(prop)candidatosZion.push({...prop,nome});
         }
