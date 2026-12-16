@@ -468,14 +468,27 @@ module.exports = async function handler(req, res) {
   const usuario = await usuarioLogado(req).catch(() => null);
   if (!usuario) return res.status(401).json({ error: 'Sessão expirada — entre de novo no sistema.' });
   const uid = usuario.id, { acao, conversa_id, mensagem, cliente_id, agente } = req.body || {};
+  const turno=req.body?.escopo_turno===true; let clienteTurno=null;
   // tela em que a pessoa está (painel de IA): só texto curto, sem marcação
   const tela = String(req.body?.tela || '').replace(/\s+/g, ' ').replace(/[^\p{L}\p{N} ›·\-–,.()/]/gu, '').trim().slice(0, 80);
   const idOk = v => /^[a-z0-9]{6,40}$/i.test(String(v || ''));
 
   try {
+    if(turno){
+      if(acao!=='enviar'||!String(cliente_id??'').match(/^[1-9][0-9]{0,12}$/))return res.status(400).json({error:'Escolha um cliente da sua carteira.'});
+      const staff=await require('./_auth').requireStaff(req,res);
+      if(!staff)return;
+      if(staff.id!==uid)return res.status(403).json({error:'Sessão não autorizada.'});
+      const [gestores,clientes]=await Promise.all([lerStorage('glr_gestores'),lerStorage('glr_clientes')]);
+      const email=String(staff.email||'').trim().toLowerCase();
+      const g=(Array.isArray(gestores)?gestores:[]).filter(x=>email&&x?.id!=null&&[x.email,x.loginEmail].some(e=>String(e||'').trim().toLowerCase()===email));
+      const c=(Array.isArray(clientes)?clientes:[]).find(x=>String(x.id)===String(cliente_id));
+      if(g.length!==1||!c||String(c.gestorId)!==String(g[0].id)||c.incluirNosTotais===false||/inativ|cancel|encerr/i.test(c.status||''))return res.status(403).json({error:'O cliente não está na sua carteira ativa.'});
+      clienteTurno=String(c.id);
+    }
     if (acao === 'listar') {
-      const rows = await sbSelect('glr_sync_estado', `marketplace=eq.sistema&recurso=eq.chat&conta_id=like.${encodeURIComponent(`chat:${uid}:*`)}&select=conta_id,ultimo_sucesso,titulo:cursor->>titulo,cliente:cursor->>cliente_nome,agente:cursor->>agente&order=ultimo_sucesso.desc&limit=60`).catch(() => []);
-      return res.status(200).json({ conversas: rows.filter(r => !/:escritorio/.test(r.conta_id)).map(r => ({ id: r.conta_id.split(':').pop(), titulo: r.titulo || 'Conversa', cliente: r.cliente || null, agente: r.agente || 'copiloto', em: r.ultimo_sucesso })) });
+      const rows = await sbSelect('glr_sync_estado', `marketplace=eq.sistema&recurso=eq.chat&conta_id=like.${encodeURIComponent(`chat:${uid}:*`)}&select=conta_id,ultimo_sucesso,titulo:cursor->>titulo,cliente:cursor->>cliente_nome,agente:cursor->>agente,escopo_turno:cursor->>escopo_turno&order=ultimo_sucesso.desc&limit=60`).catch(() => []);
+      return res.status(200).json({ conversas: rows.filter(r => !/:escritorio/.test(r.conta_id)&&r.escopo_turno!=='true').map(r => ({ id: r.conta_id.split(':').pop(), titulo: r.titulo || 'Conversa', cliente: r.cliente || null, agente: r.agente || 'copiloto', em: r.ultimo_sucesso })) });
     }
     // conversas do Escritório (uma por agente) com as mensagens das últimas 48 h
     if (acao === 'escritorio') {
@@ -496,8 +509,13 @@ module.exports = async function handler(req, res) {
     // enviar — SSE no pedido curto; pergunta longa (e o Escritório) segue em segundo plano
     const texto = String(mensagem || '').trim().slice(0, 6000);
     if (!texto) return res.status(400).json({ error: 'Mensagem vazia.' });
-    const querFundo = req.body?.fundo !== false && (req.body?.fundo === true || pedidoLongo(texto, String(agente || '').startsWith('esc:')));
+    const querFundo = !turno && req.body?.fundo !== false && (req.body?.fundo === true || pedidoLongo(texto, String(agente || '').startsWith('esc:')));
     const id = idOk(conversa_id) ? String(conversa_id) : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    const convTurno=turno?await lerConversa(uid,id):null;
+    if(turno&&convTurno&&(convTurno.escopo_turno!==true||String(convTurno.cliente_id)!==clienteTurno))
+      return res.status(403).json({error:'Abra uma nova conversa para este cliente.'});
+    const carteiraTurno=turno?(await carregarCarteira()).filter(c=>c.id===clienteTurno):null;
+    if(turno&&!carteiraTurno.length)return res.status(422).json({error:'Este cliente ainda não tem uma loja vinculada.'});
     const contaJob = `job:${uid}:${id}`;
     const avisar = querFundo ? (c) => gravarJob(contaJob, { ...c, conversa_id: id, em: new Date().toISOString() }).catch(() => {}) : async () => {};
     async function executar() {
@@ -515,13 +533,16 @@ module.exports = async function handler(req, res) {
         pulso = setInterval(() => sse.ping(), 15000);
         emit('status', { texto: 'Abrindo a conversa…' });
       }
-      const novoAg = agente === 'adviser' ? 'adviser' : personaDe(agente) ? String(agente) : 'copiloto';
-      const conv = (await lerConversa(uid, id)) || { titulo: corta(texto, 60), criado: new Date().toISOString(), msgs: [], agente: novoAg };
+      const novoAg = turno?'copiloto':agente === 'adviser' ? 'adviser' : personaDe(agente) ? String(agente) : 'copiloto';
+      const conv = (turno?convTurno:await lerConversa(uid,id)) || { titulo:corta(texto,60), criado:new Date().toISOString(), msgs:[], agente:novoAg, ...(turno?{escopo_turno:true,cliente_id:clienteTurno}:{}) };
+      if(!turno&&conv.escopo_turno===true)throw Error('Abra esta conversa no Turno da IA.');
       const persona = personaDe(conv.agente);
       const personaId = persona ? String(conv.agente).slice(4) : null;
-      const ag = conv.agente === 'adviser' ? 'adviser' : 'copiloto', TOOLS = personaId ? ferramentasDaPersona(personaId) : ferramentasDe(ag), RUN = execDe(ag);
+      const ag = conv.agente === 'adviser' ? 'adviser' : 'copiloto', toolsBase = personaId ? ferramentasDaPersona(personaId) : ferramentasDe(ag), RUN = execDe(ag);
+      const permitidasTurno=new Set(['plano_cliente','vendas','produtos','curva_abc','ads','estoque_margem','campanhas_shopee','campanhas_ml','decisoes_pendentes','historico_agentes']);
+      const TOOLS=turno?toolsBase.filter(t=>permitidasTurno.has(t.name)):toolsBase;
       emit('status', { texto: 'Lendo a carteira…' });
-      const S = { carteira: await carregarCarteira(), mcKey, usuario: usuario.email || uid, criadas: 0, sbSelect, sbUpsert, persona: persona?.nome || null, personaId, uid, handoffs: 0, client: null, foco: null, inicio: 0 };
+      const S = { carteira: turno?carteiraTurno:await carregarCarteira(), mcKey, usuario: usuario.email || uid, criadas: 0, sbSelect, sbUpsert, persona: persona?.nome || null, personaId, uid, handoffs: 0, client: null, foco: null, inicio: 0 };
       const foco = cliente_id ? S.carteira.find(c => c.id === String(cliente_id)) || null : null;
       S.foco = foco;
       if (foco) { conv.cliente_id = foco.id; conv.cliente_nome = foco.nome; }
@@ -531,7 +552,7 @@ module.exports = async function handler(req, res) {
       mensagens.push({ role: 'user', content: texto });
 
       emit('status', { texto: 'Consultando o Segundo Cérebro…' });
-      const conhecimento = await require('./_conhecimento').contexto(texto + " " + (persona?.nome || conv.agente || ""));
+      const conhecimento = turno?'':await require('./_conhecimento').contexto(texto + " " + (persona?.nome || conv.agente || ""));
       let planoPronto = '';
       if (foco && ag !== 'adviser') {
         const plano = await planoDe(foco.id);
@@ -542,7 +563,7 @@ module.exports = async function handler(req, res) {
       const rota = await classificar(client, texto);
       const modelo = rota === 'simples' ? MODELO_RAPIDO : MODELO;
       const ajuste = ajusteDoPedido(texto, !!persona);
-      const estavel = (ag === 'adviser' ? adviserChat.sistema(hojeBRT(), S.carteira.map(c => c.nome)) : persona ? sistemaPersona(S, foco, persona) : sistema(S, foco)) + tiopsMarket.guide;
+      const estavel = (ag === 'adviser' ? adviserChat.sistema(hojeBRT(), S.carteira.map(c => c.nome)) : persona ? sistemaPersona(S, foco, persona) : sistema(S, foco)) + (turno?'\nVocê está no turno de um único cliente. Só leia as ferramentas permitidas. Não afirme ter aplicado mudança. Entregue dados verificáveis e indique o executor autorizado.':tiopsMarket.guide);
       const usadas = [], inicio = Date.now();
       S.inicio = inicio;
       let resposta = null;
@@ -565,7 +586,7 @@ module.exports = async function handler(req, res) {
           const rotulo = resumo(b.name, b.input);
           emit('ferramenta', { nome: b.name, rotulo, estado: 'consultando' });
           try {
-            if (!RUN[b.name]) throw new Error(`Ferramenta desconhecida: ${b.name}`);
+            if (!RUN[b.name]||(turno&&!permitidasTurno.has(b.name))) throw new Error(`Ferramenta desconhecida: ${b.name}`);
             if (Date.now() - inicio > ORCAMENTO_MS) throw new Error('Tempo de consulta esgotado — responda com o que já tem.');
             let t = JSON.stringify(await RUN[b.name](S, b.input || {}));
             if (t.length > LIMITE_RESULTADO) t = t.slice(0, LIMITE_RESULTADO) + '… [cortado por tamanho — refine a consulta]';
