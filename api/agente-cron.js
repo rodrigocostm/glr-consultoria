@@ -50,6 +50,8 @@ const estoqueMargem = require('./_estoque-margem');
 // Gerente de Conta: plano do dia por cliente (rodada 'gerente', 08:00)
 const gerente = require('./_gerente');
 const relatorio = require('./_relatorio');
+// Piloto em R$ de lucro (por cliente, liga por etapa em glr_storage 'glr_piloto_lucro')
+const pilotoLucro = require('./_piloto-lucro');
 async function lerSinais(mkt, conta) {
   const rows = await sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=in.(sinais,promocoes,reputacao,qualidade)&select=recurso,cursor`).catch(() => []);
   const c = rows.find(r => r.recurso === 'sinais')?.cursor;
@@ -850,7 +852,7 @@ module.exports = async function handler(req, res) {
         .then(() => fetch(`${base}/api/agente-cron?conta_id=${encodeURIComponent(cfg.conta_id)}&fundo=1`, { headers: secret ? { authorization: `Bearer ${secret}` } : {} }))
         .then(r => ({ conta_id: cfg.conta_id, marketplace: 'ml', disparada: r.status }))
         .catch(e => ({ conta_id: cfg.conta_id, marketplace: 'ml', erro: e.message }));
-      waitUntil((rodada === 'completa' ? avaliarAutonomia().catch(e => console.error('[autonomia]', e)).then(() => promocoesPelaMeta(mcApiKey).catch(e => console.error('[promo-meta]', e))) : Promise.resolve()).then(() => Promise.all(configs.map(cfg => ehML(cfg)
+      waitUntil((rodada === 'completa' ? avaliarAutonomia().catch(e => console.error('[autonomia]', e)).then(() => atualizarPilotoLucro().catch(e => console.error('[piloto-lucro]', e))).then(() => promocoesPelaMeta(mcApiKey).catch(e => console.error('[promo-meta]', e))) : Promise.resolve()).then(() => Promise.all(configs.map(cfg => ehML(cfg)
         ? dispararML(cfg)
         : rodada === 'completa'
           ? processarConta(cfg, mcApiKey, anthropicKey, ontem, dataBRT(Math.max(1, cfg.regra_pausa_dias || 3)))
@@ -987,19 +989,36 @@ async function medirSombraShopee(cfg, mcApiKey, shopId, taxaCancel) {
   return n;
 }
 
+// Piloto em R$: valor de uma medição (executada ou sombra) com a margem do
+// produto da campanha (ou a média da loja) e o fator da loja nas duas semanas.
+function lucroDaMedicao(pil, baseDias, dadosLog, ap, antes, depois, janela = 7) {
+  if (!pil?.medicao || !antes || !depois) return null;
+  const itens = [].concat(dadosLog?.item_ids || dadosLog?.item_id_list || []).map(String);
+  const ms = itens.map(i => pil.margens?.[i]).filter(m => m != null);
+  const margem = ms.length ? ms.reduce((a, b) => a + b, 0) / ms.length : pil.margemLoja;
+  if (margem == null) return null;
+  const fator = pilotoLucro.fatorLoja(baseDias, ap, janela);
+  return { lucro: pilotoLucro.valorMudanca({ antes, depois }, margem, fator), margem: Math.round(margem * 1000) / 1000, fator_loja: Math.round(fator * 1000) / 1000 };
+}
+
 async function medirResultadosShopee(cfg, mcApiKey, shopId, taxaCancel) {
   const ontem = dataBRT(1).iso;
+  const ctrP = await contratoDaConta(shopId).catch(() => ({}));
+  const pil = await pilotoDaConta(shopId, ctrP.cliente).catch(() => null);
+  const baseP = pil?.medicao ? await lerBase('shopee', shopId).catch(() => null) : null;
   const diaBRT = iso => new Date(new Date(iso).getTime() - 3 * 3600e3).toISOString().slice(0, 10);
   const ddmm = iso => `${iso.slice(8, 10)}-${iso.slice(5, 7)}-${iso.slice(0, 4)}`;
   const isoDe = dd => `${dd.slice(6, 10)}-${dd.slice(3, 5)}-${dd.slice(0, 2)}`;
-  const desde = new Date(Date.now() - 45 * 86400000).toISOString(), ate = new Date(Date.now() - 7.5 * 86400000).toISOString();
+  // janela da medição: 7 dias antes × 7 depois; no piloto em R$, a do cliente (padrão 3 × 3)
+  const J = pil?.medicao ? pilotoLucro.janelaMedicao(pil.cfg) : 7;
+  const desde = new Date(Date.now() - 45 * 86400000).toISOString(), ate = new Date(Date.now() - (J + 0.5) * 86400000).toISOString();
   const logs = await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(shopId)}&tipo=eq.decisao&resultado=eq.executado&criado_em=gte.${encodeURIComponent(desde)}&criado_em=lte.${encodeURIComponent(ate)}&select=id,titulo,criado_em,dados&limit=500`).catch(() => []);
   const porDia = new Map();
   for (const l of logs) {
     const tipo = tipoAcaoShopee(l);
     if (!l.dados?.campaign_id || l.dados.medicao || !tipo) continue;
     const ap = diaBRT(l.criado_em);
-    if (isoMenos(ap, -7) > ontem) continue;
+    if (isoMenos(ap, -J) > ontem) continue;
     (porDia.get(ap) || porDia.set(ap, []).get(ap)).push({ l, tipo });
   }
   let medidas = 0;
@@ -1008,22 +1027,23 @@ async function medirResultadosShopee(cfg, mcApiKey, shopId, taxaCancel) {
     const ids = [...new Set(itens.map(x => String(x.l.dados.campaign_id)))];
     const met = {};
     await Promise.all(chunk(ids, 20).map(async lote => {
-      const r = await mcpCall(mcApiKey, 'shopee_ads_campaign_daily', { shopId, campaign_id_list: lote.join(','), start_date: ddmm(isoMenos(ap, 7)), end_date: ddmm(isoMenos(ap, -7)) }).catch(() => null);
+      const r = await mcpCall(mcApiKey, 'shopee_ads_campaign_daily', { shopId, campaign_id_list: lote.join(','), start_date: ddmm(isoMenos(ap, J)), end_date: ddmm(isoMenos(ap, -J)) }).catch(() => null);
       (r?.data?.response?.campaign_list || r?.response?.campaign_list || []).forEach(c => {
         const soma = { a: { g: 0, v: 0 }, b: { g: 0, v: 0 } };
         for (const d of c.metrics_list || []) {
           const dia = isoDe(String(d.date || ''));
-          const lado = dia < ap ? soma.a : dia > ap ? soma.b : null;
+          const lado = dia < ap && dia >= isoMenos(ap, J) ? soma.a : dia > ap && dia <= isoMenos(ap, -J) ? soma.b : null;
           if (!lado) continue;
           lado.g += parseFloat(d.expense) || 0; lado.v += (parseFloat(d.broad_gmv) || 0) * (1 - taxaCancel);
         }
-        met[String(c.campaign_id)] = { a: medicaoAds.metricas(soma.a.g, soma.a.v), b: medicaoAds.metricas(soma.b.g, soma.b.v) };
+        met[String(c.campaign_id)] = { a: medicaoAds.metricas(soma.a.g, soma.a.v, J), b: medicaoAds.metricas(soma.b.g, soma.b.v, J) };
       });
     }));
     for (const { l, tipo } of itens) {
       const m = met[String(l.dados.campaign_id)];
       const { veredito, resumo } = medicaoAds.avaliar(tipo, m?.a, m?.b, cfg.meta_acos, R$);
-      const dados = { ...l.dados, medicao: { campaign_id: l.dados.campaign_id, tipo, aplicado_dia: ap, antes: m?.a || null, depois: m?.b || null, veredito, resumo, medido_em: new Date().toISOString() } };
+      const emR$ = lucroDaMedicao(pil, baseP?.dias, l.dados, ap, m?.a, m?.b, J);
+      const dados = { ...l.dados, medicao: { campaign_id: l.dados.campaign_id, tipo, aplicado_dia: ap, janela_dias: J, antes: m?.a || null, depois: m?.b || null, veredito, resumo, medido_em: new Date().toISOString(), ...(emR$ || {}) } };
       try { await sbUpdate('glr_agente_log', `id=eq.${l.id}`, { dados }); medidas++; } catch (e) {}
     }
   }
@@ -1056,6 +1076,71 @@ async function contratoDaConta(contaId) {
   // teto de ADS do cliente (Plano de ação → meta): TACOS acima dele trava qualquer aceleração, sem a folga de 10% da meta da conta
   const tetoTacos = (cli && parseFloat(tetos[cli])) || null;
   return { cliente: cli, perfil, P: PERFIS[perfil], ajuste: nivel('ajuste'), pausar: nivel('pausar'), desfazer: nivel('desfazer'), tetoTacos }; // promoção: sempre aprovação manual (não tem nível)
+}
+
+// ── Piloto em R$ de lucro ──
+// Config (glr_storage 'glr_piloto_lucro') + estado do dia (glr_sync_estado
+// sistema/piloto_lucro/<cliente>, gravado por atualizarPilotoLucro). Sem config
+// ou com a etapa desligada, devolve ads=false e nada muda no agente.
+let _pilotoCache = null;
+async function pilotoDaConta(contaId, clienteId) {
+  if (!_pilotoCache || Date.now() - _pilotoCache.em > 5 * 60e3) _pilotoCache = { doc: await lerStorage('glr_piloto_lucro').catch(() => null), em: Date.now() };
+  const cfg = pilotoLucro.configCliente(_pilotoCache.doc, clienteId);
+  if (!cfg) return { cfg: null, ads: false, medicao: false };
+  const estado = (await sbSelect('glr_sync_estado', `marketplace=eq.sistema&recurso=eq.piloto_lucro&conta_id=eq.${encodeURIComponent('piloto:' + clienteId)}&select=cursor`).catch(() => []))[0]?.cursor || {};
+  const ads = pilotoLucro.etapaLigada(cfg, 'ads');
+  const ultimas = new Map(); // campanha → última mudança executada (carência)
+  if (ads) {
+    const desde = new Date(Date.now() - (cfg.carencia_dias || 7) * 864e5).toISOString();
+    const logs = await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(contaId)}&tipo=eq.decisao&resultado=eq.executado&criado_em=gte.${encodeURIComponent(desde)}&select=criado_em,dados&limit=1000`).catch(() => []);
+    for (const l of logs) { const id = l.dados?.campaign_id; if (id == null) continue; const t = Date.parse(l.criado_em); if (!(ultimas.get(String(id)) > t)) ultimas.set(String(id), t); }
+  }
+  return { cfg, ads, medicao: pilotoLucro.etapaLigada(cfg, 'medicao'), modo: estado.agentes?.ads?.modo || cfg.modo_inicial || 'executa', margemLoja: estado.margem_loja ?? null, margens: estado.margens || {}, ultimas };
+}
+
+// Estado do dia do piloto em R$ (revisão completa das 07h): lucro do mês,
+// margem por produto, placar do agente de ADS e se ele executa ou só avisa.
+// Só lê a base e grava glr_sync_estado sistema/piloto_lucro/piloto:<cliente>.
+async function atualizarPilotoLucro() {
+  const doc = await lerStorage('glr_piloto_lucro').catch(() => null);
+  const ids = Object.keys(doc?.clientes || {}).filter(id => pilotoLucro.etapaLigada(pilotoLucro.configCliente(doc, id), 'medicao'));
+  if (!ids.length) return { clientes: 0 };
+  const [vinc, catalogo, aliquotas] = await Promise.all([lerStorage('glr_mc_vinculos'), lerStorage('glr_vendas_custo_catalogo'), lerStorage('glr_aliquotas')]);
+  const { dia: hojeIso } = agoraBRT();
+  const inicioMes = hojeIso.slice(0, 8) + '01', ontemIso = dataBRT(1).iso;
+  const diaDoMes = Math.max(1, parseInt(ontemIso.slice(8, 10), 10)), diasNoMes = new Date(Date.UTC(+hojeIso.slice(0, 4), +hojeIso.slice(5, 7), 0)).getUTCDate();
+  const desdeMes = new Date(`${inicioMes}T00:00:00-03:00`).toISOString(), ateOntem = new Date(`${hojeIso}T00:00:00-03:00`).toISOString();
+  const feitos = [];
+  for (const cli of ids) {
+    const cfg = pilotoLucro.configCliente(doc, cli);
+    const contas = (vinc?.[cli] || []).map(c => String(c.external_id)).filter(Boolean);
+    const pedidosPorConta = {};
+    for (const conta of contas) {
+      const lista = [];
+      for (let off = 0; off < 20000; off += 1000) {
+        const pg = await sbSelect('glr_pedidos', `conta_id=eq.${encodeURIComponent(conta)}&criado_em=gte.${encodeURIComponent(desdeMes)}&criado_em=lt.${encodeURIComponent(ateOntem)}&situacao=not.in.(cancelado,devolvido,reembolsado)&select=liquido,itens&order=pedido_id&limit=1000&offset=${off}`).catch(() => []);
+        lista.push(...pg); if (pg.length < 1000) break;
+      }
+      if (lista.length) pedidosPorConta[conta] = lista;
+    }
+    const ads = contas.length ? await sbSelect('glr_ads_diario', `conta_id=in.(${contas.map(encodeURIComponent).join(',')})&data=gte.${inicioMes}&data=lte.${ontemIso}&select=gasto`).catch(() => []) : [];
+    const desde14 = new Date(Date.now() - 31 * 864e5).toISOString();
+    const logs = contas.length ? await sbSelect('glr_agente_log', `conta_id=in.(${contas.map(encodeURIComponent).join(',')})&tipo=eq.decisao&resultado=eq.executado&criado_em=gte.${encodeURIComponent(desde14)}&dados->medicao->>veredito=not.is.null&select=conta_id,titulo,dados&limit=1000`).catch(() => []) : [];
+    const antes = (await sbSelect('glr_sync_estado', `marketplace=eq.sistema&recurso=eq.piloto_lucro&conta_id=eq.${encodeURIComponent('piloto:' + cli)}&select=cursor`).catch(() => []))[0]?.cursor || {};
+    const baseDiasPorConta = {};
+    for (const conta of contas) baseDiasPorConta[conta] = (await lerBase('shopee', conta).catch(() => null))?.dias || {};
+    const cursor = pilotoLucro.resumoCliente({ cfg, pedidosPorConta, catalogo, aliquotas, baseDiasPorConta, adsMes: ads.reduce((s, r) => s + (parseFloat(r.gasto) || 0), 0), logs, modoAnterior: antes.agentes?.ads?.modo || cfg.modo_inicial || 'executa', avisaDesde: antes.agentes?.ads?.avisa_desde || null, diaDoMes, diasNoMes });
+    cursor.periodo = { de: inicioMes, ate: ontemIso };
+    const mudouModo = (antes.agentes?.ads?.modo || cfg.modo_inicial || 'executa') !== cursor.agentes.ads.modo;
+    await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: 'piloto:' + cli, recurso: 'piloto_lucro', cursor, ultimo_sucesso: new Date().toISOString() }, 'marketplace,conta_id,recurso');
+    _pilotoCache = null;
+    if (mudouModo && contas[0]) await sbInsert('glr_agente_log', { conta_id: contas[0], cliente_nome: null, tipo: 'alerta', origem: 'cron', resultado: 'so_alerta',
+      titulo: cursor.agentes.ads.modo === 'avisa' ? 'Piloto em R$: agente de ADS passou a só avisar' : 'Piloto em R$: agente de ADS voltou a executar',
+      explicacao: cursor.agentes.ads.modo === 'avisa' ? `Nos últimos 14 dias as mudanças que ele fez sozinho somaram R$ ${cursor.agentes.ads.sozinho_14d.saldo} de lucro. Até voltar a dar lucro, ele só sugere.` : `As sugestões dele aprovadas pela equipe somaram R$ ${cursor.agentes.ads.aprovadas_14d.saldo} de lucro em 14 dias.`,
+      dados: { acao: 'piloto_lucro', cliente_id: cli, modo: cursor.agentes.ads.modo } }).catch(() => {});
+    feitos.push({ cliente: cli, lucro: cursor.lucro, modo: cursor.agentes.ads.modo });
+  }
+  return { clientes: feitos.length, feitos };
 }
 
 // ── Situação da meta do cliente: o que todos os agentes leem ──
@@ -1192,6 +1277,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
   const contrato = await contratoDaConta(shopId);
   // a meta do cliente guia o ADS: abaixo do ritmo acelera com mais facilidade e segura menos; acima protege a margem
   const metaSit = await situacaoMeta(contrato.cliente).catch(() => null);
+  const piloto = await pilotoDaConta(shopId, contrato.cliente).catch(() => ({ ads: false }));
   const pelaMeta = [];
   if (metaSit?.abaixo) { contrato.P = { ...contrato.P, acelera: Math.max(contrato.P.acelera, 0.85), contem: Math.max(contrato.P.contem, 1.1), freio: Math.min(contrato.P.freio, 15) }; pelaMeta.push(`o cliente está em ${String(metaSit.pct).replace('.', ',')}% da meta (precisa de ${R$(metaSit.faltaDia || 0)}/dia, faz ${R$(metaSit.ritmoDia || 0)}/dia): acelero com ACOS até 15% abaixo da meta, só contenho 10% acima e o freio age com queda de 15%`); }
   else if (metaSit?.acima) { contrato.P = { ...contrato.P, acelera: Math.min(contrato.P.acelera, 0.6) }; pelaMeta.push(`o cliente está em ${String(metaSit.pct).replace('.', ',')}% da meta: protejo a margem e só acelero com ACOS 40% abaixo da meta`); }
@@ -1223,7 +1309,25 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
     }
   }
 
+  // Piloto em R$ de lucro: carência por campanha, subida máxima de orçamento e
+  // agente em "só avisa" quando o placar em R$ ficou negativo. Bloqueado vira
+  // sugestão na Caixa (e é medida em sombra), com o motivo no texto.
+  async function travaPiloto(campaignId, nome, tipo, de, para, explicacao, dadosSug) {
+    if (!piloto.ads) return { ok: true, valor: para };
+    const t = pilotoLucro.travaAds({ cfg: piloto.cfg, modo: piloto.modo, tipo, de, para, ultimaMudancaMs: piloto.ultimas.get(String(campaignId)) });
+    if (!t.ok) {
+      await logar('alerta', `Sugestão (piloto em R$) — ${nome}`, `${explicacao} Não apliquei: ${t.motivo}.`, { campaign_id: Number(campaignId), ...dadosSug, piloto: { motivo: t.motivo } }, 'so_alerta');
+      alertas.push(nome);
+    }
+    return t;
+  }
+
   async function executarOrcamento(campaignId, nome, novoBudget, explicacao, dadosBase) {
+    if (piloto.ads) {
+      const t = await travaPiloto(campaignId, nome, 'orcamento', dadosBase?.budget_de, novoBudget, explicacao, { budget_atual: dadosBase?.budget_de, budget_sugerido: novoBudget });
+      if (!t.ok) return;
+      if (t.valor !== novoBudget) { explicacao = `${explicacao} Piloto em R$: ${t.motivo} (R$ ${t.valor}).`; novoBudget = t.valor; dadosBase = { ...dadosBase, budget_para: t.valor }; }
+    }
     const dados = { campaign_id: Number(campaignId), ...dadosBase };
     if (contrato.ajuste === 'sugerir' && !dadosBase?.desfeito_auto) { // contrato: ajuste só com aprovação
       await logar('alerta', `Sugestão de ${novoBudget > (dadosBase?.budget_de || 0) ? 'aumento' : 'corte'} de orçamento — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para ajustar.`, { campaign_id: Number(campaignId), budget_atual: dadosBase?.budget_de, budget_sugerido: novoBudget, contrato: 'sugerir' }, 'so_alerta');
@@ -1260,6 +1364,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
   // sinal em relação a executarOrcamento.
   const roasMexidoAgora = new Set(); // campanhas com ROAS ajustado nesta rodada (não ajusta duas vezes)
   async function executarRoasTarget(campaignId, nome, novoRoasTarget, explicacao, dadosBase) {
+    if (piloto.ads && !(await travaPiloto(campaignId, nome, 'roas', dadosBase?.roas_de, novoRoasTarget, explicacao, { roas_atual: dadosBase?.roas_de, roas_sugerido: novoRoasTarget })).ok) return;
     const dados = { campaign_id: Number(campaignId), ...dadosBase };
     // Baixar a meta de ROAS (lance mais agressivo) é sempre automático — decisão do
     // analista: é o que puxa venda quando há folga. Só subir (conter) segue o contrato.
@@ -2119,7 +2224,13 @@ async function processarAcompanhamento(cfg, mcApiKey) {
           const varPct = ((novo - budget) / budget) * 100;
           const explicacao = `Até as ${hora}h já gastou ${R$(h.gasto)} de ${R$(budget)} (${Math.round(h.gasto / budget * 100)}% do orçamento) com ACOS de ${acosHoje.toFixed(1)}% hoje, bem abaixo da meta (${cfg.meta_acos}%)${tacos7 != null ? `, e o ${rotuloTacosA} está em ${tacos7.toFixed(1)}%` : ''}. Sem aumento, a campanha sai do ar antes do fim do dia. Orçamento ${R$(budget)} → ${R$(novo)}.`;
           const ctrA = await contratoDaConta(shopId);
-          if ((cfg.alerta_variacao_pct && varPct > cfg.alerta_variacao_pct) || ctrA.ajuste === 'sugerir') {
+          const pilA = await pilotoDaConta(shopId, ctrA.cliente).catch(() => ({ ads: false }));
+          const travaA = pilA.ads ? pilotoLucro.travaAds({ cfg: pilA.cfg, modo: pilA.modo, tipo: 'orcamento', de: budget, para: novo, ultimaMudancaMs: pilA.ultimas.get(String(id)) }) : { ok: true };
+          if (!travaA.ok) {
+            const titulo = `Sugestão (piloto em R$) — ${nome}`;
+            if (!titulosHoje.has(titulo)) await logar('alerta', titulo, `${explicacao} Não apliquei: ${travaA.motivo}.`, { campaign_id: id, budget_atual: budget, budget_sugerido: novo, piloto: { motivo: travaA.motivo } }, 'so_alerta');
+            alertas.push(nome);
+          } else if ((cfg.alerta_variacao_pct && varPct > cfg.alerta_variacao_pct) || ctrA.ajuste === 'sugerir') {
             await logar('alerta', `Sugestão de aumento de orçamento — ${nome}`, explicacao + (ctrA.ajuste === 'sugerir' ? ' O contrato deste cliente pede aprovação para ajustar.' : ' Variação acima do limite configurado pra execução automática — precisa de aprovação manual.'), { campaign_id: id, budget_atual: budget, budget_sugerido: novo }, 'so_alerta');
             alertas.push(nome);
           } else if (novo > budget) {
