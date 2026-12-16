@@ -44,20 +44,34 @@ async function cotar({read,docs,anuncio,preco}){
   const it=r?.data??r, ids=validarItem(it,anuncio);
   if(!ids)return {status:422,error:'Não confirmei que o anúncio e todas as variações pertencem à Zion.'};
   const dados=await docs();
-  const cat=it.category_id, tipo=it.listing_type_id;
-  const validarTaxa=/^MLB\d+$/.test(cat||'')&&/^[a-z_][a-z_0-9]{1,35}$/.test(tipo||'');
-  const [rt,rf]=await Promise.all([
-    validarTaxa?read('ml_listing_fees',{meliUserId,price:preco,category_id:cat,listing_type_id:tipo}).catch(()=>null):null,
-    it.shipping?.mode==='me2'?read('raw',{method:'GET',path:'/users/'+meliUserId+'/shipping_options/free?item_id='+anuncio+'&item_price='+preco.toFixed(2),meliUserId}).catch(()=>null):null,
-  ]);
-  const taxa=tarifaNoPreco(rt,preco);
-  const frete=valor((rf?.data??rf)?.coverage?.all_country?.list_cost);
-  const linhas=ids.map(id=>{
+  const cat=it.category_id, tipo=it.listing_type_id, condicao=it.condition, log=it.shipping?.logistic_type, modo=it.shipping?.mode;
+  const valida=/^MLB\d+$/.test(cat||'')&&/^[a-z_][a-z_0-9]{1,35}$/.test(tipo||'')&&/^[a-z_][a-z_0-9]{1,35}$/.test(log||'')&&/^(new|used)$/.test(condicao||'')&&modo==='me2'&&it.currency_id==='BRL';
+  const query=obj=>Object.entries(obj).map(([k,v])=>k+'='+encodeURIComponent(v)).join('&');
+  const total=ids.length;
+  // Uma rodada audita um anúncio e no máximo oito variações; lotes maiores
+  // pedem uma nova rotina, não uma amostra que pudesse dar o lote como aprovado.
+  if(total>8)return {status:422,error:'Limite de variações por auditoria excedido.'};
+  const base={category_id:cat,listing_type_id:tipo,currency_id:'BRL',logistic_type:log};
+  const get=path=>read('raw',{method:'GET',path,meliUserId}).catch(()=>null);
+  const feeReq=valida?get('/sites/MLB/listing_prices?'+query({...base,price:preco.toFixed(2),shipping_modes:modo,shipping_mode:modo})):null;
+  const [rt,fretes]=await Promise.all([feeReq,Promise.all(ids.map(async id=>{
+    if(!valida)return null;
+    const q={...base,item_id:anuncio,item_price:preco.toFixed(2),mode:modo,condition:condicao,free_shipping:true,...(id==null?{}:{variation_id:id})};
+    const rf=await get('/users/'+meliUserId+'/shipping_options/free?'+query(q));
+    const raw=(rf?.data??rf)?.coverage?.all_country?.list_cost;
+    const v=valor(raw);
+    // Zero exige confirmação independente; não deixar contexto incompleto virar frete grátis.
+    return v>0?v:null;
+  }))]);
+  const body=rt?.data??rt;
+  const tarif=Array.isArray(body)?body.filter(x=>x?.listing_type_id===tipo&&(!x.currency_id||x.currency_id==='BRL')):body?.listing_type_id===tipo?[body]:[];
+  const taxa=tarif.length===1?tarifaNoPreco(tarif[0],preco):null;
+  const linhas=ids.map((id,i)=>{
     const chave=id==null?anuncio:anuncio+'#'+id;
     const custo=has(dados.custos,chave)?dados.custos[chave]:null;
     const aliquota=has(dados.aliquotas,meliUserId)?dados.aliquotas[meliUserId]:null;
-    return {variacao:id,...conta({preco,custo,taxa,frete,aliquota,extras:dados.extras})};
+    return {variacao:id,...conta({preco,custo,taxa,frete:fretes[i],aliquota,extras:dados.extras})};
   });
-  return {status:200,anuncio,preco,piso:PISO,linhas,todas_atingem:linhas.every(x=>x.estado==='atinge_piso'),publicado:false};
+  return {status:200,anuncio,preco,piso:PISO,linhas,estimativa:true,todas_atingem:linhas.every(x=>x.estado==='atinge_piso'),publicado:false};
 }
 module.exports={conta,cotar,validarItem,tarifaNoPreco};
