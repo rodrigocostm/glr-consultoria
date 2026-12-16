@@ -476,6 +476,8 @@ Router.register('dashboard', (params, el) => {
     <div id="dash-analises-conteudo" hidden></div>
   </div>`;
 
+  const visualInterno = !window._portalConfig && window._glrAcessoPronto === true;
+  const faixa = (n, titulo, sub) => visualInterno ? `<div class="opd-faixa"><span class="opd-etapa" aria-hidden="true">${n}</span><div><h2>${titulo}</h2><p>${sub}</p></div></div>` : '';
   const contAba = document.getElementById('dash-aba-conteudo');
   const contAnalises = document.getElementById('dash-analises-conteudo');
   Router.routes['analytics-conteudo'](params, contAnalises);
@@ -578,6 +580,7 @@ Router.register('dashboard', (params, el) => {
     </div>
 
     ${!window._portalConfig && window._glrAcessoPronto===true ? '<div id="dash-oraculo"></div>' : ''}
+    ${faixa("01","Visão geral","Acompanhe faturamento, meta e ritmo da operação neste recorte.")}
     <!-- KPIs principais: 4 números, cada um com o contexto embaixo -->
     <div class="kpi-grid dx-kpis dx-kpis-4">
       <div class="kpi-flash" data-kpi="fatAtual" data-kpi-val="${faturamentoAtual}">${kpiCard('Faturamento do mês', faturamentoAtual > 0 ? GLR.formatCurrency(faturamentoAtual) : '—', faturamentoAtual > 0 ? `${qtdPedidosAtual.toLocaleString('pt-BR')} pedidos até agora` : 'carregando…', true, '', '💵', '', false, 'neutro')}</div>
@@ -592,15 +595,17 @@ Router.register('dashboard', (params, el) => {
 
     ${_dashSemCustoHtml(clienteFoco)}
 
+    ${faixa("02","Carteira","Projeções, anúncios e prioridades de cada cliente.")}
     <!-- Clientes em cards: projeção, ADS e tendência (js/dash-clientes.js) -->
     <div id="dash-clientes"></div>
 
+    ${faixa("03","Desempenho","Veja a evolução das vendas, os canais e os clientes que mais mudaram.")}
     <!-- Vendas por dia + canais -->
     <div class="dx-linha dx-2-1">
       <div class="card">
         <div class="section-header">
           <div>
-            <div class="section-title">Vendas por dia e comissão GLR</div>
+            <div class="section-title opd-acento opd-acento-violeta">Vendas por dia e comissão GLR</div>
             <div class="section-subtitle" id="dash-vd-status">${_dashVendasDiaTxt()}</div>
           </div>
           <button class="btn btn-secondary btn-sm" id="btn-dash-vendas-dia">${ICONE_DX.refresh} Atualizar</button>
@@ -614,7 +619,7 @@ Router.register('dashboard', (params, el) => {
       <div class="card">
         <div class="section-header">
           <div>
-            <div class="section-title">Faturamento por canal</div>
+            <div class="section-title opd-acento opd-acento-azul">Faturamento por canal</div>
             <div class="section-subtitle" id="dash-canal-sub">Concentração no mesmo período</div>
           </div>
         </div>
@@ -630,7 +635,7 @@ Router.register('dashboard', (params, el) => {
       <div class="card">
         <div class="section-header">
           <div>
-            <div class="section-title">Clientes em risco ou queda</div>
+            <div class="section-title opd-acento opd-acento-laranja">Clientes em risco ou queda</div>
             <div class="section-subtitle">Ordenados pela maior queda</div>
           </div>
           ${clientesAtencao.length ? `<button class="btn btn-ghost btn-sm" onclick="Router.navigate('plano-acao')">Ver no plano (${clientesAtencao.length})</button>` : ''}
@@ -647,7 +652,7 @@ Router.register('dashboard', (params, el) => {
       <div class="card">
         <div class="section-header">
           <div>
-            <div class="section-title">Melhor desempenho</div>
+            <div class="section-title opd-acento opd-acento-verde">Melhor desempenho</div>
             <div class="section-subtitle">Quem mais ganhou faturamento: projeção do mês × mês passado fechado</div>
           </div>
           <button class="btn btn-ghost btn-sm" onclick="Router.navigate('clientes')">Ver todos</button>
@@ -664,12 +669,13 @@ Router.register('dashboard', (params, el) => {
 
     </div>
 
+    ${faixa("04","Equipe","O movimento da carteira de cada gestor.")}
     <!-- Gestores -->
     <div class="dx-linha dx-gest">
       <div class="card">
         <div class="section-header">
           <div>
-            <div class="section-title">Desempenho dos gestores</div>
+            <div class="section-title opd-acento opd-acento-azul">Desempenho dos gestores</div>
             <div class="section-subtitle">Carteira de cada um somada: projeção do mês × mês passado fechado</div>
           </div>
         </div>
