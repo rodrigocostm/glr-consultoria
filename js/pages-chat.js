@@ -159,24 +159,37 @@ Router.register('chat', (params, el) => {
     return st.msgs.map(renderMsg).join('') + pensando + (st.erro ? `<div class="ch-erro">${h(st.erro)} <button class="ch-link" onclick="window._chReenviar()">Tentar de novo</button></div>` : '');
   }
 
-  function render() {
+  const compacto = () => window.matchMedia('(max-width: 860px)').matches;
+  const rolagem = box => box ? { topo:box.scrollTop, seguir:box.scrollHeight-box.scrollTop-box.clientHeight<96 } : { topo:0, seguir:true };
+  const restaurarRolagem = (box, salvo) => { if(box) box.scrollTop=salvo.seguir?box.scrollHeight:salvo.topo; };
+  function pintarMensagens(){
+    if(window._chSt!==st)return;
+    const box=document.getElementById('ch-msgs'), coluna=box?.querySelector('.ch-col');
+    if(!coluna)return;
+    const salvo=rolagem(box);
+    coluna.innerHTML=renderConversa();
+    restaurarRolagem(box,salvo);
+  }
+  function render(forcarFim=false) {
     if (window._chSt !== st || !document.getElementById('ch-root')) return;
+    const salvo=forcarFim?{seguir:true}:rolagem(document.getElementById('ch-msgs'));
+    const tinhaFoco=document.activeElement?.id==='ch-in';
     const nome = focoNome();
     document.getElementById('ch-root').innerHTML = `
-      <aside class="ch-lista ${st.listaAberta ? 'aberta' : ''}">${renderLista()}</aside>
+      <aside id="ch-historico" class="ch-lista ${st.listaAberta ? 'aberta' : ''}"><button type="button" class="ch-fechar-lista" onclick="window._chLista()">Voltar à conversa</button>${renderLista()}</aside>
       <section class="ch-main">
         <div class="ch-topo">
-          <button class="ch-menu" onclick="window._chLista()" aria-label="Conversas">☰</button>
+          <button class="ch-menu" onclick="window._chLista()" aria-label="Conversas" aria-controls="ch-historico" aria-expanded="${Boolean(st.listaAberta)}">☰</button>
           <div class="ch-agentes" role="tablist" aria-label="Com quem conversar">
-            <button role="tab" aria-selected="${!ehAdviser()}" class="${!ehAdviser() ? 'on' : ''}" onclick="window._chAgente('copiloto')">Tim · Copiloto das contas</button>
-            <button role="tab" aria-selected="${ehAdviser()}" class="${ehAdviser() ? 'on' : ''}" onclick="window._chAgente('adviser')">Adviser · estratégia GLR</button>
+            <button role="tab" aria-selected="${!ehAdviser()}" class="${!ehAdviser() ? 'on' : ''}" onclick="window._chAgente('copiloto')"><span>Tim</span><span class="ch-agente-extra"> · Copiloto das contas</span></button>
+            <button role="tab" aria-selected="${ehAdviser()}" class="${ehAdviser() ? 'on' : ''}" onclick="window._chAgente('adviser')"><span>Adviser</span><span class="ch-agente-extra"> · estratégia GLR</span></button>
           </div>
           <span class="ch-foco">${ehAdviser() ? 'Receita da GLR, contratos, retenção e missões' : nome ? `Falando sobre <b>${h(nome)}</b> <small>· troque no seletor de cliente do topo</small>` : 'Falando sobre <b>a carteira inteira</b> <small>· troque no seletor de cliente do topo</small>'}</span>
         </div>
         <div class="ch-msgs" id="ch-msgs"><div class="ch-col">${st.carregando ? '<div class="ch-carregando">Abrindo a conversa…</div>' : renderConversa()}</div></div>
         <div class="ch-comp"><div class="ch-col">
           <div class="ch-caixa">
-            <textarea id="ch-in" rows="1" aria-label="Mensagem" placeholder="${ehAdviser() ? 'Pergunte sobre a receita da GLR, contratos, riscos ou peça a rota até os R$ 200 mil…' : nome ? `Pergunte sobre a ${h(nome)} ou peça um plano…` : 'Pergunte sobre qualquer cliente ou sobre a carteira…'}" ${st.enviando ? 'disabled' : ''}></textarea>
+            <textarea id="ch-in" rows="1" enterkeyhint="send" aria-label="Mensagem" placeholder="${ehAdviser() ? 'Pergunte sobre a receita da GLR, contratos, riscos ou peça a rota até os R$ 200 mil…' : nome ? `Pergunte sobre a ${h(nome)} ou peça um plano…` : 'Pergunte sobre qualquer cliente ou sobre a carteira…'}" ${st.enviando ? 'disabled' : ''}></textarea>
             <button class="ch-env" aria-label="Enviar" ${st.enviando ? 'disabled' : ''} onclick="window._chEnviar()">↑</button>
           </div>
           <div class="ch-nota">Peça promoção e o Tim prepara: nada muda no marketplace até você clicar em Confirmar e executar. ADS segue pela Caixa de decisões.</div>
@@ -189,18 +202,18 @@ Router.register('chat', (params, el) => {
       crescer();
       ta.addEventListener('input', () => { st.rascunho = ta.value; crescer(); });
       ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); window._chEnviar(); } });
-      if (!st.enviando) ta.focus();
+      if (!st.enviando && (!compacto() || tinhaFoco)) ta.focus({preventScroll:true});
     }
     if (window.GLRTimExec) window.GLRTimExec.hidratar(document.getElementById('ch-root'), st.msgs);
-    const box = document.getElementById('ch-msgs'); if (box) box.scrollTop = box.scrollHeight;
+    restaurarRolagem(document.getElementById('ch-msgs'),salvo);
   }
 
   // o texto e as ferramentas chegam por SSE; as frases só cobrem o instante antes do primeiro evento
   const FRASES = ['Consultando os agentes…', 'Lendo o plano do Gerente…', 'Cruzando vendas, ADS e funil…', 'Conferindo estoque e margem…', 'Montando os próximos passos…'];
   let timer = null, pintarTimer = null;
   function pintar(ja) {
-    if (!ja) { if (pintarTimer) return; pintarTimer = setTimeout(() => { pintarTimer = null; if (window._chSt === st) render(); }, 50); return; }
-    clearTimeout(pintarTimer); pintarTimer = null; render();
+    if (!ja) { if (pintarTimer) return; pintarTimer = setTimeout(() => { pintarTimer = null; if (window._chSt === st) pintarMensagens(); }, 50); return; }
+    clearTimeout(pintarTimer); pintarTimer = null; pintarMensagens();
   }
   function iniciarEspera() {
     clearInterval(timer); let k = 0;
@@ -219,7 +232,7 @@ Router.register('chat', (params, el) => {
     st.id = id; st.msgs = []; st.erro = null; st.carregando = true; st.listaAberta = false; gravarLS('glr_chat_atual', id); render();
     try { const cv = (await api({ acao: 'abrir', conversa_id: id })).conversa; st.msgs = cv?.msgs || []; st.agente = cv?.agente === 'adviser' ? 'adviser' : 'copiloto'; gravarLS('glr_chat_agente', st.agente); }
     catch (e) { st.id = null; gravarLS('glr_chat_atual', null); }
-    st.carregando = false; render();
+    st.carregando = false; render(true);
   }
 
   async function enviar(texto) {
@@ -227,7 +240,7 @@ Router.register('chat', (params, el) => {
     if (!texto || st.enviando) return;
     st.msgs.push({ r: 'user', t: texto }); st.ultima = texto; st.rascunho = ''; st.enviando = true; st.erro = null; st.inicio = Date.now();
     st.parcial = ''; st.progresso = []; st.statusTxt = 'Abrindo a conversa…';
-    render(); iniciarEspera();
+    render(true); iniciarEspera();
     try {
       let j = await enviarFluxo({ acao: 'enviar', stream: true, conversa_id: st.id, mensagem: texto, cliente_id: ehAdviser() ? null : focoId(), agente: st.agente, tela: window.glrTelaAtual ? window.glrTelaAtual() : null }, (ev, dataEv) => {
         if (window._chSt !== st) return;

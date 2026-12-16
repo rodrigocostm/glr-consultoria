@@ -19,7 +19,7 @@ const HTML = `<!doctype html><html><body>
 </script></body></html>`;
 
 test('painel de IA abre pelo endereço antigo, mostra o contexto e fecha com Esc', { skip: !playwright && 'playwright não instalado' }, async () => {
-  const browser = await playwright.chromium.launch();
+  const browser = await playwright.chromium.launch(process.env.CHROMIUM_BIN ? { executablePath: process.env.CHROMIUM_BIN, args:['--no-sandbox'] } : {});
   try {
     const page = await browser.newPage();
     await page.setContent(HTML);

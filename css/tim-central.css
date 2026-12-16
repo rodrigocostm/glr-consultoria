@@ -83,3 +83,12 @@
 .tr-ia[data-tim-aba="indicadores"] .tim-hub,.tr-ia[data-tim-aba="indicadores"] .tim-orbita{display:none}
 .tr-ia[data-tim-aba="indicadores"] .tim-nexus .tim-tabs{min-height:0;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-areas:"conversa execucao resultados indicadores"}
 @media(max-width:480px){.tr-ia[data-tim-aba="indicadores"] .tim-nexus .tim-tabs{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"conversa execucao" "resultados indicadores"}}
+@media(max-width:670px){
+  .tr-ia[data-tim-aba="conversa"] .tim-nexus{padding:9px 12px;gap:8px}
+  .tr-ia[data-tim-aba="conversa"] .tim-nexus .tim-intro{display:flex;gap:8px;align-items:center;text-align:left}
+  .tr-ia[data-tim-aba="conversa"] .tim-nexus .tim-face{width:42px}
+  .tr-ia[data-tim-aba="conversa"] .tim-nexus h1{font-size:1.35rem}
+  .tr-ia[data-tim-aba="conversa"] .tim-nexus .tr-note,.tr-ia[data-tim-aba="conversa"] .tim-nexus .tr-board{display:none}
+  .tr-ia .tim-comando textarea,.tr-ia .tim-comando select{font-size:16px}
+  .tr-ia .tim-comando button{min-height:44px}
+}
