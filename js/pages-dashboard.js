@@ -579,7 +579,7 @@ Router.register('dashboard', (params, el) => {
       </div>
     </div>
 
-    ${!window._portalConfig && window._glrAcessoPronto===true ? '<div id="dash-oraculo"></div>' : ''}
+    ${visualInterno ? '<div id="dash-oraculo"></div><section id="dash-indicadores" class="dash-indicadores" aria-label="Indicadores do dashboard">' : ''}
     ${faixa("01","Visão geral","Acompanhe faturamento, meta e ritmo da operação neste recorte.")}
     <!-- KPIs principais: 4 números, cada um com o contexto embaixo -->
     <div class="kpi-grid dx-kpis dx-kpis-4">
@@ -690,9 +690,10 @@ Router.register('dashboard', (params, el) => {
       </div>
     </div>
 
+    ${visualInterno ? '</section>' : ''}
 `;
   const elOraculo = document.getElementById('dash-oraculo');
-  if (elOraculo && !window._portalConfig && window._glrAcessoPronto === true) window.GLROraculo?.montar(elOraculo, { foco, clientes: clientes.length, atencao: risco + queda, pendentes: tarefasPendentes, tarefas: tarefasEscopo });
+  if (elOraculo && !window._portalConfig && window._glrAcessoPronto === true) window.GLROraculo?.montar(elOraculo, { foco, clientes: clientes.length, atencao: risco + queda, pendentes: tarefasPendentes, tarefas: tarefasEscopo, contaNome: clienteFoco?.nome, faturado: faturamentoAtual });
   window.GLRDashClientes?.montar(document.getElementById('dash-clientes'));
   _dashCarregarHoje(foco);
 

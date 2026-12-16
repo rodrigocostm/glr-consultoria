@@ -1,0 +1,32 @@
+/* Central do Tim: visual interno, sem tocar no menu ou no portal. */
+.tr-ia .tr-top.tim-hub{
+  --tim-light:#ecf4ff;--tim-muted:#b2c5ed;--tim-border:#4b78bc70;
+  background:
+    radial-gradient(ellipse at 14% 25%,#2064ac53,transparent 46%),
+    radial-gradient(ellipse at 94% 94%,#6c4ce240,transparent 56%),
+    linear-gradient(115deg,#07152a,#10132f);
+  color:var(--tim-light);border:1px solid var(--tim-border);padding:20px clamp(15px,3vw,30px);
+  border-radius:20px;box-shadow:0 14px 42px #0b204833;
+}
+.tr-ia .tim-hub .tim-face{
+  display:block;flex:0 0 auto;width:clamp(70px,12vw,108px);height:auto;aspect-ratio:1;
+  border-radius:26%;background:#0a1a36;box-shadow:0 0 24px #4c94ff44;
+}
+.tr-ia .tim-hub .tr-kicker{color:#a5c6ff}
+.tr-ia .tim-hub h1{color:#fff;font-size:clamp(1.8rem,5vw,2.75rem)}
+.tr-ia .tim-hub .tr-note,.tr-ia .tim-hub .tr-mini{color:var(--tim-muted)}
+.tr-ia .tim-hub .tr-stat{border-color:var(--tim-border);background:#2a406d45}
+.tr-ia .tim-hub .tr-stat b{font-variant-numeric:tabular-nums;font-size:clamp(1rem,2.5vw,1.4rem)}
+.tr-ia .tim-hub .tr-board{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:7px}
+.tr-ia .tim-hub>button{justify-self:start}
+.tr-ia[data-tim-aba="indicadores"] .tim-hub{display:none}
+.tr-ia .tim-comando{max-width:none;padding:clamp(12px,2vw,20px)}
+.tr-ia .tim-comando>button,.tr-ia .tim-comando form>button{justify-self:start}
+.tr-ia .tim-fila:not([open]){padding-block:11px}
+.tr-ia .tim-fila[open]>.ora-left{margin-top:9px}
+@media(max-width:480px){
+  .tr-ia .tim-hub .tr-board{gap:6px}
+  .tr-ia .tim-hub .tr-stat{padding:7px 6px;overflow-wrap:anywhere}
+  .tr-ia .tim-hub .tr-mini{font-size:.68rem}
+}
+@media print{.tr-ia .tim-hub,.tr-ia .tim-tabs,.tr-ia .tim-pane{display:none!important}.dash-oraculo-theme .dash-indicadores[hidden]{display:grid!important}}

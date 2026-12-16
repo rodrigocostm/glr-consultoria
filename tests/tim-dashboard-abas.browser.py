@@ -7,6 +7,7 @@ from playwright.sync_api import expect, sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 HTML = '''
 <!doctype html><meta charset="utf-8"><meta name=viewport content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/css/tim-central.css">
 <div id="page-title"></div><button class="nav-item" data-page="gestor-ia"
   onclick="Router.navigate('gestor-ia')">Gestor de IA</button>
 <main id="page-content"></main>
@@ -41,7 +42,8 @@ window._sb={from:table=>{
   return handle;
 }};
 Router.register('dashboard',(_,el)=>{const a=document.createElement('section');a.id='dash-oraculo';
-  el.replaceChildren(a);window.GLROraculo.montar(a,{foco,clientes:1,tarefas:[]});});
+  const i=document.createElement('section');i.id='dash-indicadores';i.textContent='Faturamento detalhado';
+  el.replaceChildren(a,i);window.GLROraculo.montar(a,{foco,clientes:1,tarefas:[],faturado:20000,projecao:45000});});
 Router.register('meus-pedidos',(_,el)=>el.textContent='Pedidos do portal');
 Router.init();
 </script>
@@ -67,6 +69,17 @@ with sync_playwright() as p:
     for width in (1440,390):
         page=page_for(browser,width,'#dashboard')
         expect(page.get_by_role('tab',name='Conversa')).to_have_attribute('aria-selected','true')
+        expect(page.get_by_text('Faturamento detalhado')).not_to_be_visible()
+        expect(page.locator('.tim-face')).to_be_visible()
+        expect(page.locator('.tim-fila')).not_to_have_attribute('open','')
+        page.get_by_role('tab',name='Indicadores').click()
+        expect(page.get_by_text('Faturamento detalhado')).to_be_visible()
+        expect(page.get_by_role('button',name='Conversar com Tim',exact=True)).not_to_be_visible()
+        assert page.url.endswith('#dashboard?tim=indicadores')
+        page.reload()
+        expect(page.get_by_role('tab',name='Indicadores')).to_have_attribute('aria-selected','true')
+        page.get_by_role('tab',name='Conversa').click()
+        expect(page.get_by_text('Faturamento detalhado')).not_to_be_visible()
         page.get_by_role('button',name='Conversar com Tim',exact=True).click()
         assert page.evaluate('abriuChat')=='chat'
         assert page.evaluate('chamadas.length')==0
