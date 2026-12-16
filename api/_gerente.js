@@ -27,6 +27,7 @@ const orquestrador = require('../js/orquestrador');
 const impacto = require('../js/impacto');
 const scoreContas = require('../js/score-contas');
 const cerebro = require('./_cerebro-agentes');
+const gestorIA = require('./_gestor-ia-zion');
 const { visitasItem, visitasConta } = require('./_funil');
 const r1 = v => Math.round(v * 10) / 10;
 const R$ = v => 'R$ ' + (parseFloat(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -672,6 +673,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       semaforo, metricas, acoes, resultados, raioX, caminho: caminho ? { ...caminho, promosMeta } : null, diagnostico: txt?.diagnostico || diagRegra, pauta: txt?.pauta || pautaRegra, fonteTexto: txt ? 'ia' : 'regra',
     };
     plano.oportunidades = oportunidades.build(plano, todas);
+    let orquestracaoSombra = null;
     // Growth Engine (Fase 1): motor de escala + central de oportunidades, só com os dados já em memória (sem IA, sem MCP).
     // Linha própria em glr_sync_estado para não pesar a leitura do plano na Caixa de decisões.
     try {
@@ -680,7 +682,7 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       const falhas = growth.falhasDe(growthAcoes.filter(a => String(a.cliente_id) === String(c.id)), expCli);
       const g = growth.build({ cliente: { id: c.id, nome: c.nome, gestor: gestorNome(c.gestorId) }, lojas, raioX, tetoTacos: metaTacos, falhas });
       // Fase 4 — orquestração: conflitos com as sugestões dos outros agentes e testes em andamento, dados velhos
-      try { g.orquestracao = orquestrador.orquestrar({ lojas, growth: g, pendentes, experimentos: expCli }); g.resumo.orquestracao = g.orquestracao.resumo; }
+      try { g.orquestracao = orquestrador.orquestrar({ lojas, growth: g, pendentes, experimentos: expCli }); g.resumo.orquestracao = g.orquestracao.resumo; orquestracaoSombra = g.orquestracao; }
       catch (e) { console.warn('[gerente] orquestração', c.nome, e.message); }
       // Fase 4 — gestão por impacto: comprovado × estimado × externo deste cliente (a tela soma por gestor)
       try { g.impacto = impacto.build({ acoes: growthAcoes.filter(a => String(a.cliente_id) === String(c.id)), experimentos: expCli, produtos: g.produtos, varFat: cobreAnt && fatAnt > 0 ? fat - fatAnt : null, diasMes: dd, hoje: isoBRT(0) }); }
@@ -707,6 +709,18 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
       try { await medirLancados(sbSelect, h.sbUpdate, c, lojas, lancados); }
       catch (e) { console.warn('[gerente] fábrica', c.nome, e.message); }
     } catch (e) { console.warn('[gerente] growth', c.nome, e.message); }
+    if (gestorIA.elegivel(plano.cliente)) {
+      try {
+        const [pil, leiturasAds] = await Promise.all([
+          sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.piloto:11&recurso=eq.piloto_lucro&select=cursor').catch(() => []),
+          Promise.all(lojas.map(async L => {
+            const rows = await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(L.conta)}&origem=eq.cron&tipo=eq.sistema&select=criado_em&order=criado_em.desc&limit=1`).catch(() => []);
+            return [String(L.conta), rows[0]?.criado_em || null];
+          })),
+        ]);
+        plano.gestorIA = gestorIA.montar({ plano: { ...plano, acoes: todas }, lojas, outras, lucro: pil[0]?.cursor, ultimaLeituraAds: Object.fromEntries(leiturasAds), orquestracao: orquestracaoSombra, ate: ontem });
+      } catch (e) { console.warn('[gestor-ia-zion] plano em sombra indisponível:', e.message); }
+    }
     // Segundo Cérebro: a nota "Agentes · <Cliente>" com o que os agentes sabem e aprenderam
     try { await cerebro.anotarCliente(c, plano, lojas, medicoes); lojas.forEach(L => contasCerebro.add(String(L.conta))); paraCerebro.push({ nome: c.nome, semaforo, pctMeta: metricas.pctMeta, tacos: metricas.tacos }); }
     catch (e) { console.warn('[gerente] segundo cérebro', c.nome, e.message); }
