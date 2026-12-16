@@ -1076,8 +1076,10 @@ function renderAgentePromo() {
         ${pa.contas.map(c => { const k = `${c.marketplace}:${c.conta_id}`; return `<option value="${paH(k)}" ${k === pa.conta ? 'selected' : ''}>${paH(c.nome)}${c.resumo?.sugeridas ? ` — ${c.resumo.sugeridas} sugestão(ões)` : ''}</option>`; }).join('')}
       </select>
       <span class="pa-sub">analisado em ${quando} · margem mínima ${paP(mMin)} + 3 pontos de folga para o ADS · margem antes de Ads estimada pelo repasse médio do produto</span>
+      ${pa.massa ? '' : '<button class="btn btn-secondary btn-sm" onclick="window._paMassaAbrir()">Aplicar em várias lojas</button>'}
       <span class="pa-sub">${pa.adsMes ? `Ads no mês: ${paR(pa.adsMes.valor)} · TACOS ${paP(pa.adsMes.pct)} (informativo, fora da margem)` : 'Ads do mês sem dados suficientes'}</span>
     </div>
+    ${htmlMassaLojas()}
     ${!d ? '<div class="pa-sub" style="padding:20px">Sem dados desta conta.</div>' : `
     <div class="card pa-card">
       <div class="pa-tit">Promoções que cabem na margem <span class="pa-sub">${sug.length} produto(s) · estoque parado primeiro</span></div>
@@ -1116,26 +1118,78 @@ window._paAplicar = async id => {
 Margem estimada ${paP(o.m)}. O valor exato (tarifa e frete no preço novo) aparece na aba "Promoções por anúncio".`))) return;
   pa.aplicando[id] = true; renderAgentePromo();
   try {
-    const base = { meliUserId: d.conta, promotion_type: o.tipo }; // mesmo formato da aba "Promoções por anúncio"
-    let params;
-    if (o.tipo === 'PRICE_DISCOUNT') {
-      const fmt = dt => dt.toISOString().slice(0, 19);
-      const ini = new Date(Date.now() - 3 * 3600000 + 5 * 60000), fimD = new Date(ini.getTime() + 13 * 86400000);
-      params = { ...base, items: [id], deal_price: o.preco, start_date: fmt(ini), finish_date: fmt(fimD) };
-    } else if (['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK'].includes(o.tipo)) {
-      params = { ...base, promotion_id: o.id, items: [{ id, offer_id: o.ref }] };
-    } else {
-      params = { ...base, promotion_id: o.id, items: [{ id, deal_price: o.preco, ...(o.ref ? { offer_id: o.ref } : {}) }] };
-    }
-    const res = await window.GLRPromoML.aplicarConferindo((a, q) => MarketplaceAPI.call(a, q), params, { type: o.tipo, id: o.id });
-    const aplicado = parseFloat(res.conferido?.price) || parseFloat(res.aplicado?.price) || o.preco;
-    pa.feito[id] = { ok: true, txt: `Aplicado a ${paR(aplicado)}${res.atencao ? ` — ${res.atencao}` : ''}` };
-    _sb.from('glr_agente_log').insert({ conta_id: String(d.conta), tipo: 'decisao', origem: 'analista', resultado: 'executado',
-      titulo: `Promoção aplicada — ${x.n.slice(0, 70)}`, explicacao: `${o.rot}${o.nome ? ' "' + o.nome + '"' : ''} a ${paR(aplicado)} (${paP(o.desconto)} de desconto), sugerida pelo Agente de Promoções com margem estimada de ${paP(o.m)}.`,
-      dados: { agente: 'promocoes', marketplace: 'ml', item_id: id, preco: aplicado, tipo_promocao: o.tipo } }).then(() => {}, () => {});
+    const aplicado = await paAplicarSugestao(d.conta, id, x, o);
+    pa.feito[id] = { ok: true, txt: `Aplicado a ${paR(aplicado.preco)}${aplicado.atencao ? ` — ${aplicado.atencao}` : ''}` };
   } catch (e) { pa.feito[id] = { ok: false, txt: `Não aplicou: ${e.message || e}` }; }
   pa.aplicando[id] = false; renderAgentePromo();
 };
+// Mesmo formato da aba "Promoções por anúncio". Relâmpago co-participado não entra (aplica na outra aba).
+function paParams(conta, id, o) {
+  if (o.tipo === 'SMART_LIGHTNING') return null;
+  const base = { meliUserId: conta, promotion_type: o.tipo };
+  if (o.tipo === 'PRICE_DISCOUNT') {
+    const fmt = dt => dt.toISOString().slice(0, 19);
+    const ini = new Date(Date.now() - 3 * 3600000 + 5 * 60000), fimD = new Date(ini.getTime() + 13 * 86400000);
+    return { ...base, items: [id], deal_price: o.preco, start_date: fmt(ini), finish_date: fmt(fimD) };
+  }
+  if (['SMART', 'PRICE_MATCHING', 'PRE_NEGOTIATED', 'UNHEALTHY_STOCK'].includes(o.tipo)) return { ...base, promotion_id: o.id, items: [{ id, offer_id: o.ref }] };
+  return { ...base, promotion_id: o.id, items: [{ id, deal_price: o.preco, ...(o.ref ? { offer_id: o.ref } : {}) }] };
+}
+async function paAplicarSugestao(conta, id, x, o) {
+  const params = paParams(conta, id, o);
+  if (!params) throw new Error('relâmpago co-participado: aplique na aba "Promoções por anúncio"');
+  const res = await window.GLRPromoML.aplicarConferindo((a, q) => MarketplaceAPI.call(a, q), params, { type: o.tipo, id: o.id });
+  const aplicado = parseFloat(res.conferido?.price) || parseFloat(res.aplicado?.price) || o.preco;
+  _sb.from('glr_agente_log').insert({ conta_id: String(conta), tipo: 'decisao', origem: 'analista', resultado: 'executado',
+    titulo: `Promoção aplicada — ${String(x.n || '').slice(0, 70)}`, explicacao: `${o.rot}${o.nome ? ' "' + o.nome + '"' : ''} a ${paR(aplicado)} (${paP(o.desconto)} de desconto), sugerida pelo Agente de Promoções com margem estimada de ${paP(o.m)}.`,
+    dados: { agente: 'promocoes', marketplace: 'ml', item_id: id, preco: aplicado, tipo_promocao: o.tipo } }).then(() => {}, () => {});
+  return { preco: aplicado, atencao: res.atencao };
+}
+// Sugestões que cabem na margem de uma conta (a mesma regra da tabela)
+function paSugestoes(d) {
+  const zion = (d?.mkt === 'ml' && String(d?.conta) === '3295870160') || (d?.mkt === 'shopee' && String(d?.conta) === '1784778033');
+  return Object.entries(d?.itens || {}).map(([id, x]) => ({ id, ...x }))
+    .filter(x => x.melhor && (!zion || Number.isFinite(x.melhor.m) && x.melhor.m >= 11) && x.melhor.tipo !== 'SMART_LIGHTNING');
+}
+// ── Várias lojas de uma vez (Mercado Livre): aplica todas as sugestões que cabem na margem
+//    das contas marcadas, depois de uma confirmação com o total por conta. ──
+window._paMassaAbrir = () => { pa.massa = { sel: new Set(), rodando: false, prog: '', res: null }; renderAgentePromo(); };
+window._paMassaFechar = () => { if (!pa.massa?.rodando) { pa.massa = null; renderAgentePromo(); } };
+window._paMassaMarcar = (k, v) => { v ? pa.massa.sel.add(k) : pa.massa.sel.delete(k); renderAgentePromo(); };
+window._paMassaAplicar = async () => {
+  const m = pa.massa; if (!m || m.rodando) return;
+  const contas = pa.contas.filter(c => c.marketplace === 'ml' && m.sel.has(`ml:${c.conta_id}`));
+  if (!contas.length) return GLR.avisar('Marque as lojas.', 'erro');
+  const { data, error } = await _sb.from('glr_sync_estado').select('conta_id,cursor').eq('recurso', 'promocoes').eq('marketplace', 'ml').in('conta_id', contas.map(c => c.conta_id));
+  if (error) return GLR.avisar('Não consegui ler as sugestões: ' + error.message, 'erro');
+  const plano = (data || []).map(r => ({ conta: r.conta_id, nome: GLR.nomeConta('ml', r.conta_id), d: r.cursor, sug: paSugestoes(r.cursor) })).filter(p => p.sug.length);
+  const total = plano.reduce((s, p) => s + p.sug.length, 0);
+  if (!total) return GLR.avisar('Nenhuma sugestão que cabe na margem nessas lojas hoje.', 'info');
+  if (!(await GLR.confirmar(`Aplicar ${total} promoção(ões) sugeridas pelo agente (todas dentro da margem mínima) em ${plano.length} loja(s) do Mercado Livre?\n\n${plano.map(p => `${p.nome}: ${p.sug.length}`).join('\n')}\n\nOs preços promocionais entram no ar agora.`, { ok: 'Aplicar promoções', perigo: true }))) return;
+  m.rodando = true; m.res = { ok: 0, erros: [] }; renderAgentePromo();
+  let n = 0;
+  for (const p of plano) for (const x of p.sug) {
+    m.prog = `${p.nome}: ${++n} de ${total}`; renderAgentePromo();
+    try { await paAplicarSugestao(p.conta, x.id, x, x.melhor); m.res.ok++; if (`ml:${p.conta}` === pa.conta) pa.feito[x.id] = { ok: true, txt: 'Aplicado (várias lojas)' }; }
+    catch (e) { m.res.erros.push(`${p.nome} · ${String(x.n || x.id).slice(0, 50)}: ${e.message || e}`); }
+  }
+  m.rodando = false; m.prog = ''; renderAgentePromo();
+  GLR.avisar(`${m.res.ok} promoção(ões) aplicadas${m.res.erros.length ? `, ${m.res.erros.length} com erro` : ''}.`, m.res.erros.length ? 'info' : 'sucesso');
+};
+function htmlMassaLojas() {
+  const m = pa.massa; if (!m) return '';
+  const ml = pa.contas.filter(c => c.marketplace === 'ml' && (c.resumo?.sugeridas || 0) > 0);
+  return `<div class="card pa-card">
+    <div class="pa-tit">Aplicar em várias lojas <span class="pa-sub">Mercado Livre · só as sugestões que cabem na margem mínima · relâmpago co-participado fica de fora</span></div>
+    ${ml.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-bottom:10px;">${ml.map(c => { const k = `ml:${c.conta_id}`; return `<label style="font-size:12.5px;display:flex;gap:6px;align-items:center;"><input type="checkbox" ${m.sel.has(k) ? 'checked' : ''} onchange="window._paMassaMarcar('${paH(k)}',this.checked)">${paH(c.nome)} <span class="pa-sub">(${c.resumo.sugeridas})</span></label>`; }).join('')}</div>` : '<div class="pa-sub">Nenhuma loja do Mercado Livre com sugestão hoje.</div>'}
+    <div style="display:flex;gap:10px;align-items:center;">
+      <button class="btn btn-primary btn-sm" ${m.rodando ? 'disabled' : ''} onclick="window._paMassaAplicar()">Aplicar nas ${m.sel.size} loja(s) marcada(s)</button>
+      <button class="btn btn-ghost btn-sm" ${m.rodando ? 'disabled' : ''} onclick="window._paMassaFechar()">Fechar</button>
+      ${m.prog ? `<span class="pa-sub">${paH(m.prog)}</span>` : ''}
+    </div>
+    ${m.res ? `<div style="margin-top:8px;font-size:12.5px;"><b>${m.res.ok} aplicada(s)</b>${m.res.erros.length ? `, ${m.res.erros.length} com erro:<div style="max-height:160px;overflow:auto;">${m.res.erros.map(e => `<div class="pa-sub">${paH(e)}</div>`).join('')}</div>` : ''}</div>` : ''}
+  </div>`;
+}
 
 if (typeof Router !== 'undefined') {
   Router.register('promocoes', renderPage);
