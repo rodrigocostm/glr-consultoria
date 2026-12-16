@@ -128,6 +128,7 @@ Router.register('chat', (params, el) => {
       ${fs.length ? `<details class="ch-fontes"><summary>Consultou ${fs.length} fonte(s)</summary><div>${fs.map(f => `<span class="${f.erro ? 'erro' : ''}">${h(f.r)}</span>`).join('')}</div></details>` : ''}
       <div class="ch-md">${md(m.t)}</div>
       ${m.missoes ? `<div class="ch-criadas"><b>${m.missoes} missão(ões) registrada(s)</b> no Adviser. <button class="ch-link" onclick="Router.navigate('adviser')">Abrir o Adviser →</button></div>` : ''}
+      ${m.execucoes?.length ? `<div class="tim-execs" data-i="${i}"></div>` : ''}
       ${m.criadas ? `<div class="ch-criadas"><b>${m.criadas} sugestão(ões) criada(s)</b> na Caixa de decisões — nada foi aplicado ainda. <button class="ch-link" onclick="Router.navigate('decisoes')">Abrir a Caixa →</button></div>` : ''}
       <div class="ch-acoes-m"><button class="ch-link" onclick="window._chCopiar(${i}, this)">Copiar</button></div>
     </div></div>`;
@@ -178,7 +179,7 @@ Router.register('chat', (params, el) => {
             <textarea id="ch-in" rows="1" aria-label="Mensagem" placeholder="${ehAdviser() ? 'Pergunte sobre a receita da GLR, contratos, riscos ou peça a rota até os R$ 200 mil…' : nome ? `Pergunte sobre a ${h(nome)} ou peça um plano…` : 'Pergunte sobre qualquer cliente ou sobre a carteira…'}" ${st.enviando ? 'disabled' : ''}></textarea>
             <button class="ch-env" aria-label="Enviar" ${st.enviando ? 'disabled' : ''} onclick="window._chEnviar()">↑</button>
           </div>
-          <div class="ch-nota">O chat só lê os dados e cria sugestões na Caixa de decisões — nada é aplicado sem a sua aprovação. Promoção e ADS do Mercado Livre são sempre aplicados por você.</div>
+          <div class="ch-nota">Peça promoção e o Tim prepara: nada muda no marketplace até você clicar em Confirmar e executar. ADS segue pela Caixa de decisões.</div>
         </div></div>
       </section>`;
     const ta = document.getElementById('ch-in');
@@ -190,6 +191,7 @@ Router.register('chat', (params, el) => {
       ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); window._chEnviar(); } });
       if (!st.enviando) ta.focus();
     }
+    if (window.GLRTimExec) window.GLRTimExec.hidratar(document.getElementById('ch-root'), st.msgs);
     const box = document.getElementById('ch-msgs'); if (box) box.scrollTop = box.scrollHeight;
   }
 
@@ -244,7 +246,7 @@ Router.register('chat', (params, el) => {
       if (window._chSt !== st) return;
       const nova = st.id !== j.conversa_id;
       st.id = j.conversa_id; gravarLS('glr_chat_atual', st.id);
-      st.msgs.push({ r: 'assistant', t: j.resposta + (j.cortada ? '\n\n_(resposta cortada por tamanho — peça a continuação)_' : ''), ferramentas: j.ferramentas, criadas: j.criadas, missoes: j.missoes });
+      st.msgs.push({ r: 'assistant', t: j.resposta + (j.cortada ? '\n\n_(resposta cortada por tamanho — peça a continuação)_' : ''), ferramentas: j.ferramentas, criadas: j.criadas, missoes: j.missoes, execucoes: j.execucoes });
       if (nova || !st.conversas.some(c => c.id === st.id)) await carregarLista();
       else { const c = st.conversas.find(x => x.id === st.id); if (c) c.em = new Date().toISOString(); st.conversas.sort((a, b) => String(b.em).localeCompare(String(a.em))); }
     } catch (e) {

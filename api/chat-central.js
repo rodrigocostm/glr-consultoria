@@ -7,7 +7,8 @@
 // ML; o que os agentes fizeram e o que está na Caixa de decisões) e ajuda o
 // analista a decidir rápido. Só LÊ — mudança vira sugestão na Caixa de
 // decisões (propor_acao), que o analista aprova. Promoção e ADS do ML nunca
-// são aplicados por aqui (ML não libera escrita; promoção é sempre manual).
+// são aplicados sozinhos. Exceção: o Tim PREPARA promoções (api/_tim-execucao.js)
+// e só executa quando a pessoa clica em "Confirmar e executar" no cartão.
 // Conversas por usuário em glr_sync_estado (marketplace 'sistema', recurso
 // 'chat', conta_id 'chat:<usuário>:<conversa>').
 // Enviar com stream:true (ou Accept: text/event-stream) responde em SSE:
@@ -22,6 +23,7 @@ const { base } = require('./agente-chat');
 const { sbSelect, sbTodos, mcpCall, usuarioLogado, lerStorage, nomesDasLojas, hojeBRT, MKT, NOME_MKT, r2 } = base;
 const adviserChat = require('./_adviser-chat');
 const tiopsMarket = require('./_tiops-market');
+const timExec = require('./_tim-execucao');
 
 const SUPABASE_URL = 'https://rrodqlejqyaoomutriiw.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -43,6 +45,11 @@ async function sbEscrever(method, table, qs, body, prefer) {
   if (!r.ok) throw new Error(`Supabase ${method} ${table}: HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
 }
 const sbUpsert = (table, rows, conflito) => sbEscrever('POST', table, `on_conflict=${conflito}`, rows, 'resolution=merge-duplicates,return=minimal');
+async function sbPatch(table, qs, body) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${qs}`, { method: 'PATCH', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json', Prefer: 'return=representation' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error(`Supabase PATCH ${table}: HTTP ${r.status}`);
+  return r.json();
+}
 
 const norm = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const corta = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
@@ -202,7 +209,7 @@ const FERRAMENTAS = [
   { name: 'campanhas_ml', description: 'LENTO (API ao vivo). Campanhas de Product Ads de uma conta do Mercado Livre com estratégia, orçamento, ROAS/ACOS objetivo e métricas no período. Só leitura: o ML não libera escrita de ADS para integrações.', input_schema: { type: 'object', properties: { conta_id: { type: 'string', description: 'meliUserId da conta' }, inicio: DATA, fim: DATA }, required: ['conta_id', 'inicio', 'fim'] } },
   { name: 'decisoes_pendentes', description: 'O que está esperando aprovação na Caixa de decisões (últimos 10 dias), de um cliente ou da carteira inteira.', input_schema: { type: 'object', properties: { cliente: CLI } } },
   { name: 'historico_agentes', description: 'O que os agentes e o analista fizeram nas lojas do cliente (decisões, alertas, revisões), com o resultado medido quando houver.', input_schema: { type: 'object', properties: { cliente: CLI, dias: { type: 'integer' }, tipo: { type: 'string', enum: ['todos', 'decisao', 'alerta', 'sistema'] } }, required: ['cliente'] } },
-  { name: 'propor_acao', description: 'Cria UMA sugestão na Caixa de decisões para o analista aprovar (nada é aplicado agora). Use só quando o analista pedir para preparar/criar/aplicar ações. Shopee: com campaign_id + acao (roas|orcamento|pausar|retomar) + valor_atual/valor_sugerido vira "aprovar com 1 clique" — pegue os valores atuais em campanhas_shopee. Mercado Livre e qualquer outra coisa (preço, estoque, anúncio, promoção): acao "informativa" com o passo a passo na explicacao. Até 20 por resposta.', input_schema: { type: 'object', properties: {
+  { name: 'propor_acao', description: 'Cria UMA sugestão na Caixa de decisões para o analista aprovar (nada é aplicado agora). Use só quando o analista pedir para preparar/criar/aplicar ações. Shopee: com campaign_id + acao (roas|orcamento|pausar|retomar) + valor_atual/valor_sugerido vira "aprovar com 1 clique" — pegue os valores atuais em campanhas_shopee. Promoção pedida para fazer agora: use preparar_promocao, não esta. Mercado Livre e qualquer outra coisa (preço, estoque, anúncio): acao "informativa" com o passo a passo na explicacao. Até 20 por resposta.', input_schema: { type: 'object', properties: {
     conta_id: { type: 'string', description: 'conta da loja (shopId ou meliUserId)' }, titulo: { type: 'string', description: 'curto, ex.: "Baixar meta de ROI — Nome da campanha"' }, explicacao: { type: 'string', description: 'motivo com os números + o que fazer' },
     acao: { type: 'string', enum: ['roas', 'orcamento', 'pausar', 'retomar', 'informativa'] }, campaign_id: { type: 'string' }, valor_atual: { type: 'number' }, valor_sugerido: { type: 'number' },
     impacto: { type: 'number', description: 'R$ por semana estimado' }, tipo_impacto: { type: 'string', enum: ['ganho', 'economia'] } }, required: ['conta_id', 'titulo', 'explicacao'] } },
@@ -212,12 +219,12 @@ async function anotarCerebro(S, i) {
   const r = await require('./_cerebro-agentes').anotar({ titulo: i.titulo, texto: i.texto, tags: Array.isArray(i.tags) ? i.tags : [], autor: `${S.persona || 'Copiloto'} · pedido de ${S.usuario}` });
   return { ok: true, nota: r.titulo, nova: !!r.nova, aviso: 'Gravado no Segundo Cérebro (publicado: os agentes já consultam).' };
 }
-FERRAMENTAS.push(...tiopsMarket.tools);
-const EXEC = { recursos_tiops: (S,i) => tiopsMarket.descobrir(S.mcKey,i.termo), consultar_mercado_tiops: (S,i) => tiopsMarket.consultar(S.mcKey,i.action,i.params), anotar_cerebro: anotarCerebro, carteira, plano_cliente: planoCliente, vendas, produtos, curva_abc: curvaAbc, ads, estoque_margem: estoqueMargem, campanhas_shopee: campanhasShopee, campanhas_ml: campanhasML, decisoes_pendentes: decisoesPendentes, historico_agentes: historicoAgentes, propor_acao: proporAcao };
+FERRAMENTAS.push(...tiopsMarket.tools, ...timExec.TOOLS);
+const EXEC = { recursos_tiops: (S,i) => tiopsMarket.descobrir(S.mcKey,i.termo), consultar_mercado_tiops: (S,i) => tiopsMarket.consultar(S.mcKey,i.action,i.params), anotar_cerebro: anotarCerebro, carteira, plano_cliente: planoCliente, vendas, produtos, curva_abc: curvaAbc, ads, estoque_margem: estoqueMargem, campanhas_shopee: campanhasShopee, campanhas_ml: campanhasML, decisoes_pendentes: decisoesPendentes, historico_agentes: historicoAgentes, propor_acao: proporAcao, ...timExec.EXEC };
 const ADVISER_BASE = ['recursos_tiops', 'consultar_mercado_tiops', 'carteira', 'plano_cliente', 'vendas', 'decisoes_pendentes']; // do copiloto que o Adviser também usa
 const ferramentasDe = ag => ag === 'adviser' ? [...FERRAMENTAS.filter(f => ADVISER_BASE.includes(f.name)), ...adviserChat.FERRAMENTAS] : FERRAMENTAS;
 const execDe = ag => ag === 'adviser' ? { ...Object.fromEntries(ADVISER_BASE.map(k => [k, EXEC[k]])), ...adviserChat.EXEC } : EXEC;
-const ROTULO = { ...adviserChat.ROTULO, carteira: 'carteira', plano_cliente: 'plano do Gerente', vendas: 'vendas', produtos: 'produtos', curva_abc: 'curva ABC', ads: 'ADS', estoque_margem: 'estoque e margem', campanhas_shopee: 'campanhas Shopee', campanhas_ml: 'campanhas ML', decisoes_pendentes: 'Caixa de decisões', historico_agentes: 'histórico dos agentes', propor_acao: 'sugestão criada', anotar_cerebro: 'Segundo Cérebro', consultar_colega: 'colega' };
+const ROTULO = { ...adviserChat.ROTULO, ...timExec.ROTULO, carteira: 'carteira', plano_cliente: 'plano do Gerente', vendas: 'vendas', produtos: 'produtos', curva_abc: 'curva ABC', ads: 'ADS', estoque_margem: 'estoque e margem', campanhas_shopee: 'campanhas Shopee', campanhas_ml: 'campanhas ML', decisoes_pendentes: 'Caixa de decisões', historico_agentes: 'histórico dos agentes', propor_acao: 'sugestão criada', anotar_cerebro: 'Segundo Cérebro', consultar_colega: 'colega' };
 function pedidoCurto(texto) {
   const t = String(texto || '').trim();
   if (t.length > 400) return false;
@@ -340,7 +347,7 @@ O TIME DE AGENTES (o que já roda sozinho):
 - ADS Shopee (07:00 + acompanhamentos): ajusta meta de ROAS e orçamento e pausa sozinho dentro dos limites; a revisão de 3 dias acelera o que sobe e desfaz aperto que derrubou venda. Quem governa é o TACOS da loja (teto do cliente ou meta da conta).
 - ADS Mercado Livre: só copiloto — o ML não libera escrita de Product Ads para integrações; o analista aplica no painel do Mercado Ads.
 - Estoque e Margem, Promoções (sempre com aprovação manual, pelo custo e lucro), Reputação, Qualidade dos anúncios.
-- Autonomia: cada cliente tem contrato (Crescer/Equilíbrio/Lucrar) e níveis Executar/Só sugerir; promoção nunca é automática.
+- Autonomia: cada cliente tem contrato (Crescer/Equilíbrio/Lucrar) e níveis Executar/Só sugerir; promoção nunca é automática: você prepara com preparar_promocao e a pessoa confirma no cartão.
 
 COMO TRABALHAR:
 - Busque os números com as ferramentas antes de responder; nunca invente número, produto, campanha ou id. As ferramentas da base são instantâneas; as de campanha ao vivo levam segundos — use só quando precisar.
@@ -461,6 +468,16 @@ async function salvarConversa(uid, id, conv) {
   await sbUpsert('glr_sync_estado', [{ marketplace: 'sistema', conta_id: chaveConv(uid, id), recurso: 'chat', cursor: conv, ultima_tentativa: agora, ultimo_sucesso: agora, registros: conv.msgs.length }], 'marketplace,conta_id,recurso');
 }
 
+// Grava na conversa o desfecho do cartão de execução (para quem reabrir a conversa).
+async function marcarNaConversa(uid, eid, status, texto, conversaId) {
+  if (!status || !conversaId) return;
+  const conv = await lerConversa(uid, conversaId);
+  if (!conv) return;
+  for (const m of conv.msgs || []) for (const x of m.execucoes || []) if (x.id === eid) { x.status = status; if (texto) x.resultado = texto; }
+  if (texto) conv.msgs.push({ r: 'assistant', t: `${status === 'executada' ? 'Executado' : 'Não executado'}: ${texto}`, em: new Date().toISOString() });
+  await salvarConversa(uid, conversaId, conv);
+}
+
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
   const mcKey = process.env.MCP_API_KEY;
@@ -485,6 +502,23 @@ module.exports = async function handler(req, res) {
       const c=(Array.isArray(clientes)?clientes:[]).find(x=>String(x.id)===String(cliente_id));
       if(g.length!==1||!c||String(c.gestorId)!==String(g[0].id)||c.incluirNosTotais===false||/inativ|cancel|encerr/i.test(c.status||''))return res.status(403).json({error:'O cliente não está na sua carteira ativa.'});
       clienteTurno=String(c.id);
+    }
+    // Tim executa: só com o clique de Confirmar da mesma pessoa (api/_tim-execucao.js)
+    if (acao === 'executar' || acao === 'cancelar_execucao') {
+      const staff = await require('./_auth').requireStaff(req, res);
+      if (!staff) return;
+      if (staff.id !== uid) return res.status(403).json({ error: 'Sessão não autorizada.' });
+      const eid = String(req.body?.execucao_id || '');
+      if (!idOk(eid)) return res.status(400).json({ error: 'Execução inválida.' });
+      const deps = { t: (a, q) => mcpCall(mcKey, a, q), sbSelect, sbUpsert, sbPatch, registrar: r => sbEscrever('POST', 'glr_agente_log', '', [timExec.logDe(r)]) };
+      if (acao === 'cancelar_execucao') {
+        const r = await timExec.cancelar(deps, uid, eid);
+        await marcarNaConversa(uid, eid, r.ok ? 'cancelada' : null).catch(() => {});
+        return res.status(r.ok ? 200 : 409).json(r);
+      }
+      const r = await timExec.executar(deps, uid, eid);
+      if (r.plano) await marcarNaConversa(uid, eid, r.plano.status, r.texto, r.plano.conversa_id).catch(() => {});
+      return res.status(r.status && !r.ok ? r.status : 200).json({ ok: r.ok, aviso: r.aviso || false, texto: r.texto, status: r.plano?.status || (r.status === 410 ? 'expirada' : null) });
     }
     if (acao === 'listar') {
       const rows = await sbSelect('glr_sync_estado', `marketplace=eq.sistema&recurso=eq.chat&conta_id=like.${encodeURIComponent(`chat:${uid}:*`)}&select=conta_id,ultimo_sucesso,titulo:cursor->>titulo,cliente:cursor->>cliente_nome,agente:cursor->>agente,escopo_turno:cursor->>escopo_turno&order=ultimo_sucesso.desc&limit=60`).catch(() => []);
@@ -539,10 +573,10 @@ module.exports = async function handler(req, res) {
       const persona = personaDe(conv.agente);
       const personaId = persona ? String(conv.agente).slice(4) : null;
       const ag = conv.agente === 'adviser' ? 'adviser' : 'copiloto', toolsBase = personaId ? ferramentasDaPersona(personaId) : ferramentasDe(ag), RUN = execDe(ag);
-      const permitidasTurno=new Set(['plano_cliente','vendas','produtos','curva_abc','ads','estoque_margem','campanhas_shopee','campanhas_ml','decisoes_pendentes','historico_agentes']);
+      const permitidasTurno=new Set(['promocoes_disponiveis','preparar_promocao','plano_cliente','vendas','produtos','curva_abc','ads','estoque_margem','campanhas_shopee','campanhas_ml','decisoes_pendentes','historico_agentes']);
       const TOOLS=turno?toolsBase.filter(t=>permitidasTurno.has(t.name)):toolsBase;
       emit('status', { texto: 'Lendo a carteira…' });
-      const S = { carteira: turno?carteiraTurno:await carregarCarteira(), mcKey, usuario: usuario.email || uid, criadas: 0, sbSelect, sbUpsert, persona: persona?.nome || null, personaId, uid, handoffs: 0, client: null, foco: null, inicio: 0 };
+      const S = { carteira: turno?carteiraTurno:await carregarCarteira(), mcKey, tiops: (a, q) => mcpCall(mcKey, a, q), conversaId: id, execucoes: [], usuario: usuario.email || uid, criadas: 0, sbSelect, sbUpsert, persona: persona?.nome || null, personaId, uid, handoffs: 0, client: null, foco: null, inicio: 0 };
       const foco = cliente_id ? S.carteira.find(c => c.id === String(cliente_id)) || null : null;
       S.foco = foco;
       if (foco) { conv.cliente_id = foco.id; conv.cliente_nome = foco.nome; }
@@ -563,7 +597,7 @@ module.exports = async function handler(req, res) {
       const rota = await classificar(client, texto);
       const modelo = rota === 'simples' ? MODELO_RAPIDO : MODELO;
       const ajuste = ajusteDoPedido(texto, !!persona);
-      const estavel = (ag === 'adviser' ? adviserChat.sistema(hojeBRT(), S.carteira.map(c => c.nome)) : persona ? sistemaPersona(S, foco, persona) : sistema(S, foco)) + (turno?'\nVocê está no turno de um único cliente. Só leia as ferramentas permitidas. Não afirme ter aplicado mudança. Entregue dados verificáveis e indique o executor autorizado.':tiopsMarket.guide);
+      const estavel = (ag === 'adviser' ? adviserChat.sistema(hojeBRT(), S.carteira.map(c => c.nome)) : persona ? sistemaPersona(S, foco, persona) : sistema(S, foco)) + (turno?'\nVocê está no turno de um único cliente. Só use as ferramentas permitidas. Não afirme ter aplicado mudança. Entregue dados verificáveis.':tiopsMarket.guide) + timExec.GUIA;
       const usadas = [], inicio = Date.now();
       S.inicio = inicio;
       let resposta = null;
@@ -604,10 +638,10 @@ module.exports = async function handler(req, res) {
       const final = resposta.stop_reason === 'refusal' ? 'Não consegui responder a essa pergunta. Tente reformular.'
         : resposta.content.filter(b => b.type === 'text').map(b => b.text).join('\n').trim() || 'Sem resposta.';
 
-      conv.msgs.push({ r: 'user', t: texto, em: new Date(inicio).toISOString() }, { r: 'assistant', t: final, em: new Date().toISOString(), ferramentas: usadas, criadas: S.criadas });
+      conv.msgs.push({ r: 'user', t: texto, em: new Date(inicio).toISOString() }, { r: 'assistant', t: final, em: new Date().toISOString(), ferramentas: usadas, criadas: S.criadas, ...(S.execucoes.length ? { execucoes: S.execucoes } : {}) });
       if (conv.msgs.length > 80) conv.msgs = conv.msgs.slice(-80);
       await salvarConversa(uid, id, conv).catch(() => {});
-      const payload = { conversa_id: id, titulo: conv.titulo, agente: persona ? conv.agente : ag, modelo, rota, missoes: S.missoesCriadas || 0, resposta: final, ferramentas: usadas, criadas: S.criadas, cortada: resposta.stop_reason === 'max_tokens', segundos: Math.round((Date.now() - inicio) / 1000) };
+      const payload = { conversa_id: id, titulo: conv.titulo, agente: persona ? conv.agente : ag, modelo, rota, missoes: S.missoesCriadas || 0, resposta: final, ferramentas: usadas, criadas: S.criadas, execucoes: S.execucoes, cortada: resposta.stop_reason === 'max_tokens', segundos: Math.round((Date.now() - inicio) / 1000) };
       if (sse) sse.send('fim', payload);
       if (querFundo || sse) return payload;
       return res.status(200).json(payload);
