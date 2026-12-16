@@ -66,11 +66,31 @@ test('Shopee: espera o prazo aparecer na releitura antes de dar erro', async () 
   let leituras = 0, gravado = false;
   const t = async (a, q) => {
     if (a === 'shopee_update_item') { gravado = true; return { response: {} }; }
-    if (a === 'shopee_get_items_batch') { leituras++; return { response: { item_list: [{ item_id: 123456, pre_order: gravado && leituras >= 3 ? { is_pre_order: true, days_to_ship: 9 } : { is_pre_order: false, days_to_ship: 2 } }] } }; }
+    if (a === 'shopee_get_items_batch') { if (gravado) leituras++; return { response: { item_list: [{ item_id: 123456, pre_order: gravado && leituras >= 3 ? { is_pre_order: true, days_to_ship: 9 } : { is_pre_order: false, days_to_ship: 2 } }] } }; }
     throw new Error('inesperado ' + a);
   };
   const r = await mod.aplicar(t, { mkt: 'shopee', conta: '999', itens: [{ id: '123456', dias: 9 }] });
   assert.deepEqual(r.resultados[0], { id: '123456', ok: true, prazo: 9 });
   assert.equal(leituras, 3);
 
+});
+
+test('Shopee: recusa prazo fora da faixa da categoria sem gravar', async () => {
+  let gravou = false; const pedidos = [];
+  const t = async (a, q) => {
+    if (a === 'shopee_get_items_batch') return { response: { item_list: [{ item_id: 123456, category_id: 101173, pre_order: { is_pre_order: false, days_to_ship: 2 } }] } };
+    if (a === 'shopee_get_item_limit') { pedidos.push(q.category_id); return { response: { dts_limit: { days_to_ship_limit: { min_limit: 3, max_limit: 15 }, non_pre_order_days_to_ship: 2, support_pre_order: true } } }; }
+    if (a === 'shopee_update_item') { gravou = true; return { response: {} }; }
+    throw new Error('inesperado ' + a);
+  };
+  const r = await mod.aplicar(t, { mkt: 'shopee', conta: '999', itens: [{ id: '123456', dias: 20 }] });
+  assert.match(r.resultados[0].erro, /de 3 a 15 dias/);
+  assert.equal(gravou, false);
+  assert.deepEqual(pedidos, [101173]);
+});
+test('faixa da categoria: dentro passa, categoria sem pré-venda bloqueia', () => {
+  assert.equal(mod.foraDaFaixa({ aceita: true, min: 3, max: 15 }, 9), null);
+  assert.match(mod.foraDaFaixa({ aceita: true, min: 3, max: 15 }, 2), /3 a 15/);
+  assert.match(mod.foraDaFaixa({ aceita: false }, 9), /não aceita/);
+  assert.equal(mod.foraDaFaixa(null, 9), null);
 });

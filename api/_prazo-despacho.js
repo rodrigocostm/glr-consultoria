@@ -88,10 +88,34 @@ async function aplicarML(t, conta, id, dias) {
 // Grava todos primeiro e confere depois numa leitura só por rodada: a Shopee leva
 // alguns segundos para mostrar o prazo novo (16/12/2026, Pestilio: a 1ª releitura
 // veio "sem prazo" e o anúncio já estava com 9 dias). Esperas somam 12 s no máximo.
+// Faixa de pré-venda da categoria (16/12/2026): shopee_get_item_limit só traz
+// dts_limit.days_to_ship_limit quando recebe category_id (cat. 101173 = 3 a 15 dias).
+// Sem resposta, fica a regra geral de validarDias (1 a 30).
+async function faixaShopee(t, conta, categoria, cache = new Map()) {
+  const k = String(categoria || '');
+  if (!k || k === '0') return null;
+  if (!cache.has(k)) {
+    const lim = await t('shopee_get_item_limit', { shopId: conta, category_id: Number(k) }).then(r => resp(r)?.dts_limit).catch(() => null);
+    const f = lim?.days_to_ship_limit;
+    cache.set(k, lim ? { aceita: lim.support_pre_order !== false, min: Number(f?.min_limit) || null, max: Number(f?.max_limit) || null } : null);
+  }
+  return cache.get(k);
+}
+function foraDaFaixa(f, dias) {
+  if (!f || dias == null) return null;
+  if (!f.aceita) return 'a Shopee não aceita pré-venda na categoria deste anúncio';
+  if ((f.min && dias < f.min) || (f.max && dias > f.max)) return `na categoria deste anúncio a Shopee aceita pré-venda de ${f.min || 1} a ${f.max || 30} dias`;
+  return null;
+}
 async function aplicarShopeeLote(t, conta, itens, normal) {
-  const res = new Map(), pend = [];
+  const res = new Map(), pend = [], cache = new Map();
+  const comDias = itens.filter(x => x.dias != null);
+  const cats = new Map();
+  if (comDias.length) for (const b of await baseShopee(t, conta, comDias.map(x => x.id)).catch(() => [])) cats.set(String(b?.item_id), b?.category_id);
   for (const x of itens) {
     try {
+      const fora = foraDaFaixa(await faixaShopee(t, conta, cats.get(x.id), cache), x.dias);
+      if (fora) { res.set(x.id, { id: x.id, erro: fora }); continue; }
       const pre = x.dias == null ? { is_pre_order: false, days_to_ship: normal } : { is_pre_order: true, days_to_ship: x.dias };
       const erro = erroDe(await t('shopee_update_item', { shopId: conta, item_id: Number(x.id), pre_order: pre }));
       if (erro) res.set(x.id, { id: x.id, erro }); else pend.push(x);
@@ -134,4 +158,4 @@ async function aplicar(t, p) {
   return { resultados };
 }
 
-module.exports = { ler, aplicar, baseShopee, _esperas: v => { ESPERAS = v; }, prazoML, prazoShopee, validarDias, MAX_APLICAR };
+module.exports = { ler, aplicar, baseShopee, faixaShopee, foraDaFaixa, _esperas: v => { ESPERAS = v; }, prazoML, prazoShopee, validarDias, MAX_APLICAR };
