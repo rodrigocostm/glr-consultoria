@@ -55,6 +55,8 @@ const pilotoLucro = require('./_piloto-lucro');
 const comandoZion = require('./_gestor-ia-comando');
 const resultadoZion = require('./_gestor-ia-resultado');
 const rodadaGestor = require('./_gestor-ia-rodada');
+const limiteZion = require('./_gestor-ia-corte-zion');
+const {montarEntregas: entregasZion} = require('./_gestor-ia-zion');
 async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
   if(String(shopId)!==resultadoZion.ZION) return d;
   const confirmacao_execucao=await resultadoZion.conferir(mcpCall,mcApiKey,shopId,{campo,valor,campanha:String(d.campaign_id||'')});
@@ -597,8 +599,14 @@ module.exports = async function handler(req, res) {
           sbSelect('glr_sync_estado','marketplace=eq.sistema&conta_id=eq.piloto:11&recurso=eq.piloto_lucro&select=cursor'),
         ]);
         const c=pilotoLucro.configCliente(cfg,'11'), p=estado[0]?.cursor;
-        const modo=pilotoLucro.etapaLigada(c,'ads') ? p?.agentes?.ads?.modo||c?.modo_inicial||'executa' : 'indisponivel';
-        return res.status(200).json({ok:true,modo,medicao_atual:p?.em||null,rodada});
+        const [cfgAds]=await sbSelect('glr_agente_config', `conta_id=eq.${id}&marketplace=eq.shopee&select=ativo&limit=1`);
+        const ctr=await contratoDaConta(id);
+        const modo=cfgAds?.ativo===true&&String(ctr.cliente)==='11'&&ctr.ajusteContratual&&pilotoLucro.etapaLigada(c,'ads') ? 'corte_limitado' : 'indisponivel';
+        const [shopee,ml]=await Promise.all(Object.entries(comandoZion.CONTAS).map(([mkt,conta])=>
+          sbSelect('glr_sync_estado',`marketplace=eq.${mkt}&conta_id=eq.${conta}&recurso=eq.sinais&select=cursor,ultimo_sucesso`)
+            .then(rows=>({mkt,conta,sinais:rows[0]?.cursor,idade:{sinais:rows[0]?.ultimo_sucesso}})).catch(()=>null)));
+        const entregas=entregasZion([shopee,ml].filter(Boolean),Date.now());
+        return res.status(200).json({ok:true,modo,medicao_atual:p?.em||null,rodada,entregas});
       } catch(_) {return res.status(503).json({error:'Não consegui consultar o estado do Gestor.'});}
     }
     if(req.method!=='POST')return res.status(405).json({error:'Método não suportado.'});
@@ -1114,9 +1122,9 @@ let _contratosCache = null;
 async function contratoDaConta(contaId) {
   if (!_contratosCache || Date.now() - _contratosCache.em > 5 * 60e3) { // instância quente da Vercel: no máx. 5 min de atraso
     const [ctr, vinc, aut, tetos] = await Promise.all([lerStorage('glr_contratos').catch(() => null), lerStorage('glr_mc_vinculos').catch(() => null), lerStorage('glr_autonomia_auto').catch(() => null), lerStorage('glr_metas_tacos').catch(() => null)]);
-    _contratosCache = { ctr: ctr || {}, vinc: vinc || {}, aut: aut || {}, tetos: tetos || {}, em: Date.now() };
+    _contratosCache = { ctr: ctr || {}, contratoLido: Boolean(ctr && typeof ctr==='object' && !Array.isArray(ctr)), vinc: vinc || {}, aut: aut || {}, tetos: tetos || {}, em: Date.now() };
   }
-  const { ctr, vinc, aut, tetos } = _contratosCache;
+  const { ctr, vinc, aut, tetos, contratoLido } = _contratosCache;
   let cli = null;
   for (const [cid, arr] of Object.entries(vinc)) if ((arr || []).some(c => [c.external_id, c.param_to_use?.shopId, c.param_to_use?.meliUserId].filter(Boolean).map(String).includes(String(contaId)))) { cli = cid; break; }
   const c = (cli && ctr[cli]) || {};
@@ -1125,7 +1133,7 @@ async function contratoDaConta(contaId) {
   const nivel = k => (!c.fixo && aut?.[cli]?.[k]?.nivel) || (c.autonomia?.[k] === 'sugerir' ? 'sugerir' : 'executar');
   // teto de ADS do cliente (Plano de ação → meta): TACOS acima dele trava qualquer aceleração, sem a folga de 10% da meta da conta
   const tetoTacos = (cli && parseFloat(tetos[cli])) || null;
-  return { cliente: cli, perfil, P: PERFIS[perfil], ajuste: nivel('ajuste'), pausar: nivel('pausar'), desfazer: nivel('desfazer'), tetoTacos }; // promoção: sempre aprovação manual (não tem nível)
+  return { cliente: cli, perfil, P: PERFIS[perfil], ajusteContratual: contratoLido && c.autonomia?.ajuste !== 'sugerir', ajuste: nivel('ajuste'), pausar: nivel('pausar'), desfazer: nivel('desfazer'), tetoTacos }; // promoção: sempre aprovação manual (não tem nível)
 }
 
 // ── Piloto em R$ de lucro ──
@@ -1344,7 +1352,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
   const decisoesGestorNaRodada = new Set();
   const passaGestor = async (acao, id, de, para) => {
     const zion=String(shopId)===rodadaGestor.CONTA, chave=String(id);
-    if(zion && decisoesGestorNaRodada.has(chave)) return false;
+    if(zion) return false; // único escritor autorizado é o fluxo dedicado de corte
     const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para,
       itens:settingsGestor[id]?.item_id_list, tacos:tacosGestor, teto:contrato.tetoTacos || cfg.meta_acos, simular:opc.simular });
     if(zion && r.ok) decisoesGestorNaRodada.add(chave);
@@ -1469,6 +1477,10 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
 
     const settingsPorId = {};
     const diarioPorId = {}; // soma da janela (regra_pausa_dias) por campanha
+    const zion=String(shopId)===limiteZion.CONTA;
+    const diasZion=zion?Array.from({length:Math.min(32,Math.floor((Date.parse(ontem.iso)-Date.parse(inicioJanela.iso))/864e5)+1)},(_,i)=>isoMenos(ontem.iso,i).split('-').reverse().join('-')):[];
+    const candidatosZion=[];
+    const decimalDado=v=>(typeof v==='number'||(typeof v==='string'&&v.trim()!==''))&&Number.isFinite(Number(v))&&Number(v)>=0;
 
     // Etapa 1: settings de TODAS as campanhas listadas — é o único jeito de
     // saber o status (ongoing/closed/ended) de cada uma antes de decidir o
@@ -1496,6 +1508,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
           gmv: dias.reduce((s, d) => s + (parseFloat(d.broad_gmv) || 0), 0),
           pedidos: dias.reduce((s, d) => s + (parseInt(d.broad_order) || 0), 0),
           diasComGasto: dias.filter(d => (parseFloat(d.expense) || 0) > 0).length,
+          ...(zion?{datasValidas:dias.filter(d=>[d.expense,d.broad_gmv,d.broad_order].every(decimalDado)).map(d=>d.date)}:{}),
           gastoOntem: parseFloat(dias.find(d => d.date === ontem.ddmmyyyy)?.expense) || 0,
         };
       });
@@ -1748,6 +1761,16 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       const reputacaoSegura = sinais?.reputacao?.risco === 'alto' ? `a reputação da conta está em risco (${sinais.reputacao.motivo})` : aviso?.rp ? `${aviso.nome} tem ${aviso.rp}` : null;
       const qualidadeSegura = aviso?.qa ? `o anúncio de ${aviso.nome} precisa de conserto antes (${aviso.qa})` : null;
 
+      if(zion){
+        if(!opc.soMomento&&!opc.simular&&piloto.ads&&baseCobre(base,inicioJanela.iso)&&!!cfg.meta_acos&&
+           Number.isFinite(acosJanela)&&acosJanela*100>metaEf*contrato.P.contem&&!quedaDeVenda(settings.item_id_list)){
+          const prop=limiteZion.candidato({conta:shopId,cliente:contrato.cliente,ativo:cfg.ativo,fase:'completa',
+            contratoPermite:contrato.ajusteContratual,diasEsperados:diasZion,diario:{...diario,gmvLiquido:gmvAj},sinais,itens:(settings.item_id_list||[]).map(String),
+            status,orcamento:budgetAtual,piso:Number(cfg.orcamento_min)||0,alvo:c.campaign_id,limitePct:Number(cfg.alerta_variacao_pct)||0,idadeOk:!!inicioTs&&!emMaturacao,queda:false});
+          if(prop)candidatosZion.push({...prop,nome});
+        }
+        continue; // o motor legado não propõe nem escreve Ads desta conta
+      }
       if (!opc.soMomento) {
       // Produto sem estoque e a campanha ainda gastando → pausa sozinha e reativa quando o estoque voltar
       // (com contrato "pausar só com aprovação", vira sugestão na Caixa de decisões)
@@ -2033,6 +2056,41 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       }
     }
 
+    if(zion&&candidatosZion.length){
+      // Uma única tentativa por dia na conta; só janela completa, nunca acompanhamento intradiário.
+      // A chave de tentativa permanece mesmo se a resposta da Shopee for ambígua.
+      const h24=new Date(Date.now()-864e5).toISOString(),h72=new Date(Date.now()-Math.max(limiteZion.JANELA,(Number(piloto.cfg?.carencia_dias)||0)*864e5)).toISOString();
+      const conf=(c,campo,valor)=>resultadoZion.conferir(mcpCall,mcApiKey,shopId,{campo,valor,campanha:c.alvo});
+      for(const c of candidatosZion.sort((a,b)=>(b.acos-b.limite)-(a.acos-a.limite)||a.alvo.localeCompare(b.alvo))){
+        let ref;
+        const r=await limiteZion.tentar(c,{
+          temCarencia:async alvo=>{
+            const rows=await sbSelect('glr_agente_log',`conta_id=eq.${shopId}&or=(and(criado_em.gte.${encodeURIComponent(h24)},dados->>acao.eq.zion_corte_reservado),and(criado_em.gte.${encodeURIComponent(h72)},dados->>campaign_id.eq.${alvo},or(tipo.eq.decisao,dados->>acao.eq.zion_corte_reservado)))&select=id&limit=1`);
+            return rows.length>0;
+          },
+          verificarAntes:async c=>(await conf(c,'status','ongoing'))?.estado==='confirmado'&&(await conf(c,'orcamento',c.de))?.estado==='confirmado',
+          reservar:async c=>{
+            ref='glr-zion-'+Date.now()+'-'+c.alvo;
+            await sbInsert('glr_agente_log',{conta_id:shopId,cliente_nome:cfg.cliente_nome||'Zion',tipo:'sistema',origem:'cron',resultado:'simulado',
+              titulo:'Zion: tentativa de corte reservada',explicacao:'Reserva de segurança antes da escrita; não representa uma execução.',
+              dados:{campaign_id:Number(c.alvo),acao:'zion_corte_reservado',budget_de:c.de,budget_para:c.para,referencia:ref}});
+          },
+          editar:c=>mcpCall(mcApiKey,'shopee_ads_edit_campaign',{shopId,campaign_id:Number(c.alvo),edit_action:'change_budget',budget:c.para,reference_id:ref,
+            params:{campaign_id:Number(c.alvo),edit_action:'change_budget',budget:c.para,reference_id:ref}}),
+          conferir:c=>conf(c,'orcamento',c.para),
+        });
+        if(r.estado==='carencia'||r.estado==='orçamento_mudou_ou_sem_leitura')continue;
+        const confirmado=r.estado==='confirmado';
+        const tentado=confirmado||r.estado==='incerto';
+        await logar(tentado?'decisao':'sistema',confirmado?`Orçamento ajustado — ${c.nome}`:`Zion: corte não confirmado — ${c.nome}`,
+          confirmado?`Corte limitado. ACOS (${c.acos.toFixed(1)}%) acima da margem verificada (${c.limite.toFixed(1)}%). Conferido na Shopee.`:
+            tentado?'A resposta não confirmou o orçamento. Nenhuma nova tentativa automática nos próximos 3 dias.':'Faltaram dados para validar ou registrar a tentativa antes da escrita.',
+          {campaign_id:Number(c.alvo),budget_de:c.de,budget_para:c.para,acos:c.acos,limite_margem:c.limite,politica:'zion_corte_limitado',confirmacao_execucao:r.confirmacao||null},
+          confirmado?'executado':'erro');
+        if(confirmado)decisoes.push(c.nome);
+        break;
+      }
+    }
     if (opc.soMomento) {
       await registrarMomento();
       return { conta_id: shopId, momento: { aceleradas: mom.aceleradas.length, recuperadas: mom.recuperadas.length, desfeitas: mom.desfeitas.length, seguradas: mom.seguradas.length } };
@@ -2336,7 +2394,7 @@ async function processarAcompanhamentoShopee(cfg, mcApiKey) {
           } else if ((cfg.alerta_variacao_pct && varPct > cfg.alerta_variacao_pct) || ctrA.ajuste === 'sugerir') {
             await logar('alerta', `Sugestão de aumento de orçamento — ${nome}`, explicacao + (ctrA.ajuste === 'sugerir' ? ' O contrato deste cliente pede aprovação para ajustar.' : ' Variação acima do limite configurado pra execução automática — precisa de aprovação manual.'), { campaign_id: id, budget_atual: budget, budget_sugerido: novo }, 'so_alerta');
             alertas.push(nome);
-          } else if (novo > budget) {
+          } else if (novo > budget && String(shopId)!==limiteZion.CONTA) {
             const gate = await decidirGestorIA({ mkt:'shopee',conta:shopId,acao:'orcamento',alvo:id,
               de:budget,para:novo,itens:st.item_id_list,tacos:sMes ? tacos7 : null,teto:tetoA||cfg.meta_acos });
             if(!gate.ok) continue;
