@@ -184,4 +184,32 @@ function avisosDe(sinais, ids) {
   return { ne, dias: principal?.d ?? null, nome: principal?.n || its[0].n, estoque: principal?.e ?? null, aa, m, promo: its.find(i => i.pr)?.pr || null, rp: its.find(i => i.rp)?.rp || null, qa: its.find(i => i.qa)?.qa || null, nm: m == null ? null : m <= 0 ? 'negativa' : aa < 3 ? 'apertada' : 'ok' };
 }
 
-module.exports = { calcularSinais, avisosDe, alertasDe, MARGEM_MINIMA_PADRAO };
+
+// Antes de pausar por estoque no piloto Zion, confirme o lote inteiro na Shopee.
+// Não converte ausência, formato inesperado ou saldo contraditório em zero.
+async function confirmarZeradosShopee(mcpCall, apiKey, shopId, itemIds) {
+  const ids = Array.isArray(itemIds) ? [...new Set(itemIds.map(String))] : [];
+  const falha = motivo => ({ ok: false, motivo, produtos: ids.length });
+  if (!ids.length || ids.length > 50 || !ids.every(id => /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) && Number(id) > 0))
+    return falha('lista de produtos da campanha incompleta ou indisponível');
+  const q = v => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v
+    : typeof v === 'string' && /^\d+$/.test(v) && Number.isSafeInteger(Number(v)) ? Number(v) : null;
+  let result;
+  try { result = await mcpCall(apiKey, 'shopee_get_items_batch', { shopId, item_id_list: ids.map(Number) }); }
+  catch (_) { return falha('não foi possível conferir o estoque na Shopee'); }
+  if (result?.error || result?.data?.error) return falha('não foi possível conferir o estoque na Shopee');
+  const items = result?.data?.response?.item_list ?? result?.response?.item_list;
+  if (!Array.isArray(items)) return falha('a Shopee não retornou o estoque dos produtos');
+  for (const id of ids) {
+    const rows = items.filter(it => String(it?.item_id) === id);
+    if (rows.length !== 1) return falha('faltou confirmar o estoque de pelo menos um produto');
+    const row = rows[0];
+    const totais = [q(row.total_stock), q(row.stock_info_v2?.summary_info?.total_available_stock)].filter(n => n != null);
+    const modelos = Array.isArray(row.models) ? row.models.map(m => q(m?.stock_info_v2?.summary_info?.total_available_stock)) : [];
+    if (totais.some(n => n > 0) || modelos.some(n => n > 0)) return falha('há produto ou variação com estoque disponível');
+    if (modelos.some(n => n == null) || (!totais.length && !modelos.length)) return falha('a leitura de estoque está incompleta');
+  }
+  return { ok: true, produtos: ids.length };
+}
+
+module.exports = { calcularSinais, avisosDe, confirmarZeradosShopee, alertasDe, MARGEM_MINIMA_PADRAO };

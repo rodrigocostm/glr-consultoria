@@ -1523,6 +1523,11 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
     for (const l of await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(shopId)}&tipo=eq.decisao&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 60 * 86400000).toISOString())}&select=dados,criado_em&order=criado_em.desc&limit=500`).catch(() => []))
       if (l.dados?.campaign_id != null && !ultimaDecisao.has(String(l.dados.campaign_id))) ultimaDecisao.set(String(l.dados.campaign_id), l);
     const pausadasPorEstoque = new Set([...ultimaDecisao].filter(([, l]) => l.dados.pausa_estoque === true).map(([id]) => id));
+    // Piloto somente na conta Shopee da Zion. Não altera ROAS, orçamento nem o modo Lucro em R$.
+    const travaEstoqueZion = String(shopId) === '1784778033';
+    const bloqueiosEstoqueRecentes = new Set(travaEstoqueZion && !opc.soMomento
+      ? (await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(shopId)}&tipo=eq.alerta&dados->>acao=eq.estoque_pausa_bloqueada&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 86400000).toISOString())}&select=dados&limit=300`).catch(() => [])).map(l => String(l.dados?.campaign_id))
+      : []);
     // aviso de estoque acabando: um por campanha a cada 5 dias (mesmo se marcado ou descartado)
     const estoqueMinRecente = new Set((await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(shopId)}&tipo=eq.alerta&dados->>acao=eq.estoque_minimo&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 5 * 86400000).toISOString())}&select=dados&limit=300`).catch(() => [])).map(l => String(l.dados?.campaign_id)));
     let faturamentoTotalLoja = 0, fonteFaturamento = 'api';
@@ -1669,6 +1674,19 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
       // (com contrato "pausar só com aprovação", vira sugestão na Caixa de decisões)
       if (aviso?.ne === 'zerado' && diario.gastoOntem > 0 && pausaEstoquePendente.has(String(c.campaign_id))) continue;
       if (aviso?.ne === 'zerado' && diario.gastoOntem > 0) {
+        if (travaEstoqueZion) {
+          const estoqueConfirmado = await estoqueMargem.confirmarZeradosShopee(mcpCall, mcApiKey, shopId, settings.item_id_list);
+          if (!estoqueConfirmado.ok) {
+            if (!bloqueiosEstoqueRecentes.has(String(c.campaign_id))) {
+              bloqueiosEstoqueRecentes.add(String(c.campaign_id));
+              await logar('alerta', `Pausa por estoque não aplicada — ${nome}`,
+                `O sinal de estoque pediu uma revisão, mas ${estoqueConfirmado.motivo}. Nenhuma pausa foi feita por este alerta.`,
+                { campaign_id: c.campaign_id, acao: 'estoque_pausa_bloqueada', produtos_na_campanha: estoqueConfirmado.produtos, motivo: estoqueConfirmado.motivo }, 'so_alerta');
+              alertas.push(nome);
+            }
+            continue;
+          }
+        }
         await executarPausa(c.campaign_id, `${nome} (sem estoque)`,
           `O agente de Estoque avisou que "${aviso.nome}" está sem estoque, mas a campanha gastou ${R$(diario.gastoOntem)} ontem — anúncio sem estoque não converte e o clique é pago. Pausada até repor: quando o estoque voltar, o agente reativa sozinho.`,
           { pausa_estoque: true, gasto_ontem: diario.gastoOntem, impacto: Math.round(diario.gastoOntem * 7), impacto_tipo: 'economia', colaboracao: { de: 'estoque', produto: aviso.nome } });
