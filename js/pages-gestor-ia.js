@@ -1,8 +1,9 @@
-// Visão operacional da Zion, exclusiva da equipe. A execução mantém as permissões existentes.
-Router.register('gestor-ia', (_params, el) => {
+// O dashboard monta o executor e os recibos já existentes sem ampliar permissões.
+window.GLRTimOperacao = { montar(executor, resultados, vigente) {
   const permitido = () => window._glrAcessoPronto === true && !window._portalConfig;
-  const atual = () => permitido() && Router.currentPage === 'gestor-ia';
-  if(!permitido()){el.textContent='Aba exclusiva da equipe GLR.';return;}
+  const atual = () => permitido() && Router.currentPage === 'dashboard' &&
+    executor.isConnected && resultados.isConnected && vigente();
+  if(!atual())return;
   const money=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
   const pct=new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1});
   const moneyOf=v=>Number.isFinite(v)?money.format(v):'—';
@@ -15,13 +16,15 @@ Router.register('gestor-ia', (_params, el) => {
   const link=(text,hash)=>{const x=E('a','btn btn-secondary',text);x.href=hash;return x;};
   const style=E('style','', '.gi-wrap{max-width:1160px;margin:auto;padding:12px 6px 28px}.gi-wrap h1,.gi-wrap h2,.gi-wrap p{margin:0}.gi-wrap h1{font-size:clamp(1.65rem,4vw,2.15rem);letter-spacing:-.04em}.gi-wrap h2{font-size:1.1rem}.gi-head,.gi-section,.gi-cell{background:var(--bg-card);border:1px solid var(--border);border-radius:13px;padding:15px}.gi-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:12px}.gi-mini{color:var(--text-secondary);font-size:.87rem;overflow-wrap:anywhere}.gi-kicker{font-size:.75rem;letter-spacing:.09em;font-weight:760;color:var(--text-secondary)}.gi-head-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.gi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:8px;margin:12px 0}.gi-cell{display:grid;gap:4px;align-content:start}.gi-cell strong{font-size:1.12rem}.gi-section{margin:12px 0}.gi-list{list-style:none;padding:0;margin:8px 0 0}.gi-list li{display:flex;align-items:flex-start;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;padding:9px 0;border-top:1px solid var(--border)}.gi-list li>div{flex:1 1 230px;min-width:0;overflow-wrap:anywhere}.gi-pill{display:inline-block;justify-self:start;font-size:.77rem;font-weight:700;background:var(--bg-base);border-radius:99px;padding:4px 9px;white-space:nowrap}.gi-pill.warn{background:#fff0d0;color:#624600}.gi-pill.ok{background:#deefe5;color:#174b34}.gi-wrap details summary{cursor:pointer;font-weight:650;margin-top:10px}.gi-note{margin:9px 0 0!important}@media(max-width:470px){.gi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.gi-cell{padding:10px}}');
   style.textContent+='.gi-lead{border-left:4px solid var(--border);padding:14px 16px}.gi-lead[data-modo="avisa"]{border-left-color:#b67a14}.gi-lead h2{font-size:clamp(1.25rem,5vw,1.7rem)}.gi-run-line{font-weight:700}.gi-wrap .gi-note+.gi-head-actions{margin-top:12px}.gi-cell strong.gi-missing{font-size:.91rem;font-weight:650}.gi-source{margin-top:4px;color:var(--text-secondary);font-size:.78rem}.gi-followup{display:grid;gap:5px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}';
-  const main=E('div','gi-wrap'), header=E('header','gi-head'), title=E('div'), actions=E('div','gi-head-actions'), body=E('div');
-  title.append(E('span','gi-kicker','GESTOR DE IA'),E('h1','','Operação da Zion'),E('p','gi-mini','Vendas, estoque, custos, catálogo, atendimento e Ads. Revise entregas prontas e veja o que cada frente conseguiu concluir.'));
-  actions.append(link('Abrir chat','#chat'));header.append(title,actions);main.append(style,header,body);el.replaceChildren(main);
+  const body=E('div','gi-wrap'), placarBody=E('div','gi-wrap');
+  style.textContent+='.tim-pane .gi-wrap{max-width:none;padding:0}.tim-pane .gi-wrap>.gi-section:first-child{margin-top:0}';
+  executor.replaceChildren(style,body);resultados.replaceChildren(placarBody);
   const section=t=>{const x=E('section','gi-section');x.append(E('h2','',t));return x;};
   const failures=msg=>{
-    const x=section(msg);x.append(E('p','gi-mini gi-note','A rodada diária do Gerente alimenta esta aba.'),link('Plano de ação','#plano-acao'));
+    const x=section(msg);x.append(E('p','gi-mini gi-note','A rodada diária do Gerente alimenta esta área.'),link('Plano de ação','#plano-acao'));
     const retry=E('button','btn btn-secondary','Tentar de novo');retry.type='button';retry.onclick=carregar;x.append(retry);body.replaceChildren(x);
+    const resultado=section('Resultados indisponíveis'),b=E('button','btn btn-secondary','Tentar de novo');
+    b.type='button';b.onclick=carregar;resultado.append(b);placarBody.replaceChildren(resultado);
   };
   const lista=(decisoes)=>{
     const l=E('ul','gi-list');
@@ -154,7 +157,7 @@ Router.register('gestor-ia', (_params, el) => {
     if(lotes.length)textos.push(['Estoque',pendEst+' itens na fila de reposição. Alterações de saldo dependem de revisão humana.']);
     if(lotes.length)textos.push(['Custos',pendCus+' anúncios com venda e sem custo. Lista preparada, sem inventar valores.']);
     const rr=info?.rodada;
-    if(rr?.estado==='concluida'&&rr.decisoes!=null)textos.push(['Ads Shopee',rr.decisoes+' cortes confirmados na última rodada deste comando.']);
+    if(rr?.estado==='concluida'&&rr.decisoes!=null)textos.push(['Ads Shopee',rr.decisoes+' ações registradas na última rodada. Confira abaixo o que a Shopee confirmou.']);
     if(recibo){
       const estados={sem_candidata:'Não havia promoção própria elegível do Mercado Livre para conferir nessa leitura.',cotacao_indisponivel:'Não foi possível obter uma cotação completa da plataforma.',dados_incompletos:'Nem todas as variações têm dados completos.',margem_insuficiente:'Há variação abaixo de 8%.',margens_conferidas:'Na cotação das variações, todas atingiram 8%. Não é comprovante de venda e nada foi publicado.'};
       textos.push(['Preço e promoção',recibo.total!=null?recibo.atingem+' de '+recibo.total+' variações bateram o piso. '+estados[recibo.estado]:estados[recibo.estado]]);
@@ -182,11 +185,14 @@ Router.register('gestor-ia', (_params, el) => {
     else if(auditoria?.data?.length)auditoriaBox.append(lista(auditoria.data.map(x=>({acao:x.titulo,motivo:x.explicacao+' · '+clock(x.criado_em),loja:x.marketplace==='ml'?'Mercado Livre':'Shopee',natureza:x.decisao==='segurada'?'nao_avancar':'politica_ok'}))));
     else auditoriaBox.append(E('p','gi-mini gi-note','Ainda não houve proposta automática registrada pela política.'));
     const detalhes=E('details','gi-section');detalhes.append(E('summary','','Ver plano, bloqueios e cobertura'),hoje,barreiras,auditoriaBox,cobertura);
-    body.replaceChildren(ciclo,entregasBox(info?.entregas||g.entregas),placar,politica,comando(info,revisao,n),execucaoBox(exec),detalhes);
+    body.replaceChildren(comando(info,revisao,n),politica,detalhes);
+    const atualizar=E('button','btn btn-secondary','Atualizar resultados');
+    atualizar.type='button';atualizar.onclick=carregar;
+    placarBody.replaceChildren(atualizar,placar,execucaoBox(exec),ciclo,entregasBox(info?.entregas||g.entregas));
   }
   async function carregar(){
     if(!atual())return;
-    const s=E('p','gi-section','Carregando a operação da Zion…');s.setAttribute('role','status');body.replaceChildren(s);
+    const s=E('p','gi-section','Carregando a operação da Zion…');s.setAttribute('role','status');body.replaceChildren(s);placarBody.replaceChildren(s.cloneNode(true));
     try{
       const [{data},auditoria,exec,info,revisao]=await Promise.all([
         _sb.from('glr_sync_estado').select('gestor:cursor->gestorIA')
@@ -207,4 +213,4 @@ Router.register('gestor-ia', (_params, el) => {
     }catch(_){if(atual())failures('Não foi possível carregar o plano.');}
   }
   carregar();
-});
+}};
