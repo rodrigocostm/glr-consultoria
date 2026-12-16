@@ -192,7 +192,7 @@ Router.register('chat', (params, el) => {
             <textarea id="ch-in" rows="1" enterkeyhint="send" aria-label="Mensagem" placeholder="${ehAdviser() ? 'Pergunte sobre a receita da GLR, contratos, riscos ou peça a rota até os R$ 200 mil…' : nome ? `Pergunte sobre a ${h(nome)} ou peça um plano…` : 'Pergunte sobre qualquer cliente ou sobre a carteira…'}" ${st.enviando ? 'disabled' : ''}></textarea>
             <button class="ch-env" aria-label="Enviar" ${st.enviando ? 'disabled' : ''} onclick="window._chEnviar()">↑</button>
           </div>
-          <div class="ch-nota">Peça promoção ou prazo de postagem e o Tim prepara: nada muda no marketplace até você clicar em Confirmar e executar. ADS segue pela Caixa de decisões.</div>
+          <div class="ch-nota">Peça promoção, prazo de postagem ou pausa de anúncio Shopee e o Tim prepara: nada muda no marketplace até você clicar em Confirmar e executar. ADS segue pela Caixa de decisões.</div>
         </div></div>
       </section>`;
     const ta = document.getElementById('ch-in');

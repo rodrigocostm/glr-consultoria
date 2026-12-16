@@ -7,7 +7,7 @@
 // ML; o que os agentes fizeram e o que está na Caixa de decisões) e ajuda o
 // analista a decidir rápido. Só LÊ — mudança vira sugestão na Caixa de
 // decisões (propor_acao), que o analista aprova. Promoção e ADS do ML nunca
-// são aplicados sozinhos. Exceção: o Tim PREPARA promoções (api/_tim-execucao.js)
+// são aplicados sozinhos. Exceção: o Tim PREPARA promoções, prazo e pausas Shopee (api/_tim-execucao.js)
 // e só executa quando a pessoa clica em "Confirmar e executar" no cartão.
 // Conversas por usuário em glr_sync_estado (marketplace 'sistema', recurso
 // 'chat', conta_id 'chat:<usuário>:<conversa>').
@@ -209,7 +209,7 @@ const FERRAMENTAS = [
   { name: 'campanhas_ml', description: 'LENTO (API ao vivo). Campanhas de Product Ads de uma conta do Mercado Livre com estratégia, orçamento, ROAS/ACOS objetivo e métricas no período. Só leitura: o ML não libera escrita de ADS para integrações.', input_schema: { type: 'object', properties: { conta_id: { type: 'string', description: 'meliUserId da conta' }, inicio: DATA, fim: DATA }, required: ['conta_id', 'inicio', 'fim'] } },
   { name: 'decisoes_pendentes', description: 'O que está esperando aprovação na Caixa de decisões (últimos 10 dias), de um cliente ou da carteira inteira.', input_schema: { type: 'object', properties: { cliente: CLI } } },
   { name: 'historico_agentes', description: 'O que os agentes e o analista fizeram nas lojas do cliente (decisões, alertas, revisões), com o resultado medido quando houver.', input_schema: { type: 'object', properties: { cliente: CLI, dias: { type: 'integer' }, tipo: { type: 'string', enum: ['todos', 'decisao', 'alerta', 'sistema'] } }, required: ['cliente'] } },
-  { name: 'propor_acao', description: 'Cria UMA sugestão na Caixa de decisões para o analista aprovar (nada é aplicado agora). Use só quando o analista pedir para preparar/criar/aplicar ações. Shopee: com campaign_id + acao (roas|orcamento|pausar|retomar) + valor_atual/valor_sugerido vira "aprovar com 1 clique" — pegue os valores atuais em campanhas_shopee. Promoção pedida para fazer agora: use preparar_promocao, não esta. Prazo de postagem/pré-venda: use preparar_prazo, não esta. Mercado Livre e qualquer outra coisa (preço, estoque, anúncio): acao "informativa" com o passo a passo na explicacao. Até 20 por resposta.', input_schema: { type: 'object', properties: {
+  { name: 'propor_acao', description: 'Cria UMA sugestão na Caixa de decisões para o analista aprovar (nada é aplicado agora). Use só quando o analista pedir para preparar/criar/aplicar ações. Shopee: com campaign_id + acao (roas|orcamento|pausar|retomar) + valor_atual/valor_sugerido vira "aprovar com 1 clique" — pegue os valores atuais em campanhas_shopee. Promoção pedida para fazer agora: use preparar_promocao, não esta. Prazo de postagem/pré-venda: use preparar_prazo, não esta. Para pausar anúncio de produto Shopee, use preparar_pausa_anuncio, nunca esta. Pausa de campanha Ads é diferente. Mercado Livre e qualquer outra coisa (preço, estoque, anúncio): acao "informativa" com o passo a passo na explicacao. Até 20 por resposta.', input_schema: { type: 'object', properties: {
     conta_id: { type: 'string', description: 'conta da loja (shopId ou meliUserId)' }, titulo: { type: 'string', description: 'curto, ex.: "Baixar meta de ROI — Nome da campanha"' }, explicacao: { type: 'string', description: 'motivo com os números + o que fazer' },
     acao: { type: 'string', enum: ['roas', 'orcamento', 'pausar', 'retomar', 'informativa'] }, campaign_id: { type: 'string' }, valor_atual: { type: 'number' }, valor_sugerido: { type: 'number' },
     impacto: { type: 'number', description: 'R$ por semana estimado' }, tipo_impacto: { type: 'string', enum: ['ganho', 'economia'] } }, required: ['conta_id', 'titulo', 'explicacao'] } },
@@ -475,7 +475,7 @@ async function marcarNaConversa(uid, eid, status, texto, conversaId) {
   const conv = await lerConversa(uid, conversaId);
   if (!conv) return;
   for (const m of conv.msgs || []) for (const x of m.execucoes || []) if (x.id === eid) { x.status = status; if (texto) x.resultado = texto; }
-  if (texto) conv.msgs.push({ r: 'assistant', t: `${status === 'executada' ? 'Executado' : 'Não executado'}: ${texto}`, em: new Date().toISOString() });
+  if (texto) conv.msgs.push({ r: 'assistant', t: `${({ executada: 'Executado', nao_confirmada: 'Pausa não confirmada', ja_pausada: 'Já pausado' })[status] || 'Não executado'}: ${texto}`, em: new Date().toISOString() });
   await salvarConversa(uid, conversaId, conv);
 }
 
@@ -511,10 +511,15 @@ module.exports = async function handler(req, res) {
       if (staff.id !== uid) return res.status(403).json({ error: 'Sessão não autorizada.' });
       const eid = String(req.body?.execucao_id || '');
       if (!idOk(eid)) return res.status(400).json({ error: 'Execução inválida.' });
-      const deps = { t: (a, q) => mcpCall(mcKey, a, q), sbSelect, sbUpsert, sbPatch, registrar: r => sbEscrever('POST', 'glr_agente_log', '', [timExec.logDe(r)]) };
+      const validarLojaPausa = async (cliente, conta) => {
+        const vinc = await lerStorage('glr_mc_vinculos');
+        if (!Array.isArray(vinc?.[cliente])) return false;
+        return vinc[cliente].some(ct => MKT(ct.marketplace) === 'shopee' && String(ct.param_to_use?.shopId || ct.external_id) === conta);
+      };
+      const deps = { t: (a, q) => mcpCall(mcKey, a, q), sbSelect, sbUpsert, sbPatch, validarLojaPausa, registrar: r => sbEscrever('POST', 'glr_agente_log', '', [timExec.logDe(r)]) };
       if (acao === 'cancelar_execucao') {
         const r = await timExec.cancelar(deps, uid, eid);
-        await marcarNaConversa(uid, eid, r.ok ? 'cancelada' : null).catch(() => {});
+        await marcarNaConversa(uid, eid, r.ok ? 'cancelada' : null, null, r.conversaId).catch(() => {});
         return res.status(r.ok ? 200 : 409).json(r);
       }
       const r = await timExec.executar(deps, uid, eid);
@@ -577,7 +582,7 @@ module.exports = async function handler(req, res) {
       const permitidasTurno=new Set(['promocoes_disponiveis','preparar_promocao','preparar_prazo','plano_cliente','vendas','produtos','curva_abc','ads','estoque_margem','campanhas_shopee','campanhas_ml','decisoes_pendentes','historico_agentes']);
       const TOOLS=turno?toolsBase.filter(t=>permitidasTurno.has(t.name)):toolsBase;
       emit('status', { texto: 'Lendo a carteira…' });
-      const S = { carteira: turno?carteiraTurno:await carregarCarteira(), mcKey, tiops: (a, q) => mcpCall(mcKey, a, q), conversaId: id, execucoes: [], usuario: usuario.email || uid, criadas: 0, sbSelect, sbUpsert, persona: persona?.nome || null, personaId, uid, handoffs: 0, client: null, foco: null, inicio: 0 };
+      const S = { escopoTurno: turno, carteira: turno?carteiraTurno:await carregarCarteira(), mcKey, tiops: (a, q) => mcpCall(mcKey, a, q), conversaId: id, execucoes: [], usuario: usuario.email || uid, criadas: 0, sbSelect, sbUpsert, persona: persona?.nome || null, personaId, uid, handoffs: 0, client: null, foco: null, inicio: 0 };
       const foco = cliente_id ? S.carteira.find(c => c.id === String(cliente_id)) || null : null;
       S.foco = foco;
       if (foco) { conv.cliente_id = foco.id; conv.cliente_nome = foco.nome; }
