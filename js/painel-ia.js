@@ -1,11 +1,10 @@
 // ============================================================
 // GLR Consultoria — Painel único de IA (lateral)
 // ------------------------------------------------------------
-// Chat, Adviser e Segundo Cérebro abrem num painel ao lado da tela, sem sair
-// dela. O chat usa a mesma conversa em SSE de /api/chat-central e recebe o
+// Chat, Adviser, Segundo Cérebro e Escritório ficam na Central Hoje. O chat usa a mesma conversa em SSE de /api/chat-central e recebe o
 // cliente em foco (seletor do topo) e a tela em que a pessoa está.
 // Os endereços antigos (#chat, #adviser, #segundo-cerebro, #ia) abrem o painel
-// por cima da tela anterior. O portal do cliente não usa este painel.
+// em Hoje, nunca sobre outras páginas. O portal do cliente não usa este painel.
 // ============================================================
 (function () {
   if (typeof Router === 'undefined') return;
@@ -13,6 +12,7 @@
     { id: 'chat', nome: 'Chat', largo: false },
     { id: 'adviser', nome: 'Adviser', largo: true },
     { id: 'segundo-cerebro', nome: 'Segundo Cérebro', largo: true },
+    { id: 'escritorio', nome: 'Escritório', largo: true },
   ];
   Router.embutiveis = Router.embutiveis || {};
   ABAS.forEach(a => { if (Router.routes[a.id]) Router.embutiveis[a.id] = Router.embutiveis[a.id] || Router.routes[a.id]; });
@@ -22,6 +22,9 @@
   function ajustarJanela(){
     if(!painel || painel.hidden)return;
     painel.setAttribute('aria-modal',String(compacto.matches));
+    const cabecalho = document.querySelector('.header-actions')?.closest('header');
+    const fim = cabecalho?.getBoundingClientRect().bottom || 0;
+    painel.style.setProperty('--tim-inicio', Math.max(0, Math.round(fim)) + 'px');
     const v=window.visualViewport;
     if(!compacto.matches || !v || Math.abs(v.scale-1)>.01){
       painel.style.removeProperty('--tim-vv-altura');
@@ -38,6 +41,7 @@
   window.visualViewport?.addEventListener('resize',agendarJanela);
   window.visualViewport?.addEventListener('scroll',agendarJanela);
   compacto.addEventListener?.('change',agendarJanela);
+  window.addEventListener('resize',agendarJanela);
   const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
   // a tela em que a pessoa está (vai junto com a pergunta do chat)
@@ -61,23 +65,12 @@
     painel.innerHTML = `<div class="painel-ia-topo">
         <div class="tabs painel-ia-abas" role="tablist" aria-label="Assistentes">${ABAS.map(a => `<button type="button" role="tab" class="tab-btn" data-aba="${a.id}">${esc(a.nome)}</button>`).join('')}</div>
         <span class="painel-ia-ctx" aria-live="polite"></span>
-        <button type="button" class="icon-btn painel-ia-expandir" aria-pressed="false" aria-label="Abrir o chat em tela cheia" title="Tela cheia">⤢</button>
         <button type="button" class="icon-btn painel-ia-fechar" aria-label="Fechar o painel de IA" title="Fechar (Esc)">✕</button>
       </div>
       <div class="painel-ia-corpo"></div>`;
     document.body.appendChild(painel);
     painel.querySelectorAll('.painel-ia-abas [data-aba]').forEach(b => { b.onclick = () => abrir(b.dataset.aba); });
     painel.querySelector('.painel-ia-fechar').onclick = fechar;
-    // tela cheia: o chat ocupa a tela inteira, com a lista de conversas ao lado (lembrado)
-    const exp = painel.querySelector('.painel-ia-expandir');
-    const cheio = on => {
-      painel.classList.toggle('cheio', on); document.body.classList.toggle('painel-ia-cheio', on && !painel.hidden);
-      exp.setAttribute('aria-pressed', String(on)); exp.textContent = on ? '⤡' : '⤢';
-      exp.setAttribute('aria-label', on ? 'Voltar o chat para o lado da tela' : 'Abrir o chat em tela cheia');
-      try { localStorage.setItem('glr_painel_ia_cheio', on ? '1' : '0'); } catch (e) {}
-    };
-    exp.onclick = () => cheio(!painel.classList.contains('cheio'));
-    try { if (localStorage.getItem('glr_painel_ia_cheio') === '1') cheio(true); } catch (e) {}
     // Esc fecha (menos quando há um diálogo ou a busca ⌘K por cima)
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || e.defaultPrevented || painel.hidden) return;
@@ -95,9 +88,16 @@
     el.textContent = [nome || 'Carteira toda', telaAtual()].filter(Boolean).join(' · ');
   }
 
+  const rotaAtual = () => (window.location.hash.slice(1) || 'dashboard').split('?')[0];
+  let abrirEmHoje = null;
   function abrir(id) {
     if (window._portalConfig) return;
     const a = ABAS.find(x => x.id === id) || ABAS[0];
+    if (Router.currentPage !== 'dashboard' || rotaAtual() !== 'dashboard') {
+      abrirEmHoje = a.id;
+      window.location.replace('#dashboard');
+      return;
+    }
     montar();
     const jaAberto = !painel.hidden;
     if (!jaAberto) voltarFoco = document.activeElement;
@@ -105,7 +105,7 @@
     painel.dataset.aba = a.id;
     ajustarJanela();
     document.body.classList.add('com-painel-ia');
-    document.body.classList.toggle('painel-ia-cheio', painel.classList.contains('cheio'));
+    document.body.classList.add('painel-ia-cheio');
     painel.classList.toggle('largo', a.largo);
     document.body.classList.toggle('painel-ia-largo', a.largo);
     painel.querySelectorAll('.painel-ia-abas [data-aba]').forEach(b => { const on = b.dataset.aba === a.id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); });
@@ -130,33 +130,37 @@
     },0);
   }
 
-  function fechar() {
+  function fechar(restaurarFoco = true) {
     if (!painel || painel.hidden) return;
     painel.hidden = true;
     document.body.classList.remove('com-painel-ia', 'painel-ia-largo', 'painel-ia-cheio');
-    if (voltarFoco && voltarFoco.isConnected) voltarFoco.focus();
+    if (restaurarFoco && voltarFoco && voltarFoco.isConnected) voltarFoco.focus();
     voltarFoco = null;
   }
   const alternar = id => (painel && !painel.hidden && (!id || id === aba)) ? fechar() : abrir(id || aba || 'chat');
 
   window.GLRPainelIA = { abrir, fechar, alternar, telaAtual, aberto: () => !!painel && !painel.hidden };
 
-  // endereço antigo → painel aberto por cima da tela anterior
-  let anterior = '';
-  window.addEventListener('hashchange', e => {
-    const h = String(e.oldURL || '').split('#')[1] || '';
-    if (h && !ABAS.some(a => h.split('?')[0] === a.id) && h.split('?')[0] !== 'ia') anterior = h;
-  });
+  // Links antigos continuam válidos, mas abrem dentro de Hoje.
   const abrirPorEndereco = id => (params, el) => {
     if (window._portalConfig) { el.innerHTML = ''; return; }
-    try { history.replaceState(null, '', '#' + (anterior || 'dashboard')); } catch (e) {}
     abrir(id);
-    setTimeout(() => Router.resolve(), 0);
   };
   ABAS.forEach(a => { if (Router.embutiveis[a.id]) Router.register(a.id, abrirPorEndereco(a.id)); });
   Router.register('ia', abrirPorEndereco('chat'));
 
-  // o contexto do topo acompanha a troca de cliente e de tela
   window.addEventListener('glr:cliente', () => { if (painel && !painel.hidden) contexto(); });
-  window.addEventListener('hashchange', () => setTimeout(() => { if (painel && !painel.hidden) contexto(); }, 50));
+  window.addEventListener('hashchange', () => {
+    if (rotaAtual() !== 'dashboard') {
+      fechar(false);
+      return;
+    }
+    setTimeout(() => {
+      if (rotaAtual() !== 'dashboard' || Router.currentPage !== 'dashboard') return;
+      if (abrirEmHoje) {
+        const id = abrirEmHoje; abrirEmHoje = null;
+        abrir(id);
+      } else if (painel && !painel.hidden) contexto();
+    }, 0);
+  });
 })();

@@ -33,6 +33,12 @@ const fetch=(url,opt)=>{
 };
 window.emitChat=(ev,d)=>{ctl.enqueue(new TextEncoder().encode('event: '+ev+'\ndata: '+JSON.stringify(d)+'\n\n'));};
 window.readyChat=()=>Boolean(ctl);
+Router.register('dashboard',()=>{ Router.currentPage='dashboard'; });
+window.addEventListener('hashchange',()=>{
+  const dest=location.hash.slice(1)||'dashboard';
+  Router.currentPage=dest;
+  Router.routes[dest]?.({},document.getElementById('page-content'));
+});
 window.finishChat=()=>{emitChat('fim',{conversa_id:'1',resposta:'Resposta final',execucoes:[{id:'pausa123',tipo:'shopee_pausa_anuncio',titulo:'Pausar: Puff de teste',linhas:['Loja: Teste (Shopee)','Anúncio: 58206296481'],status:'pendente'}]});ctl.close();};
 </script>
 <script src="/js/tim-execucao.js"></script><script src="/js/pages-chat.js"></script><script src="/js/painel-ia.js"></script>
@@ -95,7 +101,29 @@ with sync_playwright() as p:
         assert pg.evaluate('acoesChat') == [{'acao':'executar','execucao_id':'pausa123'}]
         pg.get_by_role('button',name='Fechar o painel de IA').click()
         expect(pg.get_by_role('button',name='Conversar com Tim')).to_be_focused()
+        pg.evaluate("location.hash='vendas'")
+        pg.wait_for_function("Router.currentPage==='vendas'")
+        expect(pane).not_to_be_visible()
+        pg.evaluate("location.hash='chat'")
+        pg.wait_for_function("Router.currentPage==='dashboard' && location.hash==='#dashboard'")
+        expect(pane).to_be_visible()
+        pg.evaluate("location.hash='financeiro'")
+        pg.wait_for_function("Router.currentPage==='financeiro'")
+        expect(pane).not_to_be_visible()
         assert not errs,errs
         print(f'{engine} {width}px: tela cheia, teclado, histórico, streaming e foco OK')
         pg.close()
+    pg=b.new_page(viewport={'width':1440,'height':900})
+    pg.route('**/*',serve)
+    pg.goto('http://chat.test/')
+    pg.get_by_role('button',name='Conversar com Tim').click()
+    expect(pg.get_by_role('textbox',name='Mensagem')).to_be_visible()
+    expect(pg.locator('#ch-historico')).to_be_visible()
+    expect(pg.get_by_role('button',name='Conversas',exact=True)).not_to_be_visible()
+    assert pg.locator('#glr-painel-ia').evaluate('(e)=>e.getBoundingClientRect().width')==1440
+    pg.evaluate("document.body.classList.add('light')")
+    assert pg.locator('#glr-painel-ia').evaluate("(e)=>getComputedStyle(e).backgroundColor")=='rgb(255, 255, 255)'
+    pg.evaluate("document.body.classList.remove('light')")
+    assert pg.locator('#glr-painel-ia').evaluate("(e)=>getComputedStyle(e).backgroundColor")=='rgb(28, 29, 33)'
+    print(f'{engine} 1440px: histórico à esquerda, chat amplo e temas claro/escuro OK')
     b.close()

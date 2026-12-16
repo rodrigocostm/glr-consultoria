@@ -1,5 +1,5 @@
 // Painel único de IA (js/painel-ia.js) num Chromium de verdade: endereço antigo
-// abre o painel por cima da tela anterior, Esc fecha e devolve o foco, e o
+// leva para Hoje, Esc fecha e devolve o foco, e o
 // contexto mostra o cliente em foco e a tela atual.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -12,7 +12,8 @@ const HTML = `<!doctype html><html><body>
 <div id="page-title">Gestão de Clientes</div><button id="abrir">IA</button><main id="page-content"></main>
 <script>
   const GLR = { clientes: [{ id: 1, nome: 'Loja Alfa' }], ctx: { cliente: () => window.foco || '' } };
-  const Router = { routes: {}, currentPage: 'clientes', register(p, f) { this.routes[p] = f; }, resolve() { window.resolves = (window.resolves || 0) + 1; } };
+  const Router = { routes: {}, currentPage: 'clientes', register(p, f) { this.routes[p] = f; }, resolve() { this.currentPage = location.hash.slice(1) || 'dashboard'; document.getElementById('page-title').textContent = 'Dashboard Executivo'; window.resolves = (window.resolves || 0) + 1; } };
+  window.addEventListener('hashchange', () => Router.resolve());
   Router.register('chat', (p, el) => { el.innerHTML = '<div class="chat-falso"><textarea aria-label="Mensagem"></textarea>' + (p.painel ? 'no painel' : 'tela') + '</div>'; });
   Router.register('adviser', (p, el) => { el.innerHTML = '<div>adviser</div>'; });
   Router.register('segundo-cerebro', (p, el) => { el.innerHTML = '<div>cerebro</div>'; });
@@ -24,13 +25,13 @@ test('painel de IA abre pelo endereço antigo, mostra o contexto e fecha com Esc
     const page = await browser.newPage();
     await page.setContent(HTML);
     await page.addScriptTag({ path: path.join(__dirname, '../js/painel-ia.js') });
-    // #chat antigo: abre o painel e devolve o endereço para a tela anterior
+    // #chat antigo: leva ao dashboard e abre o painel
     await page.evaluate(() => Router.routes.chat({}, document.getElementById('page-content')));
-    await page.waitForFunction(() => window.resolves === 1);
+    await page.waitForFunction(() => window.resolves === 1 && GLRPainelIA.aberto() && document.activeElement.tagName === 'TEXTAREA');
     const s = await page.evaluate(() => ({ aberto: GLRPainelIA.aberto(), corpo: document.querySelector('.painel-ia-corpo').textContent, ctx: document.querySelector('.painel-ia-ctx').textContent, hash: location.hash, foco: document.activeElement.tagName }));
     assert.equal(s.aberto, true);
     assert.match(s.corpo, /no painel/);
-    assert.equal(s.ctx, 'Carteira toda · Gestão de Clientes');
+    assert.equal(s.ctx, 'Carteira toda · Dashboard Executivo');
     assert.equal(s.hash, '#dashboard');
     assert.equal(s.foco, 'TEXTAREA');
     // troca de aba e contexto com cliente em foco
