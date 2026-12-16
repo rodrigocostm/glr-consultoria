@@ -50,6 +50,12 @@ const Router = {
       window.location.hash = window.PORTAL_ROTAS[0];
       return;
     }
+    // Endereços antigos da equipe abrem a central sem criar uma entrada no histórico.
+    if (!window._portalConfig && path === 'piloto-lucro') {
+      this.currentParams = {};
+      window.location.replace('#gestor-ia');
+      return;
+    }
     // Modo Cliente: tela que vive dentro da Casa do cliente abre na aba dela
     const foco = !window._portalConfig && typeof GLR !== 'undefined' && GLR.ctx?.cliente ? GLR.ctx.cliente() : '';
     const casa = foco && window.GLRNav?.casaDe ? window.GLRNav.casaDe(path, params) : null;
@@ -71,7 +77,7 @@ const Router = {
       'segundo-cerebro': 'Segundo Cérebro da operação',
       adviser: 'Adviser · Estratégia GLR',
       dashboard: 'Dashboard Executivo',
-      decisoes: 'Caixa de decisões', 'piloto-lucro': 'Piloto em R$ de lucro', oportunidades: 'Central de oportunidades', laboratorio: 'Laboratório de conversão', concorrencia: 'Radar de concorrência', fabrica: 'Fábrica de novos produtos',notificacoes:'Notificações',
+      decisoes: 'Caixa de decisões', oportunidades: 'Central de oportunidades', laboratorio: 'Laboratório de conversão', concorrencia: 'Radar de concorrência', fabrica: 'Fábrica de novos produtos',notificacoes:'Notificações',
       chat: 'Chat com os agentes',
       clientes: 'Gestão de Clientes',
       'cliente-perfil': 'Perfil do Cliente',
