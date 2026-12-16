@@ -125,6 +125,7 @@ const Router = {
       'expansao': 'Expansão de canais',
       'copiar-anuncios': 'Copiar anúncios',
       'prazo-despacho': 'Prazo de despacho em lote',
+      'preco-lote': 'Reajuste de preço em lote',
       'retencao': 'Retenção',
       'conversao-ml': 'Catálogo e Buy Box',
       'onboarding': 'Implantação de clientes',

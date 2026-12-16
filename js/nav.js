@@ -18,7 +18,7 @@
     { id: 'hoje', titulo: 'Hoje', paginas: ['dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas'] },
     { id: 'vendas', titulo: 'Vendas e metas', paginas: ['vendas', 'meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
     { id: 'ads', titulo: 'ADS e promoções', paginas: ['agente', 'agente-ml', 'promocoes', 'afiliados'] },
-    { id: 'precos', titulo: 'Preço e concorrência', paginas: ['precos', 'calculadora', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
+    { id: 'precos', titulo: 'Preço e concorrência', paginas: ['precos', 'preco-lote', 'calculadora', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
     { id: 'anuncios', titulo: 'Anúncios e produtos', paginas: ['anuncios', 'copiar-anuncios', 'prazo-despacho', 'produtos', 'fotos', 'agente-fotos', 'expansao', 'fabrica'] },
     { id: 'saude', titulo: 'Saúde das contas', paginas: ['estoque-margem', 'atendimento', 'qualidade-anuncios', 'rastreamento'] },
     { id: 'clientes', titulo: 'Clientes', paginas: ['clientes', 'gestores', 'onboarding', 'retencao', 'rentabilidade', 'portal-admin'] },
