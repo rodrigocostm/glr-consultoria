@@ -44,6 +44,8 @@ async function lerML(t, conta, offset) {
 }
 // Shopee pelas ações próprias da Tiops: o raw_read/raw_write pela chave do servidor
 // cai no Mercado Livre ("Falha ao renovar token Meli") mesmo com marketplace 'shopee'.
+let ESPERAS = [0, 2000, 4000, 6000];
+const dormir = ms => new Promise(r => setTimeout(r, ms));
 const resp = r => { const d = dado(r); return d?.response ?? d; };
 async function baseShopee(t, conta, ids) {
   return resp(await t('shopee_get_items_batch', { shopId: conta, item_id_list: ids.map(Number) }))?.item_list || [];
@@ -83,12 +85,32 @@ async function aplicarML(t, conta, id, dias) {
   const depois = prazoML(dado(await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,sale_terms`, meliUserId: conta })));
   return depois === dias ? { id, ok: true, prazo: depois } : { id, erro: `o Mercado Livre não mostrou o prazo novo (está ${depois ? `${depois} dias` : 'sem prazo'})` };
 }
-async function aplicarShopee(t, conta, id, dias, normal) {
-  const pre = dias == null ? { is_pre_order: false, days_to_ship: normal } : { is_pre_order: true, days_to_ship: dias };
-  const r = await t('shopee_update_item', { shopId: conta, item_id: Number(id), pre_order: pre });
-  const erro = erroDe(r); if (erro) return { id, erro };
-  const depois = prazoShopee((await baseShopee(t, conta, [id]))[0]);
-  return depois === dias ? { id, ok: true, prazo: depois } : { id, erro: `a Shopee não mostrou o prazo novo (está ${depois ? `${depois} dias` : 'sem prazo'})` };
+// Grava todos primeiro e confere depois numa leitura só por rodada: a Shopee leva
+// alguns segundos para mostrar o prazo novo (16/12/2026, Pestilio: a 1ª releitura
+// veio "sem prazo" e o anúncio já estava com 9 dias). Esperas somam 12 s no máximo.
+async function aplicarShopeeLote(t, conta, itens, normal) {
+  const res = new Map(), pend = [];
+  for (const x of itens) {
+    try {
+      const pre = x.dias == null ? { is_pre_order: false, days_to_ship: normal } : { is_pre_order: true, days_to_ship: x.dias };
+      const erro = erroDe(await t('shopee_update_item', { shopId: conta, item_id: Number(x.id), pre_order: pre }));
+      if (erro) res.set(x.id, { id: x.id, erro }); else pend.push(x);
+    } catch (e) { res.set(x.id, { id: x.id, erro: e.message || String(e) }); }
+  }
+  const visto = new Map();
+  for (const ms of ESPERAS) {
+    const falta = pend.filter(x => !res.has(x.id));
+    if (!falta.length) break;
+    if (ms) await dormir(ms);
+    const lidos = await baseShopee(t, conta, falta.map(x => x.id)).catch(() => []);
+    for (const x of falta) {
+      const b = lidos.find(y => String(y?.item_id) === x.id); if (!b) continue;
+      const depois = prazoShopee(b); visto.set(x.id, depois);
+      if (depois === x.dias) res.set(x.id, { id: x.id, ok: true, prazo: depois });
+    }
+  }
+  for (const x of pend) if (!res.has(x.id)) { const d = visto.get(x.id); res.set(x.id, { id: x.id, erro: `a Shopee não mostrou o prazo novo (está ${d ? `${d} dias` : 'sem prazo'})` }); }
+  return itens.map(x => res.get(x.id));
 }
 async function aplicar(t, p) {
   const mkt = p?.mkt === 'shopee' ? 'shopee' : p?.mkt === 'ml' ? 'ml' : null;
@@ -103,12 +125,13 @@ async function aplicar(t, p) {
     const lim = dado(await t('shopee_get_item_limit', { shopId: conta }).catch(() => null));
     normal = Number(lim?.response?.dts_limit?.non_pre_order_days_to_ship) || 2;
   }
+  if (mkt === 'shopee') return { resultados: await aplicarShopeeLote(t, conta, itens, normal) };
   const resultados = [];
   for (const x of itens) {
-    try { resultados.push(mkt === 'ml' ? await aplicarML(t, conta, x.id, x.dias) : await aplicarShopee(t, conta, x.id, x.dias, normal)); }
+    try { resultados.push(await aplicarML(t, conta, x.id, x.dias)); }
     catch (e) { resultados.push({ id: x.id, erro: e.message || String(e) }); }
   }
   return { resultados };
 }
 
-module.exports = { ler, aplicar, baseShopee, prazoML, prazoShopee, validarDias, MAX_APLICAR };
+module.exports = { ler, aplicar, baseShopee, _esperas: v => { ESPERAS = v; }, prazoML, prazoShopee, validarDias, MAX_APLICAR };
