@@ -55,7 +55,7 @@ test('aplicar no ML mantém os outros termos e confere depois', async () => {
   assert.deepEqual(corpo.sale_terms, [{ id: 'WARRANTY_TYPE', value_id: '2230279' }, { id: 'MANUFACTURING_TIME', value_name: '8 dias' }]);
 });
 test('aplicar diz erro quando o canal não mostra o prazo novo', async () => {
-  const t = async (a) => a === 'raw_read' ? { response: { item_list: [{ pre_order: { is_pre_order: false, days_to_ship: 2 } }] } } : { response: {} };
+  const t = async (a) => a === 'shopee_get_items_batch' ? { response: { item_list: [{ pre_order: { is_pre_order: false, days_to_ship: 2 } }] } } : { response: {} };
   const r = await mod.aplicar(t, { mkt: 'shopee', conta: '999', itens: [{ id: '123456', dias: 7 }] });
   assert.match(r.resultados[0].erro, /não mostrou o prazo novo/);
 });

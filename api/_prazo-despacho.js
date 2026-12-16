@@ -8,7 +8,7 @@
 //     Anúncio no Full não aceita prazo e fica de fora.
 //     PUT /items/{id} { sale_terms: [...os que já existem, MANUFACTURING_TIME] }
 //   • Shopee: pre_order { is_pre_order, days_to_ship } do anúncio.
-//     POST /api/v2/product/update_item { item_id, pre_order }
+//     ação shopee_update_item { item_id, pre_order } (relê com shopee_get_items_batch)
 // Depois de gravar, relê cada anúncio e só diz "aplicado" se o canal mostrar o
 // prazo novo. A tela guarda o prazo anterior para voltar depois do recesso.
 // ============================================================
@@ -42,16 +42,20 @@ async function lerML(t, conta, offset) {
   const total = Number(busca?.paging?.total) || 0, prox = offset + 100;
   return { itens, total, proximo: prox < total && prox <= 1000 ? prox : null };
 }
+// Shopee pelas ações próprias da Tiops: o raw_read/raw_write pela chave do servidor
+// cai no Mercado Livre ("Falha ao renovar token Meli") mesmo com marketplace 'shopee'.
+const resp = r => { const d = dado(r); return d?.response ?? d; };
+async function baseShopee(t, conta, ids) {
+  return resp(await t('shopee_get_items_batch', { shopId: conta, item_id_list: ids.map(Number) }))?.item_list || [];
+}
 async function lerShopee(t, conta, offset) {
-  const lista = dado(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_list?offset=${offset}&page_size=100&item_status=NORMAL`, marketplace: 'shopee', shopId: conta }));
-  const resp = lista?.response || {};
-  const ids = (resp.item || []).map(x => x.item_id).filter(Boolean);
+  const lista = resp(await t('shopee_list_items', { shopId: conta, item_status: 'NORMAL', offset, page_size: 100 })) || {};
+  const ids = (lista.item || []).map(x => x.item_id).filter(Boolean);
   const itens = [];
   for (let i = 0; i < ids.length; i += LOTE_SHOPEE) {
-    const r = dado(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_base_info?item_id_list=${ids.slice(i, i + LOTE_SHOPEE).join(',')}`, marketplace: 'shopee', shopId: conta }));
-    for (const b of (r?.response?.item_list || [])) itens.push({ id: String(b.item_id), titulo: b.item_name || '', prazo: prazoShopee(b), full: !!b.is_fulfillment_by_shopee });
+    for (const b of await baseShopee(t, conta, ids.slice(i, i + LOTE_SHOPEE))) itens.push({ id: String(b.item_id), titulo: b.item_name || '', prazo: prazoShopee(b), full: !!b.is_fulfillment_by_shopee });
   }
-  return { itens, total: Number(resp.total_count) || itens.length, proximo: resp.has_next_page ? Number(resp.next_offset) : null };
+  return { itens, total: Number(lista.total_count) || itens.length, proximo: lista.has_next_page ? Number(lista.next_offset) : null };
 }
 async function ler(t, p) {
   const mkt = p?.mkt === 'shopee' ? 'shopee' : p?.mkt === 'ml' ? 'ml' : null;
@@ -81,10 +85,9 @@ async function aplicarML(t, conta, id, dias) {
 }
 async function aplicarShopee(t, conta, id, dias, normal) {
   const pre = dias == null ? { is_pre_order: false, days_to_ship: normal } : { is_pre_order: true, days_to_ship: dias };
-  const r = await t('raw_write', { method: 'POST', path: '/api/v2/product/update_item', marketplace: 'shopee', shopId: conta, body: { item_id: Number(id), pre_order: pre } });
+  const r = await t('shopee_update_item', { shopId: conta, item_id: Number(id), pre_order: pre });
   const erro = erroDe(r); if (erro) return { id, erro };
-  const lido = dado(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_base_info?item_id_list=${id}`, marketplace: 'shopee', shopId: conta }));
-  const depois = prazoShopee(lido?.response?.item_list?.[0]);
+  const depois = prazoShopee((await baseShopee(t, conta, [id]))[0]);
   return depois === dias ? { id, ok: true, prazo: depois } : { id, erro: `a Shopee não mostrou o prazo novo (está ${depois ? `${depois} dias` : 'sem prazo'})` };
 }
 async function aplicar(t, p) {
@@ -108,4 +111,4 @@ async function aplicar(t, p) {
   return { resultados };
 }
 
-module.exports = { ler, aplicar, prazoML, prazoShopee, validarDias, MAX_APLICAR };
+module.exports = { ler, aplicar, baseShopee, prazoML, prazoShopee, validarDias, MAX_APLICAR };

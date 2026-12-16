@@ -56,7 +56,8 @@ const TOOLS = [
 ];
 
 const GUIA = `\nEXECUTAR PROMOÇÕES: quando pedirem para fazer, aplicar ou colocar promoção/desconto, você mesmo prepara: ache o anúncio (estoque_margem ou produtos), leia as opções (promocoes_disponiveis) e chame preparar_promocao para cada anúncio. A execução só acontece quando a pessoa clicar em "Confirmar e executar" no cartão que aparece abaixo da sua resposta. Responda curto: o que preparou (anúncio, preço de/para, margem estimada) e que falta confirmar. Se a margem bloquear, diga o menor desconto que respeita o piso. Nunca diga que já aplicou.
-PRAZO DE POSTAGEM / PRÉ-VENDA: quando pedirem para colocar, mudar ou tirar prazo (ex.: "coloca 9 dias de prazo"), chame preparar_prazo com o anúncio da conversa. Não crie ação informativa na Caixa para isso e não mande a pessoa ao Seller Centre: o cartão "Confirmar e executar" faz a mudança.`;
+PRAZO DE POSTAGEM / PRÉ-VENDA: quando pedirem para colocar, mudar ou tirar prazo (ex.: "coloca 9 dias de prazo"), chame preparar_prazo com o anúncio da conversa. Não crie ação informativa na Caixa para isso e não mande a pessoa ao Seller Centre: o cartão "Confirmar e executar" faz a mudança.
+APLICAR SUGESTÃO DA CAIXA: se pedirem para aplicar uma sugestão informativa que seja de promoção ou de prazo, prepare você mesmo com preparar_promocao ou preparar_prazo (com o anúncio e o valor da sugestão) em vez de mandar a pessoa ao painel do marketplace.`;
 
 // ── Apoio ──
 function lojaDe(S, conta_id) {
@@ -237,8 +238,7 @@ async function prepararPrazo(S, i) {
     titulo = limpa(b.title, 70); atual = Prazo.prazoML(b);
   } else {
     item_id = idNum(i.item_id); if (!item_id) throw new Error('item_id da Shopee inválido.');
-    const d = corpo(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_base_info?item_id_list=${item_id}`, marketplace: 'shopee', shopId: loja.conta_id }));
-    const b = (d?.item_list || []).find(x => String(x?.item_id) === item_id);
+    const b = (await Prazo.baseShopee(t, loja.conta_id, [item_id])).find(x => String(x?.item_id) === item_id);
     if (!b) throw new Error('Não consegui ler esse anúncio na Shopee.');
     if (b.item_status && b.item_status !== 'NORMAL') throw new Error('O anúncio não está ativo na Shopee.');
     titulo = limpa(b.item_name, 70); atual = Prazo.prazoShopee(b);
