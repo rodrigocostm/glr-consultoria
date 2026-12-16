@@ -69,3 +69,54 @@
   #glr-painel-ia .ch-env{width:44px;height:44px}
   #glr-painel-ia .ch-nota{display:none}
 }
+
+/* 16/12/2026 (print do celular): painel no tom escuro do palco, abas legíveis,
+   tela cheia no celular e tabelas viram cartões quando não cabem. */
+#glr-painel-ia{
+  --bg-surface:#0b1030;--bg-card:#111a44;--bg-subtle:#18224f;--bg-base:#0b1030;--border:#2f3a7e;
+  --text-primary:#eef2ff;--text-secondary:#b9c3ec;--text-muted:#8e9ad0;--accent:#8f7bff;--accent-glow:#8f7bff33;
+  background:linear-gradient(180deg,#0b1030,#0d0b2a);color:var(--text-primary);border-left-color:#33408a;
+}
+#glr-painel-ia .painel-ia-abas{background:#0b1030;border:1px solid #3a4690;border-radius:11px;padding:3px}
+#glr-painel-ia .painel-ia-abas .tab-btn{background:transparent;color:#c9d2ff;border:0;border-radius:8px;opacity:1}
+#glr-painel-ia .painel-ia-abas .tab-btn.active{background:linear-gradient(115deg,#4a37c0,#6d51dd);color:#fff}
+#glr-painel-ia .ch-agentes button.on{background:linear-gradient(115deg,#4a37c0,#6d51dd);color:#fff}
+#glr-painel-ia .ch-u .ch-b{background:#2a2580;color:#fff}
+#glr-painel-ia .ch-md strong{color:#fff}
+#glr-painel-ia .ch-md>p:first-child{font-size:1.06em}
+#glr-painel-ia .ch-md h3,#glr-painel-ia .ch-md h4,#glr-painel-ia .ch-md h5{color:#c9b9ff;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+#glr-painel-ia .ch-caixa{background:#111a44;border-color:#4b58b0}
+#glr-painel-ia .ch-caixa textarea{color:#eef2ff}
+#glr-painel-ia .ch-caixa textarea:focus{outline:0;box-shadow:none}
+#glr-painel-ia .ch-nota{color:#8e9ad0}
+#glr-painel-ia .ch-sugs button{background:#111a44;border-color:#3a4690;color:#e3e9ff}
+#glr-painel-ia .ch-menu{background:#111a44;color:#e3e9ff;border-color:#3a4690}
+@media (max-width:900px){
+  .painel-ia,.painel-ia.largo{left:0;right:0;width:100%;max-width:100%;border-left:0}
+  .painel-ia-expandir{display:none}
+  #glr-painel-ia .ch-msgs{padding:16px 12px 8px}
+  #glr-painel-ia .ch-md{font-size:16px;line-height:1.6}
+  #glr-painel-ia .ch-topo{padding:8px 10px;gap:8px}
+  #glr-painel-ia .ch-agentes button{padding:6px 9px;font-size:13px}
+}
+/* tabela larga → um cartão por linha, com o nome da coluna em cada dado */
+.painel-ia-corpo{container-type:inline-size}
+@container (max-width:760px){
+  .ch-tab{border:0;overflow:visible}
+  .ch-tab table,.ch-tab tbody,.ch-tab tr,.ch-tab td{display:block;width:100%}
+  .ch-tab thead{display:none}
+  .ch-tab tr{border:1px solid var(--border);border-radius:12px;padding:8px 12px;margin-bottom:8px;background:var(--bg-card)}
+  .ch-tab td{border:0!important;padding:3px 0!important;font-size:14.5px}
+  .ch-tab td[data-vazio]{display:none}
+  .ch-tab td::before{content:attr(data-rot);display:block;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted)}
+  .ch-tab td:first-child{font-weight:700;font-size:15px}
+}
+@media (max-width:700px){
+  .ch .ch-tab{border:0;overflow:visible}
+  .ch .ch-tab table,.ch .ch-tab tbody,.ch .ch-tab tr,.ch .ch-tab td{display:block;width:100%}
+  .ch .ch-tab thead{display:none}
+  .ch .ch-tab tr{border:1px solid var(--border);border-radius:12px;padding:8px 12px;margin-bottom:8px}
+  .ch .ch-tab td{border:0;padding:3px 0}
+  .ch .ch-tab td[data-vazio]{display:none}
+  .ch .ch-tab td::before{content:attr(data-rot);display:block;font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted)}
+}

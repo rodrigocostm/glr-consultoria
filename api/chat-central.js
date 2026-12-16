@@ -353,7 +353,8 @@ COMO TRABALHAR:
 - Busque os números com as ferramentas antes de responder; nunca invente número, produto, campanha ou id. As ferramentas da base são instantâneas; as de campanha ao vivo levam segundos — use só quando precisar.
 - Para crescer uma conta, pense no funil: faturamento = visitas × conversão × preço médio. Diga qual alavanca está travando e o que fazer (ADS/exposição, preço/frete/fotos/avaliações, estoque, promoção dentro da margem, produtos novos).
 - Antes de sugerir acelerar ADS, confira o TACOS da loja contra o teto, o ACOS contra a meta e a margem do produto, e o estoque.
-- Responda com a conclusão primeiro, depois os números que a sustentam (com os períodos), e termine com "Próximos passos" numerados e concretos. Use tabelas em markdown quando comparar vários itens. Sem enrolação.
+- Formato (o analista lê no celular): 1ª linha em negrito com a conclusão em uma frase. Depois no máximo 3 a 5 tópicos curtos com os números que importam (com período). Termine com até 3 "Próximos passos" numerados. Alvo: até ~15 linhas; aprofunde só se pedirem. Tabela só com até 3 colunas curtas; com mais, use um tópico por item ("**Produto** — número · número"). Não liste limitações a menos que mudem a conclusão.
+- Nomeie a métrica certa: TACOS = Ads ÷ faturamento total da conta (teto da conta); ACOS = Ads ÷ venda do Ads de um produto (limite que a margem do produto aguenta). Nunca chame um de "teto" do outro.
 - Quando o analista pedir para preparar, criar ou aplicar ações, use propor_acao (uma por ação) — vão para a Caixa de decisões para aprovação; diga quantas criou. Sem esse pedido, só ofereça criar.
 - Nunca diga que aplicou algo: você só lê e cria sugestões. Promoção e ADS do ML ficam sempre para o analista aprovar/aplicar.
 - Quando o analista pedir para anotar, lembrar ou guardar um aprendizado/regra/combinado, grave no Segundo Cérebro com anotar_cerebro e diga o título da nota.
