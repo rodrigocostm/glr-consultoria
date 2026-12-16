@@ -234,20 +234,60 @@ body.light :is(.page.dash-oraculo-theme,#dash-aba-conteudo,#dash-oraculo):has(.t
   for(const c of [...cs].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'))){let o=E('option',null,c.nome);o.value=String(c.id);select.append(o)}
   if(cs.length===1)select.value=String(cs[0].id);
   let conv=null,numero=0,ocupado=false;const atual=()=>root.isConnected&&!window._portalConfig&&Router.currentPage==='dashboard';
-  select.onchange=()=>{numero++;conv=null;ocupado=false;log.replaceChildren();status.textContent='';};
+  let timer;
+  function espera(ligada){
+    clearInterval(timer);
+    ocupado=ligada;
+    send.disabled=ligada;
+    send.textContent=ligada?'…':'↑';
+    send.setAttribute('aria-label',ligada?'Aguardando resposta':'Enviar mensagem');
+    status.replaceChildren();
+    status.className='glr-status';
+    if(!ligada)return;
+    const inicio=Date.now(),tempo=E('span','glr-time','0 s');
+    tempo.setAttribute('aria-hidden','true');
+    status.className+=' glr-thinking';
+    status.append(E('span',null,'GLR IA está pensando…'),tempo);
+    timer=setInterval(()=>{
+      if(!root.isConnected){clearInterval(timer);return;}
+      const t=Math.floor((Date.now()-inicio)/1000);
+      tempo.textContent=t<60?t+' s':Math.floor(t/60)+' min '+t%60+' s';
+    },1000);
+  }
+  select.onchange=()=>{numero++;conv=null;espera(false);log.replaceChildren();};
+  log.setAttribute('aria-label','Conversa com GLR IA');
+  status.className='glr-status';
   const send=btn('↑',()=>form.requestSubmit(),true);
   send.setAttribute('aria-label','Enviar mensagem');
   field.rows=1;
   field.oninput=()=>{field.style.height='auto';field.style.height=Math.min(180,field.scrollHeight)+'px';};
   form.onsubmit=async ev=>{
    ev.preventDefault();const cliente=cs.find(c=>String(c.id)===select.value),msg=field.value.trim();if((g&&!cliente)||!msg||ocupado||!atual()){if(g&&!cliente)status.textContent='Selecione um cliente para começar.';return;}
-   const n=++numero;ocupado=true;field.value='';log.append(E('p','tr-msg','Você: '+msg));status.textContent='Consultando as ferramentas deste cliente…';
+   const n=++numero;
+   field.value='';field.style.height='';
+   tabs.recursos.open=false;
+   const pergunta=E('div','tr-msg glr-pergunta',msg);
+   pergunta.setAttribute('aria-label','Você');
+   log.append(pergunta);
+   espera(true);
+   log.scrollTop=log.scrollHeight;
+   status.scrollIntoView?.({block:'nearest'});
    try{const r=await window.glrApiFetch('/api/chat-central',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'enviar',fundo:false,escopo_turno:!!g,cliente_id:g?String(cliente.id):(ctx.foco||null),conversa_id:conv,mensagem:msg})});
     const j=await r.json();if(!atual()||n!==numero)return;
     if(!r.ok||!j.resposta)throw Error(j.error||'Resposta não recebida.');
-    conv=j.conversa_id||null;log.append(E('p','tr-msg',j.resposta));if(j.execucoes?.length&&window.GLRTimExec)window.GLRTimExec.montar(log,j.execucoes);status.textContent='';
-   }catch(e){if(atual()&&n===numero){status.textContent=String(e.message||e);field.value=msg;}}
-   finally{if(n===numero)ocupado=false}
+    conv=j.conversa_id||null;
+    const resposta=E('article','tr-msg glr-resposta'),texto=E('div','glr-texto',j.resposta);
+    try{if(window.glrMarkdown)texto.innerHTML=window.glrMarkdown(j.resposta);}catch{}
+    resposta.append(E('strong','glr-autor','GLR IA'),texto);
+    const acompanhar=log.scrollHeight-log.scrollTop-log.clientHeight<60;
+    log.append(resposta);
+    espera(false);
+    if(acompanhar)log.scrollTop=Math.max(0,resposta.offsetTop-16);
+    if(j.execucoes?.length&&window.GLRTimExec){
+      try{window.GLRTimExec.montar(log,j.execucoes);}catch{status.textContent='Não foi possível exibir os detalhes da execução.';}
+    }
+   }catch(e){if(atual()&&n===numero){espera(false);status.textContent='Sem confirmação da resposta. '+String(e.message||e);if(!field.value)field.value=msg;}}
+   finally{if(n===numero&&ocupado)espera(false)}
   };
   const intro=E('div','glr-intro');
   const hora=new Date().getHours();
@@ -259,7 +299,7 @@ body.light :is(.page.dash-oraculo-theme,#dash-aba-conteudo,#dash-oraculo):has(.t
   else foot.append(E('p','tr-note',ctx.foco?(ctx.contaNome||'Cliente selecionado'):'Todos os clientes'));
   foot.append(tabs.recursos);
   field.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&window.matchMedia('(pointer:fine)').matches){e.preventDefault();form.requestSubmit();}};
-  form.append(log,input,foot,status);chat.append(intro,form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
+  form.append(log,status,input,foot);chat.append(intro,form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
   return chat;
   }
  }};
