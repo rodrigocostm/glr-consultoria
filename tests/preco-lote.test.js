@@ -25,7 +25,7 @@ test('ML com variação usa ml_update_variations_price', async () => {
 test('Shopee com variação reajusta cada modelo', async () => {
   let lista;
   const t = async (a, q) => {
-    if (a === 'raw_read') return { response: { item_list: [{ has_model: true }] } };
+    if (a === 'shopee_get_items_batch') return { response: { item_list: [{ has_model: true }] } };
     if (a === 'shopee_get_models') return { response: { model: [{ model_id: 1, price_info: [{ original_price: 100 }] }, { model_id: 2, price_info: [{ original_price: 200 }] }] } };
     if (a === 'shopee_update_price') { lista = q.price_list; return { response: { failure_list: [] } }; }
   };

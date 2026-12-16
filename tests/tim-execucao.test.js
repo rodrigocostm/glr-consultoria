@@ -99,16 +99,17 @@ test('Shopee: prepara prazo de 9 dias (pré-venda) e só grava no confirmar, rel
   const chamadas = [];
   let pre = { is_pre_order: false, days_to_ship: 2 };
   const t = async (a, q) => {
-    chamadas.push(a + ':' + (q.path || '').split('?')[0]);
-    if (a === 'raw_read') return { data: { response: { item_list: [{ item_id: 58224537615, item_name: 'Armário Multiuso', item_status: 'NORMAL', pre_order: pre }] } } };
-    if (a === 'raw_write') { assert.deepEqual(q.body, { item_id: 58224537615, pre_order: { is_pre_order: true, days_to_ship: 9 } }); pre = q.body.pre_order; return { data: { response: {} } }; }
+    chamadas.push(a);
+    assert.equal(q.marketplace, undefined, 'Shopee vai pelas ações próprias, não pelo raw (que cai no ML)');
+    if (a === 'shopee_get_items_batch') { assert.equal(q.shopId, '1784778033'); return { data: { response: { item_list: [{ item_id: 58224537615, item_name: 'Armário Multiuso', item_status: 'NORMAL', pre_order: pre }] } } }; }
+    if (a === 'shopee_update_item') { assert.deepEqual({ item_id: q.item_id, pre_order: q.pre_order }, { item_id: 58224537615, pre_order: { is_pre_order: true, days_to_ship: 9 } }); pre = q.pre_order; return { data: { response: {} } }; }
     throw new Error('inesperado ' + a);
   };
   const db = banco();
   const S = { carteira, foco: null, tiops: t, uid: 'u1', usuario: 'a@glr', ...db };
   const r = await tim.EXEC.preparar_prazo(S, { conta_id: '1784778033', item_id: '58224537615', dias: 9 });
   assert.equal(r.ok, true);
-  assert.ok(!chamadas.some(c => c.startsWith('raw_write')), 'preparar não pode gravar');
+  assert.ok(!chamadas.includes('shopee_update_item'), 'preparar não pode gravar');
   assert.match(S.execucoes[0].linhas.join(' '), /sem prazo → 9 dias/);
   const ex = await tim.executar({ t, ...db }, 'u1', S.execucoes[0].id);
   assert.equal(ex.ok, true, ex.texto);

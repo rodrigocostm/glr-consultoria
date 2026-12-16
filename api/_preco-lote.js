@@ -42,11 +42,11 @@ async function ler(t, p) {
     const total = Number(busca?.paging?.total) || 0, prox = offset + 100;
     return { itens, total, proximo: prox < total && prox <= 1000 ? prox : null };
   }
-  const lista = dado(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_list?offset=${offset}&page_size=100&item_status=NORMAL`, marketplace: 'shopee', shopId: conta }));
-  const resp = lista?.response || {}, ids = (resp.item || []).map(x => x.item_id).filter(Boolean), itens = [];
+  const lista = dado(await t('shopee_list_items', { shopId: conta, item_status: 'NORMAL', offset, page_size: 100 }));
+  const resp = lista?.response || lista || {}, ids = (resp.item || []).map(x => x.item_id).filter(Boolean), itens = [];
   for (let i = 0; i < ids.length; i += 50) {
-    const r = dado(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_base_info?item_id_list=${ids.slice(i, i + 50).join(',')}`, marketplace: 'shopee', shopId: conta }));
-    for (const b of (r?.response?.item_list || [])) {
+    const r = dado(await t('shopee_get_items_batch', { shopId: conta, item_id_list: ids.slice(i, i + 50).map(Number) }));
+    for (const b of ((r?.response || r)?.item_list || [])) {
       const pi = (b.price_info || [])[0];
       itens.push({ id: String(b.item_id), titulo: b.item_name || '', preco: b.has_model ? null : (Number(pi?.original_price) || null), promo: !!(pi && pi.current_price < pi.original_price), variacoes: b.has_model ? 1 : 0 });
     }
@@ -68,7 +68,8 @@ async function aplicarML(t, conta, id, pct, final90) {
   return Math.abs(visto - alvo) < 0.01 ? { id, ok: true, de: base, para: alvo } : { id, de: base, para: alvo, erro: `o Mercado Livre mostra R$ ${visto}` };
 }
 async function aplicarShopee(t, conta, id, pct, final90) {
-  const base = dado(await t('raw_read', { method: 'GET', path: `/api/v2/product/get_item_base_info?item_id_list=${id}`, marketplace: 'shopee', shopId: conta }))?.response?.item_list?.[0];
+  const lido = dado(await t('shopee_get_items_batch', { shopId: conta, item_id_list: [Number(id)] }));
+  const base = (lido?.response || lido)?.item_list?.[0];
   if (!base) return { id, erro: 'não li o anúncio' };
   if (!base.has_model) {
     const de = Number(base.price_info?.[0]?.original_price), alvo = novoPreco(de, pct, final90);
