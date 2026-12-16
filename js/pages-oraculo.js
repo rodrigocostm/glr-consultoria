@@ -33,7 +33,7 @@
   const g=gestor(window._glrEmailEquipe,GLR.gestores||[]);
   const carteira=g?(GLR.clientes||[]).filter(c=>String(c.gestorId)===String(g.id)&&!GLR.clienteInativo?.(c)).map(c=>String(c.id)).sort().join(','):'';
   const chave=String(window._glrEmailEquipe||'')+'|'+String(g?.id||'')+'|'+String(ctx.foco||'')+'|'+carteira;
-  if(g&&ativo&&chave===chaveAtiva){el.replaceChildren(ativo);atualizarAbaAtiva?.();return;}
+  if(ativo&&chave===chaveAtiva){el.replaceChildren(ativo);const total=ativo.querySelector(".tr-board .tr-stat b");if(total)total.textContent=ctx.faturado>0?ctx.faturado.toLocaleString("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0}):"—";atualizarAbaAtiva?.();return;}
   const E=(k,c,t)=>{const e=document.createElement(k);if(c)e.className=c;if(t!=null)e.textContent=t;return e};
   const root=E('section','tr-ia'),style=E('style',null,`.tr-ia{max-width:1150px;margin:auto;display:grid;gap:14px;padding:4px 0 22px}.tr-ia h1,.tr-ia h2,.tr-ia p{margin:0}.tr-ia h1{font-size:clamp(1.7rem,5vw,2.4rem)}.tr-ia h2{font-size:1.05rem}.tr-box{border:1px solid var(--border);background:var(--bg-card);border-radius:15px;padding:14px;display:grid;gap:9px;min-width:0}.tr-top{border-left:4px solid var(--accent)}.tr-note{color:var(--text-secondary);font-size:.86rem;overflow-wrap:anywhere}.tr-controls{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.tr-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:9px}.tr-brief{padding:10px 0;border-top:1px solid var(--border);display:grid;gap:3px}.tr-ia summary{font-weight:700;cursor:pointer}.tr-ia ul{padding-left:20px;margin:5px 0}.tr-ia li{padding:3px 0;overflow-wrap:anywhere}.tr-chat{display:grid;gap:8px;min-width:0}.tr-replies{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;display:grid;gap:7px}.tr-msg{background:var(--bg-subtle);border-radius:10px;padding:8px 10px}.tr-chat textarea{width:100%;min-height:67px}.tr-ia .tr-replies:empty{display:none}.tr-urgente{font-weight:650;color:var(--text-primary)}`);
   ativo=root;chaveAtiva=chave;
@@ -62,7 +62,7 @@
   const CAPACIDADES=[['Promoção no Mercado Livre','executa'],['Desconto na Shopee','executa'],['Diagnóstico de margem','analisa'],['Leitura de Ads','sugere'],['Plano até a meta','analisa']];
   function preencher(texto){
     const campo=root.querySelector('.tr-chat textarea');
-    if(campo){campo.value=texto;campo.focus();return;}
+    if(campo){root.querySelector(".glr-recursos").open=false;campo.value=texto;campo.focus();return;}
     if(window.GLRPainelIA?.abrir)window.GLRPainelIA.abrir('chat');
     setTimeout(()=>{const ta=document.getElementById('ch-in');if(ta){ta.value=texto;ta.dispatchEvent(new Event('input'));ta.focus();}},120);
   }
@@ -160,7 +160,25 @@
     palco.setAttribute('aria-label','Tim, operador das contas');
     palco.append(montarPalco(central,id=>{abrir('conversa',true);}));
     trilho.classList.add('tim-dock');
-    root.append(palco,trilho,paineis.conversa,paineis.execucao,paineis.resultados);
+    const recursos=E('details','glr-recursos');
+    recursos.append(E('summary',null,'Ferramentas e exemplos do Tim'),palco);
+    paineis.conversa.classList.add('glr-central');
+    root.append(trilho,paineis.conversa,paineis.execucao,paineis.resultados,recursos);
+    style.textContent+=`
+    .tr-ia .glr-recursos summary{cursor:pointer;padding:12px;font-weight:500}
+    .tr-ia .tim-pane.glr-central{background:var(--bg-card,#fff);color:var(--text,#171725);box-shadow:none;border:none;padding:clamp(10px,3vw,40px) 0}
+    .tr-ia .glr-central .ora-chatbox{max-width:780px;margin:auto;width:100%;box-sizing:border-box}
+    .tr-ia .glr-central .glr-intro{text-align:center;padding:3vh 0}
+    .glr-intro:before{content:'';display:block;margin:0 auto 20px;width:clamp(68px,11vh,110px);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 32% 22%,white,transparent 36%),radial-gradient(ellipse at 75% 74%,#94eaff,transparent 50%),linear-gradient(145deg,#b2bcff,#7953fa 52%,#dabaff);box-shadow:0 12px 36px #754fff30}
+    .tr-ia .glr-central .glr-intro h2{font-size:clamp(24px,3vw,38px);color:inherit;letter-spacing:-.03em;text-transform:none}
+    .tr-ia .glr-central .glr-intro p,.tr-ia .glr-central .tr-note{color:var(--text-muted,#68687a)}
+    .tr-ia .glr-central:has(.tr-msg) .glr-intro{display:none}
+    .tr-ia .glr-central .tr-chat{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+    .tr-ia .glr-central .tr-chat :is(select,textarea){width:100%;box-sizing:border-box;min-width:0;background:var(--bg-card,#fff);color:inherit;border:1px solid var(--border,#ddd);font-size:16px}
+    .tr-ia .glr-central .tr-chat textarea{border-color:#9073ff88;box-shadow:0 4px 20px #6747fa12;min-height:78px;border-radius:16px;padding:16px}
+    .tr-ia .glr-central .tr-chat>.btn{justify-self:end}
+    .tr-ia .glr-central .tr-msg{background:#755aff12;color:inherit;overflow-wrap:anywhere;white-space:pre-wrap}
+    `;
     atualizarAbaAtiva=()=>abrir(abaURL());
     atualizarAbaAtiva();
     return {conversa:paineis.conversa,vivo,irPara:id=>{abrir(id,true);botoes[id].focus();}};
@@ -176,36 +194,40 @@
     const valores=[['Faturamento do mês',ctx.faturado>0?brl.format(ctx.faturado):'—']];
     for(const [rot,n] of valores){const t=E('div','tr-stat');t.append(E('b',null,n),E('span','tr-mini',rot));board.append(t);}
     x.append(board);root.append(x);const tabs=instalarAbas();
-    const chat=panel('Converse com Tim','ora-chatbox tim-comando');
-    const abrir=()=>{if(window.GLRPainelIA?.abrir)window.GLRPainelIA.abrir('chat');else if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')};
-    chat.append(E('p','ora-bubble',ctx.foco?'Conta em foco: '+(ctx.contaNome||'cliente selecionado')+'. Peça um diagnóstico de margem, anúncios ou Ads.':'Selecione uma conta no topo ou peça ao Tim uma leitura da carteira.'),btn('Conversar com Tim',abrir,true));
-    tabs.conversa.append(chat);
-    addRevisao(chat,tabs);
+    const chat=montarChat(tabs,[]);
+    chat.append(btn('Abrir histórico de conversas',()=>window.GLRPainelIA?.abrir('chat')));
     return;
   }
   const rec=recorte(g,GLR.clientes||[],[],c=>GLR.clienteInativo?.(c)===true);
   const f=rec.clientes.find(c=>String(c.id)===String(ctx.foco||''));
-  const cs=f?[f]:rec.clientes;
-  const topo=bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e diga qual resultado você quer.');
-  root.append(topo);const tabs=instalarAbas();
-  const chat=panel('Dê a direção para o Tim','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
-  log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Ex.: coloca 10% de desconto no produto mais vendido da Shopee';field.maxLength=1200;
+  root.append(bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e diga qual resultado você quer.'));
+  montarChat(instalarAbas(),f?[f]:rec.clientes);
+  function montarChat(tabs,cs){
+  const chat=E('section','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
+  log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Pergunte ou peça uma ação à GLR IA…';field.maxLength=1200;
   let op=E('option',null,'Selecione um cliente da sua carteira');op.value='';select.append(op);
   for(const c of [...cs].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'))){let o=E('option',null,c.nome);o.value=String(c.id);select.append(o)}
   if(cs.length===1)select.value=String(cs[0].id);
   let conv=null,numero=0,ocupado=false;const atual=()=>root.isConnected&&!window._portalConfig&&Router.currentPage==='dashboard';
   select.onchange=()=>{numero++;conv=null;ocupado=false;log.replaceChildren();status.textContent='';};
-  const send=btn('Enviar ao Tim',()=>form.requestSubmit(),true);
+  const send=btn('Enviar',()=>form.requestSubmit(),true);
   form.onsubmit=async ev=>{
-   ev.preventDefault();const cliente=cs.find(c=>String(c.id)===select.value),msg=field.value.trim();if(!cliente||!msg||ocupado||!atual()){if(!cliente)status.textContent='Selecione um cliente para começar.';return;}
+   ev.preventDefault();const cliente=cs.find(c=>String(c.id)===select.value),msg=field.value.trim();if((g&&!cliente)||!msg||ocupado||!atual()){if(g&&!cliente)status.textContent='Selecione um cliente para começar.';return;}
    const n=++numero;ocupado=true;field.value='';log.append(E('p','tr-msg','Você: '+msg));status.textContent='Consultando as ferramentas deste cliente…';
-   try{const r=await window.glrApiFetch('/api/chat-central',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'enviar',fundo:false,escopo_turno:true,cliente_id:String(cliente.id),conversa_id:conv,mensagem:msg})});
+   try{const r=await window.glrApiFetch('/api/chat-central',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'enviar',fundo:false,escopo_turno:!!g,cliente_id:g?String(cliente.id):(ctx.foco||null),conversa_id:conv,mensagem:msg})});
     const j=await r.json();if(!atual()||n!==numero)return;
     if(!r.ok||!j.resposta)throw Error(j.error||'Resposta não recebida.');
     conv=j.conversa_id||null;log.append(E('p','tr-msg',j.resposta));if(j.execucoes?.length&&window.GLRTimExec)window.GLRTimExec.montar(log,j.execucoes);status.textContent='';
    }catch(e){if(atual()&&n===numero){status.textContent=String(e.message||e);field.value=msg;}}
    finally{if(n===numero)ocupado=false}
   };
-  form.append(select,log,field,send,status);chat.append(form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
+  const intro=E('div','glr-intro');
+  intro.append(E('h2',null,'GLR IA'),E('p',null,'O que vamos fazer hoje?'));
+  if(g)form.append(select);
+  else form.append(E('p','tr-note',ctx.foco?'Conta em foco: '+(ctx.contaNome||'cliente selecionado'):'Visão da carteira'));
+  field.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&window.matchMedia('(pointer:fine)').matches){e.preventDefault();form.requestSubmit();}};
+  form.append(log,field,send,status);chat.append(intro,form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
+  return chat;
+  }
  }};
 })();
