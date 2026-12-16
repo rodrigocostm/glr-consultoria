@@ -606,6 +606,7 @@ window.fazerLogin = async function() {
 
   // Admin GLR — limpa qualquer estado do portal e inicia normalmente
   window._portalConfig = null;
+  window._glrEmailEquipe = data?.session?.user?.email || '';
   await sincronizarDoSupabase();
   window._glrAcessoPronto = true;
   _ocultarLoadingInicial();
@@ -792,6 +793,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Admin GLR — limpa qualquer estado do portal e inicia normalmente
     window._portalConfig = null;
+    window._glrEmailEquipe = userEmail;
     await sincronizarDoSupabase();
     window._glrAcessoPronto = true;
     if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
