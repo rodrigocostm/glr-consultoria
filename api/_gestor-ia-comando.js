@@ -13,9 +13,7 @@ function decidir(input={}) {
   if(!noEscopo(mkt,conta))return {ok:true,piloto:false};
   const sim=(codigo,motivo)=>({ok:true,piloto:true,codigo,motivo});
   const nao=(codigo,motivo)=>({ok:false,piloto:true,codigo,motivo});
-  if(acao==='estoque_espelho')return input.vinculosOk===true
-    ? sim('vinculos_ok','Vínculos do espelho pertencem à Zion.')
-    : nao('estoque_vinculo','Espelho automático sem vínculo integral confirmado para a Zion.');
+  if(acao==='estoque_espelho')return nao('estoque_revisao_humana','Ajuste de estoque da Zion exige confirmação humana.');
   const isPromo=acao==='promocao_rascunho';
   if(!isPromo && !['orcamento','roas','pausar','retomar'].includes(acao))
     return nao('acao_nao_mapeada','Tipo de ação automática não reconhecido no piloto.');
