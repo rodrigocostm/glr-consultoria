@@ -359,20 +359,31 @@ async function _dashBuscarVendasPorDia() {
 }
 
 // ── Atualização automática (sem clicar) ─────────────────────────────────────
-// Roda ao abrir o Dashboard, a cada minuto enquanto ele está aberto e quando o
-// servidor termina uma rodada de sincronização (aviso em tempo real). Lojas da
-// base são instantâneas; as que ainda dependem da API são refeitas no máximo a
-// cada 10 min. Controle por horário da última tentativa (não pela idade do
-// cache) para nunca entrar em laço de redesenho.
+// A conversa usa só os dados locais. Leituras remotas ficam na aba Indicadores.
+const _dashJanela = 15 * 60e3;
+function _dashVisivel(){
+  return Router.currentPage==='dashboard' && !document.hidden && !document.getElementById('dash-indicadores')?.hidden;
+}
+function _dashMontarClientes(){
+  const el=document.getElementById('dash-clientes');
+  if(!el || el.dataset.montado || !window.GLRDashClientes)return;
+  el.dataset.montado='1';
+  window.GLRDashClientes.montar(el);
+}
 async function _dashAutoAtualizar(motivo) {
-  if (Router.currentPage !== 'dashboard' || window._dashAtualizando || window._dashBuscandoVendasDia) return;
-  if (window._dashAutoDesligado && motivo === 'timer') return;
-  const agora = Date.now();
+  if(_dashVisivel()) _dashMontarClientes();
+  if (!_dashVisivel() || window._dashAtualizando || window._dashBuscandoVendasDia) return;
+  if (window._dashAutoDesligado && motivo !== 'abrir') return;
+  const agora = Date.now(), foco = _dashFoco();
   const vd = _dashVendasDiaCache();
-  const intervaloVD = vd?.lojasAPI ? 10 * 60e3 : 60e3;
-  const ultVD = window._dashUltVDPor = window._dashUltVDPor || {}; // por escopo (cliente em foco ou carteira)
-  const precisaVD = motivo === 'base' || !vd || agora - (ultVD[_dashFoco()] || 0) >= intervaloVD;
-  const precisaExec = motivo === 'base' || agora - (window._dashUltExec || 0) >= 5 * 60e3;
+  const ultVD = window._dashUltVDPor ||= {};
+  const idade = t => agora - (new Date(t || 0).getTime() || 0);
+  const base = window._dashNovaBase || 0;
+  const precisa = (hora,tentativa) => (!tentativa || agora-tentativa>=60000) &&
+    (idade(hora)>=_dashJanela || (base && idade(hora)>agora-base));
+  const precisaVD = precisa(vd?.atualizadoEm,ultVD[foco]);
+  const precisaExec = precisa(_dashAnalyticsCache()?.atualizadoEm,window._dashUltExec);
+  _dashCarregarHoje(foco);
   if (!precisaVD && !precisaExec) return;
   window._dashAtualizando = true;
   try {
@@ -382,17 +393,21 @@ async function _dashAutoAtualizar(motivo) {
     }
   } catch(e) { console.warn('[Dashboard] atualização automática (painel):', e.message); }
   window._dashAtualizando = false;
-  if (precisaVD) { ultVD[_dashFoco()] = agora; await _dashBuscarVendasPorDia(); }
+  if (precisaVD && _dashVisivel() && foco===_dashFoco()) { ultVD[foco] = agora; await _dashBuscarVendasPorDia(); }
   else if (Router.currentPage === 'dashboard') Router.resolve();
 }
 if (!window._dashOuvindoBase) {
   window._dashOuvindoBase = true;
-  window.addEventListener('glr-base-atualizada', () => _dashAutoAtualizar('base'));
+  window.addEventListener('glr-base-atualizada', () => {
+    window._dashNovaBase=Date.now();
+    _dashAutoAtualizar('base');
+  });
+  window.addEventListener('glr-mostrar-indicadores', () => _dashAutoAtualizar('abrir'));
 }
 
 // Faturamento de hoje — o mesmo número do destaque do Vendômetro (window.GLRVendometro.hoje,
 // js/pages-vendometro.js): pedidos válidos das contas vinculadas, do cliente em foco ou da
-// carteira toda. Guarda por escopo e relê no máximo a cada minuto.
+// carteira toda. Guarda por escopo e reutiliza o valor por até 15 minutos.
 function _dashHojeHtml(r, foco) {
   const R$ = v => 'R$ ' + (v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const quem = foco ? 'deste cliente' : 'da carteira GLR';
@@ -409,7 +424,7 @@ async function _dashCarregarHoje(foco) {
   const pinta = () => { const el = document.getElementById('dash-hoje'); if (el && el.dataset.foco === foco && (foco || GLR.chaveClientesForaDosTotais()) === chave) el.innerHTML = _dashHojeHtml(cache[chave], foco) + _dashHojeLink; };
   pinta();
   const r = cache[chave];
-  if (!window.GLRVendometro || typeof _sb === 'undefined' || (r && !r.erro && r.dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) && Date.now() - r.em < 60e3)) return;
+  if (!window.GLRVendometro || typeof _sb === 'undefined' || (r && !r.erro && r.dia === new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10) && Date.now() - r.em < _dashJanela && r.em >= (window._dashNovaBase||0))) return;
   if (window._dashHojeBuscando?.[chave]) return;
   (window._dashHojeBuscando = window._dashHojeBuscando || {})[chave] = true;
   try { cache[chave] = await window.GLRVendometro.hoje(foco); }
@@ -571,7 +586,7 @@ Router.register('dashboard', (params, el) => {
         <div class="dx-sub" id="dash-status-txt">${atualizadoTxt}</div>
       </div>
       <div class="dx-acoes">
-        <label class="dx-toggle" title="Atualiza sozinho quando o servidor sincroniza novas vendas (a cada 15 min) e a cada minuto enquanto o Dashboard está aberto">
+        <label class="dx-toggle" title="Atualiza sozinho quando o servidor sincroniza novas vendas (a cada 15 min) com Indicadores aberto">
           <input type="checkbox" id="dash-auto-refresh" ${window._dashAutoDesligado ? '' : 'checked'} onchange="window._dashToggleAutoRefresh(this.checked)">
           <span>Atualização automática</span>
         </label>
@@ -694,8 +709,8 @@ Router.register('dashboard', (params, el) => {
 `;
   const elOraculo = document.getElementById('dash-oraculo');
   if (elOraculo && !window._portalConfig && window._glrAcessoPronto === true) window.GLROraculo?.montar(elOraculo, { foco, clientes: clientes.length, atencao: risco + queda, pendentes: tarefasPendentes, tarefas: tarefasEscopo, contaNome: clienteFoco?.nome, faturado: faturamentoAtual });
-  window.GLRDashClientes?.montar(document.getElementById('dash-clientes'));
-  _dashCarregarHoje(foco);
+  if (_dashVisivel()) _dashMontarClientes();
+
 
 
   window._dashFiltrarCarteira = q => {
@@ -916,6 +931,8 @@ function _dashAplicarFlash() {
 // já vem toda montada, window._analyticsBuscarExec já existe desde o load) e
 // depois a busca de Vendas por Dia & Comissão GLR — sem precisar trocar de aba.
 async function _dashAtualizarTudo() {
+  window._dashHojeCache = {};
+  _dashCarregarHoje(_dashFoco());
   if (window._dashAtualizando) return;
   window._dashAtualizando = true;
   const btn = document.getElementById('btn-dash-atualizar');

@@ -135,6 +135,7 @@
         numeros.tabIndex=0;
       }
       root.dataset.timAba=id;
+      if(gravar&&id==='indicadores')window.dispatchEvent(new Event('glr-mostrar-indicadores'));
       for(const [nome] of abas){const ligado=nome===id;if(paineis[nome])paineis[nome].hidden=!ligado;
         botoes[nome].setAttribute('aria-selected',String(ligado));botoes[nome].tabIndex=ligado?0:-1;}
       if(gravar){
@@ -161,27 +162,44 @@
     palco.append(montarPalco(central,id=>{abrir('conversa',true);}));
     trilho.classList.add('tim-dock');
     const recursos=E('details','glr-recursos');
-    recursos.append(E('summary',null,'Ferramentas e exemplos do Tim'),palco);
+    recursos.append(E('summary',null,'Ferramentas e exemplos'),palco);
     paineis.conversa.classList.add('glr-central');
-    root.append(trilho,paineis.conversa,paineis.execucao,paineis.resultados,recursos);
+    root.append(trilho);
+    const historyBtn=btn('◷  Histórico',()=>window.GLRPainelIA?.abrir('chat'));
+    historyBtn.className='glr-history';
+    root.append(historyBtn,paineis.conversa,paineis.execucao,paineis.resultados);
     style.textContent+=`
-    .tr-ia .glr-recursos summary{cursor:pointer;padding:12px;font-weight:500}
-    .tr-ia .tim-pane.glr-central{background:var(--bg-card,#fff);color:var(--text,#171725);box-shadow:none;border:none;padding:clamp(10px,3vw,40px) 0}
-    .tr-ia .glr-central .ora-chatbox{max-width:780px;margin:auto;width:100%;box-sizing:border-box}
-    .tr-ia .glr-central .glr-intro{text-align:center;padding:3vh 0}
-    .glr-intro:before{content:'';display:block;margin:0 auto 20px;width:clamp(68px,11vh,110px);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 32% 22%,white,transparent 36%),radial-gradient(ellipse at 75% 74%,#94eaff,transparent 50%),linear-gradient(145deg,#b2bcff,#7953fa 52%,#dabaff);box-shadow:0 12px 36px #754fff30}
-    .tr-ia .glr-central .glr-intro h2{font-size:clamp(24px,3vw,38px);color:inherit;letter-spacing:-.03em;text-transform:none}
-    .tr-ia .glr-central .glr-intro p,.tr-ia .glr-central .tr-note{color:var(--text-muted,#68687a)}
-    .tr-ia .glr-central:has(.tr-msg) .glr-intro{display:none}
-    .tr-ia .glr-central .tr-chat{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-    .tr-ia .glr-central .tr-chat :is(select,textarea){width:100%;box-sizing:border-box;min-width:0;background:var(--bg-card,#fff);color:inherit;border:1px solid var(--border,#ddd);font-size:16px}
-    .tr-ia .glr-central .tr-chat textarea{border-color:#9073ff88;box-shadow:0 4px 20px #6747fa12;min-height:78px;border-radius:16px;padding:16px}
-    .tr-ia .glr-central .tr-chat>.btn{justify-self:end}
-    .tr-ia .glr-central .tr-msg{background:#755aff12;color:inherit;overflow-wrap:anywhere;white-space:pre-wrap}
-    `;
+#dash-oraculo .tr-ia{--paper:#10192b;--ink:#f4f6ff;--soft:#c4cbe1;--violet:#b09aff;position:relative;gap:0;min-width:0;max-width:none}
+body.light #dash-oraculo .tr-ia{--paper:white;--ink:#0c182b;--soft:#46556a;--violet:#6734e4}
+body.light :is(.page.dash-oraculo-theme,#dash-aba-conteudo,#dash-oraculo):has(.tr-ia[data-tim-aba="conversa"]){background:white!important;box-shadow:0 0 0 100vmax white;clip-path:inset(0 -100vmax)}
+#dash-oraculo .tr-ia .tim-dock{display:flex;flex-wrap:nowrap;justify-content:center;gap:clamp(0px,2vw,32px);width:100%;border:0;padding:0;background:none!important;box-shadow:none}
+#dash-oraculo .tim-dock button[data-tim-porta]{flex:0 1 auto;min-width:0;min-height:48px;font-size:clamp(11px,1.1vw,15px);border:0;border-radius:0;background:none!important;color:var(--ink);box-shadow:none;padding:0 clamp(3px,1vw,18px);border-bottom:2px solid transparent}
+#dash-oraculo .tim-dock button[aria-selected=true]{color:var(--violet);border-bottom-color:currentColor}
+#dash-oraculo #tim-painel-conversa,#dash-oraculo .glr-central .ora-chatbox{background:var(--paper)!important;color:var(--ink)!important;box-shadow:none!important;border:0!important;padding:0;border-radius:0;min-width:0}
+#dash-oraculo .glr-central .ora-chatbox{width:min(100%,1080px);margin:auto;box-sizing:border-box}
+#dash-oraculo .glr-intro{text-align:center;padding:clamp(26px,7vh,75px) 0 clamp(28px,6vh,58px)}
+#dash-oraculo .glr-intro:before{content:'';display:block;width:clamp(88px,16vh,145px);aspect-ratio:1;border-radius:50%;margin:0 auto 26px;box-shadow:0 18px 32px #754fff30,inset 0 0 12px #ffffffaa;background:radial-gradient(ellipse at 30% 20%,white,transparent 35%),radial-gradient(ellipse at 85% 80%,#86efff,transparent 50%),radial-gradient(ellipse at 35% -20%,#d5caff 40%,#9062fa 48%,transparent 50%),linear-gradient(145deg,#afaaff,#8943fa 48%,#dcbaff 60%,#695afc)}
+#dash-oraculo .glr-intro h2{color:var(--ink)!important;font-size:clamp(28px,3vw,52px);font-weight:750;text-transform:none;line-height:1.2;letter-spacing:-.035em}
+#dash-oraculo .glr-intro p{font-size:clamp(17px,1.5vw,26px);margin-top:10px;color:var(--ink)}
+#dash-oraculo .glr-central:has(.tr-msg) .glr-intro,#dash-oraculo .tr-note:empty{display:none}
+#dash-oraculo .glr-central .tr-chat{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#dash-oraculo .glr-input{display:flex;align-items:center;border:1px solid #ab8afaaa;border-radius:20px;padding:12px 18px;box-shadow:0 8px 24px #6747fa12}
+#dash-oraculo .glr-input:focus-within{border-color:var(--violet)}
+#dash-oraculo .glr-input textarea{resize:none;box-sizing:border-box;min-width:0;flex:1;background:transparent!important;border:0!important;box-shadow:none!important;outline:none;padding:10px 6px;font:inherit;font-size:clamp(16px,1.1vw,20px);line-height:1.5;min-height:46px;height:50px;max-height:180px;color:var(--ink)!important}
+#dash-oraculo .glr-input textarea::placeholder{color:var(--soft);opacity:1}
+#dash-oraculo .glr-input button{border:0;background:linear-gradient(135deg,#6236f8,#942df6)!important;color:white;flex:0 0 46px;height:46px;border-radius:50%;padding:0;font-size:25px;cursor:pointer}
+#dash-oraculo .glr-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+#dash-oraculo .glr-foot select,#dash-oraculo .glr-foot .tr-note,#dash-oraculo .glr-recursos summary,#dash-oraculo .glr-history{color:var(--soft)!important;background:transparent!important;border:0;box-shadow:none;font-size:14px;padding:8px 0;margin:0;cursor:pointer}
+#dash-oraculo .glr-foot select{width:auto;max-width:100%}
+#dash-oraculo .glr-foot option{background:var(--paper)}
+#dash-oraculo .glr-history{position:absolute;right:16px;top:9px}
+#dash-oraculo .glr-central .tr-msg{color:var(--ink);background:#755aff12;overflow-wrap:anywhere;white-space:pre-wrap}
+#dash-oraculo .glr-recursos[open]{width:100%}
+@media(max-width:880px){#dash-oraculo .glr-history{position:static;justify-self:end;padding:4px;font-size:13px}#dash-oraculo .tim-tabs.tim-dock{gap:0;justify-content:space-evenly}#dash-oraculo .glr-input{padding:6px 9px}#dash-oraculo .glr-foot select{font-size:16px}#dash-oraculo .glr-input textarea{height:68px}}
+`;
     atualizarAbaAtiva=()=>abrir(abaURL());
     atualizarAbaAtiva();
-    return {conversa:paineis.conversa,vivo,irPara:id=>{abrir(id,true);botoes[id].focus();}};
+    return {recursos,conversa:paineis.conversa,vivo,irPara:id=>{abrir(id,true);botoes[id].focus();}};
   }
   const addRevisao=(el,tabs)=>{
     if(String(ctx.foco||'')!=='11'||!tabs.vivo()||!window.GLRTimRevisao)return;
@@ -194,8 +212,7 @@
     const valores=[['Faturamento do mês',ctx.faturado>0?brl.format(ctx.faturado):'—']];
     for(const [rot,n] of valores){const t=E('div','tr-stat');t.append(E('b',null,n),E('span','tr-mini',rot));board.append(t);}
     x.append(board);root.append(x);const tabs=instalarAbas();
-    const chat=montarChat(tabs,[]);
-    chat.append(btn('Abrir histórico de conversas',()=>window.GLRPainelIA?.abrir('chat')));
+    montarChat(tabs,[]);
     return;
   }
   const rec=recorte(g,GLR.clientes||[],[],c=>GLR.clienteInativo?.(c)===true);
@@ -210,7 +227,10 @@
   if(cs.length===1)select.value=String(cs[0].id);
   let conv=null,numero=0,ocupado=false;const atual=()=>root.isConnected&&!window._portalConfig&&Router.currentPage==='dashboard';
   select.onchange=()=>{numero++;conv=null;ocupado=false;log.replaceChildren();status.textContent='';};
-  const send=btn('Enviar',()=>form.requestSubmit(),true);
+  const send=btn('↑',()=>form.requestSubmit(),true);
+  send.setAttribute('aria-label','Enviar mensagem');
+  field.rows=1;
+  field.oninput=()=>{field.style.height='auto';field.style.height=Math.min(180,field.scrollHeight)+'px';};
   form.onsubmit=async ev=>{
    ev.preventDefault();const cliente=cs.find(c=>String(c.id)===select.value),msg=field.value.trim();if((g&&!cliente)||!msg||ocupado||!atual()){if(g&&!cliente)status.textContent='Selecione um cliente para começar.';return;}
    const n=++numero;ocupado=true;field.value='';log.append(E('p','tr-msg','Você: '+msg));status.textContent='Consultando as ferramentas deste cliente…';
@@ -222,11 +242,16 @@
    finally{if(n===numero)ocupado=false}
   };
   const intro=E('div','glr-intro');
-  intro.append(E('h2',null,'GLR IA'),E('p',null,'O que vamos fazer hoje?'));
-  if(g)form.append(select);
-  else form.append(E('p','tr-note',ctx.foco?'Conta em foco: '+(ctx.contaNome||'cliente selecionado'):'Visão da carteira'));
+  const hora=new Date().getHours();
+  const nome=String(g?.nome||document.querySelector('.user-info strong')?.textContent||'').trim().split(/\s+/)[0];
+  const saudacao=(hora<12?'Bom dia':hora<18?'Boa tarde':'Boa noite')+(/^[\p{L}'-]+$/u.test(nome)?', '+nome:'')+'.';
+  intro.append(E('h2',null,saudacao),E('p',null,'O que vamos fazer hoje?'));
+  const foot=E("div","glr-foot"),input=E("div","glr-input");input.append(field,send);
+  if(g)foot.append(select);
+  else foot.append(E('p','tr-note',ctx.foco?(ctx.contaNome||'Cliente selecionado'):'Todos os clientes'));
+  foot.append(tabs.recursos);
   field.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&window.matchMedia('(pointer:fine)').matches){e.preventDefault();form.requestSubmit();}};
-  form.append(log,field,send,status);chat.append(intro,form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
+  form.append(log,input,foot,status);chat.append(intro,form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
   return chat;
   }
  }};
