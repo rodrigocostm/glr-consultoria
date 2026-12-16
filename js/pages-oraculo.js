@@ -133,7 +133,7 @@
   const topo=bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e diga qual resultado você quer.');
   root.append(topo);const tabs=instalarAbas();
   const chat=panel('Dê a direção para o Tim','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
-  log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Ex.: o que está segurando o lucro desta conta?';field.maxLength=1200;
+  log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Ex.: coloca 10% de desconto no produto mais vendido da Shopee';field.maxLength=1200;
   let op=E('option',null,'Selecione um cliente da sua carteira');op.value='';select.append(op);
   for(const c of [...cs].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'))){let o=E('option',null,c.nome);o.value=String(c.id);select.append(o)}
   if(cs.length===1)select.value=String(cs[0].id);
@@ -146,7 +146,7 @@
    try{const r=await window.glrApiFetch('/api/chat-central',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'enviar',fundo:false,escopo_turno:true,cliente_id:String(cliente.id),conversa_id:conv,mensagem:msg})});
     const j=await r.json();if(!atual()||n!==numero)return;
     if(!r.ok||!j.resposta)throw Error(j.error||'Resposta não recebida.');
-    conv=j.conversa_id||null;log.append(E('p','tr-msg',j.resposta));status.textContent='';
+    conv=j.conversa_id||null;log.append(E('p','tr-msg',j.resposta));if(j.execucoes?.length&&window.GLRTimExec)window.GLRTimExec.montar(log,j.execucoes);status.textContent='';
    }catch(e){if(atual()&&n===numero){status.textContent=String(e.message||e);field.value=msg;}}
    finally{if(n===numero)ocupado=false}
   };

@@ -1,0 +1,96 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const tim = require('../api/_tim-execucao');
+
+const carteira = [{ id: '11', nome: 'Zion', lojas: [{ marketplace: 'shopee', conta_id: '1784778033', nome: 'Zion Shopee' }, { marketplace: 'ml', conta_id: '3295870160', nome: 'Zion ML' }] },
+  { id: '12', nome: 'Outro', lojas: [{ marketplace: 'ml', conta_id: '999', nome: 'Outro ML' }] }];
+
+function banco(sinais = {}) {
+  const linhas = new Map();
+  return {
+    linhas,
+    sbSelect: async (tabela, qs) => {
+      if (/recurso=eq\.sinais/.test(qs)) return [{ cursor: { itens: sinais } }];
+      const k = decodeURIComponent(qs.match(/conta_id=eq\.([^&]+)/)[1]);
+      return linhas.has(k) ? [{ cursor: linhas.get(k) }] : [];
+    },
+    sbUpsert: async (tabela, rows) => { for (const r of rows) linhas.set(r.conta_id, JSON.parse(JSON.stringify(r.cursor))); },
+    sbPatch: async (tabela, qs, body) => {
+      const k = decodeURIComponent(qs.match(/conta_id=eq\.([^&]+)/)[1]);
+      if (linhas.get(k)?.status !== 'pendente') return [];
+      linhas.set(k, body.cursor); return [body.cursor];
+    },
+  };
+}
+const itemML = { id: 'MLB1234567890', seller_id: 3295870160, price: 100, status: 'active', available_quantity: 5, title: 'Mesa' };
+
+test('ML: prepara desconto próprio sem chamar escrita e executa só no confirmar', async () => {
+  const chamadas = [];
+  let promos = [];
+  const t = async (a, q) => {
+    chamadas.push(a);
+    if (a === 'get_item') return { data: itemML };
+    if (a === 'ml_item_promotions') return { data: promos };
+    if (a === 'ml_add_promotion_items') { promos = [{ type: 'PRICE_DISCOUNT', status: 'started', price: q.deal_price }]; return { results: [{ id: 'MLB1234567890' }] }; }
+    throw new Error('inesperado ' + a);
+  };
+  const db = banco({ MLB1234567890: { p: 100, c: 50, m: 30 } });
+  const S = { carteira, foco: carteira[0], tiops: t, uid: 'u1', usuario: 'a@glr', ...db };
+  const r = await tim.EXEC.preparar_promocao(S, { conta_id: '3295870160', item_id: 'MLB1234567890', promotion_type: 'PRICE_DISCOUNT', desconto_pct: 10 });
+  assert.equal(r.ok, true);
+  assert.ok(!chamadas.includes('ml_add_promotion_items'));
+  assert.equal(S.execucoes.length, 1);
+  const id = S.execucoes[0].id;
+  assert.match(S.execucoes[0].linhas.join(' '), /R\$ 100,00 → R\$ 90,00/);
+  const reg = [];
+  const out = await tim.executar({ t, ...db, registrar: async x => reg.push(tim.logDe(x)) }, 'u1', id);
+  assert.equal(out.ok, true, out.texto);
+  assert.equal(reg.length, 1);
+  assert.equal(reg[0].resultado, 'executado');
+  // segundo clique não executa de novo
+  const de_novo = await tim.executar({ t, ...db }, 'u1', id);
+  assert.equal(de_novo.status, 409);
+  assert.equal(chamadas.filter(a => a === 'ml_add_promotion_items').length, 1);
+});
+
+test('bloqueia desconto que derruba a margem abaixo do piso', async () => {
+  const t = async a => a === 'get_item' ? { data: itemML } : { data: [] };
+  const db = banco({ MLB1234567890: { p: 100, c: 70, m: 12 } });
+  const S = { carteira, foco: carteira[0], tiops: t, uid: 'u1', ...db };
+  await assert.rejects(tim.EXEC.preparar_promocao(S, { conta_id: '3295870160', item_id: 'MLB1234567890', desconto_pct: 10 }), /piso de 8%/);
+});
+
+test('recusa loja de outro cliente e execução de outra pessoa', async () => {
+  const db = banco();
+  const S = { carteira, foco: carteira[0], tiops: async () => ({}), uid: 'u1', ...db };
+  await assert.rejects(tim.EXEC.preparar_promocao(S, { conta_id: '999', item_id: 'MLB1234567890', desconto_pct: 5 }), /não é do cliente/);
+  const t = async a => a === 'get_item' ? { data: itemML } : { data: [] };
+  const S2 = { carteira, foco: carteira[0], tiops: t, uid: 'u1', ...db };
+  await tim.EXEC.preparar_promocao(S2, { conta_id: '3295870160', item_id: 'MLB1234567890', desconto_pct: 5 });
+  const out = await tim.executar({ t, ...db }, 'u2', S2.execucoes[0].id);
+  assert.equal(out.status, 404);
+});
+
+test('margemApos: lucro cai pelo que o preço caiu', () => {
+  assert.equal(tim.margemApos({ preco: 100, custo: 50, margem: 30 }, 100, 90), 22.2);
+  assert.equal(tim.margemApos({ preco: 100, custo: 0, margem: 30 }, 100, 90), null);
+});
+
+test('Shopee: prepara inclusão em desconto existente com todas as variações', async () => {
+  const fim = Math.floor(Date.now() / 1000) + 86400;
+  const t = async (a) => {
+    if (a === 'shopee_get_items_batch') return { data: { response: { item_list: [{ item_id: 555, item_status: 'NORMAL', has_model: true, item_name: 'Cadeira' }] } } };
+    if (a === 'shopee_get_models') return { data: { response: { model: [{ model_id: 1, model_name: 'Preta', price_info: [{ original_price: 200, current_price: 200 }] }, { model_id: 2, model_name: 'Branca', price_info: [{ original_price: 220, current_price: 220 }] }] } } };
+    if (a === 'shopee_get_discount_list') return { data: { response: { discount_list: [{ discount_id: 77, discount_name: 'Dezembro', start_time: fim - 2 * 86400, end_time: fim }] } } };
+    throw new Error(a);
+  };
+  const db = banco();
+  const S = { carteira, foco: carteira[0], tiops: t, uid: 'u1', ...db };
+  const r = await tim.EXEC.preparar_promocao(S, { conta_id: '1784778033', item_id: '555', desconto_pct: 10, discount_id: '77' });
+  assert.equal(r.ok, true);
+  const salvo = [...db.linhas.values()][0];
+  assert.equal(salvo.tipo, 'shopee_desconto_existente');
+  assert.deepEqual(salvo.exec.modelos.map(m => m.preco_centavos), [18000, 19800]);
+  assert.equal(salvo.exec.discount_id, 77);
+});
