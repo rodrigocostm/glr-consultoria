@@ -293,6 +293,12 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     if (d.experimento?.requer_aprovacao) return { ok: false, motivo: 'Piloto de escala: revisão e aplicação pelo gestor.' };
     if (opc.simular || (!admanA && escritaML === false)) return { ok: false };
     if (admanA && admanA.feitasHoje >= admanA.maxDia) return { ok: false, motivo: `Já apliquei ${admanA.maxDia} ações hoje nesta conta (limite diário).` };
+    if (h.decidirGestorIA) {
+      const acao = ({roas_target:'roas', orcamento:'orcamento', pausar:'pausar', retirar_produto:'pausar'})[d.acao] || d.acao;
+      const v = await h.decidirGestorIA({ mkt:'ml',conta:contaId,acao,alvo:d.campaign_id||d.item_ids?.[0],
+        de:d.de,para:d.para,itens:d.item_ids,teto:cfg.teto_tacos||cfg.meta_acos });
+      if(!v.ok)return { ok:false,motivo:'Gestor IA: '+v.motivo };
+    }
     const r = await aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey, adman: admanA });
     if (r.ok && admanA) admanA.feitasHoje++;
     if (r.ok) escritaML = true; else if (r.bloqueado) escritaML = false;
