@@ -34,7 +34,8 @@ if ('IntersectionObserver' in window) {
   const reject = document.getElementById('marketing-reject');
   const accept = document.getElementById('marketing-accept');
   if (!panel || !settings || !reject || !accept) return;
-  const key = 'glr-metodo-marketing-v1';
+  const key = 'glr-metodo-marketing-v2';
+  const previousKey = 'glr-metodo-marketing-v1';
   const sixMonths = 180*24*60*60*1000;
   let sent = false;
   let reopened = false;
@@ -48,22 +49,24 @@ if ('IntersectionObserver' in window) {
     // Keep attribution for a Meta ad click without sending arbitrary query
     // strings, such as an email or a referral from another part of the site.
     if (clickId && /^[a-zA-Z0-9._-]{1,512}$/.test(clickId)) landing.searchParams.set('fbclid',clickId);
-    const url = new URL('https://www.facebook.com/tr');
-    url.search = new URLSearchParams({ id:'441794228714622', ev:'PageView', dl:landing.href, ts:String(Date.now()) });
-    const pixel = document.createElement('img');
-    pixel.hidden = true;
-    pixel.className = 'marketing-pixel';
-    pixel.alt = '';
-    pixel.width = 1;
-    pixel.height = 1;
-    pixel.referrerPolicy = 'no-referrer';
-    pixel.src = url.href;
-    document.body.append(pixel);
+    for (const id of ['441794228714622', '2174419826382576']) {
+      const url = new URL('https://www.facebook.com/tr');
+      url.search = new URLSearchParams({ id, ev:'PageView', dl:landing.href, ts:String(Date.now()) });
+      const pixel = document.createElement('img');
+      pixel.hidden = true;
+      pixel.className = 'marketing-pixel';
+      pixel.alt = '';
+      pixel.width = 1;
+      pixel.height = 1;
+      pixel.referrerPolicy = 'no-referrer';
+      pixel.src = url.href;
+      document.body.append(pixel);
+    }
   }
 
-  function readChoice() {
+  function readChoice(storageKey) {
     try {
-      const value = JSON.parse(localStorage.getItem(key));
+      const value = JSON.parse(localStorage.getItem(storageKey));
       const age = Date.now()-value?.at;
       if (age>=0 && age<sixMonths && ['accepted','rejected'].includes(value?.choice)) return value.choice;
     } catch (_) { /* Storage can be unavailable; opt-in is off by default. */ }
@@ -91,7 +94,8 @@ if ('IntersectionObserver' in window) {
     reject.focus();
   });
   settings.hidden = false;
-  const choice = readChoice();
+  // Keep a prior opt-out, but ask again before sending to the new pixel.
+  const choice = readChoice(key) ?? (readChoice(previousKey) === 'rejected' ? 'rejected' : null);
   display(choice === null);
   if (choice === 'accepted') sendPageView();
 })();
