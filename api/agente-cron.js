@@ -53,6 +53,12 @@ const relatorio = require('./_relatorio');
 // Piloto em R$ de lucro (por cliente, liga por etapa em glr_storage 'glr_piloto_lucro')
 const pilotoLucro = require('./_piloto-lucro');
 const comandoZion = require('./_gestor-ia-comando');
+const resultadoZion = require('./_gestor-ia-resultado');
+async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
+  if(String(shopId)!==resultadoZion.ZION) return d;
+  const confirmacao_execucao=await resultadoZion.conferir(mcpCall,mcApiKey,shopId,{campo,valor,campanha:String(d.campaign_id||'')});
+  return { ...d, confirmacao_execucao };
+}
 const fiscalZion = () => comandoZion.criarFiscal({ sbSelect, sbInsert, lerSinais });
 async function lerSinais(mkt, conta) {
   const rows = await sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=in.(sinais,promocoes,reputacao,qualidade)&select=recurso,cursor`).catch(() => []);
@@ -576,6 +582,21 @@ module.exports = async function handler(req, res) {
         });
       }
     }
+  }
+
+  // Confere na Shopee um ajuste que já foi registrado; nunca aplica ou altera registros.
+  if(req.query?.rodada === 'gestor-ia-conferir') {
+    res.setHeader('Cache-Control','no-store');
+    if(req.method !== 'GET') return res.status(405).json({ error:'Use leitura GET.' });
+    const id=String(req.query?.registro || '');
+    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) return res.status(400).json({ error:'Registro inválido.' });
+    try {
+      const [l]=await sbSelect('glr_agente_log', `id=eq.${id}&conta_id=eq.${resultadoZion.ZION}&tipo=eq.decisao&resultado=eq.executado&origem=eq.cron&select=titulo,dados&limit=1`);
+      const alvo=resultadoZion.esperado(l);
+      if(!alvo) return res.status(404).json({ error:'Ação de Ads da Zion não encontrada para conferência.' });
+      const confirmacao=await resultadoZion.conferir(mcpCall,mcApiKey,resultadoZion.ZION,alvo);
+      return res.status(200).json({ ok:true,confirmacao });
+    }catch(_){return res.status(503).json({error:'Não consegui consultar a Shopee agora.'});}
   }
 
   // ?rodada=sombra — mede agora as sugestões não aplicadas de todas as contas Shopee ativas (só lê campanha)
@@ -1316,7 +1337,8 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
     if (!(await passaGestor('pausar', campaignId))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_pause_campaign', { shopId, campaign_id: Number(campaignId) });
-      await logar('decisao', `Campanha pausada — ${nome}`, explicacao, dados, 'executado');
+      const logConfirmado = await anexarConfirmacaoZion(mcApiKey, shopId, dados, 'status', 'paused');
+      await logar('decisao', `Campanha pausada — ${nome}`, explicacao, logConfirmado, 'executado');
       decisoes.push(nome);
     } catch (e) {
       await logar('decisao', `Falha ao pausar — ${nome}`, `Tentei pausar por: ${explicacao} — mas deu erro: ${e.message}`, dados, 'erro');
@@ -1365,7 +1387,8 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
           reference_id: `glr-agente-${Date.now()}-${campaignId}`,
         },
       });
-      await logar('decisao', `Orçamento ajustado — ${nome}`, explicacao, dados, 'executado');
+      const logConfirmado = await anexarConfirmacaoZion(mcApiKey, shopId, dados, 'orcamento', novoBudget);
+      await logar('decisao', `Orçamento ajustado — ${nome}`, explicacao, logConfirmado, 'executado');
       decisoes.push(nome);
     } catch (e) {
       await logar('decisao', `Falha ao ajustar orçamento — ${nome}`, `Tentei ajustar por: ${explicacao} — mas deu erro: ${e.message}`, dados, 'erro');
@@ -1391,7 +1414,8 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
     if (!(await passaGestor('roas', campaignId, dadosBase?.roas_de, novoRoasTarget))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_roi_target', { shopId, campaign_id: Number(campaignId), roas_target: novoRoasTarget });
-      await logar('decisao', `Meta de ROAS ajustada — ${nome}`, explicacao, dados, 'executado');
+      const logConfirmado = await anexarConfirmacaoZion(mcApiKey, shopId, dados, 'roas', novoRoasTarget);
+      await logar('decisao', `Meta de ROAS ajustada — ${nome}`, explicacao, logConfirmado, 'executado');
       decisoes.push(nome); roasMexidoAgora.add(String(campaignId));
     } catch (e) {
       await logar('decisao', `Falha ao ajustar meta de ROAS — ${nome}`, `Tentei ajustar por: ${explicacao} — mas deu erro: ${e.message}`, dados, 'erro');
@@ -1660,7 +1684,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
           const nomeP = settings.ad_name?.slice(0, 70) || `Campanha ${c.campaign_id}`;
           try {
             await mcpCall(mcApiKey, 'shopee_ads_resume_campaign', { shopId, campaign_id: Number(c.campaign_id) });
-            await logar('decisao', `Campanha reativada — ${nomeP} (estoque voltou)`, `O agente tinha pausado esta campanha porque "${av.nome}" estava sem estoque. O estoque voltou (${av.estoque ?? '?'} un.), então ela voltou a rodar com as mesmas configurações.`, { campaign_id: Number(c.campaign_id), estoque_voltou: true, estoque: av.estoque, colaboracao: { de: 'estoque', produto: av.nome } }, 'executado');
+            await logar('decisao', `Campanha reativada — ${nomeP} (estoque voltou)`, `O agente tinha pausado esta campanha porque "${av.nome}" estava sem estoque. O estoque voltou (${av.estoque ?? '?'} un.), então ela voltou a rodar com as mesmas configurações.`, await anexarConfirmacaoZion(mcApiKey, shopId, { campaign_id: Number(c.campaign_id), estoque_voltou: true, estoque: av.estoque, colaboracao: { de: 'estoque', produto: av.nome } }, 'status', 'ongoing'), 'executado');
             decisoes.push(nomeP);
           } catch (e) { await logar('decisao', `Falha ao reativar — ${nomeP}`, `O estoque de "${av.nome}" voltou, mas a Shopee recusou reativar: ${e.message}`, { campaign_id: Number(c.campaign_id), estoque_voltou: true }, 'erro'); }
         }
@@ -2276,7 +2300,7 @@ async function processarAcompanhamento(cfg, mcApiKey) {
             if(!gate.ok) continue;
             try {
               await mcpCall(mcApiKey, 'shopee_ads_edit_campaign', { /* Tiops valida também no nível de cima (24/11/2026) */ edit_action: 'change_budget', budget: novo, reference_id: `glr-agente-${Date.now()}-${id}`, shopId, campaign_id: Number(id), params: { campaign_id: Number(id), budget: novo, edit_action: 'change_budget', reference_id: `glr-agente-${Date.now()}-${id}` } });
-              await logar('decisao', `Orçamento ajustado — ${nome}`, explicacao, { campaign_id: Number(id), budget_de: budget, budget_para: novo, gasto_hoje: h.gasto, acos_hoje: acosHoje, rodada: `${hora}h` }, 'executado');
+              await logar('decisao', `Orçamento ajustado — ${nome}`, explicacao, await anexarConfirmacaoZion(mcApiKey, shopId, { campaign_id: Number(id), budget_de: budget, budget_para: novo, gasto_hoje: h.gasto, acos_hoje: acosHoje, rodada: `${hora}h` }, 'orcamento', novo), 'executado');
               decisoes.push(nome);
             } catch (e) {
               await logar('decisao', `Falha ao ajustar orçamento — ${nome}`, `Tentei ajustar por: ${explicacao} — mas deu erro: ${e.message}`, { campaign_id: Number(id) }, 'erro');
