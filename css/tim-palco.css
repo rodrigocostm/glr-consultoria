@@ -91,3 +91,13 @@
 .tr-ia .tim-pane .tr-msg{background:#151e4a;font-size:.95rem;line-height:1.55}
 .tr-ia .tim-pane textarea,.tr-ia .tim-pane select{background:#0b1230;color:#e9efff;border-color:#4b58b0;font-size:.95rem}
 .tr-ia .tim-pane .gi-wrap{width:100%;margin:0;max-width:none}
+/* Conversa no telefone: o palco vira uma faixa, não três painéis empilhados. */
+@media(max-width:670px){
+  .tr-ia[data-tim-aba="conversa"] .tim-palco{grid-template-columns:minmax(0,1fr);padding:8px}
+  .tr-ia[data-tim-aba="conversa"] .tim-palco :is(.tim-col,.tim-base,.tim-chips,.tim-hub){display:none}
+  .tr-ia[data-tim-aba="conversa"] .tim-tela{grid-template-columns:46px minmax(0,1fr);grid-template-areas:"avatar marca" "avatar texto";gap:2px 9px;align-items:center;padding:8px 9px}
+  .tr-ia[data-tim-aba="conversa"] .tim-holo{grid-area:avatar;width:46px;margin:0;animation:none}
+  .tr-ia[data-tim-aba="conversa"] .tim-rotulo{grid-area:marca;font-size:.68rem;padding:0;border:0;background:none}
+  .tr-ia[data-tim-aba="conversa"] .tim-fala{grid-area:texto;position:static;max-width:none;background:none;border:0;padding:0;font-size:.79rem}
+  .tr-ia[data-tim-aba="conversa"] .tim-tabs.tim-dock button{min-height:44px;flex:1 1 42%}
+}

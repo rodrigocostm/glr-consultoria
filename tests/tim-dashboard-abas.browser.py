@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HTML = '''
 <!doctype html><meta charset="utf-8"><meta name=viewport content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/css/tim-central.css">
+<link rel="stylesheet" href="/css/tim-palco.css">
 <div id="page-title"></div><button class="nav-item" data-page="gestor-ia"
   onclick="Router.navigate('gestor-ia')">Gestor de IA</button>
 <main id="page-content"></main>
@@ -73,7 +74,10 @@ with sync_playwright() as p:
         page=page_for(browser,width,'#dashboard')
         expect(page.get_by_role('tab',name='Conversa')).to_have_attribute('aria-selected','true')
         expect(page.get_by_text('Faturamento detalhado')).not_to_be_visible()
-        expect(page.locator('.tim-face')).to_be_visible()
+        expect(page.locator('.tim-holo')).to_be_visible()
+        if width < 670:
+            expect(page.get_by_role('heading',name='Frentes do Tim')).not_to_be_visible()
+            expect(page.get_by_role('button',name='Conversar com Tim',exact=True)).to_be_in_viewport()
         expect(page.get_by_text('Fila da equipe')).to_have_count(0)
         page.get_by_role('tab',name='Indicadores').click()
         expect(page.get_by_text('Faturamento detalhado')).to_be_visible()
