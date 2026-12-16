@@ -145,6 +145,26 @@ Router.register('gestor-ia', (_params, el) => {
       const c=E('div','gi-cell');c.append(E('span','gi-mini',k),E('strong',v==='—'?'gi-missing':'',v==='—'?motivos[k]:v));metricas.append(c);
     }
     placar.append(metricas,origin);
+    const ciclo=section('Ciclo da operação');
+    const recibo=g.cotacao_variacoes;
+    const lotes=Array.isArray((info?.entregas||g.entregas)?.tabelas)?(info?.entregas||g.entregas).tabelas:[];
+    const pendEst=lotes.reduce((n,t)=>n+(t?.estoque?.total||0),0);
+    const pendCus=lotes.reduce((n,t)=>n+(t?.custos?.total||0),0);
+    const textos=[];
+    if(lotes.length)textos.push(['Estoque',pendEst+' itens na fila de reposição. Alterações de saldo dependem de revisão humana.']);
+    if(lotes.length)textos.push(['Custos',pendCus+' anúncios com venda e sem custo. Lista preparada, sem inventar valores.']);
+    const rr=info?.rodada;
+    if(rr?.estado==='concluida'&&rr.decisoes!=null)textos.push(['Ads Shopee',rr.decisoes+' cortes confirmados na última rodada deste comando.']);
+    if(recibo){
+      const estados={sem_candidata:'Não havia promoção própria elegível do Mercado Livre para conferir nessa leitura.',cotacao_indisponivel:'Não foi possível obter uma cotação completa da plataforma.',dados_incompletos:'Nem todas as variações têm dados completos.',margem_insuficiente:'Há variação abaixo de 8%.',margens_conferidas:'Todas as variações cotadas atingiram 8%. Nenhuma publicação foi feita.'};
+      textos.push(['Preço e promoção',recibo.total!=null?recibo.atingem+' de '+recibo.total+' variações bateram o piso. '+estados[recibo.estado]:estados[recibo.estado]]);
+    }
+    if(!textos.length)ciclo.append(E('p','gi-mini gi-note','O próximo ciclo mostrará apenas resultados registrados e entregas prontas.'));
+    else{
+      const lista=E('ul','gi-list');
+      for(const [k,v] of textos){const li=E('li'),a=E('div');a.append(E('strong','',k),E('p','gi-mini',v));li.append(a);lista.append(li);}
+      ciclo.append(lista);
+    }
     const politica=section('Preço e promoção');
     const faixa=info?.preco_promocao;
     politica.append(E('p','gi-mini gi-note',Number.isFinite(faixa?.piso)?'Piso: '+pctOf(faixa.piso)+' antes de Ads, por produto ou variação. Publicação automática bloqueada até confirmar custo, taxas, frete e impostos no preço proposto.':'Regra de preço e promoção indisponível.'));
@@ -162,7 +182,7 @@ Router.register('gestor-ia', (_params, el) => {
     else if(auditoria?.data?.length)auditoriaBox.append(lista(auditoria.data.map(x=>({acao:x.titulo,motivo:x.explicacao+' · '+clock(x.criado_em),loja:x.marketplace==='ml'?'Mercado Livre':'Shopee',natureza:x.decisao==='segurada'?'nao_avancar':'politica_ok'}))));
     else auditoriaBox.append(E('p','gi-mini gi-note','Ainda não houve proposta automática registrada pela política.'));
     const detalhes=E('details','gi-section');detalhes.append(E('summary','','Ver plano, bloqueios e cobertura'),hoje,barreiras,auditoriaBox,cobertura);
-    body.replaceChildren(entregasBox(info?.entregas||g.entregas),placar,politica,comando(info,revisao,n),execucaoBox(exec),detalhes);
+    body.replaceChildren(ciclo,entregasBox(info?.entregas||g.entregas),placar,politica,comando(info,revisao,n),execucaoBox(exec),detalhes);
   }
   async function carregar(){
     if(!atual())return;
