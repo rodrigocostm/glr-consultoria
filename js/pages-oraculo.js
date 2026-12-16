@@ -101,7 +101,7 @@
     const ul=E('ul','tim-caps');for(const [n,m] of CAPACIDADES){const li=E('li');li.append(E('span',null,n),E('em','tim-cap-'+m,m));ul.append(li);}
     cc.append(ul);
     const ce=E('section','tim-card');ce.append(E('h2','tim-card-t','Peça assim'),exemplos);pintarEx();
-    dir.append(cc,ce);
+    dir.append(ce,cc);
     frag.append(esq,centro,dir);
     return frag;
   }
@@ -135,9 +135,16 @@
         numeros.tabIndex=0;
       }
       root.dataset.timAba=id;
-      if(gravar&&id==='indicadores')window.dispatchEvent(new Event('glr-mostrar-indicadores'));
+
       for(const [nome] of abas){const ligado=nome===id;if(paineis[nome])paineis[nome].hidden=!ligado;
         botoes[nome].setAttribute('aria-selected',String(ligado));botoes[nome].tabIndex=ligado?0:-1;}
+      if(numeros&&id==='indicadores'){
+        if(gravar)window.dispatchEvent(new Event('glr-mostrar-indicadores'));
+        requestAnimationFrame(()=>{
+          if(!numeros.isConnected||numeros.hidden||!window.Chart?.getChart)return;
+          for(const canvas of numeros.querySelectorAll('canvas'))window.Chart.getChart(canvas)?.resize();
+        });
+      }
       if(gravar){
         const params=new URLSearchParams(window.location.hash.split('?')[1]||'');
         if(id==='conversa')params.delete('tim');else params.set('tim',id);
@@ -167,6 +174,7 @@
     root.append(trilho);
     const historyBtn=btn('◷  Histórico',()=>window.GLRPainelIA?.abrir('chat'));
     historyBtn.className='glr-history';
+    historyBtn.setAttribute("aria-label","Abrir histórico de conversas");
     root.append(historyBtn,paineis.conversa,paineis.execucao,paineis.resultados);
     style.textContent+=`
 #dash-oraculo .tr-ia{--paper:#10192b;--ink:#f4f6ff;--soft:#c4cbe1;--violet:#b09aff;position:relative;gap:0;min-width:0;max-width:none}
