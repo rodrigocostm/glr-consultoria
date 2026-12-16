@@ -94,6 +94,7 @@ const Router = {
       'atendimento': 'Reputação e atendimento',
       'qualidade-anuncios': 'Qualidade dos anúncios',
       'plano-acao': 'Plano de ação',
+      'gestor-ia': 'Gestor de IA',
       'precos-ml': 'Monitor de preços ML',
       'precos-shopee': 'Monitor de preços Shopee',
       'conexoes': 'Saúde das conexões',

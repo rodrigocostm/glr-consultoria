@@ -25,7 +25,7 @@
     { id: 'relatorios', titulo: 'Relatórios', paginas: ['relatorios', 'relatorio-semanal', 'timeline'] },
     { id: 'financeiro', titulo: 'Financeiro', paginas: ['financeiro', 'vendas-prejuizo', 'dre', 'conciliacao'] },
     { id: 'comercial', titulo: 'Comercial', paginas: ['leads', 'blog'] },
-    { id: 'ia', titulo: 'Agentes de IA', paginas: ['adviser', 'chat', 'escritorio', 'segundo-cerebro'] },
+    { id: 'ia', titulo: 'Agentes de IA', paginas: ['gestor-ia', 'adviser', 'chat', 'escritorio', 'segundo-cerebro'] },
     { id: 'sistema', titulo: 'Sistema', paginas: ['sistema'] },
   ];
   // Menu do topo (só equipe, telas largas): cada aba junta 1–2 grupos acima, e cada
