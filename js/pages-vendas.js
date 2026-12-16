@@ -283,14 +283,19 @@ Router.register('vendas', async (params, el) => {
     return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, taxaMedia: taxaMediaVendas, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
   }
 
-  function calcTotais(lista) {
-    let fat=0,liq=0,custo=0,imp=0,out=0,lucro=0,nLiq=0;
+  function calcTotais(lista, aposGLR = false) {
+    let fat=0,liq=0,custo=0,imp=0,out=0,lucro=0,nLiq=0,comissaoPendente=false;
     for (const p of lista) {
       const l=calcLucro(p);
       fat+=l.receita; custo+=l.custo; imp+=l.impVal; out+=l.outros+l.extra; lucro+=l.lucro;
+      if (aposGLR && !portal) {
+        const final = resultadoAposGLR(p, l);
+        if (final) lucro -= final.comissao.valor;
+        else comissaoPendente = true;
+      }
       if (l.liquido!=null){ liq+=l.liquido; nLiq++; }
     }
-    return { fat, liq: nLiq>0?liq:null, custo, imp, out, lucro, margem: fat>0?(lucro/fat)*100:0 };
+    return { fat, liq: nLiq>0?liq:null, custo, imp, out, lucro, margem: fat>0?(lucro/fat)*100:0, comissaoPendente };
   }
 
   // Fora das somas: cancelado, reembolsado/devolvido (inclusive em andamento) e em aberto (sem pagamento).
@@ -1924,15 +1929,18 @@ Router.register('vendas', async (params, el) => {
   // ── KPIs (aba pedidos) ───────────────────────────────────────
   function renderKPIs() {
     const lista = pedidosFiltrados();
-    const t = calcTotais(lista);
+    const t = calcTotais(lista, true);
     const el = document.getElementById('vendas-kpis');
     if (!el) return;
+    const lucroTitulo = lista.some(p=>p.taxasPendente && calcLucro(p).liquido==null) ? "Resultado parcial — taxas pendentes"
+      : lista.some(p=>p.taxas?.estimado || (p.taxasPendente && calcLucro(p).liquidoEstimado)) ? "Lucro estimado"
+        : portal ? "✅ Lucro Bruto" : "Lucro";
     el.innerHTML = `
       <div class="kpi-card"><div class="kpi-label">Faturamento Bruto</div><div class="kpi-value" style="color:var(--blue);">${R$(t.fat)}</div><div class="kpi-sub">${lista.length} pedidos</div></div>
       ${t.liq!=null?`<div class="kpi-card"><div class="kpi-label">Líquido Marketplace</div><div class="kpi-value" style="color:var(--purple);">${R$(t.liq)}</div><div class="kpi-sub">${t.fat>0?pct(t.liq/t.fat*100):''} do fat.</div></div>`:''}
       <div class="kpi-card"><div class="kpi-label">Custo Produto</div><div class="kpi-value" style="color:var(--red);">${R$(t.custo)}</div></div>
       <div class="kpi-card"><div class="kpi-label">Outros Custos</div><div class="kpi-value" style="color:var(--orange);">${R$(t.out)}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${lista.some(p=>p.taxasPendente && calcLucro(p).liquido==null) ? "Resultado parcial — taxas pendentes" : lista.some(p=>p.taxas?.estimado || (p.taxasPendente && calcLucro(p).liquidoEstimado)) ? "Lucro estimado" : "✅ Lucro Bruto"}</div><div class="kpi-value" style="color:${corMargem(t.margem)};">${R$(t.lucro)}</div><div class="kpi-sub">Margem: ${pct(t.margem)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">${lucroTitulo}${portal ? "" : " (após GLR)"}</div><div class="kpi-value" style="color:${corMargem(t.margem)};">${t.comissaoPendente ? "—" : R$(t.lucro)}</div><div class="kpi-sub">${t.comissaoPendente ? "Comissão não identificada" : "Margem: " + pct(t.margem)}</div></div>
     `;
   }
 
@@ -1994,7 +2002,7 @@ Router.register('vendas', async (params, el) => {
 
     cont.innerHTML = Object.entries(grupos).map(([data,peds]) => {
       const validos = peds.filter(p => !isCanceladoVendas(p));
-      const t = calcTotais(validos); // total do dia: só pedidos válidos
+      const t = calcTotais(validos, true); // total do dia: só pedidos válidos
       return `
       <div style="margin-bottom:14px;">
         <div class="vd-pedidos-resumo" style="display:flex;align-items:center;gap:var(--space-3);padding:var(--space-2) var(--space-4);background:var(--bg-card-hover);border-radius:8px 8px 0 0;border-bottom:1px solid var(--border);">
@@ -2002,11 +2010,11 @@ Router.register('vendas', async (params, el) => {
           <span style="font-size:var(--fs-1);color:var(--text-muted);">${peds.length} pedidos${validos.length !== peds.length ? ` · ${validos.length} válidos somados` : ''}</span>
           <span style="margin-left:auto;font-size:var(--fs-2);color:var(--blue);font-weight:600;">${R$(t.fat)}</span>
           ${t.liq!=null?`<span style="font-size:var(--fs-2);color:var(--purple);">Líq. ${R$(t.liq)}</span>`:''}
-          <span style="font-size:var(--fs-2);font-weight:700;color:${corMargem(t.margem)};">Lucro ${R$(t.lucro)} · ${pct(t.margem)}</span>
+          <span style="font-size:var(--fs-2);font-weight:700;color:${corMargem(t.margem)};">${t.comissaoPendente ? 'Comissão não identificada' : `Lucro${portal ? '' : ' após GLR'} ${R$(t.lucro)} · ${pct(t.margem)}`}</span>
         </div>
         <div class="vd-pedidos-colunas" style="display:grid;--cols:2fr 50px 105px 105px 90px 90px 90px 90px 80px;padding:6px 16px;background:var(--bg-card-hover);border-bottom:1px solid var(--border);">
-          ${['ITEM','QTD','TOTAL','LÍQ. MP','CUSTO PROD.','IMPOSTO','OUTROS','LUCRO','MARGEM'].map((h,i)=>
-            `<div style="font-size:var(--fs-1);color:var(--text-muted);font-weight:600;text-align:${i<=1?'left':'right'};white-space:nowrap;">${h}</div>`).join('')}
+          ${['ITEM','QTD','TOTAL','LÍQ. MP','CUSTO PROD.','IMPOSTO','OUTROS',portal ? 'LUCRO' : 'LUCRO APÓS GLR',portal ? 'MARGEM' : 'MARGEM PÓS GLR'].map((h,i)=>
+            `<div style="font-size:var(--fs-1);color:var(--text-muted);font-weight:600;text-align:${i<=1?'left':'right'};white-space:${!portal && i>=7 ? "normal" : "nowrap"};">${h}</div>`).join('')}
         </div>
         ${peds.map(p => renderRow(p)).join('')}
       </div>`;
@@ -2049,6 +2057,10 @@ Router.register('vendas', async (params, el) => {
 
     const isCancelled = isCanceladoVendas(p); // fora das somas: cancelado, reembolsado ou em aberto
     const resultadoPendente = !isCancelled && (!l.custoCompleto || (p.taxasPendente && !l.liquidoEstimado));
+    const final = portal || isCancelled || resultadoPendente ? null : resultadoAposGLR(p, l);
+    const comissaoPendente = !portal && !isCancelled && !resultadoPendente && !final;
+    const lucroExibido = final?.lucro ?? l.lucro;
+    const margemExibida = final?.margem ?? l.margem;
     const taxasAuto = p.taxas != null; // tem dados automáticos da API
     const impVeioDeAPI = taxasAuto && (p.taxas?.imposto != null) && parseFloat(p.taxas?.imposto) > 0;
 
@@ -2116,11 +2128,11 @@ Router.register('vendas', async (params, el) => {
         </details></div>
 
         <!-- Lucro -->
-        <div data-rotulo="Lucro" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:${corMargem(l.margem)};">${isCancelled ? '<span style="font-size:var(--fs-1);color:var(--text-muted)" title="Pedido fora das somas">Fora da soma</span>' : resultadoPendente ? '<span style="font-size:var(--fs-1);color:var(--text-muted)">'+(!l.custoCompleto?'Custo pendente':'Taxas pendentes')+'</span>' : R$(l.lucro)}</div>
+        <div data-rotulo="Lucro" style="text-align:right;font-size:var(--fs-3);font-weight:700;color:${corMargem(margemExibida)};">${isCancelled ? '<span style="font-size:var(--fs-1);color:var(--text-muted)" title="Pedido fora das somas">Fora da soma</span>' : resultadoPendente ? '<span style="font-size:var(--fs-1);color:var(--text-muted)">'+(!l.custoCompleto?'Custo pendente':'Taxas pendentes')+'</span>' : comissaoPendente ? '<span title="Comissão GLR não identificada">—</span>' : R$(lucroExibido)}</div>
 
         <!-- Margem -->
         <div data-rotulo="Margem" style="text-align:right;">
-          <span style="background:color-mix(in srgb,${corMargem(l.margem)} 13%,transparent);color:${corMargem(l.margem)};padding:3px 8px;border-radius:20px;font-size:var(--fs-1);font-weight:700;">${resultadoPendente||isCancelled?'—':pct(l.margem)}</span>
+          <span style="background:color-mix(in srgb,${corMargem(margemExibida)} 13%,transparent);color:${corMargem(margemExibida)};padding:3px 8px;border-radius:20px;font-size:var(--fs-1);font-weight:700;">${resultadoPendente||isCancelled||comissaoPendente?'—':pct(margemExibida)}</span>
         </div>
         <button type="button" class="btn btn-exp" data-id="${p.id}" aria-expanded="${exp}" style="display:none;">${exp ? 'Fechar detalhes' : 'Ver detalhes do pedido'}</button>
       </div>
@@ -2159,6 +2171,13 @@ Router.register('vendas', async (params, el) => {
     const porPed = GLR.contaPorPedido(conta), n = porPed ? 1 : (parseInt(p.qtd) || 1);
     const v = GLR.comissao.dePedido(cli, parseFloat(p.valor) || 0, n);
     return { valor: v, rotulo: m.modelo === 'venda' || m.modelo === 'misto' ? `Comissão GLR (${R$(m.valor)} × ${n} ${porPed ? 'pedido' : 'un.'}${m.modelo === 'misto' ? ' + fixo mensal' : ''})` : 'Comissão GLR (faixa de ticket)' };
+  }
+
+  function resultadoAposGLR(p, l) {
+    const comissao = comissaoGLRDoPedido(p);
+    if (!comissao || !Number.isFinite(comissao.valor)) return null;
+    const lucro = l.lucro - comissao.valor;
+    return { comissao, lucro, margem: l.receita > 0 ? lucro / l.receita * 100 : 0 };
   }
 
   // Carrinho do ML: o recebimento de um pedido traz o envio inteiro e os outros vêm
@@ -2296,11 +2315,10 @@ Router.register('vendas', async (params, el) => {
       ].filter(Boolean);
     }
 
-    const glr = isCanceladoVendas(p) ? null : comissaoGLRDoPedido(p); // pedido fora da soma não gera comissão
-    if (glr) {
-      linhasBreakdown.push({ label: glr.rotulo, v: -glr.valor, cor:'var(--accent)', sinal:'-' });
-      const final = l.lucro - glr.valor;
-      linhasBreakdown.push({ label:'✅ Lucro final (após GLR)', v: final, cor: corMargem(l.receita>0 ? final/l.receita*100 : 0), sinal: final>=0?'+':'-', bold:true });
+    const final = isCanceladoVendas(p) ? null : resultadoAposGLR(p, l); // fora da soma não gera comissão
+    if (final) {
+      linhasBreakdown.push({ label: final.comissao.rotulo, v: -final.comissao.valor, cor:'var(--accent)', sinal:'-' });
+      linhasBreakdown.push({ label:'✅ Lucro final (após GLR)', v: final.lucro, cor: corMargem(final.margem), sinal: final.lucro>=0?'+':'-', bold:true });
     }
     return `
     <div class="vd-pedido-detalhe" style="display:flex;background:var(--bg-card-hover);border-top:1px solid var(--border);">
@@ -2338,8 +2356,8 @@ Router.register('vendas', async (params, el) => {
             </span>
           </div>`).join('')}
         <div style="margin-top:10px;padding-top:10px;border-top:2px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-size:var(--fs-2);color:var(--text-secondary);">Margem s/ receita${glr ? ' (após GLR)' : ''}</span>
-          <span style="font-size:var(--fs-5);font-weight:700;color:${corMargem(glr && l.receita>0 ? (l.lucro-glr.valor)/l.receita*100 : l.margem)};">${pct(glr && l.receita>0 ? (l.lucro-glr.valor)/l.receita*100 : l.margem)}</span>
+          <span style="font-size:var(--fs-2);color:var(--text-secondary);">Margem s/ receita${final ? ' (após GLR)' : ''}</span>
+          <span style="font-size:var(--fs-5);font-weight:700;color:${corMargem(final?.margem ?? l.margem)};">${pct(final?.margem ?? l.margem)}</span>
         </div>
       </div>
     </div>`;

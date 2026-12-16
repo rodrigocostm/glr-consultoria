@@ -67,6 +67,15 @@ const Router = {
     this.currentPage = path;
     this.embutida = null;
 
+    // Marca somente a área de trabalho; menus e portal não recebem o tema.
+    const content = document.getElementById('page-content');
+    if (window._glrAcessoPronto === true && window._glrEmailEquipe && !window._portalConfig &&
+        !document.body.classList.contains('modo-portal')) {
+      content.dataset.visualEquipe = path;
+    } else {
+      delete content.dataset.visualEquipe;
+    }
+
     // Update sidebar active state
     document.querySelectorAll('.nav-item').forEach(el => {
       el.classList.toggle('active', el.dataset.page === path);
@@ -138,7 +147,6 @@ const Router = {
     document.getElementById('page-title').textContent = titles[path] || nomeMenu || 'GLR Consultoria';
 
     // Render page
-    const content = document.getElementById('page-content');
     if (this.routes[path]) {
       // Troca de tela: volta para o topo e entra com transição curta (a mesma tela
       // redesenhando — ex.: Router.resolve() depois de salvar — não anima de novo)
