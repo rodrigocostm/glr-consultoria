@@ -54,6 +54,7 @@ const relatorio = require('./_relatorio');
 const pilotoLucro = require('./_piloto-lucro');
 const comandoZion = require('./_gestor-ia-comando');
 const resultadoZion = require('./_gestor-ia-resultado');
+const rodadaGestor = require('./_gestor-ia-rodada');
 async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
   if(String(shopId)!==resultadoZion.ZION) return d;
   const confirmacao_execucao=await resultadoZion.conferir(mcpCall,mcApiKey,shopId,{campo,valor,campanha:String(d.campaign_id||'')});
@@ -582,6 +583,32 @@ module.exports = async function handler(req, res) {
         });
       }
     }
+  }
+
+  // Comando e estado do único executor automático de Ads da Zion.
+  if (req.query?.rodada === 'gestor-ia-comando') {
+    res.setHeader('Cache-Control','no-store');
+    const id=rodadaGestor.CONTA;
+    if(req.method==='GET'){
+      try {
+        const [rodada,cfg,estado]=await Promise.all([
+          rodadaGestor.criarRepo().status(),
+          lerStorage('glr_piloto_lucro'),
+          sbSelect('glr_sync_estado','marketplace=eq.sistema&conta_id=eq.piloto:11&recurso=eq.piloto_lucro&select=cursor'),
+        ]);
+        const c=pilotoLucro.configCliente(cfg,'11'), p=estado[0]?.cursor;
+        const modo=pilotoLucro.etapaLigada(c,'ads') ? p?.agentes?.ads?.modo||c?.modo_inicial||'executa' : 'indisponivel';
+        return res.status(200).json({ok:true,modo,medicao_atual:p?.em||null,rodada});
+      } catch(_) {return res.status(503).json({error:'Não consegui consultar o estado do Gestor.'});}
+    }
+    if(req.method!=='POST')return res.status(405).json({error:'Método não suportado.'});
+    try{
+      const [cfg]=await sbSelect('glr_agente_config', `conta_id=eq.${id}&marketplace=eq.shopee&ativo=eq.true&limit=1`);
+      if(!cfg)return res.status(409).json({error:'Ads da Zion não está ativo. Nenhuma rodada iniciada.'});
+      const ontem=dataBRT(1);
+      const r=await processarConta(cfg,mcApiKey,anthropicKey,ontem,dataBRT(Math.max(1,cfg.regra_pausa_dias||3)),{origemGestor:'central'});
+      return res.status(r.gestor_ocupado?409:r.erro?503:200).json({ok:!r.erro&&!r.gestor_ocupado,resultado:r});
+    }catch(_){return res.status(503).json({error:'Não confirmei a rodada. Confira o histórico antes de repetir.'});}
   }
 
   // Confere na Shopee um ajuste que já foi registrado; nunca aplica ou altera registros.
@@ -1295,7 +1322,13 @@ async function avaliarAutonomia() {
   return { clientes: Object.keys(novo).length, mudancas: mudancas.length };
 }
 
-async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, opc = {}) {
+function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, opc = {}) {
+  if(String(cfg.conta_id)===rodadaGestor.CONTA && cfg.ativo!==true)
+    return Promise.resolve({conta_id:cfg.conta_id,erro:'Ads da Zion está desligado.'});
+  return rodadaGestor.executar(cfg.conta_id, opc.origemGestor || (opc.soMomento?'momento':'revisao'),
+    () => processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, opc));
+}
+async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, opc = {}) {
   const shopId = cfg.conta_id;
   const decisoes = [];
   const alertas = [];
@@ -1308,9 +1341,13 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
   const decidirGestorIA = fiscalZion();
   const settingsGestor = {};
   let tacosGestor = null;
+  const decisoesGestorNaRodada = new Set();
   const passaGestor = async (acao, id, de, para) => {
+    const zion=String(shopId)===rodadaGestor.CONTA, chave=String(id);
+    if(zion && decisoesGestorNaRodada.has(chave)) return false;
     const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para,
       itens:settingsGestor[id]?.item_id_list, tacos:tacosGestor, teto:contrato.tetoTacos || cfg.meta_acos, simular:opc.simular });
+    if(zion && r.ok) decisoesGestorNaRodada.add(chave);
     return r.ok;
   };
   if (metaSit?.abaixo) { contrato.P = { ...contrato.P, acelera: Math.max(contrato.P.acelera, 0.85), contem: Math.max(contrato.P.contem, 1.1), freio: Math.min(contrato.P.freio, 15) }; pelaMeta.push(`o cliente está em ${String(metaSit.pct).replace('.', ',')}% da meta (precisa de ${R$(metaSit.faltaDia || 0)}/dia, faz ${R$(metaSit.ritmoDia || 0)}/dia): acelero com ACOS até 15% abaixo da meta, só contenho 10% acima e o freio age com queda de 15%`); }
@@ -2214,7 +2251,12 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
 //      (nunca pausa sozinho no meio do dia)
 //   C) vendas da loja hoje vs o mesmo horário dos 7 dias anteriores (base)
 // Campanha já ajustada hoje não é mexida de novo.
-async function processarAcompanhamento(cfg, mcApiKey) {
+function processarAcompanhamento(cfg, mcApiKey) {
+  if(String(cfg.conta_id)===rodadaGestor.CONTA && cfg.ativo!==true)
+    return Promise.resolve({conta_id:cfg.conta_id,erro:'Ads da Zion está desligado.'});
+  return rodadaGestor.executar(cfg.conta_id,'acompanhamento',()=>processarAcompanhamentoShopee(cfg,mcApiKey));
+}
+async function processarAcompanhamentoShopee(cfg, mcApiKey) {
   const shopId = cfg.conta_id;
   const decidirGestorIA = fiscalZion();
   const { dia: hojeIso, hora } = agoraBRT();
