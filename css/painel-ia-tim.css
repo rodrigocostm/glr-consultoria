@@ -120,3 +120,48 @@
   .ch .ch-tab td[data-vazio]{display:none}
   .ch .ch-tab td::before{content:attr(data-rot);display:block;font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-muted)}
 }
+
+/* Central Hoje: histórico lateral, leitura em uma coluna e composer fixo no chat. */
+#glr-painel-ia{
+  --bg-surface:#1c1d21;--bg-card:#24252a;--bg-subtle:#2d2f36;--bg-base:#1c1d21;--border:#3a3c44;
+  --text-primary:#f5f5f6;--text-secondary:#c7c8ce;--text-muted:#a5a7b1;--accent:#bfaeff;--accent-glow:#bfaeff26;
+  --tim-botao:#eceaf2;--tim-botao-txt:#22212a;
+  background:var(--bg-surface);color:var(--text-primary);border:0;box-shadow:none;
+}
+body.light #glr-painel-ia{
+  --bg-surface:#fff;--bg-card:#f6f6f8;--bg-subtle:#eeeef2;--bg-base:#fff;--border:#dddde5;
+  --text-primary:#222431;--text-secondary:#505362;--text-muted:#5e6170;--accent:#6842cb;--accent-glow:#6842cb22;
+  --tim-botao:#242332;--tim-botao-txt:#fff;
+}
+#glr-painel-ia .painel-ia-topo{background:var(--bg-surface);border-color:var(--border)}
+#glr-painel-ia .painel-ia-topo .icon-btn,#glr-painel-ia .painel-ia-ctx{color:var(--text-secondary)}
+#glr-painel-ia .painel-ia-abas{background:var(--bg-card);border-color:var(--border)}
+#glr-painel-ia .painel-ia-abas .tab-btn{color:var(--text-secondary)}
+#glr-painel-ia .painel-ia-abas .tab-btn.active,#glr-painel-ia .ch-agentes button.on{background:var(--bg-subtle);color:var(--text-primary)}
+#glr-painel-ia .ch-topo{border-color:var(--border)}
+#glr-painel-ia .ch-lista{background:var(--bg-card);border-color:var(--border)}
+#glr-painel-ia .ch-u .ch-b{background:var(--bg-subtle);border-radius:20px;color:var(--text-primary)}
+#glr-painel-ia .ch-md strong,#glr-painel-ia .ch-md h3,#glr-painel-ia .ch-md h4,#glr-painel-ia .ch-md h5{
+  color:var(--text-primary);text-transform:none;letter-spacing:normal;
+}
+#glr-painel-ia .ch-md>p:first-child{font-size:inherit}
+#glr-painel-ia .ch-caixa{background:var(--bg-card);border-color:var(--border);box-shadow:0 2px 9px #0001}
+#glr-painel-ia .ch-caixa:focus-within{border-color:var(--accent)}
+#glr-painel-ia .ch-caixa textarea{color:var(--text-primary)}
+#glr-painel-ia .ch-env{background:var(--tim-botao);color:var(--tim-botao-txt);border-radius:50%}
+#glr-painel-ia .ch-nota{color:var(--text-muted)}
+#glr-painel-ia .ch-menu,#glr-painel-ia .ch-sugs button{
+  background:var(--bg-card);border-color:var(--border);color:var(--text-secondary);
+}
+#glr-painel-ia .ch-logo.tim{width:48px;height:48px;box-shadow:none;border-radius:15px}
+#glr-painel-ia .ch-col{max-width:780px}
+#glr-painel-ia .ch-md{font-size:16px;line-height:1.72}
+@media(min-width:861px){
+  #glr-painel-ia,#glr-painel-ia.largo{inset:var(--tim-inicio,0px) 0 0;width:auto;max-width:none;z-index:50}
+  body.com-painel-ia #main{margin-right:0!important}
+  #glr-painel-ia .ch{grid-template-columns:minmax(190px,245px) minmax(0,1fr)}
+  #glr-painel-ia .ch-lista{position:static;visibility:visible;transform:none;width:auto;min-height:0;box-shadow:none}
+  #glr-painel-ia .ch-menu{display:none}
+  #glr-painel-ia .ch-sugs{grid-template-columns:repeat(2,minmax(0,1fr));max-width:670px}
+  #glr-painel-ia .ch-inicio h2{font-size:clamp(24px,3vw,34px);font-weight:650;letter-spacing:-.035em}
+}

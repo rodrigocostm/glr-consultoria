@@ -146,8 +146,8 @@ Router.register('chat', (params, el) => {
       const sug = nome ? SUG_CLIENTE(nome) : SUG_CARTEIRA;
       return `<div class="ch-inicio">
         <div class="ch-logo tim" aria-hidden="true"></div>
-        <h2>O que o Tim executa ${nome ? `na ${h(nome)}` : 'na carteira'} hoje?</h2>
-        <p>Eu leio plano e meta, vendas, ADS, estoque e margem de todas as lojas e respondo com números. Peça uma promoção e eu preparo e aplico no Mercado Livre ou na Shopee assim que você confirmar.</p>
+        <h2>Como posso ajudar hoje?</h2>
+        <p>Converse com o Tim sobre ${nome ? h(nome) : 'a sua carteira'}.</p>
         <div class="ch-sugs">${sug.map(s => `<button onclick="window._chUsar(this.textContent)">${h(s)}</button>`).join('')}</div>
       </div>`;
     }
@@ -184,7 +184,7 @@ Router.register('chat', (params, el) => {
             <button role="tab" aria-selected="${!ehAdviser()}" class="${!ehAdviser() ? 'on' : ''}" onclick="window._chAgente('copiloto')"><span>Tim</span><span class="ch-agente-extra"> · Copiloto das contas</span></button>
             <button role="tab" aria-selected="${ehAdviser()}" class="${ehAdviser() ? 'on' : ''}" onclick="window._chAgente('adviser')"><span>Adviser</span><span class="ch-agente-extra"> · estratégia GLR</span></button>
           </div>
-          <span class="ch-foco">${ehAdviser() ? 'Receita da GLR, contratos, retenção e missões' : nome ? `Falando sobre <b>${h(nome)}</b> <small>· troque no seletor de cliente do topo</small>` : 'Falando sobre <b>a carteira inteira</b> <small>· troque no seletor de cliente do topo</small>'}</span>
+          <span class="ch-foco">${ehAdviser() ? 'Receita da GLR, contratos, retenção e missões' : nome ? `Conta: <b>${h(nome)}</b> <small>· troque no seletor de cliente do topo</small>` : '<b>Toda a carteira</b> <small>· troque no seletor de cliente do topo</small>'}</span>
         </div>
         <div class="ch-msgs" id="ch-msgs"><div class="ch-col">${st.carregando ? '<div class="ch-carregando">Abrindo a conversa…</div>' : renderConversa()}</div></div>
         <div class="ch-comp"><div class="ch-col">
@@ -192,7 +192,7 @@ Router.register('chat', (params, el) => {
             <textarea id="ch-in" rows="1" enterkeyhint="send" aria-label="Mensagem" placeholder="${ehAdviser() ? 'Pergunte sobre a receita da GLR, contratos, riscos ou peça a rota até os R$ 200 mil…' : nome ? `Pergunte sobre a ${h(nome)} ou peça um plano…` : 'Pergunte sobre qualquer cliente ou sobre a carteira…'}" ${st.enviando ? 'disabled' : ''}></textarea>
             <button class="ch-env" aria-label="Enviar" ${st.enviando ? 'disabled' : ''} onclick="window._chEnviar()">↑</button>
           </div>
-          <div class="ch-nota">Peça promoção, prazo de postagem ou pausa de anúncio Shopee e o Tim prepara: nada muda no marketplace até você clicar em Confirmar e executar. ADS segue pela Caixa de decisões.</div>
+          <div class="ch-nota">Confira os detalhes antes de confirmar uma alteração no marketplace.</div>
         </div></div>
       </section>`;
     const ta = document.getElementById('ch-in');
