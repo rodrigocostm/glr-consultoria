@@ -1,0 +1,30 @@
+/* Chat de IA mais largo e legível (16/12/2026: "pequeno, do lado e ruim de enxergar").
+   Painel com 720px, letra maior e botão de tela cheia (lembrado no navegador). */
+.painel-ia{width:min(720px,100vw)}
+.painel-ia.cheio,.painel-ia.cheio.largo{width:100vw}
+.painel-ia-topo{background:linear-gradient(115deg,#0a1030,#1b1456);border-bottom-color:#33408a}
+.painel-ia-topo .tab-btn{color:#cfd8ff}
+.painel-ia-topo .tab-btn.active{color:#fff}
+.painel-ia-topo .painel-ia-ctx{color:#aab6e4;font-size:13px}
+.painel-ia-topo .icon-btn{color:#e3e9ff}
+.painel-ia-expandir{flex:none}
+#glr-painel-ia .ch-msgs{padding:24px 22px 10px}
+#glr-painel-ia .ch-col{max-width:880px}
+#glr-painel-ia .ch-md{font-size:15.5px;line-height:1.7}
+#glr-painel-ia .ch-u .ch-b{font-size:15.5px;padding:12px 16px}
+#glr-painel-ia .ch-av{width:36px;height:36px;font-size:15px;background:linear-gradient(145deg,#4836af,#7955ed 69%,#6199ff)}
+#glr-painel-ia .ch-caixa{padding:10px 10px 10px 16px;border-radius:20px}
+#glr-painel-ia .ch-caixa textarea{font-size:15.5px}
+#glr-painel-ia .ch-env{width:40px;height:40px}
+#glr-painel-ia .ch-topo{font-size:14px}
+#glr-painel-ia .ch-agentes button{font-size:13.5px;padding:7px 13px}
+#glr-painel-ia .ch-nota{font-size:12px}
+#glr-painel-ia .ch-sugs{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
+#glr-painel-ia.cheio .ch{grid-template-columns:270px minmax(0,1fr)}
+#glr-painel-ia.cheio .ch-lista{position:static;transform:none;width:auto;box-shadow:none}
+#glr-painel-ia.cheio .ch-menu{display:none}
+@media (min-width:1500px){body.com-painel-ia:not(.painel-ia-largo):not(.painel-ia-cheio) #main{margin-right:720px}}
+@media (min-width:1280px) and (max-width:1499px){body.com-painel-ia:not(.painel-ia-largo) #main{margin-right:0}}
+/* o Tim com o rosto dele (robô), também na tela Chat */
+.ch-logo.tim{width:76px;height:76px;border-radius:22px;background:#0a1030 url(../img/tim-holo.svg) center 30%/115% no-repeat;box-shadow:0 0 26px #5f8bff55}
+.ch-av:not(.adv){background:#0a1030 url(../img/tim-holo.svg) center 25%/130% no-repeat;color:transparent}

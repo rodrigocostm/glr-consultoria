@@ -138,14 +138,24 @@ window.GLRTimOperacao = { montar(executor, resultados, vigente) {
     if(ent.canais_pendentes?.length)x.append(E('p','gi-mini gi-note','Sem base recente para entregas em: '+ent.canais_pendentes.map(c=>c==='ml'?'Mercado Livre':'Shopee').join(', ')+'.'));
     return x;
   }
-  function mostrar(g,auditoria,exec,info,revisao){
+  function mostrar(g,auditoria,exec,info,revisao,met={}){
     const n=g.numeros||{},d=Array.isArray(g.decisoes)?g.decisoes.filter(Boolean):[], setores=Array.isArray(g.setores)?g.setores.filter(Boolean):[];
     const origin=E('p','gi-mini gi-note',g.em?'Plano de '+clock(g.em)+' (Brasília) · vendas até '+date(g.ate)+'.':'Plano operacional ainda indisponível. A revisão de Ads aparece quando há registro.');
     const placar=section('Números da Zion');
     const metricas=E('div','gi-grid');metricas.setAttribute('aria-label','Números da Zion');
     const motivos={'Faturamento':'Sem vendas consolidadas no plano','Projeção':'Sem base de vendas validada','Meta de vendas':'Não cadastrada no plano','TACOS':'Sem dados consolidados de Ads','Lucro em R$':'Sem medição validada após Ads'};
-    for(const [k,v] of [['Faturamento',moneyOf(n.faturamento)],['Projeção',moneyOf(n.projecao)],['Meta de vendas',moneyOf(n.meta_faturamento)],['TACOS',pctOf(n.tacos)],['Lucro em R$',moneyOf(n.lucro)]]){
-      const c=E('div','gi-cell');c.append(E('span','gi-mini',k),E('strong',v==='—'?'gi-missing':'',v==='—'?motivos[k]:v));metricas.append(c);
+    // O Gestor IA só preenche faturamento/projeção/TACOS com cobertura completa de todos os
+    // canais no dia. Sem isso, mostra o número do plano do Gerente (mesma base do Dashboard),
+    // marcado como tal, em vez de "sem dados" (16/12/2026: Zion com R$ 159 mil no plano).
+    met=met&&typeof met==='object'?met:{};
+    const doPlano=(v,alt)=>Number.isFinite(v)?[v,false]:Number.isFinite(alt)?[alt,true]:[null,false];
+    const linhas=[['Faturamento',doPlano(n.faturamento,met.faturamento),moneyOf],['Projeção',doPlano(n.projecao,met.projecao),moneyOf],['Meta de vendas',doPlano(n.meta_faturamento,met.meta),moneyOf],['TACOS',doPlano(n.tacos,met.tacos),pctOf],['Lucro em R$',doPlano(n.lucro,null),moneyOf]];
+    for(const [k,[valor,plano],fmt] of linhas){
+      const v=fmt(valor),c=E('div','gi-cell');c.append(E('span','gi-mini',k),E('strong',v==='—'?'gi-missing':'',v==='—'?motivos[k]:v));
+      if(k==='Projeção'&&Number.isFinite(met.pctMeta)&&v!=='—')c.append(E('span','gi-source',pctOf(met.pctMeta)+' da meta'));
+      else if(k==='TACOS'&&v!=='—'&&Number.isFinite(met.tetoTacos))c.append(E('span','gi-source','teto '+pctOf(met.tetoTacos)));
+      if(plano)c.append(E('span','gi-source','pelo plano do Gerente'));
+      c.dataset.estado=v==='—'?'vazio':'ok';metricas.append(c);
     }
     placar.append(metricas,origin);
     const ciclo=section('Ciclo da operação');
@@ -195,7 +205,7 @@ window.GLRTimOperacao = { montar(executor, resultados, vigente) {
     const s=E('p','gi-section','Carregando a operação da Zion…');s.setAttribute('role','status');body.replaceChildren(s);placarBody.replaceChildren(s.cloneNode(true));
     try{
       const [{data},auditoria,exec,info,revisao]=await Promise.all([
-        _sb.from('glr_sync_estado').select('gestor:cursor->gestorIA')
+        _sb.from('glr_sync_estado').select('gestor:cursor->gestorIA,metricas:cursor->metricas')
           .eq('marketplace','sistema').eq('conta_id','cliente:11').eq('recurso','plano').maybeSingle(),
         _sb.from('glr_agente_log').select('titulo,explicacao,criado_em,decisao:dados->>decisao,marketplace:dados->>marketplace')
           .eq('origem','gestor_ia').in('conta_id',['1784778033','3295870160'])
@@ -209,7 +219,7 @@ window.GLRTimOperacao = { montar(executor, resultados, vigente) {
           .like('titulo','Revisão diária concluída%').order('criado_em',{ascending:false}).limit(1).maybeSingle(),
       ]);
       if(!atual())return;
-      mostrar(data?.gestor?.modo==='sombra'?data.gestor:{},auditoria,exec,info,revisao);
+      mostrar(data?.gestor?.modo==='sombra'?data.gestor:{},auditoria,exec,info,revisao,data?.metricas);
     }catch(_){if(atual())failures('Não foi possível carregar o plano.');}
   }
   carregar();

@@ -1,32 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 260">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260">
  <defs>
-  <linearGradient id="corpo" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#8fd8ff" stop-opacity=".95"/><stop offset=".55" stop-color="#5f7dff" stop-opacity=".75"/><stop offset="1" stop-color="#7b4cff" stop-opacity=".15"/></linearGradient>
-  <linearGradient id="borda" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#c8f4ff"/><stop offset=".6" stop-color="#7fa2ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient>
-  <radialGradient id="rosto" cx=".5" cy=".42" r=".6"><stop stop-color="#1d3f8f"/><stop offset="1" stop-color="#0a1433"/></radialGradient>
-  <pattern id="linhas" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1.2" fill="#c8ecff" opacity=".16"/></pattern>
-  <filter id="brilho" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <linearGradient id="arm" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#9fdcff" stop-opacity=".95"/><stop offset=".5" stop-color="#4f6bf0" stop-opacity=".85"/><stop offset="1" stop-color="#3a1f9e" stop-opacity=".35"/></linearGradient>
+  <linearGradient id="arm2" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#2c3f9c"/><stop offset="1" stop-color="#121a52"/></linearGradient>
+  <linearGradient id="borda" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#dff7ff"/><stop offset=".55" stop-color="#8aa6ff"/><stop offset="1" stop-color="#b48bff"/></linearGradient>
+  <linearGradient id="visor" x1="0" x2="1"><stop stop-color="#59e3ff" stop-opacity=".2"/><stop offset=".5" stop-color="#e6fdff"/><stop offset="1" stop-color="#59e3ff" stop-opacity=".2"/></linearGradient>
+  <radialGradient id="nucleo"><stop stop-color="#ffffff"/><stop offset=".35" stop-color="#7fe8ff"/><stop offset="1" stop-color="#4f6bf0" stop-opacity="0"/></radialGradient>
+  <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse"><rect width="4" height="1.1" fill="#d6f1ff" opacity=".13"/></pattern>
+  <filter id="g" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  <filter id="g2" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="6"/></filter>
  </defs>
- <g filter="url(#brilho)">
-  <!-- ombros e tronco -->
-  <path d="M30 258c2-46 22-72 62-80h56c40 8 60 34 62 80z" fill="url(#corpo)" stroke="url(#borda)" stroke-width="1.6"/>
-  <path d="M30 258c2-46 22-72 62-80h56c40 8 60 34 62 80z" fill="url(#linhas)"/>
-  <path d="M96 178l24 30 24-30" fill="none" stroke="#d6f3ff" stroke-width="1.6" stroke-opacity=".8"/>
-  <path d="M120 208v50" stroke="#d6f3ff" stroke-width="1.2" stroke-opacity=".5"/>
+ <g filter="url(#g)" stroke-linejoin="round">
+  <!-- tronco blindado -->
+  <path d="M60 260l8-52 34-22h56l34 22 8 52z" fill="url(#arm)" stroke="url(#borda)" stroke-width="1.6"/>
+  <path d="M60 260l8-52 34-22h56l34 22 8 52z" fill="url(#scan)"/>
+  <path d="M102 186l12 34h32l12-34" fill="url(#arm2)" stroke="#a9c4ff" stroke-width="1.2"/>
+  <!-- ombreiras -->
+  <path d="M8 236c0-30 14-52 42-60l34-6-14 40-26 40H8z" fill="url(#arm)" stroke="url(#borda)" stroke-width="1.8"/>
+  <path d="M252 236c0-30-14-52-42-60l-34-6 14 40 26 40h36z" fill="url(#arm)" stroke="url(#borda)" stroke-width="1.8"/>
+  <path d="M20 214l40-22M240 214l-40-22" stroke="#cdeaff" stroke-width="1.4" stroke-opacity=".7"/>
+  <path d="M8 236c0-30 14-52 42-60l34-6-14 40-26 40H8zM252 236c0-30-14-52-42-60l-34-6 14 40 26 40h36z" fill="url(#scan)"/>
+  <!-- núcleo no peito -->
+  <circle cx="130" cy="236" r="20" fill="url(#nucleo)" filter="url(#g2)"/>
+  <path d="M130 222l12 14-12 14-12-14z" fill="#e8fbff" stroke="#7fe8ff" stroke-width="1.5"/>
   <!-- pescoço -->
-  <path d="M104 150h32v30h-32z" fill="#4d74e6" fill-opacity=".55" stroke="url(#borda)" stroke-width="1.2"/>
-  <!-- cabeça -->
-  <path d="M120 30c34 0 56 22 56 58 0 34-20 64-56 64s-56-30-56-64c0-36 22-58 56-58z" fill="url(#corpo)" stroke="url(#borda)" stroke-width="2"/>
-  <path d="M120 30c34 0 56 22 56 58 0 34-20 64-56 64s-56-30-56-64c0-36 22-58 56-58z" fill="url(#linhas)"/>
-  <!-- viseira -->
-  <path d="M76 82q44-20 88 0l2 24q-4 22-46 24-42-2-46-24z" fill="url(#rosto)" stroke="#9cc8ff" stroke-width="1.4"/>
-  <path d="M96 100q7-6 14 0M130 100q7-6 14 0" fill="none" stroke="#b8fbff" stroke-width="4.5" stroke-linecap="round"/>
-  <path d="M108 120q12 7 24 0" fill="none" stroke="#a9c6ff" stroke-width="2.4" stroke-linecap="round"/>
-  <!-- fone e antena -->
-  <path d="M64 92h-6v26h6M176 92h6v26h-6" fill="#6f8cff" fill-opacity=".6" stroke="url(#borda)" stroke-width="1.4"/>
-  <path d="M182 118q0 22-24 30" fill="none" stroke="#a9c6ff" stroke-width="1.6"/>
-  <circle cx="156" cy="149" r="3.2" fill="#c8f4ff"/>
-  <path d="M120 30V12" stroke="#b48bff" stroke-width="2"/>
-  <circle cx="120" cy="9" r="4.5" fill="#d2f6ff"/>
+  <path d="M110 150h40l6 36h-52z" fill="url(#arm2)" stroke="url(#borda)" stroke-width="1.2"/>
+  <path d="M114 160h32M112 170h36" stroke="#8aa6ff" stroke-width="1.2" stroke-opacity=".8"/>
+  <!-- elmo angular -->
+  <path d="M130 24l40 14 14 40-4 44-22 34h-56l-22-34-4-44 14-40z" fill="url(#arm)" stroke="url(#borda)" stroke-width="2"/>
+  <path d="M130 24l40 14 14 40-4 44-22 34h-56l-22-34-4-44 14-40z" fill="url(#scan)"/>
+  <!-- crista -->
+  <path d="M130 10l8 16-8 44-8-44z" fill="#c9b6ff" fill-opacity=".85" stroke="#efe9ff" stroke-width="1"/>
+  <!-- placas da face -->
+  <path d="M80 82l50-8 50 8-6 30H86z" fill="#070d2a" stroke="#9cc8ff" stroke-width="1.4"/>
+  <path d="M90 94h80l-4 8H94z" fill="url(#visor)"/>
+  <rect x="88" y="91" width="84" height="14" rx="3" fill="#7fe8ff" opacity=".35" filter="url(#g2)"/>
+  <path d="M96 122l34 8 34-8-8 22h-52z" fill="url(#arm2)" stroke="#a9c4ff" stroke-width="1.2"/>
+  <path d="M112 134h36" stroke="#7fe8ff" stroke-width="2" stroke-opacity=".8"/>
+  <!-- laterais do elmo -->
+  <path d="M76 80l-10 4 2 34 12 6zM184 80l10 4-2 34-12 6z" fill="url(#arm2)" stroke="url(#borda)" stroke-width="1.2"/>
  </g>
- <g fill="#cdefff" opacity=".8"><circle cx="34" cy="70" r="1.8"/><circle cx="206" cy="48" r="2.2"/><circle cx="214" cy="140" r="1.4"/><circle cx="22" cy="160" r="1.2"/></g>
+ <g fill="#cdefff" opacity=".75"><circle cx="30" cy="60" r="1.8"/><circle cx="228" cy="40" r="2.2"/><circle cx="236" cy="130" r="1.4"/><circle cx="20" cy="140" r="1.2"/></g>
 </svg>
