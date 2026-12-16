@@ -277,7 +277,7 @@ Router.register('financeiro', async (params, el) => {
       const recarga = recargaDe(tx);
       let liq       = (tx.liquido!=null ? parseFloat(tx.liquido) : valor) + recarga;
       let taxaEst   = 0;
-      const fixa = p._liqEstimar && nome === 'TikTok Shop' ? BD.taxaFixaTikTok?.(p.contaId) : null;
+      const fixa = p._liqEstimar ? BD.taxaFixaPorPlataforma?.(nome) : null;
       const taxa = fixa ?? taxaMedia[p.contaId];
       if (p._liqEstimar && taxa != null) { taxaEst = valor * taxa; liq = valor - taxaEst; }
       else if (p._liqEstimar && p.plataforma !== 'Shopee' && !isCancelado(p) && !isDevolvido(p)) { (plats[p.plataforma] || {}).semTaxaReal = ((plats[p.plataforma] || {}).semTaxaReal || 0) + 1; }
@@ -512,7 +512,7 @@ Router.register('financeiro', async (params, el) => {
           if (a.taxaServico > 0.01) rows.push(sublinha('Taxa de serviço', a.taxaServico));
           if (a.frete > 0.01)       rows.push(sublinha('Frete descontado', a.frete));
           if (a.voucher > 0.01)     rows.push(sublinha('Voucher', a.voucher, '+'));
-          if (a.taxaEstimada > 0.01) rows.push(sublinha(`Taxas estimadas — ${a.nEstimados} pedido${a.nEstimados>1?'s':''} ainda sem acerto (${a.nFixos ? (a.nFixos === a.nEstimados ? "taxa fixa de " + (a.taxaFixa * 100).toFixed(2).replace(".", ",") + "% · 21 repasses" : "taxas por conta") : "média da conta"})`, a.taxaEstimada));
+          if (a.taxaEstimada > 0.01) rows.push(sublinha(`Taxas estimadas — ${a.nEstimados} pedido${a.nEstimados>1?'s':''} ainda sem acerto (${a.nFixos ? (a.nFixos === a.nEstimados ? "taxa fixa de " + (a.taxaFixa * 100).toFixed(2).replace(".", ",") + "% · referência GLR" : "taxas por conta") : "média da conta"})`, a.taxaEstimada));
           if (a.outras - a.taxaEstimada > 1) rows.push(sublinha('Outras taxas', a.outras - a.taxaEstimada));
           if (a.semTaxaReal) rows.push(sublinha(`${a.semTaxaReal} pedido${a.semTaxaReal>1?'s':''} ainda sem taxa do marketplace e sem histórico para estimar`, 0));
         }

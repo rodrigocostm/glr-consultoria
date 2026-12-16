@@ -266,15 +266,11 @@ const BaseDados = (() => {
   // taxa do marketplace. Usada no lugar de "líquido = valor cheio" dos pedidos que ainda
   // não têm (lucro aparecia inflado). Precisa de pelo menos 10 pedidos com taxa real.
   //   lista: [{ conta, valor, liquido }] (só pedidos com taxa real)
-  // Referência congelada em 16/12/2026 nos primeiros 21 repasses.
-  // Taxa efetiva já inclui as deduções. Nunca somar tarifa por item.
-  // Identificador FNV-1a de 64 bits para não publicar o ID externo da loja.
-  function taxaFixaTikTok(conta) {
-    const id = String(conta || '');
-    if (id.length !== 54) return null;
-    let hash = 14695981039346656037n;
-    for (const ch of id) hash = BigInt.asUintN(64, (hash ^ BigInt(ch.charCodeAt(0))) * 1099511628211n);
-    return hash === 0x2dae13601090c234n ? 0.14975339487240866 : null;
+  // Referência única para pedidos TikTok sem acerto. A taxa efetiva
+  // inclui as deduções por item e não muda com a janela de repasses.
+  function taxaFixaPorPlataforma(plataforma) {
+    const mkt = mktDe(String(plataforma || '').replace(/\s+/g, ''));
+    return mkt === 'tiktok' ? 0.14975339487240866 : null;
   }
 
   function taxaMediaPorConta(lista) {
@@ -387,7 +383,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaTikTok, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();
