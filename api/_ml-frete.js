@@ -126,4 +126,33 @@ function descontosML(resposta) {
   return { cupom: cupom / 100, bonificacao: bonificacao / 100 };
 }
 const cupomVendedor = resposta => descontosML(resposta).cupom;
-module.exports = { descontosML, cupomVendedor, conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador };
+// Somente custo do remetente. Nunca lançar o custo integral em cada item de um carrinho.
+async function freteDoEnvioML(p, consultar) {
+  const { ml_envio_id, pack_id } = p.taxas || {};
+  if (!/^\d+$/.test(ml_envio_id || '')) return null;
+  if (pack_id) {
+    if (!/^\d+$/.test(pack_id)) return null;
+    const pack = dados(await consultar('/packs/' + pack_id));
+    if (pack?.orders?.length !== 1 || String(pack.orders[0]?.id) !== String(p.pedido_id)) return null;
+  }
+  const remetentes = dados(await consultar('/shipments/' + ml_envio_id + '/costs'))?.senders;
+  if (!Array.isArray(remetentes) || remetentes.length !== 1 || !p.conta_id ||
+      String(remetentes[0]?.user_id) !== String(p.conta_id)) return null;
+  const custo = centavos(remetentes[0].cost);
+  return custo != null && custo >= 0 ? custo / 100 : null;
+}
+
+function freteHistoricoML(p, historico) {
+  function chave(r) {
+    const i = r.itens?.[0];
+    if (!r.conta_id || !i?.item_id || !i.qtd || r.itens.length !== 1 || r.taxas?.pack_id ||
+        !r.taxas?.ml_envio_id || r.taxas.ml_frete_comprador > 0 || r.taxas.ml_frete_rateado) return null;
+    return JSON.stringify([String(r.conta_id), i.item_id, String(i.variacao_id || ''), +i.qtd, centavos(r.valor_bruto)]);
+  }
+  const k = chave(p);
+  if (!k) return null;
+  const valores = historico.filter(r => chave(r) === k && r.liquido != null && !r.taxas.estimado).map(r => centavos(r.frete));
+  return valores.length >= 3 && valores[0] > 0 && valores.every(v => v === valores[0]) ? valores[0] / 100 : null;
+}
+
+module.exports = { freteDoEnvioML, freteHistoricoML, descontosML, cupomVendedor, conciliarFreteCompartilhado, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador };

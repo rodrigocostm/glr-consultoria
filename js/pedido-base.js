@@ -42,10 +42,7 @@
       return { id: r.pedido_id, plataforma: 'Mercado Livre', contaId, meliUserId: r.conta_id, data: diaBR(ts), dataTs: ts,
         produto: itens[0]?.nome || '—', imagem: itens[0]?.imagem || '', qtd: itens.reduce((t, i) => t + i.qtd, 0), valor, status,
         paymentId: r.taxas?.payment_id || null, itens,
-        // Sem recebimento ainda → líquido estimado = valor − tarifa (mesma regra da busca antiga e do Financeiro)
-        taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0,
-          // sem recebimento do ML ainda: o frete não é conhecido e o líquido é só uma estimativa
-          ...(liq == null ? { estimado: true, fretePendente: true } : {}),
+        taxas: { ...valoresML(r),
           // envio pago pelo comprador: o conferido no custo do envio vale mais que o da ordem
           freteComprador: parseFloat(r.taxas?.ml_frete_conciliado?.frete_comprador ?? r.taxas?.ml_frete_comprador) || 0,
           // itens do "Informações da venda" do ML (gravados pela sincronização quando existem)
@@ -53,7 +50,19 @@
           bonificacaoTarifa: parseFloat(r.taxas?.ml_bonificacao_tarifa) || 0 },
         _base: true };
   }
-  const api = { mapear };
+  // O repasse já inclui o frete. A prévia vale somente enquanto falta o repasse.
+  function valoresML(r) {
+    const t = r.taxas || {}, comissao = Number(t.tarifa_venda) || 0;
+    const base = { comissao, taxaServico: 0, imposto: 0, voucher: 0 };
+    if (r.liquido != null) return { ...base, liquido: Number(r.liquido), frete: Number(r.frete) || 0 };
+    const previa = t.ml_frete_previo;
+    const custo = r.frete ?? previa?.valor;
+    const frete = custo != null && Number.isFinite(+custo) && +custo >= 0 ? +custo : null;
+    const liquido = Math.round((Number(r.valor_bruto) - comissao - (frete || 0) - (Number(t.ml_cupom_vendedor) || 0)) * 100) / 100;
+    return { ...base, liquido, frete, estimado: true, fretePendente: frete == null,
+      freteHistorico: r.frete == null && previa?.fonte === 'historico' };
+  }
+  const api = { mapear, valoresML };
   if (typeof window !== 'undefined') window.GLRPedidoBase = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

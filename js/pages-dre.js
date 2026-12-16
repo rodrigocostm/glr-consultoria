@@ -193,7 +193,7 @@ Router.register('dre', (params, el) => {
         const pedidos = [];
         for (let off = 0; off < 200000; off += 1000) {
           const { data, error } = await _sb.from('glr_pedidos')
-            .select('pedido_id,situacao,status_original,valor_bruto,valor_itens,liquido,taxas,itens,criado_em')
+            .select('pedido_id,situacao,status_original,valor_bruto,valor_itens,frete,liquido,taxas,itens,criado_em')
             .eq('marketplace', mkt).eq('conta_id', id)
             .gte('criado_em', new Date(`${ini}T00:00:00-03:00`).toISOString())
             .lt('criado_em', new Date(new Date(`${fim}T00:00:00-03:00`).getTime() + 86400000).toISOString())
@@ -274,6 +274,7 @@ Router.register('dre', (params, el) => {
         // tarifa do pedido (ML/Magalu) ou, se não houver, a taxa média da conta
         const tarifa = parseFloat(p.taxas?.tarifa_venda) || 0;
         if (p.liquido != null) liq += parseFloat(p.liquido) + BaseDados.recargaAdsDoRepasse(p.taxas);
+        else if (d.mkt === 'ml' && (tarifa > 0 || p.frete != null || p.taxas?.ml_frete_previo)) { liq += window.GLRPedidoBase.valoresML(p).liquido; semTaxa++; }
         else { liq += !(tarifa > 0) && taxaMedia != null ? BaseDados.estimarRepasse(d.mkt, valor, taxaMedia, (parseFloat(p.valor_itens) || 0) - valor) : valor - tarifa; semTaxa++; }
         const cst = custos[p.pedido_id] || {};
         imposto += valor * (parseFloat(cst.imposto) || parseFloat(aliquotas[c.external_id] || 0)) / 100; // imposto do escrow Shopee já está no líquido

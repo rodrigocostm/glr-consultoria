@@ -13,7 +13,7 @@
 // pago (UNPAID) não entra — Vendas também não conta.
 // ============================================================
 const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
-const { conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador, descontosML } = require('./_ml-frete');
+const { freteDoEnvioML, freteHistoricoML, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador, descontosML } = require('./_ml-frete');
 const { ratearFreteML, candidatosVendaDividida, grupoDoPack } = require('./_ml-rateio-frete');
 const { validarLote, auditarPedido } = require('./_ml-releitura-frete');
 const { waitUntil } = require('@vercel/functions');
@@ -414,7 +414,9 @@ function mapearPedidoML(contaId, o) {
   };
 }
 // Pedidos criados entre duas datas (AAAA-MM-DD), página de 50, gravando a cada página.
-async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
+async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo, cursor = null) {
+  let consultas = 0;
+  if (cursor) cursor.ml_pendente = false;
   let n = 0;
   for (let offset = 0; offset < 10000; offset += 50) {
     if (prazo && Date.now() > prazo) return { n, completo: false };
@@ -425,7 +427,7 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
     if (linhas.length) {
       // Devolução/reembolso vem das reclamações (marcarDevolucoesML) e o pedido segue
       // "paid" no ML — não deixa a releitura do pedido desfazer a marcação.
-      const anteriores = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,valor_bruto,taxas`);
+      const anteriores = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&pedido_id=in.(${linhas.map(l => l.pedido_id).join(',')})&select=pedido_id,situacao,valor_bruto,taxas,liquido,frete`);
       const porId = new Map(anteriores.map(x => [x.pedido_id, x]));
       for (const l of linhas) {
         const anterior = porId.get(l.pedido_id);
@@ -433,6 +435,8 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
         const tx = anterior?.taxas;
         if (l.situacao === 'valido' && tx && tx.payment_id === l.taxas.payment_id &&
             r2(anterior.valor_bruto) === l.valor_bruto) {
+          if (anterior.liquido == null && tx.ml_frete_previo && tx.ml_envio_id === l.taxas.ml_envio_id &&
+              tx.pack_id === l.taxas.pack_id) l.taxas.ml_frete_previo = tx.ml_frete_previo;
           if (tx.pag_ok === true) l.taxas.pag_ok = true;
           if (tx.ml_frete_conciliado) l.taxas.ml_frete_conciliado = tx.ml_frete_conciliado;
           if (tx.ml_frete_rateado) l.taxas.ml_frete_rateado = tx.ml_frete_rateado;
@@ -440,6 +444,30 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo) {
           for (const k of ['ml_cupom_vendedor', 'ml_parcelamento', 'ml_bonificacao_tarifa']) if (tx[k] != null) l.taxas[k] = tx[k];
         }
         if (tx?.ml_grupo_frete) l.taxas.ml_grupo_frete = tx.ml_grupo_frete;
+      }
+      if (cursor) {
+        const pend = linhas.filter(l => l.situacao === 'valido' && l.status_original === 'paid' && porId.get(l.pedido_id)?.liquido == null);
+        if (pend.length) cursor.ml_pendente = true;
+        const faltam = pend.filter(l => porId.get(l.pedido_id)?.frete == null && l.taxas.ml_envio_id && l.taxas.ml_frete_previo?.fonte !== 'envio');
+        for (const l of faltam) {
+          if (consultas >= 8 || Date.now() + 2500 > prazo) break;
+          const valor = await freteDoEnvioML(l, path => {
+            consultas++;
+            return mcpCall(apiKey, 'raw', { method: 'GET', path, meliUserId: contaId });
+          }).catch(() => null);
+          if (valor != null) l.taxas.ml_frete_previo = { valor, fonte: 'envio' };
+        }
+        const semEnvio = faltam.filter(l => !l.taxas.pack_id && l.taxas.ml_frete_previo?.fonte !== 'envio');
+        const ids = [...new Set(semEnvio.map(l => l.itens[0]?.item_id).filter(id => /^ML[A-Z]\d+$/.test(id)))];
+        if (ids.length) {
+          const inicio = new Date(Date.now() - 7 * DIA * SEG).toISOString();
+          const hist = await sbSelect('glr_pedidos', `marketplace=eq.ml&conta_id=eq.${contaId}&situacao=eq.valido&status_original=eq.paid&liquido=not.is.null&frete=not.is.null&criado_em=gte.${inicio}&itens->0->>item_id=in.(${ids.join(',')})&order=criado_em.desc&limit=500&select=conta_id,itens,valor_bruto,taxas,liquido,frete`).catch(() => null);
+          if (hist) for (const l of semEnvio) {
+            const valor = freteHistoricoML(l, hist);
+            if (valor != null) l.taxas.ml_frete_previo = { valor, fonte: 'historico' };
+            else delete l.taxas.ml_frete_previo;
+          }
+        }
       }
     }
     linhas.forEach(l => tocar('ml', contaId, l.criado_em));
@@ -1485,7 +1513,7 @@ const ADAPTADORES = {
   ml: {
     // O conector filtra por data da VENDA: relê ontem e hoje a cada rodada;
     // cancelamento de venda mais antiga é pego pela reconferência diária dos 45 dias.
-    async incremental(apiKey, id, cursor, t, prazo) { return (await gravarPedidosML(apiKey, id, dataBR(t - DIA), dataBR(t), prazo)).n; },
+    async incremental(apiKey, id, cursor, t, prazo) { return (await gravarPedidosML(apiKey, id, dataBR(t - DIA), dataBR(t), prazo, cursor)).n; },
     async bloco(apiKey, id, de, ate, prazo) { return gravarPedidosML(apiKey, id, dataBR(de), dataBR(ate), prazo); },
     // 1ª vez: reclamações encerradas nos últimos 90 dias; depois, só as atualizadas desde a última rodada
     async devolucoes(apiKey, id, cursor, t, prazo) {
@@ -1601,7 +1629,7 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
     }
     // Taxas reais (escrow Shopee / recebimento ML) dos pedidos que ainda não têm.
     // taxas_v 2 (18/11/2026): a Shopee passou a buscar também os pedidos em andamento — roda já, sem esperar as 2 h
-    const taxasNaVez = cursor.taxas_v !== 2 || (mkt === 'ml' && !cursor.ml_liq_v2) || !cursor.taxas_em || cursor.taxas_ult > 0 || Date.now() - cursor.taxas_em > TAXAS_ESPERA_MS;
+    const taxasNaVez = cursor.taxas_v !== 2 || (mkt === 'ml' && (!cursor.ml_liq_v2 || cursor.ml_pendente)) || !cursor.taxas_em || cursor.taxas_ult > 0 || Date.now() - cursor.taxas_em > TAXAS_ESPERA_MS;
     cursor.taxas_v = 2;
     if (ad.taxas && Date.now() < prazo && taxasNaVez) {
       try { cursor.taxas_ult = await ad.taxas(apiKey, shopId, t, Math.min(prazo, Date.now() + TEMPO_TAXAS_POR_CONTA_MS), cursor); cursor.taxas_em = Date.now(); delete cursor.taxas_erro; }

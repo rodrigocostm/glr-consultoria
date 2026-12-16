@@ -500,8 +500,7 @@ function _portalPedidoDaBase(mkt, r, contaId, thumbs) {
   return { id: String(r.pedido_id), plataforma: 'Mercado Livre', contaId, data, dataTs: ts || 0,
     produto: itens[0]?.nome || '—', imagem: itens[0]?.imagem || '', qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status,
     paymentId: r.taxas?.payment_id || null, itens,
-    // sem recebimento ainda: líquido estimado = valor − tarifa (mesma regra da tela Vendas da equipe)
-    taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : null, voucher: 0,
+    taxas: { ...window.GLRPedidoBase.valoresML(r),
       // itens do "Informações da venda" do ML, como na tela Vendas da equipe
       freteComprador: parseFloat(r.taxas?.ml_frete_conciliado?.frete_comprador ?? r.taxas?.ml_frete_comprador) || 0,
       cupomVendedor: parseFloat(r.taxas?.ml_cupom_vendedor) || 0, parcelamento: parseFloat(r.taxas?.ml_parcelamento) || 0,
@@ -1603,9 +1602,9 @@ function _renderPortalVendaDetalhe(p, l) {
     bonus>0 ? { label:'Bonificação da tarifa', v: bonus, cor:'var(--green)', sinal:'+' } : null,
     freteComp>0 ? { label:'Envio pago pelo comprador', v: freteComp, cor:'var(--green)', sinal:'+' } : null,
     freteComp>0 ? { label:'Envio do comprador repassado ao Mercado Envios', v: -freteComp, cor:'var(--orange)', sinal:'-' } : null,
-    tx.frete>0 ? { label:'Envio por conta do vendedor', v: -n(tx.frete), cor:'var(--orange)', sinal:'-' } : null,
+    tx.frete>0 ? { label:tx.freteHistorico ? 'Frete estimado pelo histórico' : 'Envio por conta do vendedor', v: -n(tx.frete), cor:'var(--orange)', sinal:'-' } : null,
     Math.abs(outrasML)>0.01 ? { label: outrasML>0 ? 'Outras taxas ML' : 'Outros créditos ML', v: -outrasML, cor: outrasML>0?'var(--red)':'var(--green)', sinal: outrasML>0?'-':'+' } : null,
-    l.liquido!=null ? { label: tx.frete == null ? 'Líquido estimado (sem o frete)' : 'Total a receber', v:l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
+    l.liquido!=null ? { label: tx.fretePendente ? 'Parcial sem frete' : tx.estimado ? 'Líquido estimado' : 'Total a receber', v:l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
   ] : [
     { label:'Total do Pedido', v: l.receita, cor:'var(--cyan)', sinal:'+' },
     tx.comissao>0    ? { label:'Comissão',       v:-tx.comissao,    cor:'var(--red)', sinal:'-' } : null,

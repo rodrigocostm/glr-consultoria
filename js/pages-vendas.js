@@ -2099,7 +2099,7 @@ Router.register('vendas', async (params, el) => {
               <span style="color:${cor};font-weight:600;">${p.plataforma}</span>
               <span>${p.id}</span>
               ${seloStatus(p)}
-              ${taxasAuto && !isCancelled ? `<span style="background:rgba(167,139,250,0.15);color:var(--purple);padding:1px 5px;border-radius:8px;font-size:var(--fs-1);">${p.taxas?.estimado ? 'taxas estimadas' : 'taxas auto'}</span>` : ''}
+              ${taxasAuto && !isCancelled ? `<span style="background:rgba(167,139,250,0.15);color:var(--purple);padding:1px 5px;border-radius:8px;font-size:var(--fs-1);">${p.taxas?.fretePendente ? 'parcial sem frete' : p.taxas?.freteHistorico ? 'frete estimado' : p.taxas?.estimado ? 'taxas estimadas' : 'taxas auto'}</span>` : ''}
               ${p.taxasPendente && !isCancelled ? '<span style="background:rgba(234,179,8,0.15);color:var(--yellow);padding:1px 5px;border-radius:8px;font-size:var(--fs-1);">aguardando taxa</span>' : ''}
             </div>
           </div>
@@ -2230,16 +2230,16 @@ Router.register('vendas', async (params, el) => {
         freteComp>0 && !tx.fretePendente ? { label:'Envio pago pelo comprador', v: freteComp, cor:'var(--green)', sinal:'+' } : null,
         freteComp>0 && !tx.fretePendente ? { label:'Envio do comprador repassado ao Mercado Envios', v: -freteComp, cor:'var(--orange)', sinal:'-' } : null,
         // o frete aparece sempre: valor, R$ 0 quando o vendedor não pagou envio, ou "aguardando" quando o ML ainda não informou
-        tx.fretePendente ? { label:'Frete (aguardando o Mercado Livre)', texto:'a confirmar', cor:'var(--text-muted)', sinal:'' }
-          : freteML>0 ? { label:'Envio por conta do vendedor', v: -freteML,   cor:'var(--orange)', sinal:'-' }
+        tx.fretePendente ? { label:'Frete do vendedor', texto:'sem dados', cor:'var(--text-muted)', sinal:'' }
+          : freteML>0 ? { label:tx.freteHistorico ? 'Frete estimado pelo histórico' : 'Envio por conta do vendedor', v: -freteML,   cor:'var(--orange)', sinal:'-' }
           : { label:'Envio (sem custo para o vendedor)', v: 0, cor:'var(--text-secondary)', sinal:'' },
         Math.abs(outrasML)>0.01 ? { label: outrasML>0 ? 'Outras taxas ML' : 'Outros créditos ML', v: -outrasML, cor: outrasML>0?'var(--red)':'var(--green)', sinal: outrasML>0?'-':'+' } : null,
-        l.liquido!=null? { label: tx.fretePendente ? 'Líquido estimado (sem o frete)' : 'Total a receber', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
+        l.liquido!=null? { label: tx.fretePendente ? 'Parcial sem frete' : tx.estimado ? 'Líquido estimado' : 'Total a receber', v: l.liquido, cor:'var(--purple)', sinal:'=', bold:true } : null,
         { label:'Custo do Produto',                 v: -l.custo,         cor:'var(--red)', sinal:'-' },
         l.impVal>0 ? { label:`Imposto (${l.impPct}%)`,    v: -l.impVal,  cor:'var(--yellow)', sinal:'-' } : null,
         l.outros>0 ? { label:'Custos Extras',       v: -l.outros,        cor:'var(--orange)', sinal:'-' } : null,
         l.extra>0  ? { label:'Linhas Extras',      v: -l.extra,         cor:'var(--purple)', sinal:'-' } : null,
-        { label:'✅ Lucro do Pedido',                  v: l.lucro,          cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
+        { label:tx.fretePendente ? 'Resultado parcial sem frete' : tx.estimado ? 'Lucro estimado' : '✅ Lucro do Pedido',                  v: l.lucro,          cor:corMargem(l.margem), sinal: l.lucro>=0?'+':'-', bold:true },
       ].filter(Boolean);
     } else if (hasEscrow && p.plataforma === 'Shopee') {
       // Shopee: mesma ordem do Seller Centre / Gestor Seller, fechando no valor a receber (escrow_amount)

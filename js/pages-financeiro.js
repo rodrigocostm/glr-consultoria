@@ -156,7 +156,7 @@ Router.register('financeiro', async (params, el) => {
   }
   const salvarManual = () => localStorage.setItem(STORAGE_MANUAL, JSON.stringify(manualAll));
 
-  const CACHE_VER = 30; // bump quando a estrutura de taxas muda — invalida caches antigos
+  const CACHE_VER = 31; // bump quando a estrutura de taxas muda — invalida caches antigos
   // ADS, afiliados e payout do cache são do cliente/conta da última busca — só valem para o mesmo filtro
   // (sem isto o Financeiro de um cliente abria com o ADS de outro até a busca nova terminar).
   const escopoAtual = () => `${empresaSel}|${contaSel}`;
@@ -855,9 +855,8 @@ Router.register('financeiro', async (params, el) => {
     }
     const tarifa = parseFloat(r.taxas?.tarifa_venda) || 0;
     const liq = r.liquido != null ? parseFloat(r.liquido) : null;
-    // Igual à busca antiga: sem recebimento ainda → líquido estimado = valor − tarifa, frete 0
     return { id: r.pedido_id, itensCusto: itensDeCusto(r.itens), plataforma: 'Mercado Livre', contaId, dataTs: Date.parse(r.criado_em), valor, status, paymentId: r.taxas?.payment_id || null,
-      taxas: { liquido: liq != null ? liq : valor - tarifa, comissao: tarifa, taxaServico: 0, imposto: 0, frete: liq != null ? (parseFloat(r.frete) || 0) : 0, voucher: 0 },
+      taxas: window.GLRPedidoBase.valoresML(r),
       _base: true, _semTaxa: liq == null && r.situacao === 'valido' };
   }
   async function carregarDaBase(contasAlvo, primeiroDia, dataTo) {
