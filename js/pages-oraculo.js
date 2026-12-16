@@ -43,10 +43,6 @@
   const btn=(t,f,principal=false)=>{const b=E('button','btn '+(principal?'btn-primary':'btn-secondary'),t);b.type='button';b.onclick=f;return b};
   const nav=(t,r)=>btn(t,()=>Router.navigate(r));
   const panel=(t,cls='')=>{const e=E('section','tr-box '+cls);e.append(E('h2',null,t));return e};
-  const cores=['#6651db','#3b72d4','#9454bf','#188777'];
-  const cards=[['catalogo','Catálogo','▦','Anúncios e variações','copiar-anuncios'],['vendas','Vendas','↗','Projeções e desempenho','plano-acao'],['ads','Ads','◎','Campanhas e desempenho','agente'],['logistica','Operação','◫','Estoque, pedidos e fiscal','estoque-margem']];
-  const abertas=ts=>ts.filter(t=>t&&t.status!=='concluida'&&t.status!=='cancelada');
-  const urgente=t=>t.status==='atrasada'||['alta','urgente'].includes(String(t.prioridade||'').toLowerCase());
   const bloco=(tag,t,sub)=>{
     const x=E('section','tr-box tr-top tim-hub'),head=E('div','ora-heading tim-intro'),tx=E('div'),face=E('img','tim-face');
     face.src='/img/tim-avatar.svg';face.alt='';face.width=108;face.height=108;face.decoding='async';
@@ -65,7 +61,7 @@
     const vivo=()=>ativo===root&&root.isConnected&&Router.currentPage==='dashboard'&&zionVisivel();
     let carregado=false;
     for(const [id,rotulo] of abas){
-      const b=btn(rotulo,()=>abrir(id,true));b.id='tim-tab-'+id;b.setAttribute('role','tab');
+      const b=btn(rotulo,()=>abrir(id,true));b.id='tim-tab-'+id;b.dataset.timPorta=id;b.setAttribute('role','tab');
       b.setAttribute('aria-controls',id==='indicadores'?'dash-indicadores':'tim-painel-'+id);trilho.append(b);botoes[id]=b;
       if(id==='indicadores')continue;
       const p=E('div','tim-pane');p.id='tim-painel-'+id;p.setAttribute('role','tabpanel');
@@ -104,60 +100,40 @@
       if(i<0||alvo<0)return;e.preventDefault();const id=abas[alvo][0];abrir(id,true);botoes[id].focus();
     });
     style.textContent+='.tr-ia .tim-tabs{display:flex;gap:5px;flex-wrap:wrap;padding:5px;border:1px solid var(--border);border-radius:12px;background:var(--bg-card)}.tr-ia .tim-tabs button{min-height:38px;border-radius:8px;flex:1 1 95px}.tr-ia .tim-tabs button[aria-selected="true"]{background:linear-gradient(115deg,#5140bd,#6d51dd);color:#fff;border-color:transparent}.tr-ia .tim-pane{display:grid;gap:12px;min-width:0}.tr-ia .tim-pane[hidden]{display:none!important}';
-    root.append(trilho,paineis.conversa,paineis.execucao,paineis.resultados);
+    const palco=E('section','tim-nexus'),orbita=E('div','tim-orbita'),central=root.querySelector('.tim-hub');
+    orbita.setAttribute('aria-hidden','true');
+    const arte=E('img');arte.src='/img/tim-conexoes.svg';arte.alt='';arte.decoding='async';orbita.append(arte);
+    palco.append(orbita,central,trilho);
+    root.append(palco,paineis.conversa,paineis.execucao,paineis.resultados);
     atualizarAbaAtiva=()=>abrir(abaURL());
     atualizarAbaAtiva();
-    return {conversa:paineis.conversa,irPara:id=>{abrir(id,true);botoes[id].focus();}};
+    return {conversa:paineis.conversa,vivo,irPara:id=>{abrir(id,true);botoes[id].focus();}};
   }
-  function visaoTime(ts){
-    const ab=abertas(ts),wrap=E('div','ora-left'),time=panel('Agentes e frentes'),grid=E('div','tr-grid ora-agents');
-    for(const [i,[k,n,ico,sub,rota]] of cards.entries()){
-      const b=E('button','ora-tile');b.type='button';b.style.setProperty('--ora-tone',cores[i]);b.onclick=()=>Router.navigate(rota);
-      const qtd=ab.filter(t=>tipo(t.titulo)===k).length;
-      b.append(E('span','ora-icon',ico),E('b',null,n),E('span','tr-mini',sub),E('span','ora-num',qtd+' em aberto'));grid.append(b);
-    }
-    time.append(grid,E('p','tr-note','Contagem de tarefas da equipe neste recorte, não de agentes online.'));wrap.append(time);
-    const gg=E('div','tr-grid ora-smallgrid'),fluxo=panel('Fluxo de trabalho'),pend=panel('Fila prioritária');
-    const n=[['A fazer',ab.filter(t=>!['em_andamento','atrasada'].includes(t.status)).length],['Em andamento',ab.filter(t=>t.status==='em_andamento').length],['Marcadas como atrasadas',ab.filter(t=>t.status==='atrasada').length]];
-    for(const [i,[nome,qtd]] of n.entries()){const line=E('div','ora-flow'),prog=E('progress');prog.max=ab.length||1;prog.value=qtd;prog.setAttribute('aria-label',nome+': '+qtd);line.style.setProperty('--ora-tone',cores[i]);line.append(E('span',null,nome),E('b',null,qtd),prog);fluxo.append(line);}
-    const pr=ab.filter(urgente).sort((a,b)=>(b.status==='atrasada')-(a.status==='atrasada')||String(a.prazo||'9999').localeCompare(String(b.prazo||'9999')));
-    if(!pr.length)pend.append(E('p','tr-note','Nenhuma tarefa marcada como alta prioridade ou atrasada.'));
-    else for(const t of pr.slice(0,4)){const row=E('div','ora-task');row.append(E('span',null,t.titulo||'Tarefa sem título'),E('span','ora-chip',t.status==='atrasada'?'Atrasada':'Alta'));pend.append(row);}
-    pend.append(nav('Abrir tarefas','tarefas'));gg.append(fluxo,pend);wrap.append(gg);return wrap;
-  }
-  function filaDobrav(el,ts,total){
-    const d=E('details','tr-box tim-fila');
-    d.append(E('summary',null,'Fila da equipe'+(Number.isFinite(total)?' · '+total+' em aberto':'')),visaoTime(ts));
-    el.append(d);
-  }
+  const addRevisao=(el,tabs)=>{
+    if(String(ctx.foco||'')!=='11'||!tabs.vivo()||!window.GLRTimRevisao)return;
+    const host=E('div','tim-revisao');el.append(host);
+    window.GLRTimRevisao.montar(host,{vigente:tabs.vivo,verResultados:()=>tabs.irPara('resultados')});
+  };
   if(!g){
     const x=bloco('GLR / CENTRAL DE OPERAÇÕES','Tim','Comece pelo objetivo da conta. Acompanhe o que foi executado e o que deu resultado.');
     const board=E('div','tr-grid tr-board'),brl=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
-    const valores=[['Faturamento do mês',ctx.faturado>0?brl.format(ctx.faturado):'—'],['Clientes em atenção',Number.isFinite(ctx.atencao)?ctx.atencao:'—'],['Tarefas em aberto',Number.isFinite(ctx.pendentes)?ctx.pendentes:'—']];
+    const valores=[['Faturamento do mês',ctx.faturado>0?brl.format(ctx.faturado):'—']];
     for(const [rot,n] of valores){const t=E('div','tr-stat');t.append(E('b',null,n),E('span','tr-mini',rot));board.append(t);}
     x.append(board);root.append(x);const tabs=instalarAbas();
     const chat=panel('Converse com Tim','ora-chatbox tim-comando');
     const abrir=()=>{if(window.GLRPainelIA?.abrir)window.GLRPainelIA.abrir('chat');else if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')};
     chat.append(E('p','ora-bubble',ctx.foco?'Conta em foco: '+(ctx.contaNome||'cliente selecionado')+'. Peça um diagnóstico de margem, anúncios ou Ads.':'Selecione uma conta no topo ou peça ao Tim uma leitura da carteira.'),btn('Conversar com Tim',abrir,true));
     tabs.conversa.append(chat);
-    filaDobrav(tabs.conversa,Array.isArray(ctx.tarefas)?ctx.tarefas:[],ctx.pendentes);
+    addRevisao(chat,tabs);
     return;
   }
-  const rec=recorte(g,GLR.clientes||[],GLR.tarefas||[],c=>GLR.clienteInativo?.(c)===true);
+  const rec=recorte(g,GLR.clientes||[],[],c=>GLR.clienteInativo?.(c)===true);
   const f=rec.clientes.find(c=>String(c.id)===String(ctx.foco||''));
-  const cs=f?[f]:rec.clientes, ts=f?rec.tarefas.filter(t=>t.clienteId?String(t.clienteId)===String(f.id):norm(t.cliente)===norm(f.nome)):rec.tarefas;
-  const open=ts.filter(t=>t.status!=='concluida'&&t.status!=='cancelada');
-  const partes=Object.fromEntries(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
-  const hoje=partes.year+'-'+partes.month+'-'+partes.day;
-  const urg=t=>t.status==='atrasada'||(/^20\d\d-\d\d-\d\d$/.test(t.prazo||'')&&t.prazo<=hoje);
-  const topo=bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e dê a direção. Veja o que foi feito e o que precisa de você.');
-  const board=E('div','tr-grid tr-board');
-  for(const [rot,n] of [[f?'Cliente neste recorte':'Clientes na sua carteira',cs.length],['Tarefas em aberto',open.length],['Hoje ou atrasadas',open.filter(urg).length]]){
-    const p=E('div','tr-stat');p.append(E('b',null,n),E('span','tr-mini',rot));board.append(p);
-  }
-  topo.append(board,btn('Atualizar meu turno',()=>{chaveAtiva='';window.GLROraculo.montar(root.parentElement,ctx);}));root.append(topo);const tabs=instalarAbas();
+  const cs=f?[f]:rec.clientes;
+  const topo=bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e diga qual resultado você quer.');
+  root.append(topo);const tabs=instalarAbas();
   const chat=panel('Dê a direção para o Tim','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
-  log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Ex.: quais trabalhos de catálogo estão travando este cliente?';field.maxLength=1200;
+  log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Ex.: o que está segurando o lucro desta conta?';field.maxLength=1200;
   let op=E('option',null,'Selecione um cliente da sua carteira');op.value='';select.append(op);
   for(const c of [...cs].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'))){let o=E('option',null,c.nome);o.value=String(c.id);select.append(o)}
   if(cs.length===1)select.value=String(cs[0].id);
@@ -174,38 +150,6 @@
    }catch(e){if(atual()&&n===numero){status.textContent=String(e.message||e);field.value=msg;}}
    finally{if(n===numero)ocupado=false}
   };
-  form.append(select,log,field,send,status);chat.append(form,E('p','tr-note','O chat consulta e prepara decisões. Execuções autorizadas ficam na aba Execução.'));chat.classList.add('tim-comando');tabs.conversa.append(chat);filaDobrav(tabs.conversa,ts,open.length);
-  const proj=E('details','tr-box');const contas=E('div');proj.append(E('summary',null,'Projeções da sua carteira'),contas);tabs.conversa.append(proj);
-  const ps=new Map();
-  const BR=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0}),br=v=>Number.isFinite(v)?BR.format(v):'sem base';
-  function paint(m){
-   contas.replaceChildren();
-   if(m){contas.append(E('p','tr-note',m));return;}
-   for(const c of cs){
-    const r=ps.get(String(c.id)), v=r?.metricas||{};
-    const bloco=E('div','tr-brief');bloco.append(E('strong',null,c.nome));
-    const texto='Faturado: '+br(v.faturamento)+' · Projeção: '+br(v.projecao)+' · Meta: '+br(v.meta)+(r?.ultimo_sucesso?' · Plano de '+new Date(r.ultimo_sucesso).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'}):'');
-    bloco.append(E('p','tr-note',r?texto:'Sem plano sincronizado.'));
-    if(r&&Number.isFinite(v.projecao)){const cp=btn('Copiar resumo',async()=>{try{await navigator.clipboard.writeText(c.nome+'\n'+texto);cp.textContent='Copiado'}catch(_){cp.textContent='Não foi possível copiar'}});bloco.append(cp);}
-    contas.append(bloco);
-   }
-  }
-  const fila=E('details','tr-box'),grid=E('div','tr-grid');fila.append(E('summary',null,'Trabalho aberto nas sete frentes'));for(const [id,nome,_,rota] of frentes){
-    const rs=open.filter(t=>tipo(t.titulo)===id).sort((a,b)=>Number(urg(b))-Number(urg(a))||String(a.prazo||'9999').localeCompare(String(b.prazo||'9999')));
-    const x=panel(nome);x.append(E('p','tr-note',rs.length+' em aberto · '+rs.filter(urg).length+' com prazo hoje ou atrasadas'));
-    if(rs.length){const d=E('details'), ul=E('ul');d.append(E('summary',null,'Ver '+rs.length+' tarefas da frente'));for(const t of rs){ul.append(E('li',urg(t)?'tr-urgente':'',t.titulo||'Tarefa sem título'))}d.append(ul);x.append(d);}
-    x.append(nav(id==='catalogo'?'Abrir cópia de anúncios':id==='logistica'?'Abrir estoque e margem':'Abrir trabalho da frente',rota));grid.append(x);
-  }fila.append(grid);tabs.conversa.append(fila);
-  if(cs.some(c=>String(c.id)==='11')){const z=panel('Execuções e entregas da Zion');z.append(E('p','tr-note','Acompanhe os cortes confirmados na Shopee, a fila de reposição e a conferência de margem por variação.'),btn('Ver resultados da Zion',()=>tabs.irPara('resultados')));tabs.conversa.append(z);}
-  if(!cs.length){paint('Você ainda não tem clientes ativos vinculados.');return;}
-  paint('Buscando planos das suas contas…');
-  (async()=>{try{
-   const keys=cs.map(c=>'cliente:'+String(c.id));
-   const parts=await Promise.all(Array.from({length:Math.ceil(keys.length/50)},(_,i)=>_sb.from('glr_sync_estado')
-      .select('conta_id,ultimo_sucesso,metricas:cursor->metricas').eq('marketplace','sistema').eq('recurso','plano').in('conta_id',keys.slice(i*50,(i+1)*50))));
-   if(!atual())return;if(parts.some(p=>p.error))throw Error('planos indisponíveis');
-   const valid=new Set(keys);for(const row of parts.flatMap(p=>p.data||[]))if(valid.has(row.conta_id))ps.set(row.conta_id.slice(8),row);
-   paint();
-  }catch(_){if(atual())paint('Não consegui ler as projeções agora. As tarefas do turno continuam disponíveis.');}})();
+  form.append(select,log,field,send,status);chat.append(form);chat.classList.add('tim-comando');tabs.conversa.append(chat);addRevisao(chat,tabs);
  }};
 })();

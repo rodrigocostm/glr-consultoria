@@ -1347,6 +1347,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
   const shopId = cfg.conta_id;
   const decisoes = [];
   const alertas = [];
+  let reciboCorteZion = null;
   _contratosCache = null; // lê o contrato de novo a cada revisão
   const contrato = await contratoDaConta(shopId);
   // a meta do cliente guia o ADS: abaixo do ritmo acelera com mais facilidade e segura menos; acima protege a margem
@@ -2095,6 +2096,10 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
           {campaign_id:Number(c.alvo),budget_de:c.de,budget_para:c.para,acos:c.acos,limite_margem:c.limite,politica:'zion_corte_limitado',confirmacao_execucao:r.confirmacao||null},
           confirmado?'executado':'erro');
         if(confirmado)decisoes.push(c.nome);
+        if(opc.origemGestor==='central' && tentado)reciboCorteZion={
+          estado:confirmado?'confirmado':'incerto',campanha:String(c.nome||'').slice(0,220),
+          ...(confirmado?{de:c.de,para:c.para,conferido_em:r.confirmacao?.em||null}:{}),
+        };
         break;
       }
     }
@@ -2300,10 +2305,10 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
     const resumo = await gerarRelatorio(anthropicKey, cfg, metricas, decisoes, alertas, ontem);
     await sbUpsert('glr_agente_relatorios', { data: ontem.iso, conta_id: shopId, cliente_nome: cfg.cliente_nome || null, resumo, metricas }, 'data,conta_id');
 
-    return { conta_id: shopId, campanhas: campanhasAtivas, campanhas_listadas: campanhas.length, decisoes: decisoes.length, alertas: alertas.length, tacos_conta: tacosConta === Infinity ? null : tacosConta };
+    return { conta_id: shopId, campanhas: campanhasAtivas, campanhas_listadas: campanhas.length, decisoes: decisoes.length, alertas: alertas.length, tacos_conta: tacosConta === Infinity ? null : tacosConta, ...(reciboCorteZion?{recibo_corte:reciboCorteZion}:{}) };
   } catch (e) {
     await logar('sistema', 'Erro na revisão diária', e.message || String(e), {}, 'erro');
-    return { conta_id: shopId, erro: e.message };
+    return { conta_id: shopId, erro: e.message, ...(reciboCorteZion?{recibo_corte:reciboCorteZion}:{}) };
   }
 }
 

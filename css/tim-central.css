@@ -30,3 +30,56 @@
   .tr-ia .tim-hub .tr-mini{font-size:.68rem}
 }
 @media print{.tr-ia .tim-hub,.tr-ia .tim-tabs,.tr-ia .tim-pane{display:none!important}.dash-oraculo-theme .dash-indicadores[hidden]{display:grid!important}}
+/* Núcleo: os mesmos controles, ao redor do Tim. Brilho indica seleção ou execução real. */
+.tr-ia .tim-nexus{
+  position:relative;isolation:isolate;overflow:hidden;min-width:0;
+  min-height:322px;padding:22px clamp(15px,3vw,38px);border-radius:22px;border:1px solid #35588e;
+  background:radial-gradient(ellipse at 50% 48%,#22529b65,transparent 46%),radial-gradient(ellipse at 65% 100%,#552f8b55,transparent 58%),#080f24;
+  box-shadow:0 15px 40px #0a173036;
+  display:grid;align-items:center;grid-template-columns:minmax(0,1fr);
+}
+.tr-ia .tim-nexus .tim-hub{
+  z-index:1;pointer-events:none;grid-area:1/1;justify-self:center;width:min(43%,380px);
+  padding:0;background:none;border:0;box-shadow:none;text-align:center;display:grid;justify-items:center;
+}
+.tr-ia .tim-nexus .tim-hub::after{display:none}
+.tr-ia .tim-nexus .tim-intro{display:grid;justify-items:center;gap:8px}
+.tr-ia .tim-nexus .tim-face{width:92px}
+.tr-ia .tim-nexus .tim-hub .tr-note{font-size:.84rem}
+.tr-ia .tim-nexus .tr-board{width:100%;grid-template-columns:minmax(0,1fr);margin-top:2px}
+.tr-ia .tim-nexus .tr-stat{display:flex;gap:7px;align-items:center;justify-content:center;flex-wrap:wrap;background:#0c1937a8}
+.tr-ia .tim-nexus .tr-stat b{font-size:.94rem}
+.tr-ia .tim-orbita{position:absolute;inset:0;pointer-events:none;display:grid;place-items:center;z-index:-1}
+.tr-ia .tim-orbita img{width:100%;height:100%;object-fit:fill;position:absolute;opacity:.86}
+.tr-ia .tim-nexus .tim-tabs{
+  width:100%;grid-area:1/1;min-height:222px;display:grid;
+  grid-template-columns:minmax(115px,23%) minmax(0,1fr) minmax(115px,23%);
+  grid-template-areas:"conversa . execucao" "indicadores . resultados";
+  align-content:space-between;gap:9px;padding:0;background:none;border:none;
+}
+.tr-ia .tim-tabs button[data-tim-porta]{color:#edf3ff;background:#182a50;border:1px solid #657fc7;text-align:left;padding:12px 13px;min-width:0}
+.tr-ia .tim-tabs button[data-tim-porta="conversa"]{grid-area:conversa}
+.tr-ia .tim-tabs button[data-tim-porta="execucao"]{grid-area:execucao}
+.tr-ia .tim-tabs button[data-tim-porta="indicadores"]{grid-area:indicadores}
+.tr-ia .tim-tabs button[data-tim-porta="resultados"]{grid-area:resultados}
+.tr-ia .tim-tabs button[data-tim-porta][aria-selected="true"]{background:#273e78;border-color:#9fbeff;box-shadow:0 0 19px #608aff58}
+.tr-ia .tim-tabs button[data-tim-porta]:focus-visible{outline:2px solid #b8d8ff;outline-offset:3px}
+.tr-ia .tim-revisao{display:grid;gap:8px;justify-items:start}
+.tr-ia .tim-revisao .tr-controls{gap:8px;flex-wrap:wrap}
+.tr-ia .tim-revisao [role="status"]:not([hidden]){padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--bg-subtle)}
+.tr-ia .tim-revisao [data-rota-rodando]{font-weight:700}
+.tr-ia:has(.tim-revisao[data-modo="rodando"]) .tim-orbita img{animation:tim-sinal 1.7s ease-in-out infinite alternate}
+@keyframes tim-sinal{from{opacity:.54}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.tr-ia:has(.tim-revisao[data-modo="rodando"]) .tim-orbita img{animation:none}}
+@media(max-width:670px){
+  .tr-ia .tim-nexus{padding:14px;gap:14px;min-height:0}
+  .tr-ia .tim-nexus .tim-hub{grid-area:auto;width:100%}
+  .tr-ia .tim-nexus .tim-face{width:68px}
+  .tr-ia .tim-nexus .tr-board{max-width:280px;margin-inline:auto}
+  .tr-ia .tim-nexus .tim-tabs{grid-area:auto;min-height:0;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"conversa execucao" "resultados indicadores"}
+  .tr-ia .tim-tabs button[data-tim-porta]{padding:9px;text-align:center}
+}
+.tr-ia[data-tim-aba="indicadores"] .tim-nexus{min-height:0;padding:10px 14px}
+.tr-ia[data-tim-aba="indicadores"] .tim-hub,.tr-ia[data-tim-aba="indicadores"] .tim-orbita{display:none}
+.tr-ia[data-tim-aba="indicadores"] .tim-nexus .tim-tabs{min-height:0;grid-template-columns:repeat(4,minmax(0,1fr));grid-template-areas:"conversa execucao resultados indicadores"}
+@media(max-width:480px){.tr-ia[data-tim-aba="indicadores"] .tim-nexus .tim-tabs{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"conversa execucao" "resultados indicadores"}}
