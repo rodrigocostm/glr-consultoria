@@ -59,6 +59,7 @@ const ACOES_EQUIPE = new Set([
   'glr_shopee_criar_desconto', // equipe; criação validada e conferida na Shopee
   'glr_shopee_editar_desconto', // preços promocionais; apenas equipe e um produto por confirmação
   'glr_ml_aderir_pix', // Desconto no Pix do ML: relê o candidato e manda os percentuais dele (api/_ml-pix.js); só equipe
+  'glr_prazo_ler','glr_prazo_aplicar', // Prazo de despacho em lote (api/_prazo-despacho.js); só equipe, a tela confirma antes de aplicar
   // Oferta relâmpago: janelas e regras (leitura) e criação, que a tela só chama depois da confirmação
   'shopee_flash_sale_time_slots','shopee_flash_sale_item_criteria','shopee_flash_sale_create','shopee_flash_sale_add_items',
   // Produtos: variações (modelos) do anúncio para lançar custo por variação — leitura
@@ -390,6 +391,15 @@ async function handler(req, res) {
       const fluxo=action==='glr_shopee_adicionar_desconto'?mod.adicionarExistente:mod.criar;
       return res.status(200).json(await fluxo(t,p));
     } catch(e) { return res.status(400).json({error:e.message||'Não foi possível enviar o desconto.'}); }
+  }
+  if (action === 'glr_prazo_ler' || action === 'glr_prazo_aplicar') {
+    if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
+    try {
+      const fim = Date.now() + 55000;
+      const t = (a, q) => tiops(apiKey, a, q, AbortSignal.timeout(Math.max(1000, Math.min(15000, fim - Date.now()))));
+      const mod = require('./_prazo-despacho');
+      return res.status(200).json(await (action === 'glr_prazo_ler' ? mod.ler : mod.aplicar)(t, p));
+    } catch (e) { return res.status(400).json({ error: e.message || 'Não foi possível mudar o prazo.' }); }
   }
   if (action === 'glr_ml_aderir_pix') {
     if (identity.role !== 'staff') return res.status(403).json({ error: 'Acesso restrito à equipe GLR.' });
