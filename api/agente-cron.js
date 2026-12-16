@@ -56,6 +56,7 @@ const comandoZion = require('./_gestor-ia-comando');
 const resultadoZion = require('./_gestor-ia-resultado');
 const rodadaGestor = require('./_gestor-ia-rodada');
 const limiteZion = require('./_gestor-ia-corte-zion');
+const margemZion = require('./_gestor-ia-margem-zion');
 const {montarEntregas: entregasZion} = require('./_gestor-ia-zion');
 async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
   if(String(shopId)!==resultadoZion.ZION) return d;
@@ -606,7 +607,7 @@ module.exports = async function handler(req, res) {
           sbSelect('glr_sync_estado',`marketplace=eq.${mkt}&conta_id=eq.${conta}&recurso=eq.sinais&select=cursor,ultimo_sucesso`)
             .then(rows=>({mkt,conta,sinais:rows[0]?.cursor,idade:{sinais:rows[0]?.ultimo_sucesso}})).catch(()=>null)));
         const entregas=entregasZion([shopee,ml].filter(Boolean),Date.now());
-        return res.status(200).json({ok:true,modo,medicao_atual:p?.em||null,rodada,entregas});
+        return res.status(200).json({ok:true,modo,medicao_atual:p?.em||null,rodada,entregas,preco_promocao:{piso:margemZion.PISO,modo:'rascunho'}});
       } catch(_) {return res.status(503).json({error:'Não consegui consultar o estado do Gestor.'});}
     }
     if(req.method!=='POST')return res.status(405).json({error:'Método não suportado.'});
@@ -1251,9 +1252,9 @@ async function promocoesPelaMeta(mcApiKey, simular) {
         sbSelect('glr_sync_estado', `marketplace=eq.ml&conta_id=eq.${encodeURIComponent(conta)}&recurso=eq.promocoes&select=cursor`).then(r => r[0]?.cursor).catch(() => null),
         sbSelect('glr_sync_estado', `marketplace=eq.ml&conta_id=eq.${encodeURIComponent(conta)}&recurso=eq.sinais&select=itens:cursor->itens`).then(r => r[0]?.itens || {}).catch(() => ({})),
       ]);
-      const mMin = pr?.margem_minima ?? 5;
+      const mMin = margemZion.piso('ml',conta,pr?.margem_minima);
       const cand = Object.entries(pr?.itens || {}).map(([id, x]) => ({ id, ...x, vd: sn[id]?.vd || 0, custo: sn[id]?.c || null }))
-        .filter(x => x.melhor && x.custo > 0 && !/COUPON/.test(x.melhor.tipo) && x.melhor.m != null && x.melhor.m >= mMin + 2 && !jaTem.has(x.id) && (x.e == null || x.e > 0) && (x.d == null || x.d > 10))
+        .filter(x => x.melhor && x.custo > 0 && !/COUPON/.test(x.melhor.tipo) && x.melhor.m != null && x.melhor.m >= mMin + (margemZion.noEscopo('ml',conta)?3:2) && !jaTem.has(x.id) && (x.e == null || x.e > 0) && (x.d == null || x.d > 10))
         .sort((a, b) => b.vd * b.p - a.vd * a.p).slice(0, PROMO_POR_DIA);
       for (const x of cand) {
         const decisao = await decidirGestorIA({ mkt:'ml', conta, acao:'promocao_rascunho', alvo:x.id, itens:[x.id], simular });
