@@ -64,11 +64,11 @@
     pend.append(nav('Abrir tarefas','tarefas'));gg.append(fluxo,pend);wrap.append(gg);return wrap;
   }
   if(!g){
-    const x=bloco('GLR · Central da operação','Oráculo da Operação','Agentes, fila de trabalho e conversa no mesmo lugar.');
+    const x=bloco('GLR · Central da operação','Tim','Oráculo da Operação · Agentes, fila de trabalho e conversa no mesmo lugar.');
     const board=E('div','tr-grid tr-board');for(const [rot,n] of [[ctx.foco?'Clientes neste recorte':'Clientes com dados',ctx.clientes],['Clientes em atenção',ctx.atencao],['Tarefas abertas',ctx.pendentes]]){const t=E('div','tr-stat');t.append(E('b',null,Number.isFinite(n)?n:'—'),E('span','tr-mini',rot));board.append(t);}
     x.append(board);root.append(x);
-    const layout=E('div','ora-columns'),chat=panel('Converse com o Oráculo','ora-chatbox');
-    chat.append(E('span','ora-cap','Assistente da equipe'),E('p','ora-bubble','O que merece atenção agora? Consulte uma conta, peça uma leitura das vendas ou abra as entregas já registradas.'),btn('Conversar com o Oráculo',()=>{if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')},true),nav('Ver trabalho planejado','plano-acao'),nav('Ver execução piloto da Zion','gestor-ia'));
+    const layout=E('div','ora-columns'),chat=panel('Converse com Tim','ora-chatbox');
+    chat.append(E('span','ora-cap','Assistente da equipe'),E('p','ora-bubble','O que merece atenção agora? Consulte uma conta, peça uma leitura das vendas ou abra as entregas já registradas.'),btn('Conversar com Tim',()=>{if(window.GLRPainelIA?.alternar)window.GLRPainelIA.alternar('chat');else Router.navigate('chat')},true),nav('Ver trabalho planejado','plano-acao'),nav('Ver execução piloto da Zion','gestor-ia'));
     layout.append(visaoTime(Array.isArray(ctx.tarefas)?ctx.tarefas:[]),chat);root.append(layout);return;
   }
   const rec=recorte(g,GLR.clientes||[],GLR.tarefas||[],c=>GLR.clienteInativo?.(c)===true);
@@ -78,20 +78,20 @@
   const partes=Object.fromEntries(new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(p=>[p.type,p.value]));
   const hoje=partes.year+'-'+partes.month+'-'+partes.day;
   const urg=t=>t.status==='atrasada'||(/^20\d\d-\d\d-\d\d$/.test(t.prazo||'')&&t.prazo<=hoje);
-  const topo=bloco('GLR · Turno do gestor','Oráculo da Operação','Agentes, fila de trabalho e conversa no mesmo lugar.');
+  const topo=bloco('GLR · Turno do gestor','Tim','Oráculo da Operação · Agentes, fila de trabalho e conversa no mesmo lugar.');
   const board=E('div','tr-grid tr-board');
   for(const [rot,n] of [[f?'Cliente neste recorte':'Clientes na sua carteira',cs.length],['Tarefas em aberto',open.length],['Hoje ou atrasadas',open.filter(urg).length]]){
     const p=E('div','tr-stat');p.append(E('b',null,n),E('span','tr-mini',rot));board.append(p);
   }
   topo.append(board,btn('Atualizar meu turno',()=>{chaveAtiva='';window.GLROraculo.montar(root.parentElement,ctx);}));root.append(topo);
-  const chat=panel('Dê a direção para a IA','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
+  const chat=panel('Dê a direção para o Tim','ora-chatbox'),form=E('form','tr-chat'),select=E('select','form-control'),field=E('textarea','form-control'),log=E('div','tr-replies'),status=E('p','tr-note');
   log.setAttribute('role','log');status.setAttribute('role','status');select.setAttribute('aria-label','Cliente da conversa');field.setAttribute('aria-label','Mensagem para a IA');field.placeholder='Ex.: quais trabalhos de catálogo estão travando este cliente?';field.maxLength=1200;
   let op=E('option',null,'Selecione um cliente da sua carteira');op.value='';select.append(op);
   for(const c of [...cs].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'))){let o=E('option',null,c.nome);o.value=String(c.id);select.append(o)}
   if(cs.length===1)select.value=String(cs[0].id);
   let conv=null,numero=0,ocupado=false;const atual=()=>root.isConnected&&!window._portalConfig&&Router.currentPage==='dashboard';
   select.onchange=()=>{numero++;conv=null;ocupado=false;log.replaceChildren();status.textContent='';};
-  const send=btn('Enviar à IA',()=>form.requestSubmit(),true);
+  const send=btn('Enviar ao Tim',()=>form.requestSubmit(),true);
   form.onsubmit=async ev=>{
    ev.preventDefault();const cliente=cs.find(c=>String(c.id)===select.value),msg=field.value.trim();if(!cliente||!msg||ocupado||!atual()){if(!cliente)status.textContent='Selecione um cliente para começar.';return;}
    const n=++numero;ocupado=true;field.value='';log.append(E('p','tr-msg','Você: '+msg));status.textContent='Consultando as ferramentas deste cliente…';
