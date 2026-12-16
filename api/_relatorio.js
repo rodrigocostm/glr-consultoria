@@ -34,6 +34,38 @@ function somar(dias, de, ate) {
   }
   return t;
 }
+// Projeção do mês do cliente (mesma regra do Adviser): realizado de dia 1 até
+// ontem + ritmo dos últimos 7 dias nos dias que faltam. Mês que fechou ontem
+// devolve o realizado (fechado: true). Sem dado no mês: null.
+const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+function projecaoMes(listaDias, ontem) {
+  const mes = ontem.slice(0, 7), ini = `${mes}-01`;
+  const [a, m] = mes.split('-').map(Number), diasMes = new Date(Date.UTC(a, m, 0)).getUTCDate(), dia = Number(ontem.slice(8, 10));
+  let realizado = 0, ult7 = 0, cobre = false;
+  for (const dias of listaDias) {
+    const r = somar(dias, ini, ontem), u = somar(dias, isoMais(ontem, -6), ontem);
+    if (r.cobre) cobre = true;
+    realizado += r.faturamento; ult7 += u.faturamento;
+  }
+  if (!cobre) return null;
+  const faltam = diasMes - dia;
+  return { mes, nomeMes: MESES[m - 1], realizado, projecao: realizado + ult7 / 7 * faltam, fechado: faltam === 0, ate: ontem };
+}
+// Meta do mês: glr_metas_mes[AAAA-MM][cliente]; mês sem meta própria herda a vigente
+// (glr_metas) a partir de 2026-11. 0 explícito = mês sem meta.
+function metaDoMes(metasMes, metas, mes, cid) {
+  const propria = metasMes?.[mes]?.[String(cid)];
+  const v = propria != null ? parseFloat(propria) : mes >= '2026-11' ? parseFloat(metas?.[String(cid)]) : NaN;
+  return v > 0 ? v : null;
+}
+function linhaProjecao(p, meta) {
+  if (!p) return null;
+  const daMeta = meta ? ` (${pct(p.projecao / meta * 100)} da meta de ${R$(meta)})` : '';
+  return p.fechado
+    ? `${p.nomeMes[0].toUpperCase()}${p.nomeMes.slice(1)} fechou em ${R$(p.realizado)}${daMeta}.`
+    : `Projeção de ${p.nomeMes}: ${R$(p.projecao)}${daMeta}, pelo ritmo dos últimos 7 dias. Até ${dm(p.ate)}: ${R$(p.realizado)}.`;
+}
+
 async function lerBases(sbSelect) {
   const rows = await sbSelect('glr_sync_estado', 'recurso=eq.resumo&select=marketplace,conta_id,dias:cursor->dias').catch(() => []);
   return new Map(rows.map(r => [`${r.marketplace}:${r.conta_id}`, r.dias || {}]));
@@ -74,10 +106,12 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
   // semana passada: segunda a domingo (a última semana fechada)
   const hoje = isoBRT(0), dow = new Date(`${hoje}T12:00:00Z`).getUTCDay();
   const fim = isoMais(hoje, -(dow === 0 ? 7 : dow)), ini = isoMais(fim, -6), antFim = isoMais(ini, -1), antIni = isoMais(antFim, -6);
-  const [clientes, vinc, bases, saldo, conex, exec] = await Promise.all([
+  const ontem = isoBRT(1);
+  const [clientes, vinc, bases, saldo, conex, exec, metas, metasMes] = await Promise.all([
     lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {}), lerBases(sbSelect),
     lerSistema(sbSelect, 'saldo_ads', 'shopee'), lerSistema(sbSelect, 'conexoes', 'todas'),
     sbSelect('glr_agente_log', `tipo=in.(decisao,alerta)&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.parse(`${antIni}T03:00:00Z`)).toISOString())}&select=conta_id,titulo,dados,criado_em&order=criado_em.desc&limit=8000`).catch(() => []),
+    lerStorage('glr_metas').then(x => x || {}).catch(() => ({})), lerStorage('glr_metas_mes').then(x => x || {}).catch(() => ({})),
   ]);
   const naSemana = iso => { const d = new Date(Date.parse(iso) - 3 * 3600e3).toISOString().slice(0, 10); return d >= ini && d <= fim; };
   const saida = [];
@@ -86,9 +120,10 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
     if (!contas.length) continue;
     const ids = new Set(contas.flatMap(x => [x.id, x.ext]));
     // números por marketplace
-    const porMkt = {};
+    const porMkt = {}, diasCli = [];
     for (const ct of contas) {
       const dias = bases.get(`${ct.mkt}:${ct.id}`) || bases.get(`${ct.mkt}:${ct.ext}`); if (!dias) continue;
+      diasCli.push(dias);
       const a = somar(dias, ini, fim), b = somar(dias, antIni, antFim);
       const m = porMkt[ct.mkt] = porMkt[ct.mkt] || { fat: 0, ped: 0, ads: 0, fat0: 0, ped0: 0, ads0: 0 };
       m.fat += a.faturamento; m.ped += a.pedidos; m.ads += a.ads; m.fat0 += b.faturamento; m.ped0 += b.pedidos; m.ads0 += b.ads;
@@ -108,6 +143,9 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
     L.push(`Olá! Segue o resumo da semana de ${dm(ini)} a ${dm(fim)} — ${c.nome || 'sua loja'}.`);
     L.push('');
     L.push(`Faturamento: ${R$(tot.fat)}${varTxt(tot.fat, tot.fat0) ? ` (${varTxt(tot.fat, tot.fat0)} vs semana anterior)` : ''} em ${tot.ped} pedido(s).`);
+    const proj = projecaoMes(diasCli, ontem), meta = proj ? metaDoMes(metasMes, metas, proj.mes, c.id) : null;
+    const lProj = linhaProjecao(proj, meta);
+    if (lProj) L.push(lProj);
     if (tot.ads > 0) L.push(`Investimento em ADS: ${R$(tot.ads)} — TACOS ${pct(tot.fat > 0 ? tot.ads / tot.fat * 100 : null)}${tot.fat0 > 0 && tot.ads0 > 0 ? ` (semana anterior: ${pct(tot.ads0 / tot.fat0 * 100)})` : ''}.`);
     const mkts = Object.entries(porMkt).filter(([, m]) => m.fat || m.fat0).sort((a, b) => b[1].fat - a[1].fat);
     if (mkts.length > 1) {
@@ -126,11 +164,11 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
     L.push('');
     L.push('Qualquer dúvida, estamos à disposição!');
     const cursor = { em: Date.now(), semana_de: ini, semana_ate: fim, cliente: { id: c.id, nome: c.nome || '' }, texto: L.join('\n'),
-      numeros: { total: tot, porMkt, aplicadas: aplicadas.length, medidas: medidas.length, melhorou, piorou, pendencias: pend.length } };
+      numeros: { total: tot, porMkt, projecao: proj ? { ...proj, meta } : null, aplicadas: aplicadas.length, medidas: medidas.length, melhorou, piorou, pendencias: pend.length } };
     await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'relatorio_semana', ultima_tentativa: new Date().toISOString(), ultimo_sucesso: new Date().toISOString(), cursor }, 'marketplace,conta_id,recurso');
     saida.push({ cliente: c.nome, fat: Math.round(tot.fat) });
   }
   return { semana: `${ini} a ${fim}`, clientes: saida.length };
 }
 
-module.exports = { resumoDaManha, relatoriosSemanais };
+module.exports = { resumoDaManha, relatoriosSemanais, projecaoMes, metaDoMes, linhaProjecao };
