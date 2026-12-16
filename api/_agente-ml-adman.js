@@ -275,7 +275,11 @@ async function rodadaConta(cfg, h, opc = {}) {
   for (const a of acoes) {
     let resultado = executar ? 'executado' : 'simulado', erro = null;
     if (executar) {
-      try { await aplicar(h.adman, custId, a); } catch (e) { resultado = 'erro'; erro = String(e.message || e).slice(0, 400); }
+      const acao = /orcamento/.test(a.acao)?'orcamento':/roas/.test(a.acao)?'roas':a.pausa?'pausar':a.acao;
+      const gate = h.decidirGestorIA ? await h.decidirGestorIA({ mkt:'ml',conta:cfg.conta_id,acao,alvo:a.entidade,
+        de:a.antes,para:a.depois,teto:cfg.meta_acos,simular:opc.semRegistro }) : {ok:true};
+      if(!gate.ok) { resultado='simulado'; ignoradas.push({ entidade:a.entidade,acao:a.acao,motivo:'Gestor IA: '+gate.motivo }); }
+      else { try { await aplicar(h.adman, custId, a); } catch (e) { resultado = 'erro'; erro = String(e.message || e).slice(0, 400); } }
     }
     const linha = {
       conta_id: cfg.conta_id, cliente_nome: cfg.cliente_nome || null, tipo: 'decisao',

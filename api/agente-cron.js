@@ -52,6 +52,8 @@ const gerente = require('./_gerente');
 const relatorio = require('./_relatorio');
 // Piloto em R$ de lucro (por cliente, liga por etapa em glr_storage 'glr_piloto_lucro')
 const pilotoLucro = require('./_piloto-lucro');
+const comandoZion = require('./_gestor-ia-comando');
+const fiscalZion = () => comandoZion.criarFiscal({ sbSelect, sbInsert, lerSinais });
 async function lerSinais(mkt, conta) {
   const rows = await sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=in.(sinais,promocoes,reputacao,qualidade)&select=recurso,cursor`).catch(() => []);
   const c = rows.find(r => r.recurso === 'sinais')?.cursor;
@@ -365,7 +367,7 @@ const comTetoML = async cfg => {
 
 // Ferramentas compartilhadas que o agente do ML (api/_agente-ml.js) usa.
 function ajudantesML() {
-  return { sbSelect, sbInsert, sbUpdate, sbUpsert, lerSinais, lerBase, baseCobre, baseCobreAds, somarBase, isoMenos, dataBRT, R$, mcpCall, Anthropic, anthropicKey: process.env.ANTHROPIC_API_KEY };
+  return { sbSelect, sbInsert, sbUpdate, sbUpsert, lerSinais, lerBase, baseCobre, baseCobreAds, somarBase, isoMenos, dataBRT, R$, mcpCall, Anthropic, decidirGestorIA: fiscalZion(), anthropicKey: process.env.ANTHROPIC_API_KEY };
 }
 
 // Trava de rodada agendada: a mesma rodada (dia + horário) roda uma vez só,
@@ -776,7 +778,7 @@ module.exports = async function handler(req, res) {
   if (req.query?.rodada === 'estoque') {
     try {
       const t = async (a, q) => mcpCall(mcApiKey, a, q);
-      const r = await require('./_estoque').espelharTodos(t);
+      const r = await require('./_estoque').espelharTodos(t, fiscalZion());
       await gravarConsumo().catch(() => {});
       return res.status(200).json({ ok: true, rodada: 'estoque', clientes: r });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
@@ -792,7 +794,7 @@ module.exports = async function handler(req, res) {
       const linhas = await sbSelect('glr_ads_autonomo', `ligado=eq.true${req.query?.conta_id ? `&conta_id=eq.${encodeURIComponent(req.query.conta_id)}` : ''}`);
       const metas = linhas.length ? await sbSelect('glr_agente_config', `marketplace=eq.ml&conta_id=in.(${linhas.map(l => encodeURIComponent(l.conta_id)).join(',')})&select=conta_id,meta_acos`).catch(() => []) : [];
       const agenteAdman = require('./_agente-ml-adman');
-      const h = { sbSelect, sbInsert, adman: adman.criarCliente(), hoje: agoraBRT().dia };
+      const h = { sbSelect, sbInsert, adman: adman.criarCliente(), hoje: agoraBRT().dia, decidirGestorIA: fiscalZion() };
       const rodar = async () => {
         const resultados = [];
         for (const l of linhas) {
@@ -1178,6 +1180,7 @@ async function situacaoMeta(cli) {
 // Até 5 por loja por dia, pelo que mais vende; produto que acaba em 10 dias fica de fora.
 const PROMO_POR_DIA = 5;
 async function promocoesPelaMeta(mcApiKey, simular) {
+  const decidirGestorIA = fiscalZion();
   _metaCache.clear(); _contratosCache = null;
   const vinc = await lerStorage('glr_mc_vinculos') || {};
   const feitas = [];
@@ -1197,6 +1200,8 @@ async function promocoesPelaMeta(mcApiKey, simular) {
         .filter(x => x.melhor && x.custo > 0 && !/COUPON/.test(x.melhor.tipo) && x.melhor.m != null && x.melhor.m >= mMin + 2 && !jaTem.has(x.id) && (x.e == null || x.e > 0) && (x.d == null || x.d > 10))
         .sort((a, b) => b.vd * b.p - a.vd * a.p).slice(0, PROMO_POR_DIA);
       for (const x of cand) {
+        const decisao = await decidirGestorIA({ mkt:'ml', conta, acao:'promocao_rascunho', alvo:x.id, itens:[x.id], simular });
+        if(!decisao.ok) { if (simular) feitas.push({ cliente:sit.nome, item_id:x.id, segurada_pelo_gestor:decisao.motivo }); continue; }
         const op = x.melhor;
         const lucro = Math.round(op.preco * op.m / 100 * 100) / 100; // margem já desconta tarifa, frete, custo e imposto
         const aprovar = op.tipo === 'PRICE_DISCOUNT' ? { promotion_type: op.tipo, deal_price: op.preco, dias: 13 }
@@ -1279,6 +1284,14 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
   const metaSit = await situacaoMeta(contrato.cliente).catch(() => null);
   const piloto = await pilotoDaConta(shopId, contrato.cliente).catch(() => ({ ads: false }));
   const pelaMeta = [];
+  const decidirGestorIA = fiscalZion();
+  const settingsGestor = {};
+  let tacosGestor = null;
+  const passaGestor = async (acao, id, de, para) => {
+    const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para,
+      itens:settingsGestor[id]?.item_id_list, tacos:tacosGestor, teto:contrato.tetoTacos || cfg.meta_acos, simular:opc.simular });
+    return r.ok;
+  };
   if (metaSit?.abaixo) { contrato.P = { ...contrato.P, acelera: Math.max(contrato.P.acelera, 0.85), contem: Math.max(contrato.P.contem, 1.1), freio: Math.min(contrato.P.freio, 15) }; pelaMeta.push(`o cliente está em ${String(metaSit.pct).replace('.', ',')}% da meta (precisa de ${R$(metaSit.faltaDia || 0)}/dia, faz ${R$(metaSit.ritmoDia || 0)}/dia): acelero com ACOS até 15% abaixo da meta, só contenho 10% acima e o freio age com queda de 15%`); }
   else if (metaSit?.acima) { contrato.P = { ...contrato.P, acelera: Math.min(contrato.P.acelera, 0.6) }; pelaMeta.push(`o cliente está em ${String(metaSit.pct).replace('.', ',')}% da meta: protejo a margem e só acelero com ACOS 40% abaixo da meta`); }
 
@@ -1300,6 +1313,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
       await logar('alerta', `Sugestão de pausar — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para pausar.`, { ...dados, pausar: true, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
+    if (!(await passaGestor('pausar', campaignId))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_pause_campaign', { shopId, campaign_id: Number(campaignId) });
       await logar('decisao', `Campanha pausada — ${nome}`, explicacao, dados, 'executado');
@@ -1333,6 +1347,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
       await logar('alerta', `Sugestão de ${novoBudget > (dadosBase?.budget_de || 0) ? 'aumento' : 'corte'} de orçamento — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para ajustar.`, { campaign_id: Number(campaignId), budget_atual: dadosBase?.budget_de, budget_sugerido: novoBudget, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
+    if (!(await passaGestor('orcamento', campaignId, dadosBase?.budget_de, novoBudget))) return;
     try {
       // shopee_ads_edit_campaign é passthrough cru pra edit_manual_product_ads
       // — confirmado ao vivo que exige params.edit_action="change_budget",
@@ -1373,6 +1388,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
       await logar('alerta', `Sugestão de ${novoRoasTarget > (dadosBase?.roas_de || 0) ? 'subir' : 'baixar'} meta de ROI — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para ajustar.`, { campaign_id: Number(campaignId), roas_atual: dadosBase?.roas_de, roas_sugerido: novoRoasTarget, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
+    if (!(await passaGestor('roas', campaignId, dadosBase?.roas_de, novoRoasTarget))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_roi_target', { shopId, campaign_id: Number(campaignId), roas_target: novoRoasTarget });
       await logar('decisao', `Meta de ROAS ajustada — ${nome}`, explicacao, dados, 'executado');
@@ -1408,6 +1424,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
     // anos), e buscar performance dessas é trabalho jogado fora. Confirmado
     // ao vivo: era isso que estourava os 60s do plano na Vercel mesmo em
     // conta pequena (settings+daily pra TODAS, em vez de só ongoing).
+    Object.assign(settingsGestor, settingsPorId);
     const idsOngoing = campanhas.map(c => c.campaign_id).filter(id => (settingsPorId[id]?.campaign_status || '').toLowerCase() === 'ongoing');
     await Promise.all(chunk(idsOngoing, 20).map(async (lote) => {
       const diarioResp = await mcpCall(mcApiKey, 'shopee_ads_campaign_daily', { shopId, campaign_id_list: lote.join(','), start_date: inicioJanela.ddmmyyyy, end_date: ontem.ddmmyyyy }).catch(() => null);
@@ -1599,6 +1616,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
       if (sm.faturamento > 0) tacosMes = (sm.ads / sm.faturamento) * 100;
     }
     const tacosConta = tacosMes ?? tacosJanela;
+    tacosGestor = tacosMes; // ausência de cobertura não vira TACOS zero para o Gestor
     const rotuloTacos = tacosMes != null ? 'TACOS do mês' : 'TACOS da conta';
     // com teto de ADS do cliente, o teto manda; senão a meta da conta com 10% de folga antes de travar aumento de orçamento
     const tacosDentroDaMeta = contrato.tetoTacos ? tacosConta <= contrato.tetoTacos : (!cfg.meta_acos || tacosConta <= cfg.meta_acos * 1.1);
@@ -1638,7 +1656,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
       const budgetAtual = parseFloat(settings.campaign_budget) || 0;
       if (status === 'paused' && pausadasPorEstoque.has(String(c.campaign_id)) && !opc.soMomento) {
         const av = sinais ? estoqueMargem.avisosDe(sinais, settings.item_id_list) : null;
-        if (av?.ne && av.ne !== 'zerado') {
+        if (av?.ne && av.ne !== 'zerado' && await passaGestor('retomar', c.campaign_id)) {
           const nomeP = settings.ad_name?.slice(0, 70) || `Campanha ${c.campaign_id}`;
           try {
             await mcpCall(mcApiKey, 'shopee_ads_resume_campaign', { shopId, campaign_id: Number(c.campaign_id) });
@@ -2174,6 +2192,7 @@ async function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, 
 // Campanha já ajustada hoje não é mexida de novo.
 async function processarAcompanhamento(cfg, mcApiKey) {
   const shopId = cfg.conta_id;
+  const decidirGestorIA = fiscalZion();
   const { dia: hojeIso, hora } = agoraBRT();
   const hoje = dataBRT(0), ontemIso = dataBRT(1).iso;
   const decisoes = [], alertas = [];
@@ -2252,6 +2271,9 @@ async function processarAcompanhamento(cfg, mcApiKey) {
             await logar('alerta', `Sugestão de aumento de orçamento — ${nome}`, explicacao + (ctrA.ajuste === 'sugerir' ? ' O contrato deste cliente pede aprovação para ajustar.' : ' Variação acima do limite configurado pra execução automática — precisa de aprovação manual.'), { campaign_id: id, budget_atual: budget, budget_sugerido: novo }, 'so_alerta');
             alertas.push(nome);
           } else if (novo > budget) {
+            const gate = await decidirGestorIA({ mkt:'shopee',conta:shopId,acao:'orcamento',alvo:id,
+              de:budget,para:novo,itens:st.item_id_list,tacos:sMes ? tacos7 : null,teto:tetoA||cfg.meta_acos });
+            if(!gate.ok) continue;
             try {
               await mcpCall(mcApiKey, 'shopee_ads_edit_campaign', { /* Tiops valida também no nível de cima (24/11/2026) */ edit_action: 'change_budget', budget: novo, reference_id: `glr-agente-${Date.now()}-${id}`, shopId, campaign_id: Number(id), params: { campaign_id: Number(id), budget: novo, edit_action: 'change_budget', reference_id: `glr-agente-${Date.now()}-${id}` } });
               await logar('decisao', `Orçamento ajustado — ${nome}`, explicacao, { campaign_id: Number(id), budget_de: budget, budget_para: novo, gasto_hoje: h.gasto, acos_hoje: acosHoje, rodada: `${hora}h` }, 'executado');

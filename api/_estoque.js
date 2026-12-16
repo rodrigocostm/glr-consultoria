@@ -144,7 +144,7 @@ async function ativar(t, cli, ativo, produtos) {
 }
 
 // ── Espelho das vendas (agente-cron, a cada 15 min) ──
-async function espelharCliente(t, cli) {
+async function espelharCliente(t, cli, decidirGestorIA) {
   const est = await lerEstado(cli);
   if (!est.ativo || !est.desde) return { cliente: cli, ativo: false };
   const prods = est.produtos || {};
@@ -154,6 +154,14 @@ async function espelharCliente(t, cli) {
     for (const a of p.anuncios || []) { porAnuncio.set(`${a.mkt}:${a.id}`, porAnuncio.get(`${a.mkt}:${a.id}`) || k); contas.add(`${a.mkt}:${a.conta}`); }
   }
   if (!contas.size) return { cliente: cli, ativo: true, vendas: 0 };
+  // Antes de ler/consumir vendas, valide todo o cadastro vinculado da Zion.
+  // Se o Gestor segurar, não avance o cursor dos pedidos vistos.
+  if (String(cli) === '11' && decidirGestorIA) {
+    const permitidas = require('./_gestor-ia-comando').noEscopo;
+    const vinculosOk = [...contas].every(x=>{ const [m,c]=x.split(':');return permitidas(m,c); });
+    const r=await decidirGestorIA({mkt:'shopee',conta:'1784778033',acao:'estoque_espelho',alvo:'cadastro',vinculosOk});
+    if(!r.ok)return { cliente:cli,ativo:true,segurado_pelo_gestor:true,motivo:r.motivo };
+  }
   const lista = [...contas].map(x => x.split(':')[1]);
   // Janela de leitura MENOR que a memória de pedidos vistos (3 dias): antes lia desde a ativação
   // com limite de 1000, então depois de 3 dias os pedidos antigos voltavam como venda nova e o
@@ -191,12 +199,12 @@ async function espelharCliente(t, cli) {
   await salvarEstado(cli, est);
   return { cliente: cli, vendas, produtos: mexidos.size, gravados: res.filter(x => x.ok).length, erros: res.filter(x => x.erro).length };
 }
-async function espelharTodos(t) {
+async function espelharTodos(t, decidirGestorIA) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_sync_estado?marketplace=eq.sistema&recurso=eq.estoque&select=conta_id,ativo:cursor->ativo`, { headers: svc(), signal: AbortSignal.timeout(10000) });
   const rows = r.ok ? await r.json() : [];
   const out = [];
   for (const x of rows.filter(x => x.ativo === true)) {
-    try { out.push(await espelharCliente(t, String(x.conta_id).replace(/^cliente:/, ''))); } catch (e) { out.push({ cliente: x.conta_id, erro: e.message }); }
+    try { out.push(await espelharCliente(t, String(x.conta_id).replace(/^cliente:/, ''), decidirGestorIA)); } catch (e) { out.push({ cliente: x.conta_id, erro: e.message }); }
   }
   return out;
 }
