@@ -22,7 +22,7 @@
 const CHAVE = 'glr_executor';
 const MODOS = ['atual', 'simulacao', 'real'];
 const FRENTES = ['ads', 'preco', 'promocoes', 'estoque', 'atendimento', 'anuncios'];
-const LIMITES = { orcamento_subida_max_pct: 20, orcamento_dia_max: null, roas_variacao_max_pct: 25, preco_variacao_max_pct: 10, margem_minima_pct: 8 };
+const LIMITES = { orcamento_subida_max_pct: 20, orcamento_dia_max: null, roas_variacao_max_pct: 40, preco_variacao_max_pct: 10, margem_minima_pct: 8 };
 const ESCALAR = new Set(['reclamacao', 'mediacao', 'devolucao', 'reembolso', 'disputa', 'reputacao', 'cancelamento']);
 const FRENTE_DA_ACAO = {
   orcamento: 'ads', roas: 'ads', pausar: 'ads', retomar: 'ads',

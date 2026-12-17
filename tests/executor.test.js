@@ -26,7 +26,7 @@ test('modo real: dentro dos limites executa, acima vai para aprovação', () => 
   assert.equal(E.decidir(p, { acao: 'orcamento', de: 100, para: 121 }).codigo, 'subida_acima');
   assert.equal(E.decidir(p, { acao: 'orcamento', de: 100, para: 50 }).estado, 'executar');
   assert.equal(E.decidir(pol({ modo: 'real', limites: { orcamento_dia_max: 100 } }), { acao: 'orcamento', de: 90, para: 105 }).codigo, 'teto_dia');
-  assert.equal(E.decidir(p, { acao: 'roas', de: 8, para: 11 }).codigo, 'roas_acima');
+  assert.equal(E.decidir(p, { acao: 'roas', de: 8, para: 12 }).codigo, 'roas_acima');
   assert.equal(E.decidir(p, { acao: 'roas', de: 8, para: 9 }).estado, 'executar');
   assert.equal(E.decidir(p, { acao: 'preco', de: 100, para: 95, margemDepois: 12 }).estado, 'executar');
   assert.equal(E.decidir(p, { acao: 'preco', de: 100, para: 85, margemDepois: 12 }).codigo, 'preco_acima');

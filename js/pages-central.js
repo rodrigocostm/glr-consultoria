@@ -36,7 +36,7 @@
     ex: { doc: null, fila: [], filaAberta: false, filtroFila: 'aprovacao', mud: {}, ocupado: null } };
 
   // ── Agente executor (api/_executor.js): política em glr_storage 'glr_executor', fila no glr_agente_log (origem 'executor')
-  const EX_LIM = { orcamento_subida_max_pct: 20, orcamento_dia_max: null, roas_variacao_max_pct: 25, preco_variacao_max_pct: 10, margem_minima_pct: 8 };
+  const EX_LIM = { orcamento_subida_max_pct: 20, orcamento_dia_max: null, roas_variacao_max_pct: 40, preco_variacao_max_pct: 10, margem_minima_pct: 8 };
   const EX_FRENTES = [['ads', 'Ads'], ['preco', 'Preço'], ['promocoes', 'Promoções'], ['estoque', 'Estoque'], ['atendimento', 'Pré-venda'], ['anuncios', 'Anúncios']];
   const EX_MODOS = [['atual', 'Como hoje'], ['simulacao', 'Simulação'], ['real', 'Executa nos limites']];
   const EX_EST = { simulado: ['Simulação', 'ct-c-concil'], so_alerta: ['Aguarda aprovação', 'ct-c-meta'], bloqueado: ['Segurada', 'ct-c-queda'], executado: ['Aprovada', 'ct-c-ag'], descartado: ['Descartada', 'ct-c-tar'] };
@@ -190,7 +190,7 @@
       <div class="ct-lims ct-lims-ex">
         ${inp('orcamento_subida_max_pct', 'Subida máxima de orçamento por vez (%)', '20')}
         ${inp('orcamento_dia_max', 'Teto de orçamento por campanha (R$/dia)', 'sem teto')}
-        ${inp('roas_variacao_max_pct', 'Mudança máxima de ROAS (%)', '25')}
+        ${inp('roas_variacao_max_pct', 'Mudança máxima de ROAS (%)', '40')}
         ${inp('preco_variacao_max_pct', 'Mudança máxima de preço (%)', '10')}
         ${inp('margem_minima_pct', 'Margem mínima depois da mudança (%)', '8')}
         <button class="ct-bt pri" onclick="_ctExSalvar('${id}')">Salvar regras</button>
