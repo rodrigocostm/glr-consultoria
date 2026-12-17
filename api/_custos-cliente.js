@@ -109,4 +109,66 @@ function chaveSimplesLivre(base, clienteId, mkt, simples) {
   return true;
 }
 
-module.exports = { chaveSimplesLivre, aplicarIds, fundirCatalogo, fundirColecao, lerColecao };
+
+// Custo do portal também no cadastro de Produtos (glr_produtos) do cliente: Margem, Promoções e a
+// tela da equipe leem o cadastro antes do catálogo. Sem isto o custo que o cliente confirmava não
+// chegava nessas telas e a próxima gravação da equipe voltava o valor antigo (Expresso, dez/2026).
+// Variação: custosVariacao["id#var"] = valor − custo extra. Produto: só quando TODOS os anúncios do
+// produto estão nesta loja e receberam o mesmo valor agora (produto que junta outras lojas não muda).
+function aplicarNoCadastro(lista, clienteId, mkt, conta, valorDe, agora) {
+  let mudou = 0;
+  const out = (Array.isArray(lista) ? lista : []).map(p => {
+    if (!p || String(p.clienteId) !== String(clienteId)) return p;
+    const ans = Array.isArray(p.anuncios) ? p.anuncios : [];
+    const daLoja = ans.filter(a => a && a.mkt === mkt && String(a.conta) === conta);
+    if (!daLoja.length) return p;
+    const ids = new Set(daLoja.map(a => String(a.id)));
+    const extra = Number(p.custoExtra) || 0;
+    const r2 = v => Math.round(v * 100) / 100;
+    let novo = null;
+    for (const [chave, valor] of valorDe) {
+      const i = chave.lastIndexOf('#');
+      if (i <= 0 || !ids.has(chave.slice(0, i))) continue;
+      const v = r2(valor - extra);
+      if (!(v > 0) || Math.abs((Number(p.custosVariacao?.[chave]) || 0) - v) < 0.005) continue;
+      novo = novo || { ...p, custosVariacao: { ...(p.custosVariacao || {}) } };
+      novo.custosVariacao[chave] = v;
+    }
+    const doProduto = ans.map(a => a && a.mkt === mkt && String(a.conta) === conta ? valorDe.get(String(a.id)) : undefined);
+    if (doProduto.length && doProduto.every(v => v !== undefined) && new Set(doProduto).size === 1) {
+      const v = r2(doProduto[0] - extra);
+      if (v > 0 && Math.abs((Number(p.custo) || 0) - v) >= 0.005) { novo = novo || { ...p }; novo.custo = v; }
+    }
+    if (!novo) return p;
+    novo.atualizadoEm = agora; mudou++;
+    return novo;
+  });
+  return { lista: out, mudou };
+}
+
+async function atualizarCadastro(clienteId, mkt, conta, valorDe) {
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key || !clienteId) return 0;
+  const H = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
+  for (let t = 0; t < 5; t++) {
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?chave=eq.glr_produtos&select=dados,atualizado_em`, { headers: H, signal: AbortSignal.timeout(15000) });
+    if (!r.ok) throw new Error('Não consegui ler os produtos');
+    const row = (await r.json())[0];
+    if (!row || !Array.isArray(row.dados)) return 0;
+    const agora = new Date().toISOString();
+    const { lista, mudou } = aplicarNoCadastro(row.dados, clienteId, mkt, String(conta), valorDe, agora);
+    if (!mudou) return 0;
+    const w = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?chave=eq.glr_produtos&atualizado_em=eq.${encodeURIComponent(row.atualizado_em)}`, {
+      method: 'PATCH', headers: { ...H, Prefer: 'return=minimal' },
+      body: JSON.stringify({ dados: lista, atualizado_em: agora }), signal: AbortSignal.timeout(20000),
+    });
+    if (!w.ok) throw new Error('Não consegui atualizar o cadastro');
+    // confere se esta versão entrou (outra gravação no meio: tenta de novo sobre a nova)
+    const c = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?chave=eq.glr_produtos&select=atualizado_em`, { headers: H, signal: AbortSignal.timeout(10000) });
+    const atual = c.ok ? (await c.json())[0]?.atualizado_em : null;
+    if (atual && Date.parse(atual) === Date.parse(agora)) return mudou;
+  }
+  throw new Error('Os produtos mudaram durante a gravação');
+}
+
+module.exports = { chaveSimplesLivre, aplicarIds, fundirCatalogo, fundirColecao, lerColecao, aplicarNoCadastro, atualizarCadastro };

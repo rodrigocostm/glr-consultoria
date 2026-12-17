@@ -90,9 +90,14 @@ Router.register('produtos', (params, el) => {
   // Grava o custo do produto em cada anúncio associado; tira dos que saíram
   // (só se o valor ainda for o do produto — não apaga custo lançado à mão)
   // catExterno: grava no objeto recebido e não salva (importação em lote salva uma vez só)
+  // Só grava no catálogo o que mudou nesta edição (comparado com o produto antes dela) ou o que o
+  // catálogo ainda não tem: o custo que o cliente lançou pelo portal em outra variação ou anúncio fica.
+  const _baseCusto = new WeakMap();
   function sincronizarCatalogo(prod, anterior, catExterno) {
     const cat = catExterno || lerJSON('glr_vendas_custo_catalogo', {});
     let mudou = false;
+    const antes = (prod && _baseCusto.get(prod)) || anterior;
+    const difere = (a, b) => !(Math.abs(num(a) - num(b)) < 0.005);
     const novo = prod ? new Set(prod.anuncios.flatMap(chavesCatalogo)) : new Set();
     if (anterior) {
       const vAnt = custoTotal(anterior);
@@ -100,12 +105,15 @@ Router.register('produtos', (params, el) => {
     }
     if (prod && custoTotal(prod) > 0) {
       const v = Math.round(custoTotal(prod) * 100) / 100;
-      for (const k of novo) if (cat[k] !== v) { cat[k] = v; mudou = true; }
+      const chavesAntes = new Set(antes ? (antes.anuncios || []).flatMap(chavesCatalogo) : []);
+      const mudouValor = !antes || difere(custoTotal(antes), v);
+      for (const k of novo) if (cat[k] !== v && (mudouValor || !chavesAntes.has(k) || !(num(cat[k]) > 0))) { cat[k] = v; mudou = true; }
     }
     // custo de cada variação (+ custo extra do produto) na chave "idAnúncio#idVariação"
     const varsNovo = prod ? custosVarCatalogo(prod) : {};
+    const varsAntes = antes ? custosVarCatalogo(antes) : {};
     if (anterior) for (const [k, v] of Object.entries(custosVarCatalogo(anterior))) if (!(k in varsNovo) && Math.abs(num(cat[k]) - v) < 0.005) { delete cat[k]; mudou = true; }
-    for (const [k, v] of Object.entries(varsNovo)) if (cat[k] !== v) { cat[k] = v; mudou = true; }
+    for (const [k, v] of Object.entries(varsNovo)) if (cat[k] !== v && (!(k in varsAntes) || difere(varsAntes[k], v) || !(num(cat[k]) > 0))) { cat[k] = v; mudou = true; }
     if (mudou && !catExterno) localStorage.setItem('glr_vendas_custo_catalogo', JSON.stringify(cat));
     return mudou;
   }
@@ -570,6 +578,9 @@ Router.register('produtos', (params, el) => {
     if (r.custo + r.custoExtra > 0) return true;
     if(portal || st.vendas90){
       const {lista,pendentes}=variacoesDaLinha(r);
+      // Variações da Shopee ainda não lidas: vale o que já se conhece (como na equipe). Antes o portal
+      // contava o produto como sem custo até alguém clicar em "Ler as variações" (contagens diferentes).
+      if(pendentes&&(portal||Object.values(r.custosVariacao||{}).some(v=>num(v)>0)))return lista.length>0&&lista.every(v=>custoVariacaoPortal(r,v.a,v.id)>0);
       return !pendentes&&lista.length>0&&lista.every(v=>custoVariacaoPortal(r,v.a,v.id)>0);
     }
     const cv = r.custosVariacao || {}; if (!Object.values(cv).some(v => num(v) > 0)) return false;
@@ -584,11 +595,33 @@ Router.register('produtos', (params, el) => {
   const linha = i => st.rows[i]; // índice em st.rows (refeito a cada render)
   const prodPorId = id => todos().find(p => String(p.id) === String(id));
   // Produto cadastrado da linha (cria na hora se a linha ainda é só anúncio)
+  // O produto parte do custo mais recente do catálogo (o cliente pode ter mudado pelo portal depois do
+  // cadastro): sem isso, salvar qualquer campo regravava o custo antigo do cadastro em todas as variações
+  // e apagava o que o cliente lançou (Expresso, dez/2026). _baseCusto guarda como o produto estava antes
+  // desta edição: só o que mudar nela vai para o catálogo.
   function produtoDaLinha(r) {
     const idReal = r.virtual ? st.materializados[r.id] : r.id;
-    const p = idReal ? prodPorId(idReal) : null;
-    if (p) return { p, ant: clone(p) };
-    return { p: materializar(r), ant: null };
+    const salvo = idReal ? prodPorId(idReal) : null;
+    if (salvo) {
+      const p = alinharComCatalogo(salvo, lerJSON('glr_vendas_custo_catalogo', {}));
+      _baseCusto.set(p, clone(p));
+      return { p, ant: clone(salvo) };
+    }
+    const p = materializar(r);
+    _baseCusto.set(p, clone(p));
+    return { p, ant: null };
+  }
+  function alinharComCatalogo(salvo, cat) {
+    const cats = (salvo.anuncios || []).map(a => num(cat[String(a.id)])).filter(v => v > 0);
+    const p = custoUnicoDoCatalogo(salvo, cat, cats);
+    // variação com custo lançado só no catálogo (portal): entra no cadastro com esse valor
+    const extra = num(p.custoExtra), ids = new Set((p.anuncios || []).map(a => String(a.id)));
+    for (const [k, v] of Object.entries(cat)) {
+      const i = k.lastIndexOf('#');
+      if (i <= 0 || k.startsWith('pv:') || !ids.has(k.slice(0, i)) || k in p.custosVariacao) continue;
+      if (num(v) - extra > 0) p.custosVariacao[k] = Math.round((num(v) - extra) * 100) / 100;
+    }
+    return p;
   }
 
   // ── Planilha ──
@@ -823,9 +856,18 @@ Router.register('produtos', (params, el) => {
         const a=r.anuncios.find(x=>chaveVendaPortal(x)===k);
         const detalhes=st.vendasVariacoesPortal?.get(k);
         if(!a || !detalhes?.length)return s+total;
+        // Venda sem o código da variação: Vendas/Financeiro usam a média das variações do anúncio,
+        // então só falta custo se alguma variação conhecida dele estiver sem custo (Puff Bouclé, 17/12)
+        let todas;
+        const todasComCusto=()=>{
+          // só com a lista de variações já lida (antes disso a venda pode ser de uma variação ainda desconhecida)
+          if(todas===undefined){const {lista,pendentes}=variacoesDaLinha(r),conhecidas=lista.filter(x=>chaveVendaPortal(x.a)===k);
+            todas=!pendentes&&conhecidas.length>0&&conhecidas.every(x=>custoVariacaoPortal(r,x.a,x.id)>0);}
+          return todas;
+        };
         return s+detalhes.reduce((n,v)=>{
           const id=resolverVariacaoVendida(a,v);
-          return n+(id&&custoVariacaoPortal(r,a,id)>0?0:Number(v.unidades)||0);
+          return n+((id?custoVariacaoPortal(r,a,id)>0:todasComCusto())?0:Number(v.unidades)||0);
         },0);
       },0);
     }
@@ -867,9 +909,11 @@ Router.register('produtos', (params, el) => {
   function celulaCusto(r, campo, i) {
     const v = r[campo];
     if(portal && !podeEditarCustoPortal(r))return `<span>${v?R$(v):'—'}</span><div class="pr-nota">Vincule um anúncio para editar</div>`;
-    const temVar = campo === 'custo' && !(num(r.custo) > 0) && Object.values(r.custosVariacao || {}).some(x => num(x) > 0);
+    // Portal: o custo da variação está no catálogo (a chave da variação no portal é outra), não no cadastro
+    const custoVar = v => portal ? custoVariacaoPortal(r, v.a, v.id) : num(r.custosVariacao?.[v.chave]);
+    const temVar = campo === 'custo' && !(num(r.custo) > 0) && (Object.values(r.custosVariacao || {}).some(x => num(x) > 0) || (portal && variacoesDaLinha(r).lista.some(v => custoVar(v) > 0)));
     const soVar = temVar && temCusto(r); // todas as variações com custo: o pai não precisa
-    const faltam = temVar && !soVar ? (() => { const { lista } = variacoesDaLinha(r); return lista.filter(v => !(num(r.custosVariacao?.[v.chave]) > 0)).length; })() : 0;
+    const faltam = temVar && !soVar ? (() => { const { lista } = variacoesDaLinha(r); return lista.filter(v => !(custoVar(v) > 0)).length; })() : 0;
     if(portal)return campoConfirmarCusto(r,null,v,soVar?'por variação':faltam?`faltam ${faltam} var.`:'sem custo')+notaHistorico(r,null)+botaoCustoData(st.rows.indexOf(r),-1);
     if(campo==='custo')return celulaCustoInterna(r,campo,i,v,soVar,faltam)+notaHistorico(r,null)+botaoCustoData(st.rows.indexOf(r),-1);
     return celulaCustoInterna(r,campo,i,v,soVar,faltam);
