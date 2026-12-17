@@ -284,9 +284,10 @@ Router.register('vendas', async (params, el) => {
   }
 
   function calcTotais(lista, aposGLR = false) {
-    let fat=0,liq=0,custo=0,imp=0,out=0,lucro=0,nLiq=0,comissaoPendente=false;
+    let fat=0,liq=0,custo=0,imp=0,out=0,lucro=0,nLiq=0,comissaoPendente=false,semCusto=0;
     for (const p of lista) {
       const l=calcLucro(p);
+      if (!l.custoCompleto) semCusto++;
       fat+=l.receita; custo+=l.custo; imp+=l.impVal; out+=l.outros+l.extra; lucro+=l.lucro;
       if (aposGLR && !portal) {
         const final = resultadoAposGLR(p, l);
@@ -295,7 +296,7 @@ Router.register('vendas', async (params, el) => {
       }
       if (l.liquido!=null){ liq+=l.liquido; nLiq++; }
     }
-    return { fat, liq: nLiq>0?liq:null, custo, imp, out, lucro, margem: fat>0?(lucro/fat)*100:0, comissaoPendente };
+    return { fat, liq: nLiq>0?liq:null, custo, imp, out, lucro, margem: fat>0?(lucro/fat)*100:0, comissaoPendente, semCusto };
   }
 
   // Fora das somas: cancelado, reembolsado/devolvido (inclusive em andamento) e em aberto (sem pagamento).
@@ -1574,8 +1575,8 @@ Router.register('vendas', async (params, el) => {
     <div id="dash-kpi-grid" style="display:grid;--cols:repeat(4,1fr);gap:var(--space-3);margin-bottom:var(--space-3);">
       ${kpiCard('Faturamento',   R$(t.fat),    `${nVendas} vendas`,  'var(--blue)')}
       ${kpiCard('Líq. Marketplace', R$(t.liq!=null?t.liq:0), t.fat>0?pct(liqPct)+' do fat.':'—', 'var(--purple)')}
-      ${kpiCard('✅ Lucro Bruto',    R$(t.lucro),  'Margem: '+pct(t.margem), corMargem(t.margem))}
-      ${kpiCard('Margem',         pct(t.margem),'',                   corMargem(t.margem))}
+      ${kpiCard(t.semCusto ? 'Lucro parcial' : '✅ Lucro Bruto',    R$(t.lucro),  t.semCusto ? `${t.semCusto} pedido(s) com custo incompleto` : 'Margem: '+pct(t.margem), corMargem(t.margem))}
+      ${kpiCard(t.semCusto ? 'Margem parcial' : 'Margem',         pct(t.margem),'',                   corMargem(t.margem))}
       ${kpiCard('Nº de Vendas',   nVendas,      `${unidades} unidades`,'var(--green)')}
       ${kpiCard('Unidades Vend.', unidades,     '',                   'var(--green)')}
       ${kpiCard('Ticket Médio',   R$(ticketMedio),'',                 'var(--yellow)')}
@@ -1592,7 +1593,7 @@ Router.register('vendas', async (params, el) => {
         <div class="kpi-sub" id="dashboard-ads-pct">0% do faturamento</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label">Lucro Depois ADS</div>
+        <div class="kpi-label">${t.semCusto ? 'Lucro parcial depois de ADS' : 'Lucro Depois ADS'}</div>
         <div class="kpi-value" style="color:var(--green);font-size:var(--fs-5);" id="dashboard-lucro-ads">R$ 0,00</div>
         <div class="kpi-sub" id="dashboard-lucro-ads-pct">Margem: 0%</div>
       </div>
@@ -1805,7 +1806,7 @@ Router.register('vendas', async (params, el) => {
         const lucroPosAds = t.lucro - totalAds;
         lpEl.textContent = R$(lucroPosAds);
         lpEl.style.color = lucroPosAds >= 0 ? 'var(--green)' : 'var(--red)';
-        if (lpPctEl) lpPctEl.textContent = `Margem: ${(t.fat>0?(lucroPosAds/t.fat)*100:0).toFixed(1).replace('.',',')}%`;
+        if (lpPctEl) lpPctEl.textContent = `Margem${t.semCusto ? ' parcial' : ''}: ${(t.fat>0?(lucroPosAds/t.fat)*100:0).toFixed(1).replace('.',',')}%`;
       }
     }).catch(() => {
       if (adsTok !== _adsTok) return;
@@ -1841,8 +1842,8 @@ Router.register('vendas', async (params, el) => {
     grid.innerHTML = `
       ${kpiCard('Faturamento',      R$(t.fat),                `${nVendas} vendas`,          'var(--blue)')}
       ${kpiCard('Líq. Marketplace', R$(t.liq!=null?t.liq:0), t.fat>0?pct(liqPct)+' do fat.':'—', 'var(--purple)')}
-      ${kpiCard('✅ Lucro Bruto',      R$(t.lucro),              'Margem: '+pct(t.margem),      corMargem(t.margem))}
-      ${kpiCard('Margem',           pct(t.margem),            '',                            corMargem(t.margem))}
+      ${kpiCard(t.semCusto ? 'Lucro parcial' : '✅ Lucro Bruto',      R$(t.lucro),              t.semCusto ? `${t.semCusto} pedido(s) com custo incompleto` : 'Margem: '+pct(t.margem),      corMargem(t.margem))}
+      ${kpiCard(t.semCusto ? 'Margem parcial' : 'Margem',           pct(t.margem),            '',                            corMargem(t.margem))}
       ${kpiCard('Nº de Vendas',     nVendas,                  `${unidades} unidades`,        'var(--green)')}
       ${kpiCard('Unidades Vend.',   unidades,                 '',                            'var(--green)')}
       ${kpiCard('Ticket Médio',     R$(ticketMedio),          '',                            'var(--yellow)')}
@@ -1932,7 +1933,7 @@ Router.register('vendas', async (params, el) => {
     const t = calcTotais(lista, true);
     const el = document.getElementById('vendas-kpis');
     if (!el) return;
-    const lucroTitulo = lista.some(p=>p.taxasPendente && calcLucro(p).liquido==null) ? "Resultado parcial — taxas pendentes"
+    const lucroTitulo = t.semCusto ? `Lucro parcial · ${t.semCusto} pedido(s) com custo incompleto` : lista.some(p=>p.taxasPendente && calcLucro(p).liquido==null) ? "Resultado parcial — taxas pendentes"
       : lista.some(p=>p.taxas?.estimado || (p.taxasPendente && calcLucro(p).liquidoEstimado)) ? "Lucro estimado"
         : portal ? "✅ Lucro Bruto" : "Lucro";
     el.innerHTML = `
@@ -2010,7 +2011,7 @@ Router.register('vendas', async (params, el) => {
           <span style="font-size:var(--fs-1);color:var(--text-muted);">${peds.length} pedidos${validos.length !== peds.length ? ` · ${validos.length} válidos somados` : ''}</span>
           <span style="margin-left:auto;font-size:var(--fs-2);color:var(--blue);font-weight:600;">${R$(t.fat)}</span>
           ${t.liq!=null?`<span style="font-size:var(--fs-2);color:var(--purple);">Líq. ${R$(t.liq)}</span>`:''}
-          <span style="font-size:var(--fs-2);font-weight:700;color:${corMargem(t.margem)};">${t.comissaoPendente ? 'Comissão não identificada' : `Lucro${portal ? '' : ' após GLR'} ${R$(t.lucro)} · ${pct(t.margem)}`}</span>
+          <span style="font-size:var(--fs-2);font-weight:700;color:${corMargem(t.margem)};">${t.comissaoPendente ? 'Comissão não identificada' : `Lucro${t.semCusto ? ' parcial' : ''}${portal ? '' : ' após GLR'} ${R$(t.lucro)} · ${pct(t.margem)}`}</span>
         </div>
         <div class="vd-pedidos-colunas" style="display:grid;--cols:2fr 50px 105px 105px 90px 90px 90px 90px 80px;padding:6px 16px;background:var(--bg-card-hover);border-bottom:1px solid var(--border);">
           ${['ITEM','QTD','TOTAL','LÍQ. MP','CUSTO PROD.','IMPOSTO','OUTROS',portal ? 'LUCRO' : 'LUCRO APÓS GLR',portal ? 'MARGEM' : 'MARGEM PÓS GLR'].map((h,i)=>

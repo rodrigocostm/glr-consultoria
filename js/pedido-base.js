@@ -28,7 +28,7 @@
       }
       if (mkt === 'shopee') {
         // Shopee: chave de produto = nome (igual à busca antiga — preserva custos já salvos)
-        const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: thumbs[`s:${i.item_id}`] || '', sku: i.sku || '', shopeeItemId: i.item_id }));
+        const itens = brutos.map(i => ({ nome: i.nome || '—', qtd: parseInt(i.qtd) || 1, preco: parseFloat(i.preco) || 0, imagem: thumbs[`s:${i.item_id}`] || '', sku: i.sku || '', shopeeItemId: i.item_id, variacaoId: i.variacao_id || '' }));
         // sem o valor a receber da Shopee ainda: NÃO inventa líquido = valor cheio (taxa zero) — fica pendente
         const taxas = liq != null && r.taxas ? { ...r.taxas, liquido: liq } : null;
         const taxasPendente = liq == null && r.situacao === 'valido';
