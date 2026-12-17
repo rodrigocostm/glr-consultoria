@@ -446,8 +446,9 @@ function _dashSemCustoHtml(clienteFoco) {
   const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const clientes = (GLR.clientes || []).filter(c => (vinc[String(c.id)] || []).length && (!clienteFoco || String(c.id) === String(clienteFoco.id)));
   const pend = clientes.map(c => ({ c, m: mapa[String(c.id)] })).filter(x => x.m && x.m.n > 0).sort((a, b) => b.m.n - a.m.n);
-  const naoConferidos = clientes.filter(c => !mapa[String(c.id)]).length;
-  if (!pend.length && !naoConferidos) return '';
+  const naoConferidos = clientes.filter(c => mapa[String(c.id)]?.versao!==2 || Date.now()-Date.parse(mapa[String(c.id)].em)>864e5).length;
+  const semVinculo=clientes.filter(c=>mapa[String(c.id)]?.semVinculo>0);
+  if (!pend.length && !naoConferidos && !semVinculo.length) return '';
   const quando = iso => { const h = Math.floor((Date.now() - new Date(iso).getTime()) / 3600e3); return h < 1 ? 'agora há pouco' : h < 24 ? `há ${h}h` : `há ${Math.floor(h / 24)} dia${h >= 48 ? 's' : ''}`; };
   const total = pend.reduce((t, x) => t + x.m.n, 0);
   const linhas = pend.map(({ c, m }) => `<button type="button" class="dx-sc-linha" onclick="window._dashAbrirSemCusto('${esc(c.id)}')" title="${esc((m.top || []).map(t => `${t.nome} (${t.un} un.)`).join('\n'))}">
@@ -455,13 +456,14 @@ function _dashSemCustoHtml(clienteFoco) {
   return `<div class="card dx-semcusto" role="region" aria-label="Produtos vendidos sem custo">
     <div class="dx-sc-topo">
       <div><b>${pend.length ? `${total} produto${total !== 1 ? 's' : ''} vendido${total !== 1 ? 's' : ''} sem custo` : 'Produtos vendidos sem custo'}</b>
-        <div class="dx-sc-sub">${pend.length ? `em ${pend.length} cliente${pend.length !== 1 ? 's' : ''} · venderam nos últimos 90 dias e entram no Financeiro sem custo` : 'nenhum cliente conferido com pendência'}${naoConferidos ? ` · ${naoConferidos} cliente${naoConferidos !== 1 ? 's' : ''} ainda não conferido${naoConferidos !== 1 ? 's' : ''}` : ''}</div></div>
+        <div class="dx-sc-sub">${pend.length ? `em ${pend.length} cliente${pend.length !== 1 ? 's' : ''} · venderam nos últimos 90 dias e entram no Financeiro sem custo` : naoConferidos ? 'Conferência pendente' : 'Nenhum custo pendente na última conferência'}${naoConferidos ? ` · ${naoConferidos} cliente${naoConferidos !== 1 ? 's' : ''} para reconferir` : ''}</div></div>
       <button type="button" class="btn btn-secondary btn-sm" onclick="window._dashConferirSemCusto()">Conferir todos</button>
     </div>
+    ${semVinculo.length?`<details><summary>Sem associação com venda · ${semVinculo.length} cliente(s)</summary>${semVinculo.map(c=>`<button class="dx-sc-linha" onclick="window._dashAbrirSemCusto('${esc(c.id)}','semvinculo')">${esc(c.nome)} · ${Number(mapa[String(c.id)].semVinculo)} anúncio(s)</button>`).join('')}</details>`:''}
     ${linhas ? `<div class="dx-sc-lista">${linhas}</div>` : ''}
   </div>`;
 }
-window._dashAbrirSemCusto = id => { try { sessionStorage.setItem('glr_prod_abrir', JSON.stringify({ cliente: String(id), filtro: 'comvenda' })); } catch (e) {} Router.navigate('produtos'); };
+window._dashAbrirSemCusto = (id,filtro='comvenda') => { try { sessionStorage.setItem('glr_prod_abrir', JSON.stringify({ cliente: String(id), filtro })); } catch (e) {} Router.navigate('produtos'); };
 window._dashConferirSemCusto = () => { try { sessionStorage.setItem('glr_prod_abrir', JSON.stringify({ conferirTodos: true })); } catch (e) {} Router.navigate('produtos'); };
 
 Router.register('dashboard', (params, el) => {

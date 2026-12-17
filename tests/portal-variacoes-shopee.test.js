@@ -107,3 +107,16 @@ test('portal confirma custo base e de variação da própria loja sem alterar an
  const outra=await salvar({...pedido,shopId:'102'});
  assert.notEqual(outra.code,200);assert.equal(grava.length,2);assert.equal(chamadas.length,2);
 });
+
+test('TikTok no portal permite só leitura dos produtos da própria loja',async()=>{
+ make({role:'portal',portal:{clienteId:'p1',contaIds:['lojaTT']}});
+ const originalFetch=global.fetch, consultas=[];
+ global.fetch=async(url,init)=>{if(url!=='https://mcp.tiops.com.br')return originalFetch(url,init);
+ consultas.push(JSON.parse(init.body)); return ok({data:{products:[]}});};
+ for(const open_id of ['outra','lojaTT']){
+  const r=res();
+  await handler({method:'POST',headers:{authorization:'Bearer token'},body:{action:'tiktok_search_products',params:{open_id,shopId:'outra',page_token:'abc'}}},r);
+  assert.equal(r.code,open_id==='outra'?403:200);
+ }
+ assert.deepEqual(consultas,[{action:'tiktok_search_products',params:{open_id:'lojaTT',status:'ACTIVATE',page_size:100,page_token:'abc'}}]);
+});

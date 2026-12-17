@@ -32,11 +32,11 @@ Router.register('produtos', (params, el) => {
   const num = v => { const x = parseFloat(String(v ?? '').replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.')); return isNaN(x) ? 0 : x; };
   const dec = v => (num(v) > 0 ? num(v).toFixed(2).replace('.', ',') : '');
   const clone = o => JSON.parse(JSON.stringify(o));
-  const MKT = { ml: { nome: 'Mercado Livre', cor: '#d9a400', sigla: 'ML' }, shopee: { nome: 'Shopee', cor: '#eb6834', sigla: 'SH' }, tiktok: { nome: 'TikTok Shop', cor: '#111111', sigla: 'TT' }, amazon: { nome: 'Amazon', cor: '#232f3e', sigla: 'AMZ' }, magalu: { nome: 'Magalu', cor: '#0086ff', sigla: 'MGL' } };
-  const mktDe = m => { m = String(m || '').toLowerCase(); return m.includes('shopee') ? 'shopee' : m.startsWith('tiktok') ? 'tiktok' : m.startsWith('amazon') ? 'amazon' : m.startsWith('magalu') ? 'magalu' : (['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : null); };
+  const MKT = { shein:{nome:'Shein',cor:'#333',sigla:'SHEIN'}, ml: { nome: 'Mercado Livre', cor: '#d9a400', sigla: 'ML' }, shopee: { nome: 'Shopee', cor: '#eb6834', sigla: 'SH' }, tiktok: { nome: 'TikTok Shop', cor: '#111111', sigla: 'TT' }, amazon: { nome: 'Amazon', cor: '#232f3e', sigla: 'AMZ' }, magalu: { nome: 'Magalu', cor: '#0086ff', sigla: 'MGL' } };
+  const mktDe = m => { m = String(m || '').toLowerCase(); return m.includes('shein') ? 'shein' : m.includes('shopee') ? 'shopee' : m.startsWith('tiktok') ? 'tiktok' : m.startsWith('amazon') ? 'amazon' : m.startsWith('magalu') ? 'magalu' : (['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : null); };
   // Amazon e Magalu: a lista vem das vendas dos últimos 90 dias (não há lista de anúncios por aqui).
   // Na Magalu o id do item muda a cada pedido, então o produto é o nome (o mesmo de Vendas/Financeiro).
-  const SO_VENDAS = new Set(['amazon', 'magalu']);
+  const SO_VENDAS = new Set(['amazon', 'magalu','shein']);
   const idConta = c => String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.param_to_use?.amazon_account_id || c.param_to_use?.magalu_account_id || c.external_id);
   const POR_PAGINA = 25;
   const cfgPortal = window._portalConfig || null;
@@ -213,25 +213,7 @@ Router.register('produtos', (params, el) => {
       const {data,error}=await _sb.rpc('glr_portal_produtos_vendidos');
       if(window._portalConfig!==cfgPortal || !el.isConnected)return;
       if(error || !Array.isArray(data))throw new Error('Não foi possível consultar as vendas. Toque no filtro para tentar novamente.');
-      const lojas = new Map(st.contas.map(c=>[c.mkt+':'+String(c.id),c.nome]));
-      const vendas = new Map();
-      const itens = [], vendasVariacoes=new Map();
-      for(const r of data){
-        const conta=String(r.conta_id??''), mkt=String(r.marketplace??''), id=String(r.id??''), qtd=Number(r.unidades);
-        if(!contasPortal.has(conta)||!Object.hasOwn(camposCusto,mkt)||!id||!(qtd>0))continue;
-        const soVendas=SO_VENDAS.has(mkt);
-        const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,...(soVendas?{soVendas:true}:{}),vendidos90:qtd};
-        vendas.set(chaveVendaPortal(produto),qtd);
-        if(mkt!=='amazon'&&Array.isArray(r.variacoes)&&(mkt!=='magalu'||r.variacoes.length>1))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
-
-        itens.push(produto);
-      }
-      st.itensVendidosPortal=itens;
-      st.vendasVariacoesPortal=vendasVariacoes;
-      // Magalu: nome da cor de cada SKU vendido
-      const mgl=itens.filter(a=>a.mkt==='magalu'&&vendasVariacoes.has(chaveVendaPortal(a))).map(a=>({conta:a.conta,variacoes:vendasVariacoes.get(chaveVendaPortal(a))}));
-      if(mgl.length)void nomearVariacoesMagalu(mgl).then(()=>{if(window._portalConfig===cfgPortal&&el.isConnected)render();});
-      st.vendas90=vendas;
+      aplicarVendas(data,contasPortal);
     } catch(e) {
       if(window._portalConfig===cfgPortal) st.erroVendasPortal=e.message;
     } finally {
@@ -264,79 +246,37 @@ Router.register('produtos', (params, el) => {
 
   // Produto que VENDEU nos últimos 90 dias mas não tem mais anúncio ativo (pausado, excluído ou com outro
   // título): sem ele aqui não dava para lançar o custo, e o Financeiro contava a venda com custo zero.
-  async function somarVendidosSemAnuncio(minha) {
-    if (portal) return;
-    if (typeof _sb === 'undefined') throw new Error('A base de vendas ainda não está disponível. Tente atualizar.');
-    const desde = new Date(Date.now() - 90 * 864e5).toISOString();
-    const temId = new Set(st.anuncios.map(a => `${a.mkt}:${a.id}`));
-    const temNome = new Set(st.anuncios.map(a => `${a.mkt}:${String(a.nome || '').trim().toLowerCase()}`));
-    const extras = new Map();
-    const vendas = new Map(); // unidades vendidas em 90 dias por anúncio: 'mkt:id' e 'mkt:n:nome'
-    const somaV = (k, q) => vendas.set(k, (vendas.get(k) || 0) + q);
-    const fotos = new Map(); // 'mkt:id' → imagem do item no pedido (TikTok não manda foto na lista de produtos)
-    for (const c of st.contas || []) {
-      for (let off = 0; ; off += 1000) {
-        const { data, error } = await _sb.from('glr_pedidos').select('itens').eq('marketplace', c.mkt).eq('conta_id', String(c.id))
-          .in('situacao', ['valido', 'devolvido']).gte('criado_em', desde).range(off, off + 999);
-        if (minha !== geracao) return;
-        if (error || !Array.isArray(data)) throw new Error('Não foi possível carregar todas as vendas de ' + c.nome + '. Tente atualizar.');
-        for (const p of data) for (const it of (p.itens || [])) {
-          const id = String(it.item_id || ''), nome = String(it.nome || '').trim();
-          if (!id && !nome) continue;
-          const qtd = parseInt(it.qtd) || 1;
-          if (id && it.imagem && !fotos.has(`${c.mkt}:${id}`)) fotos.set(`${c.mkt}:${id}`, String(it.imagem));
-          if (id) somaV(`${c.mkt}:${id}`, qtd);
-          if (nome) somaV(`${c.mkt}:n:${nome.toLowerCase()}`, qtd);
-          if ((id && temId.has(`${c.mkt}:${id}`)) || temNome.has(`${c.mkt}:${nome.toLowerCase()}`)) continue;
-          if (c.mkt === 'magalu' && !nome) continue;
-          const k = `${c.mkt}:${c.mkt === 'shopee' || c.mkt === 'magalu' ? nome.toLowerCase() : id || nome.toLowerCase()}`;
-          const e = extras.get(k) || { mkt: c.mkt, conta: c.id, contaNome: c.nome, id: c.mkt === 'magalu' ? nome : id || nome, nome, sku: it.sku || '', imagem: SO_VENDAS.has(c.mkt) ? String(it.imagem || '') : '', preco: parseFloat(it.preco) || null, semAnuncio: true, ...(SO_VENDAS.has(c.mkt) ? { soVendas: true } : {}), vendidos90: 0 };
-          e.vendidos90 += parseInt(it.qtd) || 1;
-          if (c.mkt === 'magalu' && SKU_MAGALU.test(String(it.sku || ''))) { // cada cor é um SKU
-            e._skus = e._skus || new Map();
-            const v = e._skus.get(it.sku) || { id: String(it.sku), sku: String(it.sku), nome: '', vendidos: 0 };
-            v.vendidos += qtd; e._skus.set(it.sku, v);
-          }
-          extras.set(k, e);
-        }
-        if (data.length < 1000) break;
+  function aplicarVendas(data,permitidas) {
+      const lojas = new Map(st.contas.map(c=>[c.mkt+':'+String(c.id),c.nome]));
+      const vendas = new Map();
+      const itens = [], vendasVariacoes=new Map();
+      for(const r of data){
+        const conta=String(r.conta_id??''), mkt=String(r.marketplace??''), id=String(r.id??''), qtd=Number(r.unidades);
+        if(!permitidas.has(conta)||!Object.hasOwn(MKT,mkt)||!id||!(qtd>0))continue;
+        const soVendas=SO_VENDAS.has(mkt);
+        const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,...(soVendas?{soVendas:true}:{}),vendidos90:qtd};
+        vendas.set(chaveVendaPortal(produto),qtd);
+        if(mkt!=='amazon'&&Array.isArray(r.variacoes))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
+
+        itens.push(produto);
       }
-      if (minha !== geracao) return;
-    }
-    // foto: o anúncio pausado/encerrado ainda responde pelo id na conta do próprio vendedor
-    const porConta = new Map();
-    for (const e of extras.values()) if ((e.mkt === 'ml' || e.mkt === 'shopee') && e.id && /^\d|^MLB/i.test(e.id)) { const k = `${e.mkt}:${e.conta}`; if (!porConta.has(k)) porConta.set(k, []); porConta.get(k).push(e); }
-    for (const [k, es] of porConta) {
-      const [mkt, conta] = k.split(':');
-      try {
-        if (mkt === 'shopee') {
-          for (let i = 0; i < es.length; i += 50) {
-            const r = await MarketplaceAPI.call('shopee_get_items_batch', { shopId: conta, item_id_list: es.slice(i, i + 50).map(e => Number(e.id)).filter(Boolean) });
-            for (const d of (r?.data?.response?.item_list || r?.response?.item_list || r?.data?.item_list || [])) {
-              const e = es.find(x => String(x.id) === String(d.item_id)); if (e) e.imagem = d.image?.image_url_list?.[0] || '';
-            }
-          }
-        } else {
-          for (let i = 0; i < es.length; i += 20) {
-            const r = await MarketplaceAPI.call('raw_read', { path: `/items?ids=${es.slice(i, i + 20).map(e => e.id).join(',')}&attributes=id,thumbnail,secure_thumbnail`, meliUserId: conta });
-            for (const x of (Array.isArray(r) ? r : (r?.items || r?.data || []))) {
-              const b = x?.body || x; const e = es.find(y => String(y.id) === String(b?.id)); if (e) e.imagem = String(b.secure_thumbnail || b.thumbnail || '').replace(/^http:/, 'https:');
-            }
-          }
-        }
-      } catch (err) { /* sem foto não impede lançar o custo */ }
-      if (minha !== geracao) return;
-    }
-    const magalu = [];
-    for (const e of extras.values()) {
-      if (e._skus?.size > 1) { e.variacoes = [...e._skus.values()].sort((a, b) => b.vendidos - a.vendidos); magalu.push(e); }
-      delete e._skus;
-    }
-    await nomearVariacoesMagalu(magalu);
-    if (minha !== geracao) return;
-    st.vendas90 = vendas;
-    for (const a of [...st.anuncios, ...extras.values()]) if (!a.imagem && fotos.has(`${a.mkt}:${a.id}`)) a.imagem = fotos.get(`${a.mkt}:${a.id}`);
-    st.anuncios = [...st.anuncios, ...extras.values()];
+      st.itensVendidosPortal=itens;
+      st.vendasVariacoesPortal=vendasVariacoes;
+      // Magalu: nome da cor de cada SKU vendido
+      const mgl=itens.filter(a=>a.mkt==='magalu'&&vendasVariacoes.has(chaveVendaPortal(a))).map(a=>({conta:a.conta,variacoes:vendasVariacoes.get(chaveVendaPortal(a))}));
+      if(portal&&mgl.length)void nomearVariacoesMagalu(mgl).then(()=>{if(window._portalConfig===cfgPortal&&el.isConnected)render();});
+      st.vendas90=vendas;
+  }
+  async function somarVendidosSemAnuncio(minha) {
+    const lojas = st.contas.map(c=>String(c.id));
+    if (!lojas.length) throw new Error('Sem contas para conferir.');
+    const {data,error}=await _sb.rpc('glr_conferencia_vendas',{lojas});
+    if (minha!==geracao || !telaAtual()) return;
+    if(error || !Array.isArray(data)) throw new Error('Não foi possível carregar todas as vendas. Tente atualizar.');
+    aplicarVendas(data,new Set(lojas));
+    const ativos=new Set(st.anuncios.map(chaveVendaPortal));
+    const extras=st.itensVendidosPortal.filter(a=>!ativos.has(chaveVendaPortal(a)));
+    st.anuncios.push(...extras);
   }
   // Cada loja tem sua própria validade; uma falha não apaga o último catálogo concluído.
   // A tarefa é da sessão (não do DOM), então sair e voltar durante uma consulta reaproveita a mesma leitura.
@@ -440,22 +380,23 @@ Router.register('produtos', (params, el) => {
         .finally(() => { cache.produtosLendo = null; }));
       void produtos.then(r => {
         if (!telaAtual()) return;
-        st.prodsPortal = r.produtos || [];
+        if(!Array.isArray(r?.produtos)) throw new Error('Cadastro indisponível');
+        st.erroCadastro=''; st.prodsPortal = r.produtos;
         renderPortalEmFundo();
       }).catch(() => {
         if (!telaAtual()) return;
-        st.prodsPortal ||= [];
+        st.erroCadastro='Cadastro de custos indisponível. Atualize os anúncios.'; st.prodsPortal ||= [];
         renderPortalEmFundo();
       });
     }
-    if (cache.contasEm && (st.foco || st.contas.some(c => SO_VENDAS.has(c.mkt)))) void carregarVendasPortal();
+    if (cache.contasEm && !tarefa) void carregarVendasPortal();
     if (tarefa) await tarefa;
     if (!telaAtual()) return;
     if (tarefa) {
       aplicarCachePortal(cache);
       st.carregando = false;
       renderPortalEmFundo();
-      if (st.foco || st.filtro === 'comvenda' || st.contas.some(c => SO_VENDAS.has(c.mkt))) void carregarVendasPortal();
+      void carregarVendasPortal();
     }
     carregarNcmPortal();
   }
@@ -464,7 +405,7 @@ Router.register('produtos', (params, el) => {
   async function carregarAnuncios(forcar) {
     if (portal) return carregarAnunciosPortal(forcar);
     const minha = ++geracao;
-    st.vendas90 = null;
+    st.vendas90 = null; st.vendasVariacoesPortal = new Map(); st.itensVendidosPortal=[];
     st.conferindoVar = false; st.tarefaVariacoes = null;
     if (!st.cliente) { st.carregando = false; render(); return; }
     const chave = `glr_prod_anuncios_${st.cliente}`;
@@ -473,7 +414,7 @@ Router.register('produtos', (params, el) => {
     try {
       st.contas = await obterContas();
       if (minha !== geracao) return;
-      if (!forcar && cache && cache.v === 3 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; aplicarVariacoesGuardadas(st.anuncios); await somarVendidosSemAnuncio(minha); return; } // v3: somente catálogos carregados sem erro
+      if (!forcar && cache && cache.v === 3 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista.filter(a=>!a.semAnuncio); aplicarVariacoesGuardadas(st.anuncios); await somarVendidosSemAnuncio(minha); return; } // v3: somente catálogos carregados sem erro
       const lista = [];
       for (const c of st.contas) {
         try { lista.push(...await buscarAnunciosConta(c)); }
@@ -490,7 +431,7 @@ Router.register('produtos', (params, el) => {
   }
 
   // ── Associação ──
-  const chaveAnuncio = a => portal ? chaveVendaPortal(a) : `${a.mkt}:${a.id}`;
+  const chaveAnuncio = a => portal ? chaveVendaPortal(a) : encodeURIComponent(chaveVendaPortal(a)).replace(/'/g,'%27');
   // Cliente com empresas diferentes em cada conta (ex.: Mega Facil: EAP × MEGA): custo separado por conta —
   // o mesmo SKU em contas diferentes vira produtos diferentes, cada um com o próprio custo.
   const contaDe = a => `${a.mkt}:${a.conta}`;
@@ -505,7 +446,7 @@ Router.register('produtos', (params, el) => {
 
   // Anúncio novo com o SKU de um produto já cadastrado entra nele sozinho
   function associarPeloSku() {
-    if (portal) return;
+    if (portal || st.erro) return;
     const prods = doCliente(); if (!prods.length) return;
     const assoc = mapaAssociados();
     const separar = porConta();
@@ -514,7 +455,9 @@ Router.register('produtos', (params, el) => {
     const novos = new Map();
     for (const a of st.anuncios) {
       const cands = porSku.get(normSku(a.sku)) || [];
-      const p = separar ? cands.find(x => (x.anuncios || []).some(y => contaDe(y) === contaDe(a))) : cands[0];
+      const candidatos = separar ? cands.filter(x => (x.anuncios || []).some(y => contaDe(y) === contaDe(a))) : cands;
+      if (candidatos.length !== 1 || (a.semAnuncio && st.vendasVariacoesPortal?.get(chaveVendaPortal(a))?.some(v=>v.id))) continue;
+      const p = candidatos[0];
       if (!p || assoc.has(chaveAnuncio(a))) continue;
       if (!novos.has(p.id)) novos.set(p.id, []);
       novos.get(p.id).push(a);
@@ -578,9 +521,10 @@ Router.register('produtos', (params, el) => {
   }
 
   // ── Linhas da tabela: produtos cadastrados + anúncios ainda sem produto ──
-  function montarLinhas() {
+  function montarLinhas(conferencia = ['comvenda','semvinculo'].includes(st.filtro)) {
     const cat = lerJSON('glr_vendas_custo_catalogo', {});
-    const custoDoAnuncio = a => { for (const k of [...chavesCatalogo(a),custoChave(a)]) { const v = num(cat[k]); if (v > 0) return v; } return 0; };
+    st.catalogoPortal=cat;
+    const custoDoAnuncio = a => { for (const k of [String(a.id),custoChave(a)]) { const v = num(cat[k]); if (v > 0) return v; } return 0; };
     const prods = doCliente();
     const chaveAgrupamento = portal ? chaveVendaPortal : chaveAnuncio;
     const assoc = new Set(prods.flatMap(p => (p.anuncios || []).map(chaveAgrupamento)));
@@ -589,14 +533,14 @@ Router.register('produtos', (params, el) => {
       const cats = (p.anuncios || []).map(custoDoAnuncio).filter(v => v > 0);
       // Custo único: o que vale em todo o sistema é o do catálogo (portal e equipe gravam nele).
       // Se o cliente mudou pelo portal, a equipe vê o mesmo valor, não o antigo do cadastro.
-      if (!portal) p = custoUnicoDoCatalogo(p, cat, cats);
+      p = custoUnicoDoCatalogo(p, cat, cats);
       proprio = custoTotal(p) > 0;
       // custo alterado direto no anúncio (Vendas ou portal do cliente) depois do produto
       const diverge = proprio ? cats.some(v => Math.abs(v - custoTotal(p)) > 0.005) : new Set(cats).size > 1;
       return { id: String(p.id), sku: p.sku, nome: p.nome, imagem: p.imagem, anuncios: p.anuncios || [], custosVariacao: { ...(p.custosVariacao || {}) },
         // portal não tem a coluna Custo extra: mostra o custo total (produto + extra), o que entra na margem
         custo: portal && (p.anuncios||[]).some(a=>Object.hasOwn(cat,custoChave(a))) ? (p.anuncios||[]).map(a=>num(cat[custoChave(a)])).find(v=>v>0) || 0 : proprio ? num(p.custo) + (portal ? num(p.custoExtra) : 0) : (cats[0] || 0), custoExtra: proprio && !portal ? num(p.custoExtra) : 0,
-        origem: proprio ? 'produto' : (cats.length ? 'anuncio' : ''), diverge, custosAnuncios: [...new Set(cats)], custoBasePortal: portal && proprio, custosPorLoja: portal ? new Map((p.anuncios||[]).map(a=>[chaveVendaPortal(a),custoDoAnuncio(a)])) : null };
+        origem: proprio ? 'produto' : (cats.length ? 'anuncio' : ''), diverge, custosAnuncios: [...new Set(cats)], custoBasePortal: proprio, custosPorLoja: new Map((p.anuncios||[]).map(a=>[chaveVendaPortal(a),custoDoAnuncio(a)])) };
     });
     const grupos = new Map();
     const fonte = [...st.anuncios];
@@ -604,11 +548,11 @@ Router.register('produtos', (params, el) => {
       // Amazon e Magalu só existem pelas vendas: aparecem em qualquer filtro
       const presentes = new Set([...fonte,...prods.flatMap(p=>p.anuncios||[])].map(chaveVendaPortal));
       const doFoco=a=>st.foco&&a.mkt===st.foco.mkt&&String(a.id)===String(st.foco.id);
-      for(const a of (st.itensVendidosPortal||[]))if((st.filtro==='comvenda'||a.soVendas||doFoco(a))&&!presentes.has(chaveVendaPortal(a)))fonte.push(a);
+      for(const a of (st.itensVendidosPortal||[]))if((conferencia||a.soVendas||doFoco(a))&&!presentes.has(chaveVendaPortal(a)))fonte.push(a);
     }
     for (const a of fonte) {
       if (assoc.has(chaveAgrupamento(a))) continue;
-      const k = portal ? 'an:'+chaveVendaPortal(a) : normSku(a.sku) ? (porConta() ? contaDe(a) + '|' : '') + 'sku:' + normSku(a.sku) : 'an:' + chaveAnuncio(a);
+      const k = portal || conferencia ? 'an:'+chaveVendaPortal(a) : normSku(a.sku) ? (porConta() ? contaDe(a) + '|' : '') + 'sku:' + normSku(a.sku) : 'an:' + chaveAnuncio(a);
       if (!grupos.has(k)) grupos.set(k, []);
       grupos.get(k).push(a);
     }
@@ -616,7 +560,7 @@ Router.register('produtos', (params, el) => {
       const base = ans.find(a => a.imagem) || ans[0];
       const cats = ans.map(custoDoAnuncio).filter(v => v > 0);
       rows.push({ id: 'v:' + k, virtual: true, sku: normSku(ans[0].sku) ? String(ans[0].sku).trim() : '', nome: base.nome, imagem: base.imagem, anuncios: ans, custosVariacao: {},
-        custo: cats[0] || 0, custoExtra: 0, origem: cats.length ? 'anuncio' : '', diverge: new Set(cats).size > 1, custosPorLoja: portal ? new Map(ans.map(a=>[chaveVendaPortal(a),custoDoAnuncio(a)])) : null });
+        custo: cats[0] || 0, custoExtra: 0, origem: cats.length ? 'anuncio' : '', diverge: new Set(cats).size > 1, custosPorLoja: new Map(ans.map(a=>[chaveVendaPortal(a),custoDoAnuncio(a)])) });
     }
     return rows.sort((a, b) => (a.sku ? 0 : 1) - (b.sku ? 0 : 1) || String(a.sku || a.nome).localeCompare(String(b.sku || b.nome), 'pt-BR', { numeric: true }));
   }
@@ -624,7 +568,7 @@ Router.register('produtos', (params, el) => {
   // Só parte das variações com custo e o pai vazio = continua sem custo (faltam variações).
   const temCusto = r => {
     if (r.custo + r.custoExtra > 0) return true;
-    if(portal){
+    if(portal || st.vendas90){
       const {lista,pendentes}=variacoesDaLinha(r);
       return !pendentes&&lista.length>0&&lista.every(v=>custoVariacaoPortal(r,v.a,v.id)>0);
     }
@@ -653,10 +597,11 @@ Router.register('produtos', (params, el) => {
   // usa o do produto). As colunas "anuncio" e "codigo da variacao" fazem a importação casar sem dúvida.
   // so: 'comvenda' → só os produtos sem custo que venderam nos últimos 90 dias (mais vendidos primeiro)
   async function exportarCsv(so) {
+    if (so==='comvenda' && (st.erro || st.conferindoVar)) { GLR.avisar('Conferência incompleta. Aguarde ou atualize os anúncios.', 'info'); return; }
     if (st.carregando) { GLR.avisar('Espere os anúncios do cliente terminarem de carregar.', 'info'); return; }
     if (so === 'comvenda' && !st.vendas90) { GLR.avisar('Espere terminar de ler as vendas dos últimos 90 dias e tente de novo.', 'info'); return; }
     const filtrar = rs => so === 'comvenda' ? rs.filter(F.comvenda).sort((a, b) => vendidosDaLinha(b) - vendidosDaLinha(a)) : rs;
-    const rowsAntes = filtrar(montarLinhas());
+    const rowsAntes = filtrar(montarLinhas(so==='comvenda'));
     if (so === 'comvenda' && !rowsAntes.length) { GLR.avisar('Nenhum produto sem custo com venda nos últimos 90 dias.', 'info'); return; }
     const pend = rowsAntes.filter(r => variacoesDaLinha(r).pendentes);
     if (pend.length) {
@@ -667,7 +612,7 @@ Router.register('produtos', (params, el) => {
     const d = v => num(v) > 0 ? num(v).toFixed(2).replace('.', ',') : '';
     const nomeMkt = m => m === 'ml' ? 'Mercado Livre' : m === 'shopee' ? 'Shopee' : m === 'tiktok' ? 'TikTok Shop' : (MKT[m]?.sigla || m);
     const linhas = [['tipo', 'conta', 'marketplace', 'sku', 'titulo', 'variacao', 'anuncio', 'codigo da variacao', 'custo', 'custo extra', 'vendidos 90 dias'].join(';')];
-    for (const r of filtrar(montarLinhas())) {
+    for (const r of filtrar(montarLinhas(so==='comvenda'))) {
       const ans = r.anuncios || [];
       const contas = [...new Set(ans.map(a => a.contaNome || a.conta).filter(Boolean))].join(' + ');
       const mkts = [...new Set(ans.map(a => nomeMkt(a.mkt)))].join(' + ');
@@ -857,7 +802,8 @@ Router.register('produtos', (params, el) => {
     return `<div class="pr-fundo"><div class="pr-modal pr-modal-g">
       <div class="pr-modal-t">Atualizar custo pela planilha</div>
       <div class="pr-mut" style="margin-bottom:10px">${h(m.arquivo)} · ${rs.total} linha(s). Nada foi gravado ainda. Confira e clique em <b>Aplicar</b>. As linhas com erro ficam sem custo, para lançar à mão.${rs.peloTitulo ? ` <span style="color:var(--yellow)">${rs.peloTitulo} casaram só pelo título: confira antes.</span>` : ''}</div>
-      <div class="pr-info">${aba('muda', 'Vão mudar', rs.muda)}${aba('erro', 'Com erro', rs.erro)}${aba('iguais', 'Já iguais', rs.igual + rs.repetida)}</div>
+      <div class="pr-info">
+        ${st.erroCadastro?`<span role="alert">${h(st.erroCadastro)}</span>`:''}${aba('muda', 'Vão mudar', rs.muda)}${aba('erro', 'Com erro', rs.erro)}${aba('iguais', 'Já iguais', rs.igual + rs.repetida)}</div>
       <div style="max-height:52vh;overflow:auto;border:1px solid var(--border);border-radius:10px">${lista.length ? tab : '<div class="pr-mut" style="padding:20px;text-align:center">Nenhuma linha aqui.</div>'}</div>
       <div class="pr-modal-b">${rs.erro ? '<button class="btn btn-secondary" onclick="window._prImpPendencias()">Baixar linhas com erro</button>' : ''}<span style="flex:1"></span>
         <button class="btn btn-secondary" onclick="window._prFechar()">Cancelar</button>
@@ -867,7 +813,7 @@ Router.register('produtos', (params, el) => {
 
   // unidades vendidas em 90 dias pelos anúncios da linha (pelo id; Shopee também pelo título)
   function vendidosDaLinha(r, apenasSemCusto=false) {
-    if(portal){
+    {
       if(apenasSemCusto&&r.custoBasePortal)return 0;
       const chaves=new Set((r.anuncios||[]).map(chaveVendaPortal));
       return [...chaves].reduce((s,k)=>{
@@ -883,27 +829,20 @@ Router.register('produtos', (params, el) => {
         },0);
       },0);
     }
-    const V = st.vendas90; if (!V) return 0;
-    let n = 0; const vistos = new Set();
-    for (const a of r.anuncios || []) {
-      if (a.semAnuncio) { n += a.vendidos90 || 0; continue; }
-      const kId = `${a.mkt}:${a.id}`, kNome = `${a.mkt}:n:${String(a.nome || '').trim().toLowerCase()}`;
-      const k = V.has(kId) ? kId : (a.mkt === 'shopee' && V.has(kNome) ? kNome : null);
-      if (k && !vistos.has(k)) { vistos.add(k); n += V.get(k); }
-    }
-    return n;
   }
   const F = { todos: () => true, semcusto: r => !temCusto(r), comcusto: temCusto, semanuncio: r => !r.anuncios.length,
-    comvenda: r => portal ? vendidosDaLinha(r,true)>0 : !temCusto(r) && vendidosDaLinha(r)>0, semvenda: r => !temCusto(r) && !vendidosDaLinha(r) };
+    semvinculo: r => r.virtual && vendidosDaLinha(r)>0, comvenda: r => vendidosDaLinha(r,true)>0, semvenda: r => !temCusto(r) && !vendidosDaLinha(r) };
   function renderChips() {
     const rows = st.rows;
     const chip = (k, t, n) => `<button class="pr-chip ${st.filtro === k ? 'on' : ''}" onclick="window._prFiltro('${k}')">${t} <b>${n}</b></button>`;
     if (portal && !st.prodsPortal) return chip('todos', 'Todos', rows.length) + '<span class="pr-mut" role="status">Conferindo custos…</span>';
     const semAn = rows.filter(F.semanuncio).length;
     const variacoesPendentes = !portal && rows.some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && (alvosVariacao(r).length || (r.anuncios || []).some(a => st.porChave?.get(chaveAnuncio(a))?.varErro)));
-    const nCV = st.vendas90 && !st.carregando && !st.conferindoVar && !st.erro && !variacoesPendentes ? rows.filter(F.comvenda).length : null;
+    const conferencia=st.vendas90 ? montarLinhas(true).filter(r=>!st.conta || r.anuncios.some(a=>contaDe(a)===st.conta)) : [];
+    const nCV = !st.erroCadastro && !st.erroVendasPortal && st.vendas90 && (!portal || st.prodsPortal) && !st.carregando && !st.conferindoVar && !st.erro && !variacoesPendentes ? conferencia.filter(F.comvenda).length : null;
     return chip('todos', 'Todos', rows.length)
-      + (st.vendas90 || portal || st.carregando ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda ${nCV===null?(st.erro?'· consulta incompleta':'<span role="status">· conferindo…</span>'):`<b>${nCV}</b>`}</button>` : '')
+      + (st.vendas90 || portal || st.carregando ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda ${nCV===null?((st.erro||st.erroCadastro||st.erroVendasPortal)?'· consulta incompleta':'<span role="status">· conferindo…</span>'):`<b>${nCV}</b>`}</button>` : '')
+      + (nCV!==null ? chip('semvinculo','Sem associação com venda',conferencia.filter(F.semvinculo).length) : '')
       + chip('semcusto', 'Sem custo', rows.filter(F.semcusto).length) + chip('comcusto', 'Com custo', rows.filter(F.comcusto).length) + (semAn ? chip('semanuncio', 'Sem anúncio', semAn) : '');
   }
   const rascunhosCusto = new Map(), custosEnviando = new Set();
@@ -943,7 +882,7 @@ Router.register('produtos', (params, el) => {
   // ── Variações: lista por linha, a partir dos anúncios carregados agora ──
   function custoVariacaoPortal(r,a,id) {
     const cat=st.catalogoPortal||{};
-    return num(cat[custoChave(a)+'#'+id]) || num(r.custosVariacao?.[a.id+'#'+id]);
+    return num(cat[a.id+'#'+id]) || num(cat[custoChave(a)+'#'+id]) || num(r.custosVariacao?.[a.id+'#'+id]);
   }
   function resolverVariacaoVendida(a,v){
     if(a.mkt==='magalu')return SKU_MAGALU.test(String(v.id||''))?String(v.id):'';
@@ -963,14 +902,14 @@ Router.register('produtos', (params, el) => {
   function qtdVariacao(a,id){
     return (st.vendasVariacoesPortal?.get(chaveVendaPortal(a))||[]).reduce((n,v)=>n+(resolverVariacaoVendida(a,v)===String(id)?Number(v.unidades)||0:0),0);
   }
-  const varAbertas = r => st.abertos.has(r.id) || (portal&&st.filtro==='comvenda'&&vendidosDaLinha(r,true)>0&&!st.varFechadas?.has(r.id));
+  const varAbertas = r => st.abertos.has(r.id) || (st.filtro==='comvenda'&&vendidosDaLinha(r,true)>0&&!st.varFechadas?.has(r.id));
   function variacoesDaLinha(r) {
     const vivos = st.porChave || new Map(), lista = [], erros = [];
     let pendentes = 0;
     for (const a0 of r.anuncios || []) {
       const a = vivos.get(chaveAnuncio(a0)) || a0;
       const vars=new Map((a.variacoes||[]).map(v=>[String(v.id),v]));
-      if(portal)for(const hist of st.vendasVariacoesPortal?.get(chaveVendaPortal(a))||[]){
+      for(const hist of st.vendasVariacoesPortal?.get(chaveVendaPortal(a))||[]){
         const id=resolverVariacaoVendida(a,hist);
         if(id&&!vars.has(id))vars.set(id,{id,sku:hist.sku,nome:hist.nome||'Variação '+id});
       }
@@ -984,7 +923,7 @@ Router.register('produtos', (params, el) => {
     const { lista, pendentes, erros } = variacoesDaLinha(r);
     if (!lista.length && !pendentes && !erros.length) return '';
     const aberto = varAbertas(r);
-    const comCusto = lista.filter(v => (portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave])) > 0).length;
+    const comCusto = lista.filter(v => custoVariacaoPortal(r,v.a,v.id) > 0).length;
     const txt = lista.length ? `${lista.length} variaç${lista.length === 1 ? 'ão' : 'ões'}${comCusto ? ` · ${comCusto} com custo` : ''}${pendentes ? ' +' : ''}` : 'ver variações';
     return `<button class="pr-var-btn" onclick="window._prVar(${idx})">${aberto ? '▾' : '▸'} ${txt}</button>`;
   }
@@ -998,13 +937,13 @@ Router.register('produtos', (params, el) => {
     const base = r.custo + r.custoExtra;
     // "Sem custo com venda": mostra só as variações vendidas que faltam custo. Se nenhuma falta
     // (a venda veio sem dizer a variação), mostra todas, para a lista nunca abrir vazia.
-    const faltando = portal&&st.filtro==='comvenda'
+    const faltando = st.filtro==='comvenda'
       ? lista.filter(v=>qtdVariacao(v.a,v.id)>0&&!(custoVariacaoPortal(r,v.a,v.id)>0)&&!r.custoBasePortal&&!(r.custosPorLoja?.get(chaveVendaPortal(v.a))>0))
       : [];
     const visiveis = faltando.length ? faltando : lista;
     const linhas = visiveis.map(v => {
-      const c = portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave]);
-      const qtd = portal?qtdVariacao(v.a,v.id):(Number(v.vendidos)||0);
+      const c = portal ? custoVariacaoPortal(r,v.a,v.id) : num(r.custosVariacao?.[v.chave]) || Math.max(0,custoVariacaoPortal(r,v.a,v.id)-r.custoExtra);
+      const qtd = qtdVariacao(v.a,v.id);
       const pos = lista.indexOf(v);
       return `<tr class="pr-var"${st.destaque?.var === v.chave && st.destaque.linha === r.id ? ' data-pr-alvo="1"' : ''}>
         <td class="pr-sku">${h(v.sku || '—')}</td><td></td>
@@ -1074,7 +1013,7 @@ Router.register('produtos', (params, el) => {
     }
     if (minha !== geracao || !telaAtual()) return;
     if (!silencioso) st.carregandoVar = null;
-    if (!silencioso && !portal && !st.erro) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+    if (!silencioso && !portal && !st.erro) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios.filter(a=>!a.semAnuncio) })); } catch (e) {}
     if (!silencioso) render();
   }
   // Produto com custo por variação: sem a lista de variações da Shopee a tela não sabe se TODAS têm custo e
@@ -1086,10 +1025,11 @@ Router.register('produtos', (params, el) => {
     if (portal || !telaAtual() || !st.cliente || !st.vendas90 || st.carregando || st.conferindoVar || st.erro) return false;
     if ((st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && (r.anuncios || []).some(a => st.porChave?.get(chaveAnuncio(a))?.varErro))) return false;
     if ((st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length)) return false; // ainda conferindo variações
-    const pend = st.rows.filter(F.comvenda).map(r => ({ nome: r.nome || r.sku || '', sku: r.sku || '', un: vendidosDaLinha(r) })).sort((a, b) => b.un - a.un);
+    const conferidas = montarLinhas(true);
+    const pend = conferidas.filter(F.comvenda).map(r => ({ nome: r.nome || r.sku || '', sku: r.sku || '', un: vendidosDaLinha(r,true) })).sort((a, b) => b.un - a.un);
     const mapa = lerJSON('glr_sem_custo_venda', {}), atual = mapa[String(st.cliente)];
-    const novo = { n: pend.length, un: pend.reduce((t, x) => t + x.un, 0), top: pend.slice(0, 5), em: new Date().toISOString() };
-    if (atual && atual.n === novo.n && atual.un === novo.un && Date.now() - new Date(atual.em).getTime() < 3600e3) return true;
+    const novo = { versao: 2, semVinculo: conferidas.filter(F.semvinculo).length, n: pend.length, un: pend.reduce((t, x) => t + x.un, 0), top: pend.slice(0, 5), em: new Date().toISOString() };
+    if (atual?.versao===2 && atual.semVinculo===novo.semVinculo && JSON.stringify(atual.top)===JSON.stringify(novo.top) && atual.n === novo.n && atual.un === novo.un && Date.now() - new Date(atual.em).getTime() < 3600e3) return true;
     mapa[String(st.cliente)] = novo;
     try { localStorage.setItem('glr_sem_custo_venda', JSON.stringify(mapa)); return true; } catch (e) { return false; }
   }
@@ -1137,7 +1077,7 @@ Router.register('produtos', (params, el) => {
           await Promise.all(rows.slice(i, i + 4).map(r => carregarVariacoesShopee(r, true).catch(() => {})));
         }
         if (minha !== geracao || !telaAtual()) return;
-        try { if (!st.erro) localStorage.setItem(`glr_prod_anuncios_${cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+        try { if (!st.erro) localStorage.setItem(`glr_prod_anuncios_${cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios.filter(a=>!a.semAnuncio) })); } catch (e) {}
       } finally {
         if (minha === geracao) {
           st.conferindoVar = false; st.tarefaVariacoes = null;
@@ -1259,7 +1199,7 @@ Router.register('produtos', (params, el) => {
         if (alvosVariacao(r).length) setTimeout(() => carregarVariacoesShopee(r), 0);
       }
     }
-    if (st.filtro === 'comvenda') lista.sort((a, b) => vendidosDaLinha(b,portal) - vendidosDaLinha(a,portal));
+    if (st.filtro === 'comvenda') lista.sort((a, b) => vendidosDaLinha(b,true) - vendidosDaLinha(a,true));
     const focarAgora = resolverFoco(lista);
     const pags = Math.max(1, Math.ceil(lista.length / POR_PAGINA)); st.pagina = Math.min(st.pagina, pags - 1);
     const pagina = lista.slice(st.pagina * POR_PAGINA, (st.pagina + 1) * POR_PAGINA);
@@ -1291,20 +1231,20 @@ Router.register('produtos', (params, el) => {
         <tbody>${pagina.map((r, i) => {
           // Cliente com várias contas: o selo diz de qual conta é cada anúncio
           const por = new Map(); r.anuncios.forEach(a => { const k = multiConta ? chaveConta(a) : a.mkt; if (!por.has(k)) por.set(k, { a, n: 0 }); por.get(k).n++; });
-          const qtdSemCusto = portal ? vendidosDaLinha(r,true) : !temCusto(r) ? vendidosDaLinha(r) : 0;
+          const qtdSemCusto = vendidosDaLinha(r,true);
           const nota = r.diverge ? `<div class="pr-nota" style="color:var(--yellow)" title="Custo nos anúncios: ${(r.custosAnuncios || []).map(R$).join(' / ')}">⚠ custo diferente em algum anúncio</div>`
             : r.virtual && r.origem === 'anuncio' && !portal ? '<div class="pr-nota">custo já lançado em Vendas</div>' : '';
           return `<tr data-pr-linha="${h(r.id)}"${st.destaque && !st.destaque.var && st.destaque.linha === r.id ? ' data-pr-alvo="1"' : ''}>
             <td class="pr-sku">${h(r.sku || '—')}${r.virtual && !r.sku ? '<div class="pr-nota">anúncio sem SKU</div>' : ''}</td>
             <td>${r.imagem ? `<img class="pr-img" src="${h(r.imagem)}" alt="" loading="lazy">` : '<span class="pr-img"></span>'}</td>
-            <td class="pr-tit">${h(r.nome)}${qtdSemCusto && !(r.anuncios || []).every(a => a.semAnuncio) ? `<div class="pr-com-venda">sem custo · vendeu ${qtdSemCusto} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.soVendas) ? `<div class="pr-com-venda" title="Amazon e Magalu: a lista mostra os produtos que venderam nos últimos 90 dias. O custo lançado aqui vale para essas vendas em Vendas e no Financeiro.">vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : (r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
+            <td class="pr-tit">${h(r.nome)}${r.virtual && st.filtro==='comvenda' ? `<div class="pr-nota">Sem associação · ${h(r.anuncios[0].id)}</div>` : ''}${qtdSemCusto && !(r.anuncios || []).every(a => a.semAnuncio) ? `<div class="pr-com-venda">sem custo · vendeu ${qtdSemCusto} un. em 90 dias</div>` : ''}${(r.anuncios || []).length && r.anuncios.every(a => a.soVendas) ? `<div class="pr-com-venda" title="Amazon e Magalu: a lista mostra os produtos que venderam nos últimos 90 dias. O custo lançado aqui vale para essas vendas em Vendas e no Financeiro.">vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : (r.anuncios || []).length && r.anuncios.every(a => a.semAnuncio) ? `<div class="pr-sem-an" title="Vendeu nos últimos 90 dias, mas o anúncio não está mais ativo (pausado, excluído ou com outro título). O custo lançado aqui vale para essas vendas no Financeiro.">sem anúncio ativo · vendeu ${r.anuncios.reduce((t, a) => t + (a.vendidos90 || 0), 0)} un. em 90 dias</div>` : ''}${botaoVariacoes(r, st.rows.indexOf(r))}</td>
             <td class="pr-n">${celulaCusto(r, 'custo', i)}${nota}</td>
             ${portal ? '' : `<td class="pr-n">${celulaCusto(r, 'custoExtra', i)}</td>`}
             <td>${celulaNcm(r, i)}</td>
             <td class="pr-mkts">${por.size ? [...por.values()].map(({ a, n }) => `<span class="pr-mkt" style="--c:${MKT[a.mkt].cor}" title="${MKT[a.mkt].nome}${multiConta ? ' · ' + h(a.contaNome || a.conta) : ''}">${MKT[a.mkt].sigla}${multiConta ? ` · ${h(a.contaNome || a.conta)}` : ''} ${n}</span>`).join('') : '<span class="pr-mut">nenhum</span>'}</td>
             ${portal ? '' : `<td class="pr-acoes"><button title="Associar anúncios" onclick="window._prAssociar(${st.rows.indexOf(r)})">🔗</button><button title="Editar" onclick="window._prEditar(${st.rows.indexOf(r)})">✎</button>${r.virtual ? '' : `<button title="Excluir" onclick="window._prExcluir(${st.rows.indexOf(r)})">🗑</button>`}</td>`}
           </tr>${linhasVariacoes(r, st.rows.indexOf(r), multiConta)}`;
-        }).join('') || `<tr><td colspan="7" class="pr-mut" style="padding:28px;text-align:center">${carregandoVazio ? '⏳ Carregando os produtos das contas…' : (portal&&st.erro && !st.rows.length ? 'Não foi possível carregar os anúncios. Tente atualizar.' : portal&&st.filtro==='comvenda' ? (st.carregandoVendasPortal?'Conferindo vendas…':st.erroVendasPortal?'Consulta indisponível.':'Nenhum produto sem custo com venda encontrado.') : st.rows.length ? 'Nada neste filtro.' : 'Nenhum anúncio ativo encontrado nas contas do cliente.')}</td></tr>`}</tbody></table>
+        }).join('') || `<tr><td colspan="7" class="pr-mut" style="padding:28px;text-align:center">${carregandoVazio ? '⏳ Carregando os produtos das contas…' : (portal&&st.erro && !st.rows.length ? 'Não foi possível carregar os anúncios. Tente atualizar.' : st.filtro==='comvenda' ? (st.erro||st.erroCadastro?'Consulta incompleta. Atualize os anúncios.':st.carregandoVendasPortal||st.carregando||st.conferindoVar?'Conferindo vendas…':st.erroVendasPortal?'Consulta indisponível.':'Nenhum produto sem custo com venda encontrado.') : st.rows.length ? 'Nada neste filtro.' : 'Nenhum anúncio ativo encontrado nas contas do cliente.')}</td></tr>`}</tbody></table>
       </div>
       ${pags > 1 ? `<div class="pr-pag"><button ${st.pagina === 0 ? 'disabled' : ''} onclick="window._prPagina(-1)">‹</button><span>${st.pagina + 1} de ${pags}</span><button ${st.pagina >= pags - 1 ? 'disabled' : ''} onclick="window._prPagina(1)">›</button></div>` : ''}
       </div>
@@ -1321,7 +1261,7 @@ Router.register('produtos', (params, el) => {
   window._prPagina = d => { st.pagina += d; render(); };
   window._prRecarregar = async () => {
     if (st.carregando || !telaAtual()) return;
-    if (portal && st.filtro === 'comvenda' && !st.carregandoVendasPortal) st.vendas90 = null;
+    if (portal && !st.carregandoVendasPortal) { st.vendas90 = null; st.itensVendidosPortal=[]; st.vendasVariacoesPortal=new Map(); }
     await carregarAnuncios(true);
   };
   window._prExportar = exportarCsv;
@@ -1344,12 +1284,13 @@ Router.register('produtos', (params, el) => {
     if (r.virtual) st.materializados[r.id] = p.id;
     r.origem = 'produto'; r.diverge = false;
     inp.closest('tr')?.querySelector('[id^="pr-custo-"]')?.classList.toggle('vazio', !temCusto(r));
+    gravarPendencias();
     const chips = document.getElementById('pr-chips'); if (chips) chips.innerHTML = renderChips();
   };
   // Variações: abre/fecha a lista; Shopee lê os modelos na primeira vez
   window._prVar = idx => {
     const r = linha(idx); if (!r) return;
-    if(portal && !st.varFechadas)st.varFechadas=new Set();
+    if(!st.varFechadas)st.varFechadas=new Set();
     if (varAbertas(r)) { st.abertos.delete(r.id); st.varFechadas?.add(r.id); render(); return; }
     st.varFechadas?.delete(r.id);
     st.abertos.add(r.id); render();
@@ -1370,6 +1311,7 @@ Router.register('produtos', (params, el) => {
     salvarProduto(p, ant);
     if (r.virtual) { st.materializados[r.id] = p.id; if (st.abertos.has(r.id)) st.abertos.add(String(p.id)); }
     r.custosVariacao = { ...p.custosVariacao };
+    gravarPendencias();
     inp.value = dec(v);
     const base = r.custo + r.custoExtra, nota = document.getElementById('pr-vn-' + chave.replace('#', '-'));
     if (nota) nota.textContent = v > 0 ? (r.custoExtra > 0 ? `+ extra ${R$(r.custoExtra)}` : 'custo próprio') : base > 0 ? `usa ${R$(base)}` : '';

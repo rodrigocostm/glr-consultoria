@@ -14,7 +14,7 @@
 const SUPABASE_URL = 'https://rrodqlejqyaoomutriiw.supabase.co';
 
 const ALLOWED_ACTIONS = new Set([
-  'list_accounts','credits_status',
+  'list_accounts','credits_status','tiktok_search_products',
   'list_orders_detail',           // ML paginado (mlOrders)
   'get_item','get_items','product_items','raw',
   'shopee_list_orders','shopee_get_order_detail',
@@ -351,6 +351,13 @@ async function handler(req, res) {
 
   if (!contasPermitidas && !ACOES_EQUIPE.has(action)) return res.status(403).json({ error: `Ação '${action}' não permitida via proxy` });
   let p = params || {};
+  // Consulta de produtos TikTok do portal: somente a loja da sessão e os campos de leitura.
+  if (contasPermitidas && action === 'tiktok_search_products') {
+    if (typeof p.open_id !== 'string' || !contasPermitidas.has(p.open_id))
+      return res.status(403).json({error:'Conta não vinculada ao seu acesso'});
+    p = {open_id:p.open_id, status:'ACTIVATE', page_size:100,
+      ...(typeof p.page_token==='string' && p.page_token ? {page_token:p.page_token} : {})};
+  }
   // Produtos já chama esta ação em versões anteriores da página. No portal,
   // mantenha compatibilidade sem herdar a resposta ampla do proxy da equipe.
   if (contasPermitidas && action === 'shopee_get_models') {

@@ -8,8 +8,8 @@ const tick=()=>new Promise(r=>setImmediate(r));
 function contexto(extra={}){
  const dados={},avisos=[];
  const ctx={portal:false,st:{cliente:'',rows:[],anuncios:[]},geracao:1,
-  telaAtual:()=>true, render:()=>{}, num:Number, chaveAnuncio:a=>a.id,
-  alvosVariacao:()=>[],F:{comvenda:()=>true},vendidosDaLinha:()=>1,
+  montarLinhas:()=>ctx.st.rows,telaAtual:()=>true, render:()=>{}, num:Number, chaveAnuncio:a=>a.id,
+  alvosVariacao:()=>[],F:{comvenda:()=>true,semvinculo:r=>r.virtual},vendidosDaLinha:()=>1,
   lerJSON:(k,d)=>dados[k]||d,localStorage:{setItem:(k,v)=>dados[k]=JSON.parse(v)},
   GLR:{clientes:[{id:1,nome:'A'},{id:2,nome:'B'}],avisar:(...a)=>avisos.push(a)},
   window:{},Promise,Date,...extra};
@@ -69,7 +69,7 @@ test('aguarda vendas após anúncios e limpa vendas do cliente anterior',async()
 });
 test('erro das vendas não se transforma em mapa vazio confirmado',async()=>{
  const erro=Promise.resolve({data:null,error:{message:'offline'}}),query=new Proxy({then:erro.then.bind(erro)},{get:(o,k)=>k==='then'?o.then:()=>query});
- const {ctx}=contexto({_sb:{from:()=>query}});ctx.st.contas=[{id:'1',mkt:'ml',nome:'A'}];
+ const {ctx}=contexto({_sb:{rpc:()=>query}});ctx.st.contas=[{id:'1',mkt:'ml',nome:'A'}];
  vm.runInContext(trecho('  async function somarVendidosSemAnuncio(minha)', '  // Cada loja'),ctx);
  await assert.rejects(ctx.somarVendidosSemAnuncio(1),/Não foi possível carregar todas as vendas/);assert.equal(ctx.st.vendas90,undefined);
 });
