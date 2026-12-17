@@ -94,3 +94,40 @@ test('faixa da categoria: dentro passa, categoria sem pré-venda bloqueia', () =
   assert.match(mod.foraDaFaixa({ aceita: false }, 9), /não aceita/);
   assert.equal(mod.foraDaFaixa(null, 9), null);
 });
+
+test('restauração no ML: não sobrescreve mudança posterior e confirma original sem gravar', async () => {
+  let dias = 7, writes = 0;
+  const t = async (a) => {
+    if (a === 'raw_write') { writes++; throw Error('não deveria gravar'); }
+    return { id: 'MLB1234567', status: 'active', seller_id: 123, sale_terms: [{ id: 'MANUFACTURING_TIME', value_name: dias + ' dias' }] };
+  };
+  const p = { mkt: 'ml', conta: '123', itens: [{ id: 'MLB1234567', dias: 3, esperado: 10 }] };
+  assert.match((await mod.aplicar(t, p)).resultados[0].erro, /prazo mudou/);
+  dias = 3;
+  assert.deepEqual((await mod.aplicar(t, p)).resultados, [{ id: 'MLB1234567', ok: true, ja: true, prazo: 3 }]);
+  assert.equal(writes, 0);
+});
+
+test('restauração na Shopee: não grava se saiu da lista ativa antes da confirmação', async () => {
+  const chamadas = [];
+  const t = async a => {
+    chamadas.push(a);
+    if (a === 'shopee_get_items_batch') return { response: { item_list: [{ item_id: 123456, item_status: 'UNLIST', pre_order: { is_pre_order: true, days_to_ship: 10 } }] } };
+    throw Error(a);
+  };
+  const r = await mod.aplicar(t, { mkt: 'shopee', conta: '999', itens: [{ id: '123456', dias: 3, esperado: 10 }] });
+  assert.match(r.resultados[0].erro, /prazo original continua guardado/);
+  assert.deepEqual(chamadas, ['shopee_get_items_batch']);
+});
+
+test('retirar prazo no ML: resposta de leitura sem anúncio não prova que voltou para sem prazo', async () => {
+  let escrito = false;
+  const t = async a => {
+    if (a === 'raw_write') { escrito = true; return {}; }
+    if (escrito) return {};
+    return { id: 'MLB1234567', status: 'active', sale_terms: [{ id: 'MANUFACTURING_TIME', value_name: '10 dias' }] };
+  };
+  const r = await mod.aplicar(t, { mkt: 'ml', conta: '123', itens: [{ id: 'MLB1234567', dias: null, esperado: 10 }] });
+  assert.equal(escrito, true);
+  assert.match(r.resultados[0].erro, /não confirmou o prazo/);
+});

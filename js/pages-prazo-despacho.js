@@ -47,14 +47,24 @@ if (typeof Router !== 'undefined') Router.register('prazo-despacho', (params, el
 
   const nomeConta = (m, id) => { try { const n = GLR.nomeConta(m, id); if (n) return String(n).replace(/ \(sem cliente\)$/, ''); } catch (e) {} return id; };
   async function lerGuardado() {
-    try { const { data } = await _sb.from('glr_storage').select('dados').eq('chave', CHAVE).maybeSingle(); return data?.dados || {}; } catch (e) { return {}; }
+    const { data, error } = await _sb.from('glr_storage').select('dados,atualizado_em').eq('chave', CHAVE).maybeSingle();
+    if (error) throw new Error('Não consegui ler os prazos guardados: ' + error.message);
+    return data;
   }
-  async function gravarGuardado(chaveConta, itens) {
+  // Grava só se ninguém tiver alterado o registro desde a leitura. Na dúvida,
+  // mantém o backup e avisa; nunca sobrescreve prazos guardados por outra sessão.
+  async function atualizarGuardado(mudar) {
     const atual = await lerGuardado();
-    atual[chaveConta] = { em: new Date().toISOString(), itens };
-    const { error } = await _sb.from('glr_storage').upsert({ chave: CHAVE, dados: atual, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
-    if (error) throw new Error('não consegui guardar o prazo anterior: ' + error.message);
-    st.guardado = atual;
+    const dados = { ...(atual?.dados || {}) };
+    mudar(dados);
+    const payload = { chave: CHAVE, dados, atualizado_em: new Date(Math.max(Date.now(), (Date.parse(atual?.atualizado_em) || 0) + 1)).toISOString() };
+    const tabela = _sb.from('glr_storage');
+    const query = atual
+      ? (atual.atualizado_em == null ? tabela.update(payload).eq('chave', CHAVE).is('atualizado_em', null) : tabela.update(payload).eq('chave', CHAVE).eq('atualizado_em', atual.atualizado_em))
+      : tabela.insert(payload);
+    const { data, error } = await query.select('chave').maybeSingle();
+    if (error || !data) throw new Error('Não consegui salvar os prazos guardados. Recarregue a tela e confira antes de tentar de novo.');
+    st.guardado = dados;
   }
   async function carregar() {
     try {
@@ -63,15 +73,20 @@ if (typeof Router !== 'undefined') Router.register('prazo-despacho', (params, el
       st.contas = (lista || []).map(c => { const mkt = MKT_DE(c.marketplace); return { mkt, id: String(mkt === 'ml' ? (c.param_to_use?.meliUserId || c.external_id) : (c.param_to_use?.shopId || c.external_id)), conectada: c.connected !== false }; })
         .filter(c => c.mkt && c.conectada && !inativas[`${c.mkt}:${c.id}`]).map(c => ({ ...c, nome: nomeConta(c.mkt, c.id) }))
         .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-      st.guardado = await lerGuardado();
+      st.guardado = (await lerGuardado())?.dados || {};
     } catch (e) { st.erro = e.message || String(e); }
     st.carregando = false; render();
   }
   const chaveDe = c => `${c.mkt}:${c.id}`;
   const diasNum = () => { const n = parseInt(st.dias, 10); return Number.isInteger(n) && n > 0 ? n : null; };
   function planoDe(k) {
-    const l = st.lidas[k]; if (!l || !l.itens) return [];
-    return P.planejar(l.itens, st.modo, diasNum(), st.guardado[k]?.itens);
+    const l = st.lidas[k]; if (!l?.itens || l.lendo || l.erro) return [];
+    if (st.modo !== 'voltar') return P.planejar(l.itens, st.modo, diasNum());
+    const g = st.guardado[k];
+    return l.itens.filter(it => !it.full && Object.hasOwn(g?.itens || {}, it.id)).map(it => ({
+      id: it.id, titulo: it.titulo, de: it.prazo ?? null, dias: g.itens[it.id],
+      esperado: Object.hasOwn(g.temporarios || {}, it.id) ? g.temporarios[it.id] : (it.prazo ?? null),
+    }));
   }
 
   async function lerContas() {
@@ -98,37 +113,76 @@ if (typeof Router !== 'undefined') Router.register('prazo-despacho', (params, el
 
   async function aplicar() {
     if (st.modo === 'por' && !diasNum()) return GLR.avisar('Informe quantos dias de prazo.', 'erro');
+    if (st.rodando || st.carregando || st.erro) return;
+    const modo = st.modo;
+    const dias = diasNum();
     const contas = st.contas.filter(c => st.sel.has(chaveDe(c)) && planoDe(chaveDe(c)).length);
-    const total = contas.reduce((s, c) => s + planoDe(chaveDe(c)).length, 0);
-    if (!total) return GLR.avisar('Nenhum anúncio muda com essa escolha. Leia as contas primeiro.', 'info');
-    const acao = st.modo === 'por' ? `pôr ${diasNum()} dias de prazo de despacho` : st.modo === 'tirar' ? 'tirar o prazo de despacho' : 'voltar ao prazo que cada anúncio tinha antes';
-    const ok = await GLR.confirmar(`Vou ${acao} em ${total} anúncio(s) de ${contas.length} conta(s): ${contas.map(c => c.nome).join(', ')}. Isso muda os anúncios no marketplace agora. Continuar?`, { ok: 'Mudar o prazo', perigo: true });
-    if (!ok) return;
-    st.rodando = 'aplicar'; st.resultado = { ok: 0, erros: [] }; render();
-    for (const c of contas) {
-      const k = chaveDe(c), plano = planoDe(k);
-      try {
-        if (st.modo !== 'voltar') await gravarGuardado(k, P.guardarAnteriores(st.guardado[k]?.itens, plano));
-      } catch (e) { st.resultado.erros.push({ conta: c.nome, id: '', erro: e.message }); continue; }
-      for (let i = 0; i < plano.length; i += 10) {
-        const lote = plano.slice(i, i + 10);
-        st.progresso = `${c.nome}: ${Math.min(i + 10, plano.length)} de ${plano.length}`; render();
+    const lotes = contas.map(c => ({ c, plano: planoDe(chaveDe(c)), versao: st.guardado[chaveDe(c)]?.em }));
+    const total = lotes.reduce((s, { plano }) => s + plano.length, 0);
+    if (!total) return GLR.avisar(modo === 'voltar' ? 'Nenhum anúncio elegível na lista atual. Os prazos guardados não foram apagados.' : 'Nenhum anúncio muda com essa escolha. Leia as contas primeiro.', 'info');
+    const acao = modo === 'por' ? `pôr ${dias} dias de prazo de despacho` : modo === 'tirar' ? 'tirar o prazo de despacho' : 'conferir e restaurar o prazo original';
+    st.rodando = 'confirmar'; render();
+    try {
+      const ok = await GLR.confirmar(`Vou ${acao} em até ${total} anúncio(s) de ${contas.length} conta(s): ${contas.map(c => c.nome).join(', ')}. Isso pode mudar os anúncios no marketplace agora. Continuar?`, { ok: 'Confirmar', perigo: true });
+      if (!ok) return;
+      st.rodando = 'aplicar'; st.resultado = { ok: 0, ja: 0, pendentes: 0, erros: [] }; render();
+      for (const { c, plano, versao } of lotes) {
+        const k = chaveDe(c);
+        const okIds = [];
+        const erro = (p, motivo) => st.resultado.erros.push({ conta: c.nome, id: p?.id || '', titulo: p?.titulo, erro: motivo });
         try {
-          const r = await MarketplaceAPI.call('glr_prazo_aplicar', { mkt: c.mkt, conta: c.id, itens: lote.map(x => ({ id: x.id, dias: x.dias })) });
-          for (const x of (r.resultados || [])) {
-            const it = st.lidas[k].itens.find(y => y.id === x.id);
-            if (x.ok) { st.resultado.ok++; if (it) it.prazo = x.prazo ?? null; }
-            else st.resultado.erros.push({ conta: c.nome, id: x.id, titulo: it?.titulo, erro: x.erro });
+          if (modo === 'voltar') {
+            const atual = (await lerGuardado())?.dados?.[k];
+            if (!atual || atual.em !== versao) throw new Error('O backup mudou em outra sessão. Recarregue antes de restaurar.');
+          } else {
+            await atualizarGuardado(g => {
+              const originais = P.guardarAnteriores(g[k]?.itens, plano);
+              const temporarios = { ...(g[k]?.temporarios || {}) };
+              for (const p of plano) temporarios[p.id] = p.dias;
+              g[k] = { em: new Date(Math.max(Date.now(), (Date.parse(g[k]?.em) || 0) + 1)).toISOString(), itens: originais, temporarios };
+            });
           }
-        } catch (e) { lote.forEach(x => st.resultado.erros.push({ conta: c.nome, id: x.id, titulo: x.titulo, erro: e.message || String(e) })); }
+        } catch (e) { erro(null, e.message); continue; }
+        for (let i = 0; i < plano.length; i += 10) {
+          const lote = plano.slice(i, i + 10);
+          st.progresso = `${c.nome}: ${Math.min(i + 10, plano.length)} de ${plano.length}`; render();
+          try {
+            const r = await MarketplaceAPI.call('glr_prazo_aplicar', { mkt: c.mkt, conta: c.id, itens: lote.map(p => ({
+              id: p.id, dias: p.dias, ...(modo === 'voltar' ? { esperado: p.esperado } : {}),
+            })) });
+            const resultados = Array.isArray(r?.resultados) ? r.resultados : [];
+            for (const p of lote) {
+              const recibos = resultados.filter(x => String(x?.id) === String(p.id));
+              const x = recibos.length === 1 ? recibos[0] : null;
+              if (x?.ok === true && x.prazo === p.dias) {
+                if (x.ja) st.resultado.ja++; else st.resultado.ok++;
+                okIds.push(p.id);
+                const it = st.lidas[k].itens.find(y => y.id === p.id);
+                if (it) it.prazo = x.prazo;
+              } else erro(p, x?.erro || 'O marketplace não confirmou o prazo deste anúncio.');
+            }
+          } catch (e) { lote.forEach(p => erro(p, e.message || String(e))); }
+        }
+        if (modo === 'voltar' && okIds.length) {
+          try {
+            await atualizarGuardado(g => {
+              if (g[k]?.em !== versao) throw new Error('Os prazos foram conferidos, mas o backup mudou. Recarregue para preservar as alterações.');
+              const itens = { ...g[k].itens }, temporarios = { ...g[k].temporarios };
+              for (const id of okIds) { delete itens[id]; delete temporarios[id]; }
+              if (Object.keys(itens).length) g[k] = { ...g[k], itens, temporarios };
+              else delete g[k];
+            });
+          } catch (e) { erro(null, e.message); }
+        }
       }
-      if (st.modo === 'voltar' && !st.resultado.erros.some(e => e.conta === c.nome)) {
-        try { const g = await lerGuardado(); delete g[k]; await _sb.from('glr_storage').upsert({ chave: CHAVE, dados: g, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' }); st.guardado = g; } catch (e) {}
-      }
-    }
-    try { window.registrarLog?.('Prazo de despacho em lote', `${acao}: ${st.resultado.ok} anúncio(s) em ${contas.map(c => c.nome).join(', ')}`); } catch (e) {}
-    st.rodando = null; st.progresso = ''; render();
-    GLR.avisar(`${st.resultado.ok} anúncio(s) com o prazo novo${st.resultado.erros.length ? `, ${st.resultado.erros.length} com erro (lista abaixo)` : ''}.`, st.resultado.erros.length ? 'info' : 'sucesso');
+      if (modo === 'voltar') st.resultado.pendentes = st.contas.filter(c => st.sel.has(chaveDe(c)))
+        .reduce((n, c) => n + Object.keys(st.guardado[chaveDe(c)]?.itens || {}).length, 0);
+      try { window.registrarLog?.('Prazo de despacho em lote', `${acao}: ${st.resultado.ok} anúncio(s) em ${contas.map(c => c.nome).join(', ')}`); } catch (e) {}
+      const r = st.resultado;
+      GLR.avisar(`${r.ok} prazo(s) alterado(s) e conferido(s)${r.ja ? `, ${r.ja} já no prazo original` : ''}${r.pendentes ? `, ${r.pendentes} ainda guardado(s) para revisão` : ''}${r.erros.length ? `, ${r.erros.length} com erro` : ''}.`, r.pendentes || r.erros.length ? 'info' : 'sucesso');
+    } catch (e) {
+      GLR.avisar('Não consegui concluir: ' + (e.message || String(e)), 'erro');
+    } finally { st.rodando = null; st.progresso = ''; render(); }
   }
 
   function render() {
@@ -143,7 +197,7 @@ if (typeof Router !== 'undefined') Router.register('prazo-despacho', (params, el
       else if (l?.lendo) info = `lendo… ${l.itens.length}${l.total ? ` de ${l.total}` : ''}`;
       else if (l) {
         const com = l.itens.filter(x => x.prazo != null).length, full = l.itens.filter(x => x.full).length, muda = planoDe(k).length;
-        info = `${l.itens.length} ativos · ${com} com prazo${full ? ` · ${full} no Full (fica de fora)` : ''} · <b>${muda} mudam</b>${l.aviso ? ` · ${h(l.aviso)}` : ''}`;
+        info = `${l.itens.length} ativos · ${com} com prazo${full ? ` · ${full} no Full (fica de fora)` : ''} · <b>${muda} ${st.modo === 'voltar' ? 'a conferir' : 'mudam'}</b>${l.aviso ? ` · ${h(l.aviso)}` : ''}`;
       }
       return `<label style="display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--border);cursor:pointer;">
         <input type="checkbox" ${st.sel.has(k) ? 'checked' : ''} onchange="_prazoMarcar('${h(k)}',this.checked)" style="accent-color:var(--accent);">
@@ -162,7 +216,7 @@ if (typeof Router !== 'undefined') Router.register('prazo-despacho', (params, el
           <label style="display:flex;align-items:center;gap:6px;font-size:13px;"><input type="radio" name="pz-modo" ${st.modo === 'voltar' ? 'checked' : ''} onchange="_prazoModo('voltar')"> Voltar ao prazo anterior</label>
           <label style="display:flex;align-items:center;gap:6px;font-size:13px;"><input type="radio" name="pz-modo" ${st.modo === 'tirar' ? 'checked' : ''} onchange="_prazoModo('tirar')"> Tirar o prazo</label>
         </div>
-        <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">Os dias contam como o marketplace conta (dias úteis no Mercado Livre). Na Shopee, pré-venda tem limite por loja: o que a Shopee recusar aparece na lista de erros.</div>
+        <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">No Mercado Livre, o prazo de disponibilidade inclui fins de semana e feriados. Na restauração, anúncios ausentes, no Full ou sem confirmação mantêm o prazo original guardado. Na Shopee, pré-venda tem limite por loja: o que a Shopee recusar aparece na lista de erros.</div>
         <div style="display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;">
           <button class="btn btn-ghost" ${st.rodando ? 'disabled' : ''} onclick="_prazoLer()">Ler anúncios das ${marcadas.length || ''} conta(s) marcada(s)</button>
           <button class="btn btn-primary" ${st.rodando ? 'disabled' : ''} onclick="_prazoAplicar()">Aplicar</button>
@@ -170,7 +224,7 @@ if (typeof Router !== 'undefined') Router.register('prazo-despacho', (params, el
         </div>
       </div>
       ${res ? `<div class="card" style="padding:14px 20px;margin-bottom:16px;">
-        <div style="font-weight:700;font-size:13px;">${res.ok} anúncio(s) conferidos com o prazo novo${res.erros.length ? `, ${res.erros.length} com erro` : ''}</div>
+        <div style="font-weight:700;font-size:13px;">${res.ok} prazo(s) alterado(s) e conferido(s)${res.ja ? `, ${res.ja} já no prazo original` : ''}${res.pendentes ? `, ${res.pendentes} ainda guardado(s) para revisão` : ''}${res.erros.length ? `, ${res.erros.length} com erro` : ''}</div>
         ${res.erros.length ? `<div style="max-height:220px;overflow:auto;margin-top:8px;font-size:12px;">${res.erros.map(e => `<div style="padding:3px 0;border-bottom:1px solid var(--border);"><b>${h(e.conta)}</b> ${h(e.id)} ${h(e.titulo || '')}: <span style="color:var(--red);">${h(e.erro)}</span></div>`).join('')}</div>` : ''}
       </div>` : ''}
       <div class="card" style="padding:0;overflow:hidden;">
