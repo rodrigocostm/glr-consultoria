@@ -72,3 +72,15 @@
 .ct-nova{display:flex;gap:8px}.ct-nova input{flex:1}
 @media (max-width:1200px){.ct-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.ct-corpo{grid-template-columns:1fr}}
 @media (max-width:900px){.ct-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.ct-row{grid-template-columns:1.5fr 1fr 1fr;}.ct-row>:nth-child(n+4){display:none}.ct-nums{grid-template-columns:repeat(2,minmax(0,1fr))}.ct-lims{grid-template-columns:1fr}}
+
+/* Agente executor */
+.ct-exec{margin-bottom:12px}.ct-exec .ct-h{flex-wrap:wrap;gap:12px}
+.ct-exec-kill{border-color:var(--red)}
+.ct-forte{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--red-bg);color:var(--red);font-weight:700;font-size:13px}
+.ct-bt.perigo{border-color:var(--red);color:var(--red)}
+.ct-seg+.ct-seg{border-left:0}
+.ct-frentes{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0}
+.ct-chk{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-secondary)}
+.ct-lims-ex{grid-template-columns:1fr 1fr}
+.ct-lims-ex .ct-bt{justify-self:start}
+.ct-h4{margin:12px 0 4px;font-size:13px;color:var(--text-secondary)}

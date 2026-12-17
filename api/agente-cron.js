@@ -53,6 +53,7 @@ const relatorio = require('./_relatorio');
 // Piloto em R$ de lucro (por cliente, liga por etapa em glr_storage 'glr_piloto_lucro')
 const pilotoLucro = require('./_piloto-lucro');
 const comandoZion = require('./_gestor-ia-comando');
+const executor = require('./_executor');
 const resultadoZion = require('./_gestor-ia-resultado');
 const rodadaGestor = require('./_gestor-ia-rodada');
 const limiteZion = require('./_gestor-ia-corte-zion');
@@ -64,7 +65,9 @@ async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
   const confirmacao_execucao=await resultadoZion.conferir(mcpCall,mcApiKey,shopId,{campo,valor,campanha:String(d.campaign_id||'')});
   return { ...d, confirmacao_execucao };
 }
-const fiscalZion = () => comandoZion.criarFiscal({ sbSelect, sbInsert, lerSinais });
+// Portão antes de toda escrita automática: regras da Zion primeiro, depois a política do
+// Agente Operacional Executor (api/_executor.js: emergência, simulação, limites, aprovação).
+const fiscalZion = () => executor.criarPortao({ sbSelect, sbInsert, base: comandoZion.criarFiscal({ sbSelect, sbInsert, lerSinais }) });
 const central = require('./_central');
 async function lerSinais(mkt, conta) {
   const rows = await sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=in.(sinais,promocoes,reputacao,qualidade)&select=recurso,cursor`).catch(() => []);
@@ -1397,10 +1400,10 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
   const settingsGestor = {};
   let tacosGestor = null;
   const decisoesGestorNaRodada = new Set();
-  const passaGestor = async (acao, id, de, para) => {
+  const passaGestor = async (acao, id, de, para, extra = {}) => {
     const zion=String(shopId)===rodadaGestor.CONTA, chave=String(id);
     if(zion) return false; // único escritor autorizado é o fluxo dedicado de corte
-    const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para,
+    const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para, nome:extra.nome, motivo:extra.motivo, cliente_nome:cfg.cliente_nome || null,
       itens:settingsGestor[id]?.item_id_list, tacos:tacosGestor, teto:contrato.tetoTacos || cfg.meta_acos, simular:opc.simular });
     if(zion && r.ok) decisoesGestorNaRodada.add(chave);
     return r.ok;
@@ -1426,7 +1429,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       await logar('alerta', `Sugestão de pausar — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para pausar.`, { ...dados, pausar: true, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
-    if (!(await passaGestor('pausar', campaignId))) return;
+    if (!(await passaGestor('pausar', campaignId, null, null, { nome, motivo: explicacao }))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_pause_campaign', { shopId, campaign_id: Number(campaignId) });
       const logConfirmado = await anexarConfirmacaoZion(mcApiKey, shopId, dados, 'status', 'paused');
@@ -1461,7 +1464,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       await logar('alerta', `Sugestão de ${novoBudget > (dadosBase?.budget_de || 0) ? 'aumento' : 'corte'} de orçamento — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para ajustar.`, { campaign_id: Number(campaignId), budget_atual: dadosBase?.budget_de, budget_sugerido: novoBudget, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
-    if (!(await passaGestor('orcamento', campaignId, dadosBase?.budget_de, novoBudget))) return;
+    if (!(await passaGestor('orcamento', campaignId, dadosBase?.budget_de, novoBudget, { nome, motivo: explicacao }))) return;
     try {
       // shopee_ads_edit_campaign é passthrough cru pra edit_manual_product_ads
       // — confirmado ao vivo que exige params.edit_action="change_budget",
@@ -1503,7 +1506,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       await logar('alerta', `Sugestão de ${novoRoasTarget > (dadosBase?.roas_de || 0) ? 'subir' : 'baixar'} meta de ROI — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para ajustar.`, { campaign_id: Number(campaignId), roas_atual: dadosBase?.roas_de, roas_sugerido: novoRoasTarget, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
-    if (!(await passaGestor('roas', campaignId, dadosBase?.roas_de, novoRoasTarget))) return;
+    if (!(await passaGestor('roas', campaignId, dadosBase?.roas_de, novoRoasTarget, { nome, motivo: explicacao }))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_roi_target', { shopId, campaign_id: Number(campaignId), roas_target: novoRoasTarget });
       const logConfirmado = await anexarConfirmacaoZion(mcApiKey, shopId, dados, 'roas', novoRoasTarget);
@@ -1777,7 +1780,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       const budgetAtual = parseFloat(settings.campaign_budget) || 0;
       if (status === 'paused' && pausadasPorEstoque.has(String(c.campaign_id)) && !opc.soMomento) {
         const av = sinais ? estoqueMargem.avisosDe(sinais, settings.item_id_list) : null;
-        if (av?.ne && av.ne !== 'zerado' && await passaGestor('retomar', c.campaign_id)) {
+        if (av?.ne && av.ne !== 'zerado' && await passaGestor('retomar', c.campaign_id, null, null, { nome: settings.ad_name?.slice(0, 70), motivo: 'Estoque voltou; a campanha tinha sido pausada por falta de estoque.' })) {
           const nomeP = settings.ad_name?.slice(0, 70) || `Campanha ${c.campaign_id}`;
           try {
             await mcpCall(mcApiKey, 'shopee_ads_resume_campaign', { shopId, campaign_id: Number(c.campaign_id) });
@@ -2447,7 +2450,7 @@ async function processarAcompanhamentoShopee(cfg, mcApiKey) {
             alertas.push(nome);
           } else if (novo > budget && String(shopId)!==limiteZion.CONTA) {
             const gate = await decidirGestorIA({ mkt:'shopee',conta:shopId,acao:'orcamento',alvo:id,
-              de:budget,para:novo,itens:st.item_id_list,tacos:sMes ? tacos7 : null,teto:tetoA||cfg.meta_acos });
+              de:budget,para:novo,nome,motivo:explicacao,cliente_nome:cfg.cliente_nome||null,itens:st.item_id_list,tacos:sMes ? tacos7 : null,teto:tetoA||cfg.meta_acos });
             if(!gate.ok) continue;
             try {
               await mcpCall(mcApiKey, 'shopee_ads_edit_campaign', { /* Tiops valida também no nível de cima (24/11/2026) */ edit_action: 'change_budget', budget: novo, reference_id: `glr-agente-${Date.now()}-${id}`, shopId, campaign_id: Number(id), params: { campaign_id: Number(id), budget: novo, edit_action: 'change_budget', reference_id: `glr-agente-${Date.now()}-${id}` } });

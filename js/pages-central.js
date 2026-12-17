@@ -32,7 +32,44 @@
   const linkAnuncio = (mp, conta, item) => mp === 'shopee' ? `https://shopee.com.br/product/${encodeURIComponent(conta)}/${encodeURIComponent(item)}`
     : (mp === 'ml' || mp === 'meli') && /^MLB\d+$/.test(item) ? `https://produto.mercadolivre.com.br/MLB-${item.slice(3)}` : null;
 
-  const st = { dados: null, erro: null, g: localStorage.getItem('glr_central_gestor') || 'Todos', busca: '', filtro: 'todos', ord: 'fat', sel: null, atualizando: false, el: null };
+  const st = { dados: null, erro: null, g: localStorage.getItem('glr_central_gestor') || 'Todos', busca: '', filtro: 'todos', ord: 'fat', sel: null, atualizando: false, el: null,
+    ex: { doc: null, fila: [], filaAberta: false, filtroFila: 'aprovacao', mud: {}, ocupado: null } };
+
+  // ── Agente executor (api/_executor.js): política em glr_storage 'glr_executor', fila no glr_agente_log (origem 'executor')
+  const EX_LIM = { orcamento_subida_max_pct: 20, orcamento_dia_max: null, roas_variacao_max_pct: 25, preco_variacao_max_pct: 10, margem_minima_pct: 8 };
+  const EX_FRENTES = [['ads', 'Ads'], ['preco', 'Preço'], ['promocoes', 'Promoções'], ['estoque', 'Estoque'], ['atendimento', 'Pré-venda'], ['anuncios', 'Anúncios']];
+  const EX_MODOS = [['atual', 'Como hoje'], ['simulacao', 'Simulação'], ['real', 'Executa nos limites']];
+  const EX_EST = { simulado: ['Simulação', 'ct-c-concil'], so_alerta: ['Aguarda aprovação', 'ct-c-meta'], bloqueado: ['Segurada', 'ct-c-queda'], executado: ['Aprovada', 'ct-c-ag'], descartado: ['Descartada', 'ct-c-tar'] };
+  const exPol = id => { const d = st.ex.doc || {}, p = d.padrao || {}, c = (d.clientes || {})[String(id)] || {};
+    return { modo: c.modo || p.modo || 'atual', kill: !!c.kill, frentes: Object.fromEntries(EX_FRENTES.map(([f]) => [f, (c.frentes || {})[f] ?? (p.frentes || {})[f] ?? true])), limites: { ...EX_LIM, ...(p.limites || {}), ...(c.limites || {}) } }; };
+  const exGravar = doc => { doc.em = Date.now(); st.ex.doc = doc; localStorage.setItem('glr_executor', JSON.stringify(doc)); }; // sincroniza (supabase-init); o portão lê no servidor
+  const contasDe = id => { const v = lerJSON('glr_mc_vinculos', {})[String(id)] || []; return v.map(x => ({ id: String(x.param_to_use?.shopId ?? x.param_to_use?.meliUserId ?? x.external_id), mp: x.marketplace })).filter(x => x.id && x.id !== 'undefined'); };
+  async function carregarExecutor() {
+    try {
+      const desde = new Date(Date.now() - 7 * 864e5).toISOString();
+      const [d, f] = await Promise.all([
+        _sb.from('glr_storage').select('dados').eq('chave', 'glr_executor').maybeSingle(),
+        _sb.from('glr_agente_log').select('id,conta_id,cliente_nome,tipo,titulo,explicacao,dados,resultado,criado_em').eq('origem', 'executor').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(300),
+      ]);
+      st.ex.doc = d.data?.dados || lerJSON('glr_executor', null); st.ex.fila = f.data || [];
+    } catch (e) { st.ex.doc = lerJSON('glr_executor', null); }
+  }
+  async function carregarMudancas(c) {
+    const contas = contasDe(c.id).filter(x => x.mp === 'shopee').map(x => x.id); if (!contas.length) { st.ex.mud[c.id] = []; return; }
+    const { data } = await _sb.from('glr_agente_log').select('id,conta_id,titulo,dados,criado_em,origem').in('conta_id', contas).eq('tipo', 'decisao').eq('resultado', 'executado')
+      .gte('criado_em', new Date(Date.now() - 7 * 864e5).toISOString()).order('criado_em', { ascending: false }).limit(40);
+    st.ex.mud[c.id] = (data || []).filter(l => desfazerDe(l)).slice(0, 8);
+  }
+  // o contrário da mudança, no formato que a Caixa de decisões executa (js/acoes-agente.js)
+  function desfazerDe(l) {
+    const d = l.dados || {}; if (d.desfeito_em || !Number.isFinite(Number(d.campaign_id))) return null;
+    const cid = Number(d.campaign_id);
+    if (d.budget_de > 0 && d.budget_para > 0) return { campaign_id: cid, budget_atual: d.budget_para, budget_sugerido: d.budget_de, txt: `orçamento volta de ${k(d.budget_para)} para ${k(d.budget_de)}` };
+    if (d.roas_de > 0 && d.roas_para > 0) return { campaign_id: cid, roas_atual: d.roas_para, roas_sugerido: d.roas_de, txt: `ROAS volta de ${f1(d.roas_para)} para ${f1(d.roas_de)}` };
+    if (d.pausada === true || /^Campanha pausada/.test(l.titulo || '')) return { campaign_id: cid, retomar: true, txt: 'campanha volta a rodar' };
+    if (d.retomada === true || /^Campanha (reativada|retomada)/.test(l.titulo || '')) return { campaign_id: cid, pausar: true, txt: 'campanha volta a ficar pausada' };
+    return null;
+  }
 
   async function carregar() {
     try {
@@ -115,6 +152,7 @@
           <div class="ct-ag"><div><b>Agente de Ads Mercado Livre</b><small>Sugere ajustes de campanha; a equipe aprova na Caixa de decisões.</small></div><button class="ct-bt" onclick="_ctIr('${esc(c.id)}','decisoes')">Ver sugestões</button></div>
           <div class="ct-ag"><div><b>Preço, promoções e estoque</b><small>Sugerem dentro da margem; nada muda sem a aprovação da equipe.</small></div><button class="ct-bt" onclick="_ctIr('${esc(c.id)}','oportunidades')">Ver oportunidades</button></div>
         </section>
+        ${execClienteHTML(c)}
         <section class="ct-card"><h3>Limites que os agentes respeitam</h3>
           <div class="ct-lims">
             <label>Meta do mês (R$)<input id="ct-meta" inputmode="decimal" value="${c.meta ? esc(c.meta.toLocaleString('pt-BR')) : ''}"></label>
@@ -140,6 +178,57 @@
       </div></aside>`;
   }
 
+  function execClienteHTML(c) {
+    const p = exPol(c.id), L = p.limites, id = esc(c.id), mud = st.ex.mud[c.id];
+    const inp = (kk, rot, suf) => `<label>${rot}<input id="ct-ex-${kk}" inputmode="decimal" value="${L[kk] == null ? '' : esc(f1(L[kk]))}" placeholder="${suf}"></label>`;
+    return `<section class="ct-card ct-exec-cli"><h3>Agente executor neste cliente</h3>
+      <div class="ct-ag"><div><b>Modo</b><small>${p.modo === 'atual' ? 'Os agentes seguem como hoje, com as regras de cada um.' : p.modo === 'simulacao' ? 'Os agentes só registram o que fariam, com antes, depois e motivo. Nada muda na conta.' : 'Executa sozinho dentro dos limites abaixo; acima deles vai para aprovação.'}</small></div>
+        <div class="ct-segs">${EX_MODOS.map(([m, t]) => `<button class="ct-seg ${p.modo === m ? 'on' : ''}" onclick="_ctExModo('${id}','${m}')">${t}</button>`).join('')}</div></div>
+      <div class="ct-ag"><div><b>Botão de emergência</b><small>${p.kill ? 'Ligado: nenhum agente escreve nas contas deste cliente.' : 'Desligado. Ligue para parar na hora toda escrita dos agentes neste cliente.'}</small></div>
+        <button class="ct-bt ${p.kill ? 'pri' : 'perigo'}" onclick="_ctExKill('${id}')">${p.kill ? 'Religar os agentes' : 'Parar tudo neste cliente'}</button></div>
+      <div class="ct-frentes">${EX_FRENTES.map(([f, t]) => `<label class="ct-chk"><input type="checkbox" id="ct-ex-f-${f}" ${p.frentes[f] ? 'checked' : ''}> ${t}</label>`).join('')}</div>
+      <div class="ct-lims ct-lims-ex">
+        ${inp('orcamento_subida_max_pct', 'Subida máxima de orçamento por vez (%)', '20')}
+        ${inp('orcamento_dia_max', 'Teto de orçamento por campanha (R$/dia)', 'sem teto')}
+        ${inp('roas_variacao_max_pct', 'Mudança máxima de ROAS (%)', '25')}
+        ${inp('preco_variacao_max_pct', 'Mudança máxima de preço (%)', '10')}
+        ${inp('margem_minima_pct', 'Margem mínima depois da mudança (%)', '8')}
+        <button class="ct-bt pri" onclick="_ctExSalvar('${id}')">Salvar regras</button>
+      </div>
+      <small class="ct-sub">Reclamação, mediação, devolução, reembolso, disputa e reputação ficam sempre com a equipe.</small>
+      <h4 class="ct-h4">Mudanças de Ads dos últimos 7 dias</h4>
+      ${mud == null ? '<small class="ct-sub">Carregando…</small>' : mud.length ? mud.map(l => { const u = desfazerDe(l);
+        return `<div class="ct-acao"><span class="ct-sub">${esc(new Date(l.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</span><span>${esc(l.titulo)}</span><button class="ct-bt" ${st.ex.ocupado ? 'disabled' : ''} onclick="_ctExDesfazer('${id}',${Number(l.id)})" title="${esc(u.txt)}">Desfazer</button></div>`; }).join('') : '<small class="ct-sub">Nenhuma mudança de Ads que dê para desfazer nos últimos 7 dias.</small>'}
+    </section>`;
+  }
+
+  function execBarraHTML() {
+    const d = st.ex.doc || {}, cs = st.dados.clientes || [], kill = !!d.global?.kill;
+    const n = { atual: 0, simulacao: 0, real: 0 }; cs.forEach(c => { n[exPol(c.id).modo]++; });
+    const f = st.ex.fila, cnt = r => f.filter(l => l.resultado === r).length;
+    return `<section class="ct-card ct-exec ${kill ? 'ct-exec-kill' : ''}"><div class="ct-h"><h2>Agente executor</h2>
+      <span class="ct-sub">${n.real} executando · ${n.simulacao} em simulação · ${n.atual} como hoje</span>
+      <span class="ct-sub">Últimos 7 dias: ${cnt('so_alerta')} aguardando aprovação · ${cnt('simulado')} simulações · ${cnt('bloqueado')} seguradas</span>
+      <span style="margin-left:auto;display:flex;gap:8px"><button class="ct-bt" onclick="_ctExFila()">Ver fila do executor</button>
+      <button class="ct-bt ${kill ? 'pri' : 'perigo'}" onclick="_ctExKill()">${kill ? 'Religar todos os agentes' : 'Botão de emergência geral'}</button></span></div>
+      ${kill ? '<div class="ct-forte">Botão de emergência geral ligado: nenhum agente escreve em nenhuma conta.</div>' : ''}</section>`;
+  }
+
+  function filaHTML() {
+    const FL = [['aprovacao', 'Aguardando aprovação', 'so_alerta'], ['simulado', 'Simulações', 'simulado'], ['bloqueado', 'Seguradas', 'bloqueado'], ['todos', 'Todas', null]];
+    const r = (FL.find(x => x[0] === st.ex.filtroFila) || FL[0])[2];
+    const its = st.ex.fila.filter(l => !r || l.resultado === r);
+    return `<div class="ct-gaveta-fundo" onclick="_ctExFila()"></div><aside class="ct-gaveta" role="dialog" aria-label="Fila do executor">
+      <div class="ct-gaveta-topo"><div class="ct-gaveta-tit"><div><h2>Fila do executor</h2><div class="ct-sub-c">Últimos 7 dias, mais recentes primeiro. Aprovar executa na conta na hora.</div></div><button class="ct-fechar" onclick="_ctExFila()">Fechar</button></div>
+        <div class="ct-gs">${FL.map(([id, t]) => `<button class="ct-tab ${st.ex.filtroFila === id ? 'on' : ''}" onclick="_ctExFiltro('${id}')">${t}</button>`).join('')}</div></div>
+      <div class="ct-gaveta-corpo">${its.length ? its.slice(0, 120).map(l => { const [rt, cl] = EX_EST[l.resultado] || ['Registro', 'ct-c-tar'], d = l.dados || {};
+        const pode = l.resultado === 'so_alerta' && window.GLRAcoes?.tipoDe(d);
+        return `<div class="ct-item"><div class="ct-item-top"><span class="ct-chip ${cl}">${rt}</span><b>${esc(l.cliente_nome || 'Conta ' + l.conta_id)}</b><small>${esc(new Date(l.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }))}</small></div>
+          <div>${esc(l.titulo)}</div><small class="ct-sub">${esc(l.explicacao || '')}</small>
+          ${l.resultado === 'so_alerta' ? `<div class="ct-item-pe">${pode ? `<button class="ct-bt pri" ${st.ex.ocupado ? 'disabled' : ''} onclick="_ctExAprovar(${Number(l.id)})">Aprovar e executar</button>` : '<small class="ct-sub">Sem ação automática: resolva na tela do cliente.</small>'}<button class="ct-bt" ${st.ex.ocupado ? 'disabled' : ''} onclick="_ctExDescartar(${Number(l.id)})">Descartar</button></div>` : ''}</div>`; }).join('') : '<div class="ct-ok">Nada nesta fila.</div>'}
+      </div></aside>`;
+  }
+
   function render() {
     const el = st.el; if (!el || !document.body.contains(el)) return;
     if (st.erro) { el.innerHTML = `<div class="card" style="padding:24px">Não consegui ler a Central: ${esc(st.erro)}</div>`; return; }
@@ -158,6 +247,7 @@
         <span class="ct-sub">Atualizado em ${esc(em)}</span><button class="ct-bt" onclick="_ctAtualizar()" ${st.atualizando ? 'disabled' : ''}>${st.atualizando ? 'Atualizando…' : 'Atualizar agora'}</button>
       </div>
       <div class="ct-kpis">${kpis(cs)}</div>
+      ${execBarraHTML()}
       <div class="ct-gest">${GS.map(g => { const gc = st.dados.clientes.filter(c => c.g === g), r = gc.filter(c => c.risco).length, at = gc.reduce((t, c) => t + c.tar.filter(x => x.atr).length, 0);
         return `<button class="ct-gcard ${st.g === g ? 'on' : ''}" onclick="_ctGestor('${esc(st.g === g ? 'Todos' : g)}')"><span class="ct-ini">${esc(g[0])}</span><span><b>${esc(g)} · ${gc.length} clientes</b><small>${k(gc.reduce((t, c) => t + c.fat, 0))} no mês · <em class="${r ? 'ct-neg' : 'ct-pos'}">${r ? r + ' em risco' : 'nenhum em risco'}</em> · ${at ? at + ' tarefas vencidas' : 'tarefas em dia'}</small></span></button>`; }).join('')}</div>
       <div class="ct-corpo">
@@ -169,13 +259,69 @@
           ${ls.map(linhaHTML).join('')}
         </section>
       </div>
-      ${sel ? detalheHTML(sel) : ''}
+      ${sel ? detalheHTML(sel) : st.ex.filaAberta ? filaHTML() : ''}
     </div>`;
   }
 
   const cli = id => (st.dados?.clientes || []).find(c => c.id === String(id));
-  window._ctAbrir = id => { st.sel = String(id); render(); };
+  window._ctAbrir = id => { st.sel = String(id); st.ex.filaAberta = false; render(); const c = cli(id); if (c) carregarMudancas(c).catch(() => { st.ex.mud[c.id] = []; }).then(render); };
   window._ctFechar = () => { st.sel = null; render(); };
+  // ── Agente executor ──
+  const docEx = () => JSON.parse(JSON.stringify(st.ex.doc || { padrao: { modo: 'atual' }, clientes: {}, global: { kill: false } }));
+  window._ctExFila = () => { st.ex.filaAberta = !st.ex.filaAberta; st.sel = null; render(); };
+  window._ctExFiltro = f => { st.ex.filtroFila = f; render(); };
+  window._ctExModo = async (id, modo) => {
+    const c = cli(id); if (!c || exPol(id).modo === modo) return;
+    const txt = { atual: `Os agentes da ${c.nome} voltam a funcionar como hoje, sem as regras do executor.`, simulacao: `Os agentes da ${c.nome} passam a só registrar o que fariam. Nada muda na conta, nem o que o agente de Ads faz sozinho hoje.`, real: `Os agentes da ${c.nome} passam a executar sozinhos dentro dos limites; acima deles a mudança vai para aprovação.` }[modo];
+    if (!(await GLR.confirmar(txt + ' Vale a partir da próxima rodada.', { ok: 'Confirmar', cancelar: 'Cancelar' }))) return;
+    const d = docEx(); d.clientes = d.clientes || {}; d.clientes[c.id] = { ...(d.clientes[c.id] || {}), modo }; exGravar(d);
+    GLR.avisar?.(`${c.nome}: ${EX_MODOS.find(x => x[0] === modo)[1].toLowerCase()} a partir da próxima rodada.`, 'sucesso'); render();
+  };
+  window._ctExKill = async id => {
+    const d = docEx(), c = id ? cli(id) : null;
+    const ligado = c ? !!(d.clientes?.[c.id]?.kill) : !!d.global?.kill;
+    const txt = ligado ? `Os agentes ${c ? 'da ' + c.nome : 'de toda a carteira'} voltam a escrever nas contas conforme o modo de cada cliente.` : `Nenhum agente vai escrever ${c ? 'nas contas da ' + c.nome : 'em nenhuma conta da carteira'} até alguém religar.`;
+    if (!(await GLR.confirmar(txt, { ok: ligado ? 'Religar' : 'Parar agora', cancelar: 'Cancelar' }))) return;
+    if (c) { d.clientes = d.clientes || {}; d.clientes[c.id] = { ...(d.clientes[c.id] || {}), kill: !ligado }; } else d.global = { ...(d.global || {}), kill: !ligado };
+    exGravar(d); GLR.avisar?.(ligado ? 'Agentes religados.' : 'Botão de emergência ligado.', ligado ? 'sucesso' : 'info'); render();
+  };
+  window._ctExSalvar = id => {
+    const c = cli(id); if (!c) return;
+    const lim = {}; for (const kk of Object.keys(EX_LIM)) { const v = numBR(document.getElementById('ct-ex-' + kk)?.value); if (v != null) { if (v < 0 || (kk.endsWith('_pct') && v > 100)) { GLR.avisar?.('Use percentuais entre 0 e 100.', 'info'); return; } lim[kk] = v; } }
+    const frentes = Object.fromEntries(EX_FRENTES.map(([f]) => [f, !!document.getElementById('ct-ex-f-' + f)?.checked]));
+    const d = docEx(); d.clientes = d.clientes || {}; d.clientes[c.id] = { ...(d.clientes[c.id] || {}), frentes, limites: lim }; exGravar(d);
+    GLR.avisar?.(`Regras do executor da ${c.nome} salvas.`, 'sucesso'); render();
+  };
+  const atualizarFila = async () => { await carregarExecutor(); render(); };
+  window._ctExAprovar = async lid => {
+    const l = st.ex.fila.find(x => Number(x.id) === lid); if (!l) return;
+    if (!(await GLR.confirmar(`Executar agora na conta: ${l.titulo.replace(/^Sugestão de /, '')}?`, { ok: 'Executar', cancelar: 'Cancelar' }))) return;
+    st.ex.ocupado = lid; render();
+    try { await GLRAcoes.executar(l, l.cliente_nome); GLR.avisar?.('Executado na conta.', 'sucesso'); }
+    catch (e) { GLR.avisar?.('Não consegui executar: ' + (e.message || e), 'erro'); }
+    st.ex.ocupado = null; await atualizarFila();
+  };
+  window._ctExDescartar = async lid => {
+    const l = st.ex.fila.find(x => Number(x.id) === lid); if (!l) return;
+    st.ex.ocupado = lid; render();
+    try { await GLRAcoes.marcar(l, 'descartado'); } catch (e) { GLR.avisar?.('Não consegui descartar: ' + (e.message || e), 'erro'); }
+    st.ex.ocupado = null; await atualizarFila();
+  };
+  // desfazer: grava a mudança contrária como sugestão do executor e executa pelo mesmo caminho da Caixa de decisões
+  window._ctExDesfazer = async (id, lid) => {
+    const c = cli(id), l = (st.ex.mud[id] || []).find(x => Number(x.id) === lid), u = l && desfazerDe(l); if (!c || !u) return;
+    if (!(await GLR.confirmar(`Desfazer na conta da ${c.nome}: ${u.txt}?`, { ok: 'Desfazer', cancelar: 'Cancelar' }))) return;
+    st.ex.ocupado = lid; render();
+    try {
+      const { txt, ...dados } = u;
+      const { data: row, error } = await _sb.from('glr_agente_log').insert({ conta_id: l.conta_id, cliente_nome: c.nome, tipo: 'alerta', titulo: `Desfazer — ${l.titulo}`.slice(0, 200), explicacao: `Desfeito pela equipe na Central: ${txt}.`, dados: { ...dados, executor: true, desfaz: l.id }, resultado: 'so_alerta', origem: 'executor' }).select().single();
+      if (error) throw error;
+      await GLRAcoes.executar(row, c.nome);
+      await _sb.from('glr_agente_log').update({ dados: { ...(l.dados || {}), desfeito_em: new Date().toISOString() } }).eq('id', l.id);
+      GLR.avisar?.('Mudança desfeita na conta.', 'sucesso');
+    } catch (e) { GLR.avisar?.('Não consegui desfazer: ' + (e.message || e), 'erro'); }
+    st.ex.ocupado = null; await carregarMudancas(c).catch(() => {}); await carregarExecutor(); render();
+  };
   window._ctGestor = g => { st.g = g; try { localStorage.setItem('glr_central_gestor', g); } catch (e) {} render(); };
   window._ctFiltro = f => { st.filtro = f; render(); };
   window._ctOrd = o => { st.ord = o; render(); };
@@ -224,11 +370,12 @@
     c.tar = [{ id: nova.id, t: nova.titulo, r: String(nova.responsavel).split(' ')[0], prazo: nova.prazo, st: 'pendente', pr: 'media', atr: false }, ...(c.tar || [])];
     GLR.avisar?.('Tarefa criada no Centro de Tarefas.', 'sucesso'); render();
   };
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && st.sel && st.el && document.body.contains(st.el)) { st.sel = null; render(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && (st.sel || st.ex.filaAberta) && st.el && document.body.contains(st.el)) { st.sel = null; st.ex.filaAberta = false; render(); } });
 
   Router.register('central', async (params, el) => {
     st.el = el; st.sel = params?.cliente ? String(params.cliente) : null;
     el.innerHTML = '<div class="card" style="padding:24px">Carregando a Central…</div>';
-    await carregar(); render();
+    await Promise.all([carregar(), carregarExecutor()]); render();
+    if (st.sel) { const c = cli(st.sel); if (c) carregarMudancas(c).catch(() => { st.ex.mud[c.id] = []; }).then(render); }
   });
 })();

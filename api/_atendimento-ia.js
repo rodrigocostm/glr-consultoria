@@ -78,7 +78,7 @@ async function contextoPedidoML(mcpCall, apiKey, conta, pack) {
 // ── Processa uma conta liberada; devolve { respondidas, pendentes, nada, erros, tokens } ──
 // ctx: { mcpCall, apiKey, sbSelect, logar(titulo, explicacao, dados, resultado), anthropicKey, prazo }
 async function atenderConta(ctx, mkt, conta) {
-  const { mcpCall, apiKey, sbSelect, logar, anthropicKey, prazo } = ctx;
+  const { mcpCall, apiKey, sbSelect, logar, anthropicKey, prazo } = ctx; // ctx.portao: portão do executor (opcional)
   if (!anthropicKey) return { erro: 'IA não configurada' };
   const desde = new Date(Date.now() - 20 * 864e5).toISOString();
   const vistos = new Set((await sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(conta)}&tipo=eq.atendimento&criado_em=gte.${encodeURIComponent(desde)}&select=ref:dados->>ref&limit=2000`).catch(() => [])).map(r => r.ref).filter(Boolean));
@@ -93,6 +93,18 @@ async function atenderConta(ctx, mkt, conta) {
     res.tokens += g.tokens.entrada + g.tokens.saida;
     const base = { marketplace: mkt, canal: item.canal, ref: item.ref, envio: item.envio, pergunta: corta(item.pergunta, 600), produto: item.produto ? corta(item.produto, 120) : null, tokens: g.tokens };
     if (g.acao === 'responder') {
+      // Portão do executor: em simulação, com botão de emergência ou frente desligada,
+      // a resposta fica como rascunho para a equipe e nada vai para o comprador.
+      if (ctx.portao) {
+        const pt = await ctx.portao({ mkt, conta, acao: item.envio?.tipo === 'ml_pergunta' ? 'responder_pergunta' : 'mensagem_pos_venda', alvo: item.ref, nome: item.rotulo, simular: true })
+          .catch(() => ({ ok: false, executor: 'bloqueado', motivo: 'Não consegui ler a política do cliente; a resposta ficou segurada.' }));
+        if (!pt.ok) {
+          await logar(`${pt.executor === 'simulado' ? 'Simulação: responderia' : 'Segurada'} — ${item.rotulo}`, `${pt.motivo || 'Segurada pela política do cliente.'} A resposta escrita pela IA não foi enviada.`,
+            { ...base, rascunho: g.texto, status: 'pendente', motivo: pt.motivo || null, executor: pt.executor || null }, 'so_alerta');
+          res.pendentes++;
+          return;
+        }
+      }
       try {
         await item.enviar(g.texto);
         await logar(`Respondida pela IA — ${item.rotulo}`, g.texto, { ...base, resposta: g.texto, status: 'respondida_ia', respondida_em: new Date().toISOString() }, 'executado');
