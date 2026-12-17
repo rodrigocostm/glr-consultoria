@@ -248,6 +248,9 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
   let gravadasSimples=[];
   await custosCliente.fundirCatalogo(chaves,undefined,base=>(gravadasSimples=livres(base)));
   await custosCliente.fundirColecao(clienteId,[...chaves,...gravadasSimples]);
+  // Cadastro de Produtos com o mesmo valor (a gravação do custo já valeu; falha aqui só fica no log)
+  try{ if(custosCliente.atualizarCadastro) await custosCliente.atualizarCadastro(clienteId,mkt,conta,valorDe); }
+  catch(e){ console.warn('[portal custo] cadastro não atualizado:',e.message); }
   return {ok:true,chaves:Object.fromEntries(chaves),...(historico?{historico}:{})};
 }
 

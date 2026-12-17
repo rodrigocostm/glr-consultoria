@@ -28,7 +28,9 @@
    if(k===varKey&&(value(catalogo[k])||produtos.some(p=>String(p.clienteId)===String(clienteId)&&value(p.custosVariacao?.[k]))))break;}}
  if(hv!==undefined)unit=value(hv);
  else if(clienteId){const daEmpresa=produtos.filter(p=>String(p.clienteId)===String(clienteId)&&(!(porConta||p.porConta)||(p.anuncios||[]).some(a=>a.mkt===mkt&&String(a.conta)===String(contaId))));const associados=daEmpresa.filter(p=>(p.anuncios||[]).some(a=>(String(a.id)===id||(mkt==='magalu'&&nome&&String(a.id)===nome))&&a.mkt===mkt&&String(a.conta)===String(contaId)));const candidatos=associados.length?associados:sku?daEmpresa.filter(p=>String(p.sku||'').trim().toUpperCase()===sku):[];
- const custoDe=p=>{const cv=varKey?value(p.custosVariacao?.[varKey]):0;return cv?value(cv+Number(p.custoExtra||0)):value(Number(p.custo||0)+Number(p.custoExtra||0));};
+ // Variação sem custo no cadastro, mas com custo lançado no catálogo (portal do cliente): vale o da variação, não o do produto
+ const varCat=varKey?(value(catalogo[varKey])||(prefixo?value(catalogo[prefixo+encodeURIComponent(base)+'#'+variante]):0)):0;
+ const custoDe=p=>{const cv=varKey?value(p.custosVariacao?.[varKey]):0;return cv?value(cv+Number(p.custoExtra||0)):varCat||value(Number(p.custo||0)+Number(p.custoExtra||0));};
  const custos=candidatos.map(custoDe);const unicos=[...new Set(custos)];if(unicos.length===1&&unicos[0]>0)unit=unicos[0];}
  if(!unit&&hv===undefined)for(const k of chaves){unit=value(catalogo[k]);if(unit)break;}
  if(!unit)pendentes++;total+=unit*qtd(i);
