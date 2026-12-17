@@ -74,15 +74,34 @@ function validarDias(mkt, dias) {
   if (!Number.isInteger(n) || n < 1 || n > (mkt === 'ml' ? 45 : 30)) throw new Error(mkt === 'ml' ? 'No Mercado Livre o prazo vai de 1 a 45 dias.' : 'Na Shopee o prazo vai de 1 a 30 dias.');
   return n;
 }
-async function aplicarML(t, conta, id, dias) {
-  const atual = dado(await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,sale_terms,shipping`, meliUserId: conta }));
+const comPrecondicao = x => Object.hasOwn(x, 'esperado');
+const divergente = 'o prazo mudou desde o lote ou desde a leitura; confira o anúncio antes de restaurar';
+function leituraML(item, id) {
+  return String(item?.id) === id && Array.isArray(item.sale_terms);
+}
+function leituraShopee(item) {
+  const pre = item?.pre_order;
+  return pre?.is_pre_order === false || (pre?.is_pre_order === true && prazoShopee(item) != null);
+}
+async function aplicarML(t, conta, x) {
+  const { id, dias } = x;
+  const atual = dado(await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,sale_terms,shipping,status,seller_id`, meliUserId: conta }));
+  if (!leituraML(atual, id) || (atual.seller_id != null && String(atual.seller_id) !== conta)) return { id, erro: 'não consegui confirmar o anúncio nesta conta' };
   if (atual?.shipping?.logistic_type === 'fulfillment') return { id, erro: 'anúncio no Full não aceita prazo' };
+  if (comPrecondicao(x)) {
+    if (atual.status !== 'active') return { id, erro: 'anúncio não está ativo; o prazo original continua guardado' };
+    const anterior = prazoML(atual);
+    if (anterior === dias) return { id, ok: true, ja: true, prazo: anterior };
+    if (anterior !== x.esperado) return { id, erro: divergente };
+  }
   const outros = (atual?.sale_terms || []).filter(s => s.id !== 'MANUFACTURING_TIME')
     .map(s => (s.value_id ? { id: s.id, value_id: s.value_id } : { id: s.id, value_name: s.value_name }));
   const termo = dias == null ? { id: 'MANUFACTURING_TIME', value_id: null, value_name: null } : { id: 'MANUFACTURING_TIME', value_name: `${dias} dias` };
   const r = await t('raw_write', { method: 'PUT', path: `/items/${id}`, meliUserId: conta, body: { sale_terms: [...outros, termo] } });
   const erro = erroDe(r); if (erro) return { id, erro };
-  const depois = prazoML(dado(await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,sale_terms`, meliUserId: conta })));
+  const lido = dado(await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,sale_terms`, meliUserId: conta }));
+  if (!leituraML(lido, id)) return { id, erro: 'o Mercado Livre não confirmou o prazo deste anúncio' };
+  const depois = prazoML(lido);
   return depois === dias ? { id, ok: true, prazo: depois } : { id, erro: `o Mercado Livre não mostrou o prazo novo (está ${depois ? `${depois} dias` : 'sem prazo'})` };
 }
 // Grava todos primeiro e confere depois numa leitura só por rodada: a Shopee leva
@@ -109,12 +128,21 @@ function foraDaFaixa(f, dias) {
 }
 async function aplicarShopeeLote(t, conta, itens, normal) {
   const res = new Map(), pend = [], cache = new Map();
-  const comDias = itens.filter(x => x.dias != null);
-  const cats = new Map();
-  if (comDias.length) for (const b of await baseShopee(t, conta, comDias.map(x => x.id)).catch(() => [])) cats.set(String(b?.item_id), b?.category_id);
+  const paraLer = itens.filter(x => x.dias != null || comPrecondicao(x));
+  const antes = new Map();
+  if (paraLer.length) for (const b of await baseShopee(t, conta, paraLer.map(x => x.id)).catch(() => [])) antes.set(String(b?.item_id), b);
   for (const x of itens) {
     try {
-      const fora = foraDaFaixa(await faixaShopee(t, conta, cats.get(x.id), cache), x.dias);
+      const b = antes.get(x.id);
+      if (comPrecondicao(x)) {
+        if (!leituraShopee(b) || b.item_status !== 'NORMAL' || b.is_fulfillment_by_shopee || (b.shop_id != null && String(b.shop_id) !== conta)) {
+          res.set(x.id, { id: x.id, erro: 'anúncio não confirmado como ativo e elegível; o prazo original continua guardado' }); continue;
+        }
+        const anterior = prazoShopee(b);
+        if (anterior === x.dias) { res.set(x.id, { id: x.id, ok: true, ja: true, prazo: anterior }); continue; }
+        if (anterior !== x.esperado) { res.set(x.id, { id: x.id, erro: divergente }); continue; }
+      }
+      const fora = foraDaFaixa(await faixaShopee(t, conta, b?.category_id, cache), x.dias);
       if (fora) { res.set(x.id, { id: x.id, erro: fora }); continue; }
       const pre = x.dias == null ? { is_pre_order: false, days_to_ship: normal } : { is_pre_order: true, days_to_ship: x.dias };
       const erro = erroDe(await t('shopee_update_item', { shopId: conta, item_id: Number(x.id), pre_order: pre }));
@@ -128,7 +156,7 @@ async function aplicarShopeeLote(t, conta, itens, normal) {
     if (ms) await dormir(ms);
     const lidos = await baseShopee(t, conta, falta.map(x => x.id)).catch(() => []);
     for (const x of falta) {
-      const b = lidos.find(y => String(y?.item_id) === x.id); if (!b) continue;
+      const b = lidos.find(y => String(y?.item_id) === x.id); if (!leituraShopee(b)) continue;
       const depois = prazoShopee(b); visto.set(x.id, depois);
       if (depois === x.dias) res.set(x.id, { id: x.id, ok: true, prazo: depois });
     }
@@ -141,7 +169,7 @@ async function aplicar(t, p) {
   const conta = String(p?.conta || '').replace(/[^0-9]/g, '');
   if (!mkt || !conta) throw new Error('Informe a conta do Mercado Livre ou da Shopee.');
   const itens = (Array.isArray(p?.itens) ? p.itens : []).slice(0, MAX_APLICAR)
-    .map(x => ({ id: String(x?.id || '').trim(), dias: validarDias(mkt, x?.dias ?? null) }))
+    .map(x => ({ id: String(x?.id || '').trim(), dias: validarDias(mkt, x?.dias ?? null), ...(x && comPrecondicao(x) ? { esperado: validarDias(mkt, x.esperado) } : {}) }))
     .filter(x => mkt === 'ml' ? ID_ML.test(x.id) : /^\d{5,15}$/.test(x.id));
   if (!itens.length) throw new Error('Nenhum anúncio válido para mudar o prazo.');
   let normal = 2;
@@ -152,7 +180,7 @@ async function aplicar(t, p) {
   if (mkt === 'shopee') return { resultados: await aplicarShopeeLote(t, conta, itens, normal) };
   const resultados = [];
   for (const x of itens) {
-    try { resultados.push(await aplicarML(t, conta, x.id, x.dias)); }
+    try { resultados.push(await aplicarML(t, conta, x)); }
     catch (e) { resultados.push({ id: x.id, erro: e.message || String(e) }); }
   }
   return { resultados };
