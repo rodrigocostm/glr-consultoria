@@ -77,3 +77,9 @@ test('salvar custo no portal atualiza o cadastro de Produtos', () => {
   const api = fs.readFileSync('api/mcp.js', 'utf8').split('async function salvarCustoPortal(')[1].split('\n}')[0];
   assert.match(api, /custosCliente\.atualizarCadastro\(clienteId,mkt,conta,valorDe\)/);
 });
+
+test('portal e equipe leem sozinhos as variações da Shopee de todos os anúncios, primeiro os que mudam o sem custo', () => {
+  assert.match(js, /const todas = \(st\.rows \|\| \[\]\)\.filter\(r => alvosVariacao\(r\)\.length > 0\);/);
+  assert.match(js, /const primeiro = todas\.filter\(portal \? precisaLerNoPortal : precisaLerNaEquipe\);/);
+  assert.match(js, /if \(portal && \(!st\.prodsPortal \|\| !st\.vendas90 \|\| st\.carregandoVendasPortal\)\) return Promise\.resolve\(\);/);
+});
