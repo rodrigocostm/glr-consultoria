@@ -53,14 +53,13 @@ window.GLR_Margem = {
     // Custo unitário × quantidade, item a item (BaseDados.custoProdutosPedido)
     const itensCusto = (p.itens && p.itens.length ? p.itens : [{ nome: p.produto, qtd: p.qtd }])
       .map(i => ({ item_id: i.itemId || i.shopeeItemId || i.item_id || '', variacao_id: i.variacaoId || i.variacao_id || '', nome: i.nome, qtd: i.qtd, sku: i.sku || '' }));
-    // Shopee e TikTok têm IDs estáveis. O título global pode pertencer a outra loja.
-    const porId = ['Shopee','TikTok Shop'].includes(p.plataforma) && itensCusto.every(i => i.item_id) && !!window.GLRProductCost;
-    const custoLegado = porId ? 0 : window.BaseDados?.custoProdutosPedido
+    // Quando o resolvedor está carregado, custo ausente continua pendente em todos os canais.
+    const custoLegado = window.GLRProductCost ? 0 : window.BaseDados?.custoProdutosPedido
       ? BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itensCusto, custoPedido, catalogoCusto, p.id, p.dataTs)
       : (custoPedido || custoCatalogo) * (parseInt(p.qtd) || 1);
     const mkt = ({'Mercado Livre':'ml','Shopee':'shopee','Amazon':'amazon','TikTok Shop':'tiktok','Magalu':'magalu','Shein':'shein'})[p.plataforma] || p.plataforma;
     const clienteId = contexto?.clienteId || (typeof GLR !== 'undefined' ? GLR.ctx?.clienteDaConta?.(mkt,String(p.contaId)) : null);
-    const resolvido = window.GLRProductCost?.resolve({itens:itensCusto,catalogo:catalogoCusto,produtos:contexto?.produtos||[],clienteId,mkt,contaId:p.contaId,manual:custoPedido,dataTs:p.dataTs,historico:window.BaseDados?.historicoCusto?.()});
+    const resolvido = window.GLRProductCost?.resolve({itens:itensCusto,catalogo:catalogoCusto,produtos:contexto?.produtos||[],porConta:!!contexto?.cfgProdutos?.[clienteId]?.porConta,clienteId,mkt,contaId:p.contaId,manual:custoPedido,dataTs:p.dataTs,historico:window.BaseDados?.historicoCusto?.()});
     const custo = resolvido?.total>0 ? resolvido.total : custoLegado;
     const custoCompleto = resolvido ? resolvido.completo || (resolvido.total===0 && custoLegado>0) : custo>0;
     const outros = parseFloat(c.outros) || 0;

@@ -44,6 +44,7 @@ Router.register('vendas', async (params, el) => {
   let catalogoCusto= JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}'); // custo unitário fixo por produto — não precisa reaplicar a cada pedido novo
   const produtoKey = p => p.itens?.[0]?.itemId || p.produto || '';
   let linhasExt  = JSON.parse(localStorage.getItem(STORAGE_LINHAS)||'[]');
+  let cfgProdutos = portal ? {} : JSON.parse(localStorage.getItem('glr_produtos_cfg')||'{}');
   let produtosCusto = JSON.parse(localStorage.getItem(portal ? 'glr_portal_produtos_cad' : 'glr_produtos')||'[]');
   let aliquotas = JSON.parse(localStorage.getItem('glr_aliquotas')||'{}'); // { [extId]: pct }
   let pedidos   = [];  // { id, plataforma, data, dataTs, produto, imagem, qtd, valor, status, itens[], taxas{} }
@@ -280,7 +281,7 @@ Router.register('vendas', async (params, el) => {
   }
   function calcLucro(p) {
     // portal: o cliente é o do acesso (os vínculos da equipe não ficam no navegador do cliente)
-    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, taxaMedia: taxaMediaVendas, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
+    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, cfgProdutos, taxaMedia: taxaMediaVendas, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
   }
 
   function calcTotais(lista, aposGLR = false) {
@@ -1951,6 +1952,7 @@ Router.register('vendas', async (params, el) => {
     custos=JSON.parse(localStorage.getItem(STORAGE_CUSTOS)||'{}');
     catalogoCusto=JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}');
     aliquotas=JSON.parse(localStorage.getItem('glr_aliquotas')||'{}');
+    if (!portal) cfgProdutos=JSON.parse(localStorage.getItem('glr_produtos_cfg')||'{}');
     produtosCusto=JSON.parse(localStorage.getItem(portal ? 'glr_portal_produtos_cad' : 'glr_produtos')||'[]');
     if (abaAtiva === 'dashboard') renderDashboard();
     else if (abaAtiva === 'semanal') renderComparativoSemanal();

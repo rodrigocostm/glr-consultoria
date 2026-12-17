@@ -6,26 +6,28 @@
  // variação sem custo próprio usa o custo do produto.
  // dataTs + historico (opcionais): custo a partir de uma data (js/custo-historico.js) — a chave com histórico
  // decide pelo dia da venda; a variação com custo próprio sem histórico continua valendo antes dela.
- function resolve({itens=[],catalogo={},produtos=[],clienteId,mkt,contaId,dataTs,historico}){
+ function resolve({itens=[],catalogo={},produtos=[],clienteId,mkt,contaId,dataTs,historico,porConta=false}){
  const H=historico&&dataTs!=null?(root.GLRCustoHist||(typeof require!=='undefined'?require('./custo-historico.js'):null)):null;
  const qtd=i=>Math.max(1,parseInt(i.qtd)||1);
  let total=0,pendentes=0;
  for(const i of itens){const id=String(i.item_id||i.itemId||i.shopeeItemId||''),sku=String(i.sku||'').trim().toUpperCase(),vid=String(i.variacao_id||i.variacaoId||'');const nome=String(i.nome||'').trim();
  // Magalu: o id do item muda a cada pedido; o produto é o nome e a variação (cor) fica em "nome#SKU"
- const varKey=id&&vid?id+'#'+vid:(mkt==='magalu'&&nome&&i.sku?nome+'#'+String(i.sku).trim():'');let unit=0;
- // Mesmo conjunto de chaves no painel e no portal, sem depender do título global.
- const porId = id && (mkt==='shopee'||mkt==='tiktok');
- const chaves = [varKey,...(porId?[id]:mkt==='ml'?[id,i.nome]:[i.nome,id])].filter(Boolean).map(String);
- if(porId && clienteId && contaId){
-   const prefixo='pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+contaId+':';
-   for(let j=chaves.length-1;j>=0;j--)chaves.splice(j+1,0,prefixo+encodeURIComponent(chaves[j]));
+ const base=mkt==='magalu'?nome:id;
+ const variante=mkt==='magalu'?String(i.sku||'').trim():vid;
+ const varKey=base&&variante?base+'#'+variante:'';
+ let unit=0;
+ const chaves=[];
+ const prefixo=clienteId&&contaId?'pv:'+encodeURIComponent(clienteId)+':'+mkt+':'+contaId+':':'';
+ for(const k of [varKey,base].filter(Boolean)){
+   chaves.push(k);
+   if(prefixo)chaves.push(prefixo+encodeURIComponent(base)+(k===varKey?'#'+variante:''));
  }
  let hv;
  if(H){const ks=chaves;
   if(ks.some(k=>Array.isArray(historico[k])))for(const k of ks){const h=H.valorNaData(historico,k,dataTs);if(h!==undefined){hv=h;break;}
-   if(k===varKey&&(value(catalogo[k])||produtos.some(p=>value(p.custosVariacao?.[k]))))break;}}
+   if(k===varKey&&(value(catalogo[k])||produtos.some(p=>String(p.clienteId)===String(clienteId)&&value(p.custosVariacao?.[k]))))break;}}
  if(hv!==undefined)unit=value(hv);
- else if(clienteId){const daEmpresa=produtos.filter(p=>String(p.clienteId)===String(clienteId));const associados=daEmpresa.filter(p=>(p.anuncios||[]).some(a=>(String(a.id)===id||(mkt==='magalu'&&nome&&String(a.id)===nome))&&a.mkt===mkt&&String(a.conta)===String(contaId)));const candidatos=associados.length?associados:sku?daEmpresa.filter(p=>String(p.sku||'').trim().toUpperCase()===sku):[];
+ else if(clienteId){const daEmpresa=produtos.filter(p=>String(p.clienteId)===String(clienteId)&&(!(porConta||p.porConta)||(p.anuncios||[]).some(a=>a.mkt===mkt&&String(a.conta)===String(contaId))));const associados=daEmpresa.filter(p=>(p.anuncios||[]).some(a=>(String(a.id)===id||(mkt==='magalu'&&nome&&String(a.id)===nome))&&a.mkt===mkt&&String(a.conta)===String(contaId)));const candidatos=associados.length?associados:sku?daEmpresa.filter(p=>String(p.sku||'').trim().toUpperCase()===sku):[];
  const custoDe=p=>{const cv=varKey?value(p.custosVariacao?.[varKey]):0;return cv?value(cv+Number(p.custoExtra||0)):value(Number(p.custo||0)+Number(p.custoExtra||0));};
  const custos=candidatos.map(custoDe);const unicos=[...new Set(custos)];if(unicos.length===1&&unicos[0]>0)unit=unicos[0];}
  if(!unit&&hv===undefined)for(const k of chaves){unit=value(catalogo[k]);if(unit)break;}

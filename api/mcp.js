@@ -539,18 +539,19 @@ async function handler(req, res) {
     if (!contasPermitidas) return res.status(403).json({ error: 'Somente para o portal do cliente' });
     try {
       const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-      const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?chave=eq.glr_produtos&select=dados`, { headers: { apikey: key, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
+      const r = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?chave=in.(glr_produtos,glr_produtos_cfg)&select=chave,dados`, { headers: { apikey: key, Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
       if (!r.ok) throw new Error('Não consegui ler os produtos');
-      const todos = (await r.json())[0]?.dados;
+      const colecoes = Object.fromEntries((await r.json()).map(x=>[x.chave,x.dados]));
+      const todos = colecoes.glr_produtos;
       const cli = String(identity.portal?.clienteId ?? '');
       const produtos = (Array.isArray(todos) ? todos : []).filter(x => cli && String(x?.clienteId) === cli).map(x => {
         const anuncios = (Array.isArray(x.anuncios) ? x.anuncios : []).filter(a => contasPermitidas.has(String(a.conta)));
         const ids = new Set(anuncios.map(a => String(a.id)));
         const custosVariacao = Object.fromEntries(Object.entries(x.custosVariacao || {}).filter(([k]) => {
-          const [id,varId] = k.split('#');
-          return ids.has(id) && /^[0-9]{1,30}$/.test(varId || '');
+          const id=k.slice(0,k.lastIndexOf('#')),varId=k.slice(k.lastIndexOf('#')+1);
+          return ids.has(id) && (/^[0-9]{1,30}$/.test(varId || '') || (anuncios.some(a=>a.mkt==='magalu'&&String(a.id)===id) && /^[A-Za-z0-9._-]{1,100}$/.test(varId)));
         }));
-        return {id:x.id,clienteId:x.clienteId,sku:x.sku||'',nome:x.nome||'',imagem:x.imagem||'',
+        return {id:x.id,clienteId:x.clienteId,porConta:!!colecoes.glr_produtos_cfg?.[cli]?.porConta,sku:x.sku||'',nome:x.nome||'',imagem:x.imagem||'',
           custo:x.custo||0,custoExtra:x.custoExtra||0,custosVariacao,anuncios};
       });
       return res.status(200).json({ produtos });
