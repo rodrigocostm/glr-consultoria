@@ -153,7 +153,7 @@ Router.register('produtos', (params, el) => {
         anunciar(`${c.nome}: anúncios ${off}…`);
         const r = await ler('list_items', { meliUserId: c.id, status: 'active', limit: 100, offset: off, com_atributos: true });
         const lote = r?.results || r?.data?.results;
-        if (portal && (r?.data?.error || !Array.isArray(lote))) throw new Error('Lista de anúncios indisponível.');
+        if (r?.error || r?.data?.error || !Array.isArray(lote)) throw new Error('Lista de anúncios indisponível.');
         for (const e of (lote || [])) {
           const b = e && typeof e === 'object' ? (e.body || e) : null; if (!b?.id) continue;
           const skuAttr = (b.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name;
@@ -161,6 +161,7 @@ Router.register('produtos', (params, el) => {
           out.push({ mkt: 'ml', conta: c.id, contaNome: c.nome, id: String(b.id), nome: b.title, sku: skuAttr || b.seller_custom_field || '', imagem: (b.thumbnail || '').replace(/^http:/, 'https:'), preco: b.price, ...(vars.length ? { variacoes: vars } : {}) });
         }
         if ((lote || []).length < 100) break;
+        if (off === 2900) throw new Error('Catálogo excedeu o limite de leitura; conferência incompleta.');
       }
     } else if (c.mkt === 'tiktok') {
       let token = '';
@@ -168,7 +169,7 @@ Router.register('produtos', (params, el) => {
         anunciar(`${c.nome}: produtos ${out.length}…`);
         const r = await ler('tiktok_search_products', { open_id: c.id, page_size: 100, status: 'ACTIVATE', ...(token ? { page_token: token } : {}) });
         const d = r?.data || r || {};
-        if (portal && (d.error || (!Array.isArray(d.products) && d.total_count !== 0))) throw new Error('Lista de anúncios indisponível.');
+        if (r?.error || d.error || (!Array.isArray(d.products) && d.total_count !== 0)) throw new Error('Lista de anúncios indisponível.');
         for (const p of (d.products || [])) {
           const skus = p.skus || [];
           const vars = skus.length > 1 ? skus.map(k => ({ id: String(k.id), sku: k.seller_sku || '', nome: String(k.seller_sku || k.id).trim() })) : null;
@@ -176,6 +177,7 @@ Router.register('produtos', (params, el) => {
         }
         token = d.next_page_token || '';
         if (!token || !(d.products || []).length) break;
+        if (pg === 59) throw new Error('Catálogo excedeu o limite de leitura; conferência incompleta.');
       }
     } else {
       const ids = [];
@@ -183,15 +185,16 @@ Router.register('produtos', (params, el) => {
         anunciar(`${c.nome}: itens ${off}…`);
         const r = await ler('shopee_list_items', { shopId: c.id, item_status: 'NORMAL', offset: off, page_size: 100 });
         const resp = r?.data?.response || r?.response || {};
-        if (portal && (r?.data?.error || resp.error || (!Array.isArray(resp.item) && resp.has_next_page !== false))) throw new Error('Lista de anúncios indisponível.');
+        if (r?.error || r?.data?.error || resp.error || (!Array.isArray(resp.item) && resp.has_next_page !== false)) throw new Error('Lista de anúncios indisponível.');
         (resp.item || []).forEach(i => ids.push(i.item_id));
         if (!resp.has_next_page) break;
+        if (off === 4900) throw new Error('Catálogo excedeu o limite de leitura; conferência incompleta.');
       }
       for (let i = 0; i < ids.length; i += 50) {
         anunciar(`${c.nome}: detalhes ${i}/${ids.length}…`);
         const r = await ler('shopee_get_items_batch', { shopId: c.id, item_id_list: ids.slice(i, i + 50) });
         const itens = r?.data?.response?.item_list || r?.response?.item_list || r?.data?.item_list;
-        if (portal && (r?.data?.error || r?.data?.response?.error || r?.response?.error || !Array.isArray(itens))) throw new Error('Detalhes dos anúncios indisponíveis.');
+        if (r?.error || r?.data?.error || r?.data?.response?.error || r?.response?.error || !Array.isArray(itens)) throw new Error('Detalhes dos anúncios indisponíveis.');
         for (const d of (itens || [])) {
           out.push({ mkt: 'shopee', conta: c.id, contaNome: c.nome, id: String(d.item_id), nome: d.item_name, sku: d.item_sku || '', imagem: d.image?.image_url_list?.[0] || '', preco: d.price_info?.[0]?.current_price ?? null, ...(d.has_model ? { temVariacao: true } : {}) });
         }
@@ -262,7 +265,8 @@ Router.register('produtos', (params, el) => {
   // Produto que VENDEU nos últimos 90 dias mas não tem mais anúncio ativo (pausado, excluído ou com outro
   // título): sem ele aqui não dava para lançar o custo, e o Financeiro contava a venda com custo zero.
   async function somarVendidosSemAnuncio(minha) {
-    if (portal || typeof _sb === 'undefined') return;
+    if (portal) return;
+    if (typeof _sb === 'undefined') throw new Error('A base de vendas ainda não está disponível. Tente atualizar.');
     const desde = new Date(Date.now() - 90 * 864e5).toISOString();
     const temId = new Set(st.anuncios.map(a => `${a.mkt}:${a.id}`));
     const temNome = new Set(st.anuncios.map(a => `${a.mkt}:${String(a.nome || '').trim().toLowerCase()}`));
@@ -271,10 +275,11 @@ Router.register('produtos', (params, el) => {
     const somaV = (k, q) => vendas.set(k, (vendas.get(k) || 0) + q);
     const fotos = new Map(); // 'mkt:id' → imagem do item no pedido (TikTok não manda foto na lista de produtos)
     for (const c of st.contas || []) {
-      for (let off = 0; off < 6000; off += 1000) {
+      for (let off = 0; ; off += 1000) {
         const { data, error } = await _sb.from('glr_pedidos').select('itens').eq('marketplace', c.mkt).eq('conta_id', String(c.id))
           .in('situacao', ['valido', 'devolvido']).gte('criado_em', desde).range(off, off + 999);
-        if (error || !data) break;
+        if (minha !== geracao) return;
+        if (error || !Array.isArray(data)) throw new Error('Não foi possível carregar todas as vendas de ' + c.nome + '. Tente atualizar.');
         for (const p of data) for (const it of (p.itens || [])) {
           const id = String(it.item_id || ''), nome = String(it.nome || '').trim();
           if (!id && !nome) continue;
@@ -459,22 +464,24 @@ Router.register('produtos', (params, el) => {
   async function carregarAnuncios(forcar) {
     if (portal) return carregarAnunciosPortal(forcar);
     const minha = ++geracao;
-    if (!st.cliente) return;
+    st.vendas90 = null;
+    st.conferindoVar = false; st.tarefaVariacoes = null;
+    if (!st.cliente) { st.carregando = false; render(); return; }
     const chave = `glr_prod_anuncios_${st.cliente}`;
     const cache = lerJSON(chave, null);
     st.carregando = true; st.erro = null; render();
     try {
       st.contas = await obterContas();
       if (minha !== geracao) return;
-      if (!forcar && cache && cache.v === 2 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; aplicarVariacoesGuardadas(st.anuncios); await somarVendidosSemAnuncio(minha); return; } // v2: com variações
+      if (!forcar && cache && cache.v === 3 && Date.now() - cache.em < 6 * 3600000) { st.anuncios = cache.lista; aplicarVariacoesGuardadas(st.anuncios); await somarVendidosSemAnuncio(minha); return; } // v3: somente catálogos carregados sem erro
       const lista = [];
       for (const c of st.contas) {
         try { lista.push(...await buscarAnunciosConta(c)); }
-        catch (e) { st.erro = `${c.nome}: ${e.message}`; }
+        catch (e) { if (minha === geracao) st.erro = `${c.nome}: ${e.message}`; }
         if (minha !== geracao) return;
       }
       st.anuncios = lista;
-      try { localStorage.setItem(chave, JSON.stringify({ v: 2, em: Date.now(), lista })); } catch (e) {}
+      try { if (!st.erro) localStorage.setItem(chave, JSON.stringify({ v: 3, em: Date.now(), lista })); } catch (e) {}
       await somarVendidosSemAnuncio(minha);
     } catch (e) { if (minha === geracao) st.erro = e.message; }
     finally {
@@ -893,9 +900,10 @@ Router.register('produtos', (params, el) => {
     const chip = (k, t, n) => `<button class="pr-chip ${st.filtro === k ? 'on' : ''}" onclick="window._prFiltro('${k}')">${t} <b>${n}</b></button>`;
     if (portal && !st.prodsPortal) return chip('todos', 'Todos', rows.length) + '<span class="pr-mut" role="status">Conferindo custos…</span>';
     const semAn = rows.filter(F.semanuncio).length;
-    const nCV = st.vendas90 ? rows.filter(F.comvenda).length : null;
+    const variacoesPendentes = !portal && rows.some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && (alvosVariacao(r).length || (r.anuncios || []).some(a => st.porChave?.get(chaveAnuncio(a))?.varErro)));
+    const nCV = st.vendas90 && !st.carregando && !st.conferindoVar && !st.erro && !variacoesPendentes ? rows.filter(F.comvenda).length : null;
     return chip('todos', 'Todos', rows.length)
-      + (st.vendas90 || portal ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda ${nCV===null?'':`<b>${nCV}</b>`}</button>` : '')
+      + (st.vendas90 || portal || st.carregando ? `<button class="pr-chip pr-chip-pri ${st.filtro === 'comvenda' ? 'on' : ''}" onclick="window._prFiltro('comvenda')" title="Sem custo e com venda nos últimos 90 dias — os que mais vendem primeiro">Sem custo com venda ${nCV===null?(st.erro?'· consulta incompleta':'<span role="status">· conferindo…</span>'):`<b>${nCV}</b>`}</button>` : '')
       + chip('semcusto', 'Sem custo', rows.filter(F.semcusto).length) + chip('comcusto', 'Com custo', rows.filter(F.comcusto).length) + (semAn ? chip('semanuncio', 'Sem anúncio', semAn) : '');
   }
   const rascunhosCusto = new Map(), custosEnviando = new Set();
@@ -1045,13 +1053,14 @@ Router.register('produtos', (params, el) => {
         if (a?.mkt === 'shopee' && a.varErro) { delete a.varErro; delete a.variacoes; }
       }
     }
+    const minha = geracao;
     const alvos = alvosVariacao(r);
     if (!alvos.length) return;
     if (!silencioso) { st.carregandoVar = r.id; render(); }
     for (const a of alvos) {
       try {
         const resp = await tentar(() => MarketplaceAPI.call('shopee_get_models', { shopId: a.conta, item_id: Number(a.id) }), portal ? 1 : 3);
-        if(portal&&window._portalConfig!==cfgPortal)return;
+        if (minha !== geracao || !telaAtual()) return;
         const d = resp?.data?.response || resp?.response || {};
         const tiers = d.tier_variation || [];
         a.variacoes = (d.model || []).filter(m => m && m.model_id && m.model_status !== 'MODEL_DELETED').map(m => ({
@@ -1063,9 +1072,9 @@ Router.register('produtos', (params, el) => {
         if (!a.variacoes.length) a.varErro = `A Shopee não devolveu as variações do anúncio ${a.id}`;
       } catch (e) { a.varErro = `Não consegui ler as variações do anúncio ${a.id} (${e.message})`; }
     }
-    if (portal&&window._portalConfig!==cfgPortal)return;
+    if (minha !== geracao || !telaAtual()) return;
     if (!silencioso) st.carregandoVar = null;
-    if (!silencioso && !portal) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+    if (!silencioso && !portal && !st.erro) try { localStorage.setItem(`glr_prod_anuncios_${st.cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios })); } catch (e) {}
     if (!silencioso) render();
   }
   // Produto com custo por variação: sem a lista de variações da Shopee a tela não sabe se TODAS têm custo e
@@ -1074,14 +1083,15 @@ Router.register('produtos', (params, el) => {
   // Monitor "sem custo com venda": a contagem desta tela (a mesma do botão) vai para glr_sem_custo_venda,
   // que o dashboard lê para avisar quais clientes ainda têm produto vendido sem custo.
   function gravarPendencias() {
-    if (portal || !st.cliente || !st.vendas90 || st.carregando || st.conferindoVar || st.erro) return;
-    if ((st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length)) return; // ainda conferindo variações
+    if (portal || !telaAtual() || !st.cliente || !st.vendas90 || st.carregando || st.conferindoVar || st.erro) return false;
+    if ((st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && (r.anuncios || []).some(a => st.porChave?.get(chaveAnuncio(a))?.varErro))) return false;
+    if ((st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length)) return false; // ainda conferindo variações
     const pend = st.rows.filter(F.comvenda).map(r => ({ nome: r.nome || r.sku || '', sku: r.sku || '', un: vendidosDaLinha(r) })).sort((a, b) => b.un - a.un);
     const mapa = lerJSON('glr_sem_custo_venda', {}), atual = mapa[String(st.cliente)];
     const novo = { n: pend.length, un: pend.reduce((t, x) => t + x.un, 0), top: pend.slice(0, 5), em: new Date().toISOString() };
-    if (atual && atual.n === novo.n && atual.un === novo.un && Date.now() - new Date(atual.em).getTime() < 3600e3) return;
+    if (atual && atual.n === novo.n && atual.un === novo.un && Date.now() - new Date(atual.em).getTime() < 3600e3) return true;
     mapa[String(st.cliente)] = novo;
-    try { localStorage.setItem('glr_sem_custo_venda', JSON.stringify(mapa)); } catch (e) {}
+    try { localStorage.setItem('glr_sem_custo_venda', JSON.stringify(mapa)); return true; } catch (e) { return false; }
   }
   // "Conferir todos": abre cliente por cliente e espera a contagem ficar pronta (como abrir na mão)
   async function conferirTodos() {
@@ -1089,42 +1099,53 @@ Router.register('produtos', (params, el) => {
     const vinc = lerJSON('glr_mc_vinculos', {});
     const lista = [...(GLR.clientes || [])].filter(c => (vinc[String(c.id)] || []).length).sort((a, b) => String(a.nome).localeCompare(String(b.nome)));
     const original = st.cliente;
-    st.varredura = { i: 0, total: lista.length, nome: '', parar: false };
+    const varredura = { i: 0, total: lista.length, nome: '', parar: false, concluidos: 0, falhas: [] };
+    st.varredura = varredura;
     for (const c of lista) {
-      if (st.varredura.parar || !document.getElementById('pr-root')) break;
-      st.varredura.i++; st.varredura.nome = c.nome;
-      window._prCliente(String(c.id));
-      const t0 = Date.now();
-      await new Promise(r => setTimeout(r, 1500));
-      while (Date.now() - t0 < 180000 && !st.varredura.parar) {
-        const pronto = st.vendas90 && !st.carregando && !st.conferindoVar && !(st.rows || []).some(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length);
-        if (pronto || st.erro) break;
-        await new Promise(r => setTimeout(r, 1500));
-      }
-      gravarPendencias();
+      if (varredura.parar || !telaAtual()) break;
+      varredura.i++; varredura.nome = c.nome;
+      // Aguardar as tarefas reais: um catálogo grande pode levar mais de três minutos.
+      const carregamento = window._prCliente(String(c.id), true);
+      const minha = geracao;
+      await carregamento;
+      if (varredura.parar || !telaAtual() || minha !== geracao || String(st.cliente) !== String(c.id)) { varredura.parar = true; break; }
+      await conferirVariacoesComCusto();
+      if (varredura.parar || !telaAtual() || minha !== geracao) { varredura.parar = true; break; }
+      if (gravarPendencias()) varredura.concluidos++;
+      else varredura.falhas.push(c.nome);
     }
-    const parou = st.varredura?.parar;
+    const parou = varredura.parar || !telaAtual();
     st.varredura = null;
-    if (original && document.getElementById('pr-root')) window._prCliente(original); else render();
-    GLR.avisar(parou ? 'Conferência interrompida. Os clientes já conferidos ficaram atualizados no dashboard.' : 'Conferência concluída: o dashboard já mostra quem tem produto vendido sem custo.', 'sucesso');
+    if (!telaAtual()) return;
+    if (original) void window._prCliente(original); else render();
+    const resumo = `${varredura.concluidos} de ${lista.length} cliente(s) conferido(s).`;
+    GLR.avisar(`${parou ? 'Conferência interrompida.' : 'Conferência finalizada.'} ${resumo}${varredura.falhas.length ? ' Não foi possível concluir: ' + varredura.falhas.join(', ') + '. Atualize os anúncios e tente novamente; o último resultado foi preservado.' : ''}`, parou || varredura.falhas.length ? 'info' : 'sucesso');
   }
   window._prConferirTodos = conferirTodos;
   window._prPararConferir = () => { if (st.varredura) st.varredura.parar = true; };
-  async function conferirVariacoesComCusto() {
-    if (portal || st.conferindoVar || st.carregando) return;
+  function conferirVariacoesComCusto() {
+    if (portal || st.carregando) return Promise.resolve();
+    if (st.tarefaVariacoes) return st.tarefaVariacoes;
     const rows = (st.rows || []).filter(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length);
-    if (!rows.length) return;
+    if (!rows.length) return Promise.resolve();
     st.conferindoVar = true;
-    const cliente = st.cliente;
-    try {
-      for (let i = 0; i < rows.length; i += 4) {
-        if (st.cliente !== cliente) return;
-        await Promise.all(rows.slice(i, i + 4).map(r => carregarVariacoesShopee(r, true).catch(() => {})));
+    const cliente = st.cliente, minha = geracao;
+    st.tarefaVariacoes = (async () => {
+      try {
+        for (let i = 0; i < rows.length; i += 4) {
+          if (minha !== geracao || !telaAtual()) return;
+          await Promise.all(rows.slice(i, i + 4).map(r => carregarVariacoesShopee(r, true).catch(() => {})));
+        }
+        if (minha !== geracao || !telaAtual()) return;
+        try { if (!st.erro) localStorage.setItem(`glr_prod_anuncios_${cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios })); } catch (e) {}
+      } finally {
+        if (minha === geracao) {
+          st.conferindoVar = false; st.tarefaVariacoes = null;
+          render();
+        }
       }
-      try { localStorage.setItem(`glr_prod_anuncios_${cliente}`, JSON.stringify({ v: 2, em: Date.now(), lista: st.anuncios })); } catch (e) {}
-    }
-    finally { st.conferindoVar = false; }
-    if (st.cliente === cliente) render();
+    })();
+    return st.tarefaVariacoes;
   }
 
   // ── NCM (nota fiscal): por anúncio, em glr_ncm_catalogo — equipe grava aqui; portal pelo servidor ──
@@ -1289,11 +1310,11 @@ Router.register('produtos', (params, el) => {
       </div>
       ${renderModal()}`;
     focarCampoDestacado(box, focarAgora, digitando);
-    if (!st.conferindoVar) setTimeout(() => { conferirVariacoesComCusto(); gravarPendencias(); }, 0); // confere as variações dos produtos com custo por variação
+    if (!st.conferindoVar) setTimeout(async () => { await conferirVariacoesComCusto(); gravarPendencias(); }, 0); // confere as variações dos produtos com custo por variação
   }
 
   // ── Ações ──
-  window._prCliente = v => { if (!portal && v) GLR.ctx?.definir(String(v), true); st.cliente = v; st.anuncios = []; st.contas = []; st.pagina = 0; st.filtro = 'todos'; st.conta = ''; st.destaque = null; st.foco = null; try { localStorage.setItem('glr_prod_cliente', v); } catch (e) {} render(); carregarAnuncios(false); };
+  window._prCliente = (v, forcar = false) => { if (!portal && v) GLR.ctx?.definir(String(v), true); st.cliente = v; st.anuncios = []; st.contas = []; st.pagina = 0; st.filtro = 'todos'; st.conta = ''; st.destaque = null; st.foco = null; st.vendas90 = null; st.erro = null; try { localStorage.setItem('glr_prod_cliente', v); } catch (e) {} return carregarAnuncios(forcar); };
   window._prBusca = v => { st.busca = v; st.pagina = 0; st.destaque = null; clearTimeout(window._prT); window._prT = setTimeout(() => { render(); const b = document.querySelector('.pr-topo .pr-busca'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }, 200); };
   window._prConta = v => { st.conta = v; st.pagina = 0; render(); };
   window._prFiltro = f => { st.filtro = f; st.pagina = 0; st.destaque = null; render(); if(portal&&f==='comvenda')void carregarVendasPortal(); };
@@ -1584,3 +1605,4 @@ Router.register('produtos', (params, el) => {
     else if (st.cliente) carregarAnuncios(false);
   }
 });
+
