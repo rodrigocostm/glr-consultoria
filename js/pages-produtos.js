@@ -998,7 +998,7 @@ Router.register('produtos', (params, el) => {
         <td></td><td></td>${portal?'':'<td></td><td></td>'}</tr>`;
     }).join('');
     return linhas
-      + (pendentes ? aviso(`<a href="#" onclick="window._prVarCarregar(${idx});return false;">Ler as variações de ${pendentes} anúncio(s) da Shopee</a>`) : '')
+      + (pendentes ? aviso(st.conferindoVar || st.lendoVariacoes ? '⏳ Lendo as variações na Shopee…' : `<a href="#" onclick="window._prVarCarregar(${idx});return false;">Ler as variações de ${pendentes} anúncio(s) da Shopee</a>`) : '')
       + (erros.length ? aviso(`<span style="color:var(--yellow)">⚠ ${h(erros[0])}. A lista ficou incompleta; o custo do produto segue valendo.</span>
         <button type="button" class="pr-var-btn" onclick="window._prVarCarregar(${idx}, true)">Tentar novamente</button>`) : '')
       + (!lista.length && !pendentes && !erros.length ? aviso('O marketplace não devolveu variações para este anúncio.') : '');
@@ -1107,26 +1107,46 @@ Router.register('produtos', (params, el) => {
   }
   window._prConferirTodos = conferirTodos;
   window._prPararConferir = () => { if (st.varredura) st.varredura.parar = true; };
+  // Lê sozinha as variações da Shopee de TODOS os anúncios com variação, em todas as contas do cliente
+  // (portal e equipe), sem precisar clicar em "Ler as variações" (pedido 17/12/2026). Primeiro os que
+  // mudam a conta de "sem custo" (equipe: custo por variação; portal: venda sem custo) segurando o
+  // "conferindo…"; depois o resto, em segundo plano. Cada leitura fica guardada 7 dias (glr_prod_var_v1).
+  // Sem isso a venda antiga que veio sem o código da variação contava como sem custo mesmo com todas as
+  // variações custeadas (Puff Narciso, Expresso: 17 un. de set/out, anúncio com 10 variações custeadas).
   function conferirVariacoesComCusto() {
-    if (portal || st.carregando) return Promise.resolve();
+    const precisaLerNoPortal = r => !(r.custo + r.custoExtra > 0) && alvosVariacao(r).length > 0 && (st.vendas90 ? vendidosDaLinha(r, true) > 0 : false);
+    const precisaLerNaEquipe = r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length > 0;
+    async function lerVariacoesDe(rows, minha, renderACada) {
+      for (let i = 0; i < rows.length; i += 4) {
+        if (minha !== geracao || !telaAtual()) return false;
+        await Promise.all(rows.slice(i, i + 4).map(r => carregarVariacoesShopee(r, true).catch(() => {})));
+        if (renderACada && (i + 4) % renderACada === 0 && minha === geracao && telaAtual()) render();
+      }
+      return minha === geracao && telaAtual();
+    }
+    if (st.carregando) return Promise.resolve();
+    if (portal && (!st.prodsPortal || !st.vendas90 || st.carregandoVendasPortal)) return Promise.resolve();
     if (st.tarefaVariacoes) return st.tarefaVariacoes;
-    const rows = (st.rows || []).filter(r => !(r.custo + r.custoExtra > 0) && Object.values(r.custosVariacao || {}).some(v => num(v) > 0) && alvosVariacao(r).length);
-    if (!rows.length) return Promise.resolve();
-    st.conferindoVar = true;
+    const todas = (st.rows || []).filter(r => alvosVariacao(r).length > 0);
+    if (!todas.length) return Promise.resolve();
+    const primeiro = todas.filter(portal ? precisaLerNoPortal : precisaLerNaEquipe);
+    const resto = todas.filter(r => !primeiro.includes(r));
     const cliente = st.cliente, minha = geracao;
+    const guardarLista = () => { if (!portal) try { if (!st.erro) localStorage.setItem(`glr_prod_anuncios_${cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios.filter(a=>!a.semAnuncio) })); } catch (e) {} };
+    if (primeiro.length) st.conferindoVar = true;
     st.tarefaVariacoes = (async () => {
       try {
-        for (let i = 0; i < rows.length; i += 4) {
-          if (minha !== geracao || !telaAtual()) return;
-          await Promise.all(rows.slice(i, i + 4).map(r => carregarVariacoesShopee(r, true).catch(() => {})));
+        if (primeiro.length) {
+          try { if (!(await lerVariacoesDe(primeiro, minha))) return; guardarLista(); }
+          finally { if (minha === geracao) { st.conferindoVar = false; render(); } }
         }
-        if (minha !== geracao || !telaAtual()) return;
-        try { if (!st.erro) localStorage.setItem(`glr_prod_anuncios_${cliente}`, JSON.stringify({ v: 3, em: Date.now(), lista: st.anuncios.filter(a=>!a.semAnuncio) })); } catch (e) {}
+        if (resto.length && minha === geracao && telaAtual()) {
+          st.lendoVariacoes = resto.length;
+          try { if (await lerVariacoesDe(resto, minha, 40)) guardarLista(); }
+          finally { if (minha === geracao) st.lendoVariacoes = 0; }
+        }
       } finally {
-        if (minha === geracao) {
-          st.conferindoVar = false; st.tarefaVariacoes = null;
-          render();
-        }
+        if (minha === geracao) { st.tarefaVariacoes = null; if (resto.length && telaAtual()) render(); }
       }
     })();
     return st.tarefaVariacoes;
