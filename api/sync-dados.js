@@ -1753,7 +1753,8 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
     if (lib) {
       try {
         const logar = (titulo, explicacao, dados, resultado) => sbUpsert('glr_agente_log', [{ conta_id: String(shopId), cliente_nome: lib.cliente, tipo: 'atendimento', titulo: String(titulo).slice(0, 200), explicacao, dados, resultado, origem: 'atendimento_ia' }], 'id').catch(e => console.warn('[atendimento-ia] log', e.message));
-        const r = await atendimentoIA.atenderConta({ mcpCall, apiKey, sbSelect, logar, anthropicKey: process.env.ANTHROPIC_API_KEY, prazo: Math.min(prazo - 15000, Date.now() + 60000) }, mkt, String(shopId));
+        const portao = require('./_executor').criarPortao({ sbSelect, sbInsert: async () => {} });
+        const r = await atendimentoIA.atenderConta({ mcpCall, apiKey, sbSelect, logar, portao, anthropicKey: process.env.ANTHROPIC_API_KEY, prazo: Math.min(prazo - 15000, Date.now() + 60000) }, mkt, String(shopId));
         await salvarEstado(mkt, shopId, 'atendimento', { ultimo_sucesso: new Date().toISOString(), ultimo_erro: r.erro || null, registros: (r.respondidas || 0) + (r.pendentes || 0), cursor: { em: Date.now(), ...r } });
       } catch (e) { await salvarEstado(mkt, shopId, 'atendimento', { ultimo_erro: String(e.message || e).slice(0, 300) }).catch(() => {}); }
     }

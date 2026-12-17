@@ -53,6 +53,7 @@ const relatorio = require('./_relatorio');
 // Piloto em R$ de lucro (por cliente, liga por etapa em glr_storage 'glr_piloto_lucro')
 const pilotoLucro = require('./_piloto-lucro');
 const comandoZion = require('./_gestor-ia-comando');
+const executor = require('./_executor');
 const resultadoZion = require('./_gestor-ia-resultado');
 const rodadaGestor = require('./_gestor-ia-rodada');
 const limiteZion = require('./_gestor-ia-corte-zion');
@@ -64,7 +65,10 @@ async function anexarConfirmacaoZion(mcApiKey, shopId, d, campo, valor) {
   const confirmacao_execucao=await resultadoZion.conferir(mcpCall,mcApiKey,shopId,{campo,valor,campanha:String(d.campaign_id||'')});
   return { ...d, confirmacao_execucao };
 }
-const fiscalZion = () => comandoZion.criarFiscal({ sbSelect, sbInsert, lerSinais });
+// Portão antes de toda escrita automática: regras da Zion primeiro, depois a política do
+// Agente Operacional Executor (api/_executor.js: emergência, simulação, limites, aprovação).
+const fiscalZion = () => executor.criarPortao({ sbSelect, sbInsert, base: comandoZion.criarFiscal({ sbSelect, sbInsert, lerSinais }) });
+const central = require('./_central');
 async function lerSinais(mkt, conta) {
   const rows = await sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=in.(sinais,promocoes,reputacao,qualidade)&select=recurso,cursor`).catch(() => []);
   const c = rows.find(r => r.recurso === 'sinais')?.cursor;
@@ -877,6 +881,11 @@ module.exports = async function handler(req, res) {
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
 
+  // ?rodada=central — refaz agora o retrato da carteira da Central de operação (só lê a base e grava o retrato)
+  if (req.query?.rodada === 'central') {
+    try { return res.status(200).json({ ok: true, ...(await atualizarCentral()) }); } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
+
   // ?rodada=autonomia — recalcula os níveis de autonomia pelo resultado medido (não mexe em campanha)
   if (req.query?.rodada === 'autonomia') {
     try { return res.status(200).json({ ok: true, ...(await avaliarAutonomia()) }); } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
@@ -924,7 +933,7 @@ module.exports = async function handler(req, res) {
         .then(() => fetch(`${base}/api/agente-cron?conta_id=${encodeURIComponent(cfg.conta_id)}&fundo=1`, { headers: secret ? { authorization: `Bearer ${secret}` } : {} }))
         .then(r => ({ conta_id: cfg.conta_id, marketplace: 'ml', disparada: r.status }))
         .catch(e => ({ conta_id: cfg.conta_id, marketplace: 'ml', erro: e.message }));
-      waitUntil((rodada === 'completa' ? avaliarAutonomia().catch(e => console.error('[autonomia]', e)).then(() => atualizarPilotoLucro().catch(e => console.error('[piloto-lucro]', e))).then(() => promocoesPelaMeta(mcApiKey).catch(e => console.error('[promo-meta]', e))) : Promise.resolve()).then(() => Promise.all(configs.map(cfg => ehML(cfg)
+      waitUntil((rodada === 'completa' ? avaliarAutonomia().catch(e => console.error('[autonomia]', e)).then(() => atualizarPilotoLucro().catch(e => console.error('[piloto-lucro]', e))).then(() => atualizarCentral().catch(e => console.error('[central]', e))).then(() => promocoesPelaMeta(mcApiKey).catch(e => console.error('[promo-meta]', e))) : Promise.resolve()).then(() => Promise.all(configs.map(cfg => ehML(cfg)
         ? dispararML(cfg)
         : rodada === 'completa'
           ? processarConta(cfg, mcApiKey, anthropicKey, ontem, dataBRT(Math.max(1, cfg.regra_pausa_dias || 3)))
@@ -1215,6 +1224,32 @@ async function atualizarPilotoLucro() {
   return { clientes: feitos.length, feitos };
 }
 
+// Central de operação: retrato da carteira inteira (api/_central.js). Só lê a
+// base (e a margem calculada no banco por glr_central_margens) e grava
+// glr_sync_estado sistema/central/carteira, que a tela lê.
+async function atualizarCentral() {
+  const chaves = ['glr_clientes', 'glr_gestores', 'glr_metas', 'glr_metas_tacos', 'glr_mc_vinculos', 'glr_tarefas', 'glr_contratos', 'glr_autonomia_auto', 'glr_piloto_lucro'];
+  const [clientes, gestores, metas, tetos, vinc, tarefas, contratos, autonomia, pilotoDoc] = await Promise.all(chaves.map(k => lerStorage(k).catch(() => null)));
+  const { dia: hoje } = agoraBRT();
+  const ontem = dataBRT(1).iso, ini = ontem.slice(0, 8) + '01';
+  const desde = new Date(`${ini}T00:00:00-03:00`).toISOString(), ate = new Date(`${hoje}T00:00:00-03:00`).toISOString();
+  const pagina = async (tabela, qs) => { const out = []; for (let off = 0; off < 20000; off += 1000) { const pg = await sbSelect(tabela, `${qs}&limit=1000&offset=${off}`); out.push(...pg); if (pg.length < 1000) break; } return out; };
+  const rpc = await fetch(`${SUPABASE_URL}/rest/v1/rpc/glr_central_margens`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }, body: JSON.stringify({ p_desde: desde, p_ate: ate }) });
+  if (!rpc.ok) throw new Error(`margens da central: HTTP ${rpc.status} ${(await rpc.text().catch(() => '')).slice(0, 200)}`);
+  const [margens, resumos, sinais, logsRaw, pilotos] = await Promise.all([
+    rpc.json(),
+    pagina('glr_sync_estado', 'recurso=eq.resumo&select=conta_id,dias:cursor->dias&order=conta_id'),
+    pagina('glr_sync_estado', 'recurso=eq.sinais&select=conta_id,marketplace,itens:cursor->itens&order=conta_id'),
+    pagina('glr_agente_log', `tipo=eq.decisao&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.parse(desde) - 7 * 864e5).toISOString())}&dados->medicao->>veredito=not.is.null&select=conta_id,titulo,medicao:dados->medicao,origem:dados->origem&order=criado_em`),
+    sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.piloto_lucro&select=conta_id,cursor').catch(() => []),
+  ]);
+  const logs = logsRaw.map(l => ({ conta_id: l.conta_id, titulo: l.titulo, dados: { medicao: l.medicao, origem: l.origem } }));
+  const pilotoEstados = Object.fromEntries((pilotos || []).map(r => [String(r.conta_id).replace(/^piloto:/, ''), r.cursor || {}]));
+  const cursor = central.montarCarteira({ clientes, gestores, metas, tetos, vinc, resumos, margens, sinais, logs, tarefas, contratos, autonomia, pilotoDoc, pilotoEstados, hoje });
+  await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: 'central', recurso: 'carteira', cursor, ultimo_sucesso: new Date().toISOString() }, 'marketplace,conta_id,recurso');
+  return { clientes: cursor.clientes.length, periodo: cursor.periodo, tot: cursor.tot };
+}
+
 // ── Situação da meta do cliente: o que todos os agentes leem ──
 // Meta (Plano de ação / Projeção / cadastro) × projeção do mês somando todas as
 // lojas do cliente (resumo diário da base). Abaixo do ritmo (< 97%) os agentes
@@ -1365,10 +1400,10 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
   const settingsGestor = {};
   let tacosGestor = null;
   const decisoesGestorNaRodada = new Set();
-  const passaGestor = async (acao, id, de, para) => {
+  const passaGestor = async (acao, id, de, para, extra = {}) => {
     const zion=String(shopId)===rodadaGestor.CONTA, chave=String(id);
     if(zion) return false; // único escritor autorizado é o fluxo dedicado de corte
-    const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para,
+    const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para, nome:extra.nome, motivo:extra.motivo, cliente_nome:cfg.cliente_nome || null,
       itens:settingsGestor[id]?.item_id_list, tacos:tacosGestor, teto:contrato.tetoTacos || cfg.meta_acos, simular:opc.simular });
     if(zion && r.ok) decisoesGestorNaRodada.add(chave);
     return r.ok;
@@ -1394,7 +1429,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       await logar('alerta', `Sugestão de pausar — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para pausar.`, { ...dados, pausar: true, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
-    if (!(await passaGestor('pausar', campaignId))) return;
+    if (!(await passaGestor('pausar', campaignId, null, null, { nome, motivo: explicacao }))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_pause_campaign', { shopId, campaign_id: Number(campaignId) });
       const logConfirmado = await anexarConfirmacaoZion(mcApiKey, shopId, dados, 'status', 'paused');
@@ -1429,7 +1464,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       await logar('alerta', `Sugestão de ${novoBudget > (dadosBase?.budget_de || 0) ? 'aumento' : 'corte'} de orçamento — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para ajustar.`, { campaign_id: Number(campaignId), budget_atual: dadosBase?.budget_de, budget_sugerido: novoBudget, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
-    if (!(await passaGestor('orcamento', campaignId, dadosBase?.budget_de, novoBudget))) return;
+    if (!(await passaGestor('orcamento', campaignId, dadosBase?.budget_de, novoBudget, { nome, motivo: explicacao }))) return;
     try {
       // shopee_ads_edit_campaign é passthrough cru pra edit_manual_product_ads
       // — confirmado ao vivo que exige params.edit_action="change_budget",
@@ -1471,7 +1506,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       await logar('alerta', `Sugestão de ${novoRoasTarget > (dadosBase?.roas_de || 0) ? 'subir' : 'baixar'} meta de ROI — ${nome}`, `${explicacao} O contrato deste cliente pede aprovação para ajustar.`, { campaign_id: Number(campaignId), roas_atual: dadosBase?.roas_de, roas_sugerido: novoRoasTarget, contrato: 'sugerir' }, 'so_alerta');
       alertas.push(nome); return;
     }
-    if (!(await passaGestor('roas', campaignId, dadosBase?.roas_de, novoRoasTarget))) return;
+    if (!(await passaGestor('roas', campaignId, dadosBase?.roas_de, novoRoasTarget, { nome, motivo: explicacao }))) return;
     try {
       await mcpCall(mcApiKey, 'shopee_ads_roi_target', { shopId, campaign_id: Number(campaignId), roas_target: novoRoasTarget });
       const logConfirmado = await anexarConfirmacaoZion(mcApiKey, shopId, dados, 'roas', novoRoasTarget);
@@ -1745,7 +1780,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       const budgetAtual = parseFloat(settings.campaign_budget) || 0;
       if (status === 'paused' && pausadasPorEstoque.has(String(c.campaign_id)) && !opc.soMomento) {
         const av = sinais ? estoqueMargem.avisosDe(sinais, settings.item_id_list) : null;
-        if (av?.ne && av.ne !== 'zerado' && await passaGestor('retomar', c.campaign_id)) {
+        if (av?.ne && av.ne !== 'zerado' && await passaGestor('retomar', c.campaign_id, null, null, { nome: settings.ad_name?.slice(0, 70), motivo: 'Estoque voltou; a campanha tinha sido pausada por falta de estoque.' })) {
           const nomeP = settings.ad_name?.slice(0, 70) || `Campanha ${c.campaign_id}`;
           try {
             await mcpCall(mcApiKey, 'shopee_ads_resume_campaign', { shopId, campaign_id: Number(c.campaign_id) });
@@ -2415,7 +2450,7 @@ async function processarAcompanhamentoShopee(cfg, mcApiKey) {
             alertas.push(nome);
           } else if (novo > budget && String(shopId)!==limiteZion.CONTA) {
             const gate = await decidirGestorIA({ mkt:'shopee',conta:shopId,acao:'orcamento',alvo:id,
-              de:budget,para:novo,itens:st.item_id_list,tacos:sMes ? tacos7 : null,teto:tetoA||cfg.meta_acos });
+              de:budget,para:novo,nome,motivo:explicacao,cliente_nome:cfg.cliente_nome||null,itens:st.item_id_list,tacos:sMes ? tacos7 : null,teto:tetoA||cfg.meta_acos });
             if(!gate.ok) continue;
             try {
               await mcpCall(mcApiKey, 'shopee_ads_edit_campaign', { /* Tiops valida também no nível de cima (24/11/2026) */ edit_action: 'change_budget', budget: novo, reference_id: `glr-agente-${Date.now()}-${id}`, shopId, campaign_id: Number(id), params: { campaign_id: Number(id), budget: novo, edit_action: 'change_budget', reference_id: `glr-agente-${Date.now()}-${id}` } });

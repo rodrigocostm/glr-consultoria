@@ -15,7 +15,7 @@
   // Agrupado por tipo de trabalho, grupos curtos (2–8 telas). No menu lateral
   // (celular) cada grupo vira um subtítulo dentro da sua seção do TOPO.
   const GRUPOS = [
-    { id: 'hoje', titulo: 'Hoje', paginas: ['dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas'] },
+    { id: 'hoje', titulo: 'Hoje', paginas: ['central', 'dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas'] },
     { id: 'vendas', titulo: 'Vendas e metas', paginas: ['vendas', 'meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
     { id: 'ads', titulo: 'ADS e promoções', paginas: ['agente', 'agente-ml', 'promocoes', 'afiliados'] },
     { id: 'precos', titulo: 'Preço e concorrência', paginas: ['precos', 'calculadora', 'preco-lote', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
