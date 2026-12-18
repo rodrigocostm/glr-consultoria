@@ -1949,6 +1949,9 @@ Router.register('vendas', async (params, el) => {
   // ── Render lista ─────────────────────────────────────────────
   function renderLista() {
     if (!vigente()) return;
+    // Custos ou produtos não carregados no navegador: busca no banco e redesenha (antes todas as vendas
+    // apareciam como "custo incompleto", 18/12/2026)
+    if (!portal && window.glrGarantirCustos) window.glrGarantirCustos().then(ok => { if (ok && vigente()) renderLista(); });
     custos=JSON.parse(localStorage.getItem(STORAGE_CUSTOS)||'{}');
     catalogoCusto=JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}');
     aliquotas=JSON.parse(localStorage.getItem('glr_aliquotas')||'{}');
