@@ -4,7 +4,8 @@
 // taxas e itens. thumbs: miniaturas guardadas por item (opcional).
 // ============================================================
 (function () {
-  const diaBR = ts => new Date(ts).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const formatoDia = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  const diaBR = ts => Number.isFinite(ts) ? formatoDia.format(ts) : 'Invalid Date';
   function mapear(mkt, r, contaId, thumbs) {
     thumbs = thumbs || {};
       const valor = parseFloat(r.valor_bruto) || 0;

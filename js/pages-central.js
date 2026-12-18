@@ -11,6 +11,18 @@
 (function () {
   const esc = v => (window.glrEsc ? window.glrEsc(v) : String(v ?? ''));
   const k = v => { if (v == null) return '—'; const a = Math.abs(v), s = v < 0 ? '− ' : ''; if (a >= 1e6) return s + 'R$ ' + (a / 1e6).toFixed(2).replace('.', ',') + ' mi'; if (a >= 1e4) return s + 'R$ ' + Math.round(a / 1e3) + ' mil'; if (a >= 1e3) return s + 'R$ ' + (a / 1e3).toFixed(1).replace('.', ',') + ' mil'; return s + 'R$ ' + Math.round(a); };
+  const moeda = new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'});
+  const valorExato = v => v == null ? '—' : moeda.format(v);
+  function sessaoApuracao(c) {
+    if (!c.apuracao) return 'Atualize para recalcular';
+    const a = c.apuracao;
+    return c.lucro == null ? (a.falta?.join(' · ') || 'Sem pedidos apurados') : f1(c.mgPos) + '% após comissão por pedido e Ads';
+  }
+  function ocultarApuracaoAntiga(dados) {
+    if (!dados || dados.versao === 2) return dados;
+    return { ...dados, clientes:(dados.clientes||[]).map(c=>({...c,lucro:null,mg:null,mgPos:null,apuracao:null,
+      cob:0,sc:[],al:(c.al||[]).filter(a=>!['custo','concil'].includes(a.k))})) };
+  }
   const sk = v => (v > 0 ? '+ ' : '') + k(v);
   const pc = v => v == null ? '—' : (v > 0 ? '+' : '') + String(v).replace('.', ',') + '%';
   const f1 = v => String(v ?? '').replace('.', ',');
@@ -75,7 +87,7 @@
     try {
       const { data, error } = await _sb.from('glr_sync_estado').select('cursor,ultimo_sucesso').eq('marketplace', 'sistema').eq('conta_id', 'central').eq('recurso', 'carteira').maybeSingle();
       if (error) throw error;
-      st.dados = data?.cursor || null; st.erro = null;
+      st.dados = ocultarApuracaoAntiga(data?.cursor); st.erro = null;
     } catch (e) { st.erro = e.message || String(e); }
   }
 
@@ -84,7 +96,10 @@
   function kpis(cs) {
     const s = f => cs.reduce((t, c) => t + (f(c) || 0), 0);
     const fat = s(c => c.fat), proj = s(c => c.proj), ads = s(c => c.ads);
-    const comL = cs.filter(c => c.lucro != null), lucro = s(c => c.lucro), fatL = comL.reduce((t, c) => t + c.fat, 0);
+    const comL = cs.filter(c => c.lucro != null);
+    const lucro = cs.length && comL.length === cs.length ? s(c => c.lucro) : null;
+    const avisoLucro = st.dados.versao !== 2 ? 'Atualize para recalcular' : lucro == null
+      ? `${comL.length} de ${cs.length} clientes com apuração completa` : 'Após comissão por pedido e Ads';
     const comM = cs.filter(c => c.meta), metaT = comM.reduce((t, c) => t + c.meta, 0), projM = comM.reduce((t, c) => t + c.proj, 0);
     const comA = cs.filter(c => c.fatAnt), fA = comA.reduce((t, c) => t + c.fatAnt, 0), fN = comA.reduce((t, c) => t + c.fat, 0);
     const risco = cs.filter(c => c.risco).length, agN = s(c => c.ag.n), agV = s(c => c.ag.soz + c.ag.eq);
@@ -92,7 +107,7 @@
     return [
       ['Faturamento da carteira', k(fat), `de ${ddmm(p.de)} a ${ddmm(p.ate)} · ${fA ? pc(Math.round((fN / fA - 1) * 100)) + ' contra o mesmo período do mês passado' : ''}`, 'ct-k1', ''],
       ['Projeção do mês', k(proj), metaT ? `${Math.round(projM / metaT * 100)}% da soma das metas (${k(metaT)})` : 'sem metas cadastradas', 'ct-k2', ''],
-      ['Lucro depois do Ads', k(lucro), fatL ? `${f1((lucro / fatL * 100).toFixed(1))}% das vendas · estimado pelo custo cadastrado` : 'sem custo cadastrado', 'ct-k3', lucro < 0 ? 'ct-neg' : 'ct-pos'],
+      ['Lucro depois do Ads', valorExato(lucro), avisoLucro, 'ct-k3', lucro == null ? 'ct-mudo' : lucro < 0 ? 'ct-neg' : 'ct-pos'],
       ['Ads', k(ads), fat ? `${f1((ads / fat * 100).toFixed(1))}% do faturamento` : '', 'ct-k4', ''],
       ['Clientes em risco', String(risco), 'meta abaixo de 85%, queda forte na semana ou lucro negativo', 'ct-k5', risco ? 'ct-neg' : ''],
       ['Resultado dos agentes', sk(agV), `${agN.toLocaleString('pt-BR')} mudanças de Ads medidas no mês (estimado)`, 'ct-k6', agV < 0 ? 'ct-neg' : 'ct-pos'],
@@ -119,7 +134,7 @@
       <div><div class="ct-nome"><span class="ct-dot ${c.risco ? 'mal' : 'ok'}"></span>${esc(c.nome)}</div><div class="ct-sub">${esc(c.g)} · ${(c.ped || 0).toLocaleString('pt-BR')} pedidos</div></div>
       <div><div class="ct-num ct-v">${k(c.fat)}</div><div class="ct-sub ${c.vsAnt == null ? '' : c.vsAnt >= 0 ? 'ct-pos' : 'ct-neg'}">${c.vsAnt == null ? 'sem base no mês passado' : pc(c.vsAnt) + ' contra o mês passado'}</div></div>
       <div><div class="ct-sub ct-escuro">${c.meta ? `${pm}% · ${k(c.proj)} de ${k(c.meta)}` : 'sem meta cadastrada'}</div><div class="ct-bar"><div class="${mc}" style="width:${Math.min(pm || 0, 100)}%"></div></div></div>
-      <div><div class="ct-num ct-v ${c.lucro == null ? 'ct-mudo' : c.lucro < 0 ? 'ct-neg' : ''}">${c.lucro == null ? 'custo incompleto' : k(c.lucro)}</div><div class="ct-sub">${c.lucro == null ? `custo em ${c.cob || 0}% das vendas` : f1(c.mgPos) + '% das vendas'}</div></div>
+      <div><div class="ct-num ct-v ${c.lucro == null ? 'ct-mudo' : c.lucro < 0 ? 'ct-neg' : ''}">${valorExato(c.lucro)}</div><div class="ct-sub">${esc(sessaoApuracao(c))}</div></div>
       <div><div class="ct-num ct-v ${acima ? 'ct-neg' : ''}">${c.adsPct == null ? '—' : f1(c.adsPct) + '%'}</div><div class="ct-sub">${c.teto ? 'teto ' + f1(c.teto) + '%' : 'sem teto'}</div></div>
       <div class="ct-num ct-v ${c.semana == null ? 'ct-mudo' : c.semana <= -15 ? 'ct-neg' : c.semana < 0 ? 'ct-at' : 'ct-pos'}">${pc(c.semana)}</div>
       <div><div class="ct-num ct-v ${agv < 0 ? 'ct-neg' : agv > 0 ? 'ct-pos' : 'ct-mudo'}">${c.ag.n ? sk(agv) : '—'}</div><div class="ct-sub">${c.ag.n ? c.ag.n + ' mudanças medidas' : 'sem mudanças medidas'}</div></div>
@@ -140,11 +155,16 @@
         <div class="ct-nums">
           <div><span>Faturamento</span><b class="ct-num">${k(c.fat)}</b><small>${c.vsAnt == null ? 'sem base no mês passado' : pc(c.vsAnt) + ' contra o mês passado'}</small></div>
           <div><span>Projeção do mês</span><b class="ct-num">${k(c.proj)}</b><small>${c.meta ? c.pm + '% da meta de ' + k(c.meta) : 'sem meta'}</small></div>
-          <div><span>Lucro depois do Ads</span><b class="ct-num">${c.lucro == null ? '—' : k(c.lucro)}</b><small>${c.lucro == null ? 'custo em ' + (c.cob || 0) + '% das vendas' : 'margem de ' + f1(c.mg) + '% antes do Ads'}</small></div>
+          <div><span>Lucro depois do Ads</span><b class="ct-num">${valorExato(c.lucro)}</b><small>${esc(sessaoApuracao(c))}</small></div>
           <div><span>Ads</span><b class="ct-num">${c.adsPct == null ? '—' : f1(c.adsPct) + '%'}</b><small>${k(c.ads)}${c.teto ? ' · teto ' + f1(c.teto) + '%' : ' · sem teto'}</small></div>
         </div>
       </div>
       <div class="ct-gaveta-corpo">
+        ${c.apuracao ? `<section class="ct-card"><h3>Apuração dos pedidos</h3>
+          <p>${c.apuracao.cobertos} de ${c.apuracao.pedidos} pedidos com custo e repasse confirmados.</p>
+          <p>Resultado desses pedidos antes do Ads: <b>${valorExato(c.apuracao.antesAds)}</b> · Comissão GLR deduzida: ${valorExato(c.apuracao.comissao)}.</p>
+          ${c.apuracao.estimados ? `<p>${c.apuracao.estimados} pedidos com repasse estimado: <b>${valorExato(c.apuracao.antesAdsEstimado)}</b> antes de Ads, após ${valorExato(c.apuracao.comissaoEstimada)} de comissão GLR.</p>` : ''}
+          ${c.lucro == null ? '<p>Este subtotal não é o lucro do período. Pedidos pendentes não são extrapolados.</p>' : ''}</section>` : ''}
         <section class="ct-card"><h3>Agentes deste cliente</h3>
           <div class="ct-ag"><div><b>Agente de Ads Shopee</b><small>${c.ag.n ? `${c.ag.n} mudanças medidas no mês · saldo estimado ${sk(c.ag.soz + c.ag.eq)}` : 'Ajusta ROAS e orçamento dentro do teto de Ads'}${ads.fixo ? ' · modo fixado' : ' · modo pela autonomia automática'}</small></div>
             <div class="ct-segs">${modoBt('executa', 'Executa')}${modoBt('avisa', 'Só sugere')}</div></div>
