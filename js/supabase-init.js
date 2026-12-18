@@ -23,7 +23,10 @@ async function _glrFetchLimitado(input, init = {}) {
   const controller = new AbortController(), sinal = init.signal;
   const cancelar = () => controller.abort();
   if (sinal?.aborted) cancelar(); else sinal?.addEventListener('abort', cancelar, { once: true });
-  const timer = setTimeout(cancelar, 20000);
+  const consulta = new URL(url, SUPABASE_URL);
+  const custosVendas = consulta.pathname === '/rest/v1/glr_storage'
+    && /^eq\.(glr_vendas_custo_catalogo|glr_produtos)$/.test(consulta.searchParams.get('chave') || '');
+  const timer = setTimeout(cancelar, custosVendas ? 45000 : 20000);
   try { return await fetch(input, { ...init, signal: controller.signal }); }
   finally { clearTimeout(timer); sinal?.removeEventListener('abort', cancelar); }
 }
@@ -113,6 +116,7 @@ const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalo
 let _abaDadosPortal = new Map();
 const _chaveDadosPortal = k => _chavesDadosPortal.has(k) || /^(glr_portal_vendas_v|glr_prod_anuncios_|glr_prod_var_v|glr_vm_dia_v)/.test(String(k));
 function _limparDadosPortal(){
+  _limparReservaCustos();
   _abaDadosPortal = new Map();
   for(const chave of _chavesDadosPortal) localStorage.removeItem(chave);
   for(const chave of Object.keys(localStorage)) {
@@ -142,7 +146,7 @@ function _guardarLocal(k, v) {
       ...Object.keys(localStorage).filter(x => x !== k && ehCacheLocal(x)).sort((a, b) => tam(b) - tam(a)),
       ...GLR_CACHES_SYNC.filter(x => x !== k && localStorage.getItem(x) != null).sort((a, b) => tam(b) - tam(a)),
     ];
-    localStorage.removeItem(k);
+    _localRemoveItem(k); // limpa apenas o disco; a cópia em memória continua válida
     for (const x of caches) {
       localStorage.removeItem(x);
       try { _localSetItem(k, v); delete _memLocal[k]; console.warn('[GLR] Navegador sem espaço: limpei caches locais para caber', k); return true; } catch (e2) {}
@@ -427,29 +431,49 @@ function _usarCopiaLocal(chave, versao) {
   if (CHAVES_POR_ITEM.includes(chave)) _baseSync[chave] = Array.isArray(dados) ? dados : [];
   if (CHAVES_POR_CHAVE.includes(chave)) _baseSync[chave] = _ehMapa(dados) ? dados : {};
 }
-// Custos e cadastro de produtos (as duas coleções maiores) às vezes não ficavam certos no navegador do
-// celular e o Dashboard de Vendas calculava todas as vendas como sem custo (18/12/2026). Esta função lê
-// as duas direto do banco uma vez por aba e passa a valer essa cópia (o banco tem a versão oficial).
-let _garantindoCustos = null, _custosDoBanco = false;
+// Vendas não depende da cota do navegador nem calcula a margem com uma cópia parcial.
+const _chavesReservaCustos = ['glr_vendas_custo_catalogo', 'glr_produtos'];
+let _garantindoCustos = null, _geracaoReservaCustos = 0;
+function _limparReservaCustos() {
+  ++_geracaoReservaCustos;
+  _garantindoCustos = null;
+  for (const k of _chavesReservaCustos) delete _reservaCustos[k];
+}
+window.glrCustosVendas = function() {
+  if (window._portalConfig || !window._glrAcessoPronto
+     || !_chavesReservaCustos.every(k => Object.prototype.hasOwnProperty.call(_reservaCustos, k))) return null;
+  return { catalogo: JSON.parse(_reservaCustos.glr_vendas_custo_catalogo), produtos: JSON.parse(_reservaCustos.glr_produtos) };
+};
 window.glrGarantirCustos = function() {
-  if (window._portalConfig || _custosDoBanco) return Promise.resolve(false);
+  if (window._portalConfig || !window._glrAcessoPronto) return Promise.resolve(false);
+  if (_chavesReservaCustos.every(k => Object.prototype.hasOwnProperty.call(_reservaCustos, k))) return Promise.resolve(true);
   if (_garantindoCustos) return _garantindoCustos;
-  const chaves = ['glr_vendas_custo_catalogo', 'glr_produtos'];
+  const geracao = _geracaoReservaCustos;
   _garantindoCustos = (async () => {
     try {
-      const linhas = [];
-      for (const k of chaves) { // uma por vez, com prazo maior: são as coleções grandes
-        const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados, atualizado_em').eq('chave', k), 60000);
-        if (error) throw error;
-        linhas.push(...(data || []));
+      await Promise.all(_chavesReservaCustos.map(k => _filaSync[k]));
+      const sequencias = _chavesReservaCustos.map(k => _seqSync[k]);
+      const linhas = await Promise.all(_chavesReservaCustos.map(async (k, i) => {
+        const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados, atualizado_em').eq('chave', k), 50000);
+        const row = data?.[0];
+        if (error || row?.chave !== k || !(i === 0 ? _ehMapa(row.dados) : Array.isArray(row.dados))) throw new Error('Leitura incompleta dos custos');
+        return row;
+      }));
+      if (geracao !== _geracaoReservaCustos || window._portalConfig || !window._glrAcessoPronto
+        || _chavesReservaCustos.some((k, i) => _seqSync[k] !== sequencias[i])) return false;
+      const versoes = _lerVersoes();
+      for (const row of linhas) {
+        const base = Date.parse(versoes[row.chave]) > Date.parse(row.atualizado_em) ? _baseSync[row.chave] : row.dados;
+        _reservaCustos[row.chave] = _paraLocalStorage(base ?? row.dados);
+        _baseSync[row.chave] = base ?? row.dados;
       }
-      if (!linhas.some(r => r?.dados != null)) return false;
-      for (const r of linhas) if (r?.dados != null) _reservaCustos[r.chave] = _paraLocalStorage(r.dados);
-      const v = _lerVersoes(); _aplicarLinhas(linhas, v); _gravarVersoes(v);
-      _custosDoBanco = true;
-      return true; // a tela redesenha uma vez com a cópia do banco
-    } catch (e) { console.warn('[GLR] Não consegui buscar os custos:', e.message || e); return false; }
-    finally { _garantindoCustos = null; }
+      return true;
+    } catch (e) {
+      console.warn('[GLR] Não consegui buscar os custos:', e.message || e);
+      return false;
+    } finally {
+      if (geracao === _geracaoReservaCustos) _garantindoCustos = null;
+    }
   })();
   return _garantindoCustos;
 };
@@ -725,7 +749,7 @@ window.glrSessaoEncerrada = async function() {
 _sb.auth.onAuthStateChange(ev => {
   if (ev === 'PASSWORD_RECOVERY') mostrarNovaSenha();
   // Também limpa o dispositivo quando a sessão é encerrada em outra aba.
-  if (ev === 'SIGNED_OUT') void _sincronizarPushDaSessao(null);
+  if (ev === 'SIGNED_OUT') { _limparReservaCustos(); void _sincronizarPushDaSessao(null); }
   if (ev === 'SIGNED_OUT' && window._portalConfig) {
     window._portalConfig = null;
     window._glrAcessoPronto = false;
