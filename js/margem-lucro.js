@@ -53,8 +53,9 @@ window.GLR_Margem = {
     // Custo unitário × quantidade, item a item (BaseDados.custoProdutosPedido)
     const itensCusto = (p.itens && p.itens.length ? p.itens : [{ nome: p.produto, qtd: p.qtd }])
       .map(i => ({ item_id: i.itemId || i.shopeeItemId || i.item_id || '', variacao_id: i.variacaoId || i.variacao_id || '', nome: i.nome, qtd: i.qtd, sku: i.sku || '' }));
-    // Quando o resolvedor está carregado, custo ausente continua pendente em todos os canais.
-    const custoLegado = window.GLRProductCost ? 0 : window.BaseDados?.custoProdutosPedido
+    // Regra antiga (catálogo pelo nome, chave do portal, nome parecido): vale quando o resolvedor não acha
+    // nada. Desligá-la em 17/12/2026 deixou vendas com custo lançado como "sem custo" (Zion e outros).
+    const custoLegado = window.BaseDados?.custoProdutosPedido
       ? BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itensCusto, custoPedido, catalogoCusto, p.id, p.dataTs)
       : (custoPedido || custoCatalogo) * (parseInt(p.qtd) || 1);
     const mkt = ({'Mercado Livre':'ml','Shopee':'shopee','Amazon':'amazon','TikTok Shop':'tiktok','Magalu':'magalu','Shein':'shein'})[p.plataforma] || p.plataforma;

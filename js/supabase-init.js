@@ -130,7 +130,7 @@ function _guardarLocal(k, v) {
     if (!/quota/i.test(e.name + e.message)) throw e;
     // primeiro os caches só deste navegador; depois as cópias locais dos caches que também ficam no
     // banco (pedidos de Vendas/Financeiro, Analytics, retratos) — voltam sozinhos quando a tela precisa
-    const ehCacheLocal = x => !GLR_KEYS.includes(x) && /_cache|^glr_prod_anuncios_|_snap$|^glr_portal_vendas_v|^glr_vm_dia_v/.test(x);
+    const ehCacheLocal = x => !GLR_KEYS.includes(x) && /_cache|^glr_prod_anuncios_|^glr_prod_var_v|_snap$|^glr_portal_vendas_v|^glr_vm_dia_v/.test(x); // glr_prod_var_v1: variações lidas na Shopee, a tela lê de novo
     const tam = x => (localStorage.getItem(x) || '').length;
     const caches = [
       ...Object.keys(localStorage).filter(x => x !== k && ehCacheLocal(x)).sort((a, b) => tam(b) - tam(a)),

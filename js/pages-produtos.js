@@ -1014,6 +1014,9 @@ Router.register('produtos', (params, el) => {
       const m = lerJSON(VAR_LS, {}), lim = Date.now() - 7 * 864e5;
       for (const k of Object.keys(m)) if (!(m[k]?.em > lim)) delete m[k];
       m[chaveAnuncio(a)] = { em: Date.now(), v: a.variacoes.map(v => [v.id, v.sku || '', String(v.nome || '').slice(0, 60)]) };
+      // Guarda no máximo 400 anúncios (os mais recentes): a lista de todos os anúncios enchia o espaço do
+      // navegador e os custos e produtos deixavam de caber (celular, 17/12/2026)
+      const ks = Object.keys(m); if (ks.length > 400) ks.sort((x, y) => m[x].em - m[y].em).slice(0, ks.length - 400).forEach(k => delete m[k]);
       localStorage.setItem(VAR_LS, JSON.stringify(m));
     } catch (e) {}
   }

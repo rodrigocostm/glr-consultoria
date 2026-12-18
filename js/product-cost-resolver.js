@@ -22,6 +22,9 @@
    chaves.push(k);
    if(prefixo)chaves.push(prefixo+encodeURIComponent(base)+(k===varKey?'#'+variante:''));
  }
+ // Custo lançado pelo nome do produto (Vendas/importação antiga, TikTok): segue valendo depois do id e da
+ // variação. Sem isto as vendas com custo só pelo nome ficaram "sem custo" em 17/12/2026 (Zion e outros).
+ if(mkt!=='magalu'&&nome&&!chaves.includes(nome))chaves.push(nome);
  let hv;
  if(H){const ks=chaves;
   if(ks.some(k=>Array.isArray(historico[k])))for(const k of ks){const h=H.valorNaData(historico,k,dataTs);if(h!==undefined){hv=h;break;}
