@@ -13,10 +13,11 @@ for(const mkt of ['shopee','tiktok','ml','amazon','shein']){
    const portal=calcular(mkt,{11:120,'11#22':107});
    assert.equal(interno.custo,214);assert.equal(interno.lucro,portal.lucro);
  });
- test(mkt+' não usa título global ou custo de outra loja',()=>{
+ test(mkt+' usa o custo da loja antes do título; o título só vale quando nada mais tem custo',()=>{
    const cat={Mesa:300,['pv:14:'+mkt+':1:11']:110};
-   assert.equal(calcular(mkt,cat).custo,220);
-   assert.equal(calcular(mkt,cat,'2').custoCompleto,false);
+   assert.equal(calcular(mkt,cat).custo,220); // custo da própria loja vence o título
+   const outra=calcular(mkt,cat,'2'); // outra loja: não usa o custo da loja 1; usa o título (17/12: vendas com custo pelo nome ficaram sem custo)
+   assert.notEqual(outra.custo,220); assert.equal(outra.custoCompleto,true);
  });
 }
 
