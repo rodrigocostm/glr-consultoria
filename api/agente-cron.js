@@ -883,6 +883,18 @@ module.exports = async function handler(req, res) {
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
 
+  // ?rodada=preco-titulo — agentes de preço e de título (api/_agente-preco-titulo.js), só nos clientes
+  // que a Central tirou de "Como hoje"; &cliente_id=X roda só ele; &simular=1 não grava nem muda nada
+  if (req.query?.rodada === 'preco-titulo') {
+    try {
+      const t = async (a, q) => mcpCall(mcApiKey, a, q);
+      const simular = req.query?.simular === '1';
+      const r = await require('./_agente-preco-titulo').rodada({ sbSelect, sbInsert, sbUpdate, lerStorage, t, anthropicKey: process.env.ANTHROPIC_API_KEY,
+        portao: executor.criarPortao({ sbSelect, sbInsert: simular ? async () => {} : sbInsert }) }, { clienteId: req.query?.cliente_id || null, simular }).finally(gravarConsumo);
+      return res.status(200).json({ ok: true, rodada: 'preco-titulo', ...r });
+    } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
+
   // ?rodada=central — refaz agora o retrato da carteira da Central de operação (só lê a base e grava o retrato)
   if (req.query?.rodada === 'central') {
     try { return res.status(200).json({ ok: true, ...(await atualizarCentral()) }); } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
@@ -935,7 +947,9 @@ module.exports = async function handler(req, res) {
         .then(() => fetch(`${base}/api/agente-cron?conta_id=${encodeURIComponent(cfg.conta_id)}&fundo=1`, { headers: secret ? { authorization: `Bearer ${secret}` } : {} }))
         .then(r => ({ conta_id: cfg.conta_id, marketplace: 'ml', disparada: r.status }))
         .catch(e => ({ conta_id: cfg.conta_id, marketplace: 'ml', erro: e.message }));
-      if (rodada === 'completa') waitUntil(atualizarCentral().catch(e => console.error('[central]', e)));
+      if (rodada === 'completa') waitUntil(atualizarCentral().catch(e => console.error('[central]', e))
+        .then(() => require('./_agente-preco-titulo').rodada({ sbSelect, sbInsert, sbUpdate, lerStorage, t: async (a, q) => mcpCall(mcApiKey, a, q), anthropicKey: process.env.ANTHROPIC_API_KEY })
+          .then(r => console.log('[preco-titulo]', JSON.stringify({ clientes: r.clientes, ms: r.ms }))).catch(e => console.error('[preco-titulo]', e))));
       waitUntil((rodada === 'completa' ? avaliarAutonomia().catch(e => console.error('[autonomia]', e)).then(() => atualizarPilotoLucro().catch(e => console.error('[piloto-lucro]', e))).then(() => promocoesPelaMeta(mcApiKey).catch(e => console.error('[promo-meta]', e))) : Promise.resolve()).then(() => Promise.all(configs.map(cfg => ehML(cfg)
         ? dispararML(cfg)
         : rodada === 'completa'

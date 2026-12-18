@@ -152,11 +152,12 @@ function descrever(i) {
     case 'roas': case 'subir_roas': case 'baixar_roas': return `ROAS${ab(0, v => v)} — ${alvo}`;
     case 'pausar': case 'pausar_campanha': case 'pausar_anuncio': return `pausar — ${alvo}`;
     case 'retomar': case 'ativar_campanha': case 'ativar_anuncio': return `retomar — ${alvo}`;
-    case 'preco': return `preço${ab(0, v => 'R$ ' + v)} — ${alvo}`;
+    case 'preco': return `preço${ab(0, v => brl(v))} — ${alvo}`;
     case 'promocao': case 'promocao_rascunho': return `promoção — ${alvo}`;
     case 'estoque_espelho': return `estoque — ${alvo}`;
     case 'responder_pergunta': return `responder pergunta — ${alvo}`;
     case 'mensagem_pos_venda': return `responder mensagem — ${alvo}`;
+    case 'anuncio': return `título novo — ${alvo}`;
     default: return `${i.acao} — ${alvo}`;
   }
 }
