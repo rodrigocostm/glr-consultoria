@@ -121,14 +121,17 @@ function _limparDadosPortal(){
 }
 localStorage.getItem = function(k) {
   if(window._portalConfig && _chaveDadosPortal(k))return _abaDadosPortal.get(k) ?? null;
+  // custos e produtos lidos direto do banco nesta aba (glrGarantirCustos) valem acima da cópia do navegador,
+  // que no celular ficava vazia ou pela metade (18/12/2026); toda gravação depois disso atualiza esta cópia
+  if (Object.prototype.hasOwnProperty.call(_reservaCustos, k)) return _reservaCustos[k];
   if (_temMem(k)) return _memLocal[k];
-  const v = _localGetItem(k);
-  return v != null ? v : (_reservaCustos[k] ?? null); // custos/produtos buscados direto do banco (glrGarantirCustos)
+  return _localGetItem(k);
 };
-localStorage.removeItem = function(k) { _abaDadosPortal.delete(k); delete _memLocal[k]; return _localRemoveItem(k); };
+localStorage.removeItem = function(k) { _abaDadosPortal.delete(k); delete _memLocal[k]; delete _reservaCustos[k]; return _localRemoveItem(k); };
 // Navegador sem espaço (~5 MB): apaga caches que as telas refazem sozinhas (fora do GLR_KEYS)
 // e tenta de novo; se ainda não couber, segue sem a cópia local em vez de travar a entrada.
 function _guardarLocal(k, v) {
+  if (Object.prototype.hasOwnProperty.call(_reservaCustos, k)) _reservaCustos[k] = String(v); // mantém a cópia do banco desta aba em dia
   try { _localSetItem(k, v); delete _memLocal[k]; return true; } catch (e) {
     if (!/quota/i.test(e.name + e.message)) throw e;
     // primeiro os caches só deste navegador; depois as cópias locais dos caches que também ficam no
@@ -424,28 +427,27 @@ function _usarCopiaLocal(chave, versao) {
   if (CHAVES_POR_ITEM.includes(chave)) _baseSync[chave] = Array.isArray(dados) ? dados : [];
   if (CHAVES_POR_CHAVE.includes(chave)) _baseSync[chave] = _ehMapa(dados) ? dados : {};
 }
-// Custos e cadastro de produtos (as duas coleções maiores) às vezes não ficam no navegador (celular sem
-// espaço ou leitura interrompida) e as telas calculavam todas as vendas como sem custo (18/12/2026).
-// Esta função confere se estão carregados e, se não, busca direto no banco (só essas duas).
-let _garantindoCustos = null;
+// Custos e cadastro de produtos (as duas coleções maiores) às vezes não ficavam certos no navegador do
+// celular e o Dashboard de Vendas calculava todas as vendas como sem custo (18/12/2026). Esta função lê
+// as duas direto do banco uma vez por aba e passa a valer essa cópia (o banco tem a versão oficial).
+let _garantindoCustos = null, _custosDoBanco = false;
 window.glrGarantirCustos = function() {
-  if (window._portalConfig) return Promise.resolve(false);
-  const vazio = k => { const v = localStorage.getItem(k); if (!v) return true; try { const d = JSON.parse(v); return !d || (Array.isArray(d) ? !d.length : !Object.keys(d).length); } catch (e) { return true; } };
-  const faltam = ['glr_vendas_custo_catalogo', 'glr_produtos'].filter(vazio);
-  if (!faltam.length) return Promise.resolve(false);
+  if (window._portalConfig || _custosDoBanco) return Promise.resolve(false);
   if (_garantindoCustos) return _garantindoCustos;
-  console.warn('[GLR] Custos ausentes no navegador, buscando no banco:', faltam.join(', '));
+  const chaves = ['glr_vendas_custo_catalogo', 'glr_produtos'];
   _garantindoCustos = (async () => {
     try {
       const linhas = [];
-      for (const k of faltam) { // uma por vez, com prazo maior: são as coleções grandes
+      for (const k of chaves) { // uma por vez, com prazo maior: são as coleções grandes
         const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados, atualizado_em').eq('chave', k), 60000);
         if (error) throw error;
         linhas.push(...(data || []));
       }
+      if (!linhas.some(r => r?.dados != null)) return false;
       for (const r of linhas) if (r?.dados != null) _reservaCustos[r.chave] = _paraLocalStorage(r.dados);
       const v = _lerVersoes(); _aplicarLinhas(linhas, v); _gravarVersoes(v);
-      return faltam.every(k => !vazio(k)); // só redesenha se agora estão carregados (sem repetir em laço)
+      _custosDoBanco = true;
+      return true; // a tela redesenha uma vez com a cópia do banco
     } catch (e) { console.warn('[GLR] Não consegui buscar os custos:', e.message || e); return false; }
     finally { _garantindoCustos = null; }
   })();
