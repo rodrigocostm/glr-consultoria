@@ -7,6 +7,8 @@ from urllib.parse import urlparse
 from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
+SUPABASE = (ROOT / 'js/supabase-init.js').read_text()
+COST_LOADER = SUPABASE[SUPABASE.index('const _chavesReservaCustos'):SUPABASE.index('let _cachesPendentes')]
 INDEX = (ROOT / 'index.html').read_text()
 MODULES = [p for p in re.findall(r'<script src="([^"]+)"></script>', INDEX)
            if re.search(r'/(?:status-pedido|pedido-base|product-cost-resolver|margem-lucro|pages-vendas)\.js\?', p)]
@@ -23,7 +25,12 @@ window.BaseDados = {mktDe:m=>m,carregar:async()=>({}),cobre:()=>true,chave:(m,i)
 const a = {marketplace:'shopee',external_id:'loja-a',param_to_use:{shopId:'10'},name:'Loja A'};
 const b = {marketplace:'shopee',external_id:'loja-b',param_to_use:{shopId:'20'},name:'Loja B'};
 window.MarketplaceAPI = {call:async () => ({data:{accounts:portal?[a]:[a,b]}})};
-localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({'Produto teste':71}));
+localStorage.setItem('glr_vendas_custo_catalogo',JSON.stringify({'Produto teste':portal?71:1}));
+window._glrAcessoPronto = true;
+const _reservaCustos = {}, _baseSync = {}, _filaSync = {}, _seqSync = {};
+const _comPrazo = x=>x, _lerVersoes = ()=>({}), _ehMapa = x=>x && !Array.isArray(x), _paraLocalStorage = JSON.stringify;
+window.costQueries = 0;
+
 localStorage.setItem('glr_aliquotas',JSON.stringify({'loja-a':1.2}));
 localStorage.setItem('glr_mc_vinculos', JSON.stringify({1:[a],2:[b]}));
 localStorage.setItem(portal ? 'glr_vendas_cache' : 'glr_vendas_cache_cliente',
@@ -35,6 +42,13 @@ const order = (id, account, day, status='COMPLETED') => ({
 });
 window.exactReads = [];
 window._sb = {from:table=>{
+  if (table==='glr_storage') return {select(){return this},eq(_, key){
+    const n=++window.costQueries;
+    return new Promise(resolve=>setTimeout(()=>resolve({
+      data: location.search.includes('retry') && n <= 2 && key==='glr_produtos' ? [] :
+        [{chave:key,dados:key==='glr_produtos'?[]:{'Produto teste':71}}]
+    }),350));
+  }};
   if (table!=='glr_pedidos') throw Error(table);
   const f = {start:null,end:null}; const q = {
     select(){return this},eq(k,v){f[k]=v;return this},in(k,v){f[k]=v;return this},
@@ -54,7 +68,7 @@ window._sb = {from:table=>{
 </script>
 """
 HTML = re.sub(r'<script\b[^>]*>.*?</script>', '', INDEX, flags=re.S).replace(
-    '</body>', STUB + ''.join(f'<script src="{p}"></script>' for p in MODULES)
+    '</body>', STUB + '<script>' + COST_LOADER + '</script>' + ''.join(f'<script src="{p}"></script>' for p in MODULES)
     + '<script>document.getElementById("app").style.visibility="visible";'
       'document.getElementById("glr-loading-inicial").remove();'
       'Router.routes[portal?"meus-pedidos":"vendas"]({aba:"pedidos"},document.getElementById("page-content"));'
@@ -72,13 +86,22 @@ def request(route):
 
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'), args=['--no-sandbox'])
     for width, portal in ((1440, False), (390, False), (390, True), (320, True)):
+        browser = p.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'), args=['--no-sandbox','--single-process'])
         page = browser.new_page(viewport={'width': width, 'height': 900}, has_touch=width < 600)
         errors = []
         page.on('pageerror', lambda err: errors.append(str(err)))
         page.route('**/*', request)
-        page.goto('http://glr.test/' + ('?portal' if portal else ''))
+        page.goto('http://glr.test/' + ('?portal' if portal else '?retry' if width == 390 else ''))
+        if not portal:
+            expect(page.get_by_role('status').filter(has_text='Carregando custos')).to_be_visible()
+            expect(page.locator('#sec-pedidos')).not_to_be_visible()
+            if width == 390:
+                expect(page.get_by_text('Não foi possível carregar os custos do banco')).to_be_visible()
+                expect(page.locator('#sec-pedidos')).not_to_be_visible()
+                page.get_by_role('button', name='Tentar novamente').click()
+        else:
+            assert page.evaluate('costQueries') == 0
         inp = page.get_by_role('searchbox', name='Buscar pelo ID do pedido')
         status = page.locator('#vendas-busca-estado')
         rows = page.locator('.vd-pedido-row')
@@ -147,5 +170,5 @@ with sync_playwright() as p:
         expect(normal).to_be_visible()
         assert not errors, errors
         print(f'Busca por ID, escopo e limpeza: {width}px, {"portal" if portal else "painel"} OK')
-        page.close()
+        browser.close()
     browser.close()

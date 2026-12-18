@@ -527,10 +527,8 @@ Router.register('vendas', async (params, el) => {
         : 'padding:var(--space-2) var(--space-5);border-radius:8px;border:none;cursor:pointer;font-weight:600;font-size:var(--fs-3);background:var(--bg-card-hover);color:var(--text-secondary);';
       if (sec) sec.style.display = a===aba ? 'block' : 'none';
     });
-    if (aba==='dashboard') renderDashboard();
-    if (aba==='pedidos')   renderPedidos();
-    if (aba==='oportunidades') renderOportunidades();
-    if (aba==='semanal')   renderComparativoSemanal();
+    if (aba !== 'funil') renderLista();
+    else mostrarEstadoCustos(null);
     // Funil de vendas (tela própria, montada aqui dentro na 1ª vez): tem filtros próprios de dia, cliente e conta
     const filtros = document.getElementById('vendas-filtros');
     if (filtros) filtros.style.display = aba === 'funil' ? 'none' : 'flex';
@@ -1518,6 +1516,7 @@ Router.register('vendas', async (params, el) => {
   }
 
   function renderDashboard() {
+    if (!vigente() || !custosDisponiveis()) return;
     const sec = document.getElementById('sec-dashboard');
     if (!sec) return;
     const lista = pedidosFiltrados();
@@ -1946,17 +1945,42 @@ Router.register('vendas', async (params, el) => {
     `;
   }
 
-  // ── Render lista ─────────────────────────────────────────────
+  let estadoCustos = 'inicial';
+  function mostrarEstadoCustos(estado) {
+    const aviso = raiz?.querySelector('[data-vendas-estado-custos]');
+    if (!aviso) return;
+    aviso.hidden = !estado;
+    raiz.toggleAttribute('data-vendas-custos-pendentes', Boolean(estado));
+    if (!estado) { aviso.replaceChildren(); return; }
+    aviso.innerHTML = estado === 'erro'
+      ? 'Não foi possível carregar os custos do banco. Nenhum custo foi alterado. <button type="button" class="btn btn-sm btn-secondary">Tentar novamente</button>'
+      : 'Carregando custos dos produtos para calcular a margem…';
+    aviso.querySelector('button')?.addEventListener('click', () => { estadoCustos = 'inicial'; renderLista(); });
+  }
+  function custosDisponiveis() {
+    if (portal) return true;
+    const snapshot = window.glrCustosVendas?.();
+    if (snapshot) { catalogoCusto = snapshot.catalogo; produtosCusto = snapshot.produtos; return true; }
+    if (abaAtiva !== 'funil') mostrarEstadoCustos(estadoCustos === 'erro' ? 'erro' : 'carregando');
+    if (estadoCustos === 'inicial' || estadoCustos === 'pronto') {
+      estadoCustos = 'carregando';
+      Promise.resolve(window.glrGarantirCustos?.()).then(ok => {
+        if (!vigente()) return;
+        estadoCustos = ok && window.glrCustosVendas?.() ? 'pronto' : 'erro';
+        renderLista();
+      });
+    }
+    return false;
+  }
   function renderLista() {
-    if (!vigente()) return;
-    // Custos ou produtos não carregados no navegador: busca no banco e redesenha (antes todas as vendas
-    // apareciam como "custo incompleto", 18/12/2026)
-    if (!portal && window.glrGarantirCustos) window.glrGarantirCustos().then(ok => { if (ok && vigente()) renderLista(); });
+    if (!vigente() || abaAtiva === 'funil' || !custosDisponiveis()) return;
+    mostrarEstadoCustos(null);
     custos=JSON.parse(localStorage.getItem(STORAGE_CUSTOS)||'{}');
-    catalogoCusto=JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}');
     aliquotas=JSON.parse(localStorage.getItem('glr_aliquotas')||'{}');
-    if (!portal) cfgProdutos=JSON.parse(localStorage.getItem('glr_produtos_cfg')||'{}');
-    produtosCusto=JSON.parse(localStorage.getItem(portal ? 'glr_portal_produtos_cad' : 'glr_produtos')||'[]');
+    if (portal) {
+      catalogoCusto=JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}');
+      produtosCusto=JSON.parse(localStorage.getItem('glr_portal_produtos_cad')||'[]');
+    } else cfgProdutos=JSON.parse(localStorage.getItem('glr_produtos_cfg')||'{}');
     if (abaAtiva === 'dashboard') renderDashboard();
     else if (abaAtiva === 'semanal') renderComparativoSemanal();
     else if (abaAtiva === 'oportunidades') renderOportunidades();
@@ -1978,6 +2002,7 @@ Router.register('vendas', async (params, el) => {
   }
 
   function renderPedidos() {
+    if (!vigente() || !custosDisponiveis()) return;
     renderKPIs();
     const chips = document.getElementById('vendas-filtro-status');
     if (chips) chips.style.display = buscaPedido ? 'none' : 'flex';
@@ -3135,7 +3160,7 @@ Router.register('vendas', async (params, el) => {
       if (!vigente() || ger !== _geracao) return;
       pedidos.sort((a,b)=>b.dataTs-a.dataTs);
       if (pedidos.length <= 3000) salvarCache(dataFrom, dataTo); // volume grande vem da base em segundos — não vale lotar o navegador
-      _backfillCatalogoCusto();
+      if (portal) _backfillCatalogoCusto();
       const nTaxas = pedidos.filter(p=>p.taxas!=null).length;
       const selo = viaBase.cobertas.size && !contasParaBuscar.length
         ? `<span style="font-size:var(--fs-1);background:rgba(16,185,129,0.15);color:var(--green);padding:1px 7px;border-radius:8px;">base automática · atualiza sozinha</span>`
@@ -3330,6 +3355,8 @@ Router.register('vendas', async (params, el) => {
       ${window._portalConfig ? '' : '<button id="tab-funil" style="padding:var(--space-2) var(--space-5);border-radius:8px;border:none;cursor:pointer;font-weight:600;font-size:var(--fs-3);background:var(--bg-card-hover);color:var(--text-secondary);">Funil de vendas</button>'}
     </div>
 
+    <style>[data-vendas-custos-pendentes] :is(#sec-dashboard,#sec-pedidos,#sec-semanal,#sec-oportunidades){display:none!important}</style>
+    <div data-vendas-estado-custos class="card" role="status" hidden></div>
     <!-- Aba Dashboard -->
     <div id="sec-dashboard">
       <div style="text-align:center;padding:48px;color:var(--text-muted);">Carregando dashboard...</div>
@@ -3458,6 +3485,7 @@ Router.register('vendas', async (params, el) => {
   document.getElementById('tab-funil')?.addEventListener('click', () => setAba('funil'));
 
   renderLinhasExtras();
+  if (!portal) custosDisponiveis();
   // Aba pedida pela rota (no portal: Dashboard, Pedidos, Curva ABC, Oportunidades como páginas)
   if (params?.aba && ['dashboard', 'pedidos', 'oportunidades', 'semanal', ...(window._portalConfig ? [] : ['funil'])].includes(params.aba)) setAba(params.aba);
 
@@ -3485,7 +3513,7 @@ Router.register('vendas', async (params, el) => {
       // Cache é local, não chama a API — pode mostrar direto
       custos = JSON.parse(localStorage.getItem(STORAGE_CUSTOS)||'{}');
       catalogoCusto = JSON.parse(localStorage.getItem(STORAGE_CATALOGO)||'{}');
-      _backfillCatalogoCusto();
+      if (portal) _backfillCatalogoCusto();
       const nTaxas = pedidos.filter(p=>p.taxas!=null).length;
       if (statusEl) statusEl.innerHTML = `${pedidos.length} pedidos · ${dataFrom} a ${dataTo} · ${nTaxas} com taxas &nbsp;<span style="font-size:var(--fs-1);background:rgba(99,102,241,0.2);color:var(--accent-light);padding:1px 7px;border-radius:8px;">cache ${fmtAgo(at)}</span>`;
       renderLista();
