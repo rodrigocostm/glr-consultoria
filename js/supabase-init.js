@@ -104,6 +104,7 @@ const _localSetItem = localStorage.setItem.bind(localStorage);
 // que sumia ao recarregar (01/12/2026).
 const _memLocal = {};
 const _temMem = k => Object.prototype.hasOwnProperty.call(_memLocal, k);
+const _reservaCustos = {}; // cópia de custos e produtos só desta aba, para quando o navegador não guardar
 const _localGetItem = localStorage.getItem.bind(localStorage);
 const _localRemoveItem = localStorage.removeItem.bind(localStorage);
 // Custos e pedidos do portal ficam apenas na aba autenticada. Nunca leem a cópia
@@ -120,7 +121,9 @@ function _limparDadosPortal(){
 }
 localStorage.getItem = function(k) {
   if(window._portalConfig && _chaveDadosPortal(k))return _abaDadosPortal.get(k) ?? null;
-  return _temMem(k) ? _memLocal[k] : _localGetItem(k);
+  if (_temMem(k)) return _memLocal[k];
+  const v = _localGetItem(k);
+  return v != null ? v : (_reservaCustos[k] ?? null); // custos/produtos buscados direto do banco (glrGarantirCustos)
 };
 localStorage.removeItem = function(k) { _abaDadosPortal.delete(k); delete _memLocal[k]; return _localRemoveItem(k); };
 // Navegador sem espaço (~5 MB): apaga caches que as telas refazem sozinhas (fora do GLR_KEYS)
@@ -421,6 +424,33 @@ function _usarCopiaLocal(chave, versao) {
   if (CHAVES_POR_ITEM.includes(chave)) _baseSync[chave] = Array.isArray(dados) ? dados : [];
   if (CHAVES_POR_CHAVE.includes(chave)) _baseSync[chave] = _ehMapa(dados) ? dados : {};
 }
+// Custos e cadastro de produtos (as duas coleções maiores) às vezes não ficam no navegador (celular sem
+// espaço ou leitura interrompida) e as telas calculavam todas as vendas como sem custo (18/12/2026).
+// Esta função confere se estão carregados e, se não, busca direto no banco (só essas duas).
+let _garantindoCustos = null;
+window.glrGarantirCustos = function() {
+  if (window._portalConfig) return Promise.resolve(false);
+  const vazio = k => { const v = localStorage.getItem(k); if (!v) return true; try { const d = JSON.parse(v); return !d || (Array.isArray(d) ? !d.length : !Object.keys(d).length); } catch (e) { return true; } };
+  const faltam = ['glr_vendas_custo_catalogo', 'glr_produtos'].filter(vazio);
+  if (!faltam.length) return Promise.resolve(false);
+  if (_garantindoCustos) return _garantindoCustos;
+  console.warn('[GLR] Custos ausentes no navegador, buscando no banco:', faltam.join(', '));
+  _garantindoCustos = (async () => {
+    try {
+      const linhas = [];
+      for (const k of faltam) { // uma por vez, com prazo maior: são as coleções grandes
+        const { data, error } = await _comPrazo(_sb.from('glr_storage').select('chave, dados, atualizado_em').eq('chave', k), 60000);
+        if (error) throw error;
+        linhas.push(...(data || []));
+      }
+      for (const r of linhas) if (r?.dados != null) _reservaCustos[r.chave] = _paraLocalStorage(r.dados);
+      const v = _lerVersoes(); _aplicarLinhas(linhas, v); _gravarVersoes(v);
+      return faltam.every(k => !vazio(k)); // só redesenha se agora estão carregados (sem repetir em laço)
+    } catch (e) { console.warn('[GLR] Não consegui buscar os custos:', e.message || e); return false; }
+    finally { _garantindoCustos = null; }
+  })();
+  return _garantindoCustos;
+};
 let _cachesPendentes = null;
 async function sincronizarDoSupabase() {
   const { data: remotas, error } = await _comPrazo(_sb.from('glr_storage').select('chave, atualizado_em'));
