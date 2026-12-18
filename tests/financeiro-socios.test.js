@@ -15,3 +15,26 @@ test('competência respeita virada do ano; resultado não inclui pendentes/cance
     linha('saida','pendente',100),linha('saida','cancelado',10000)
   ]),{recebidas:1000,pagas:250,receber:500,pagar:100,resultado:750,margem:0.75});
 });
+test('filtro de situação separa A receber, A pagar e realizados, junto com a movimentação',()=>{
+  const l=[
+    {id:1,tipo:'entrada',situacao:'pendente',valor_centavos:100},
+    {id:2,tipo:'saida',situacao:'pendente',valor_centavos:200},
+    {id:3,tipo:'entrada',situacao:'realizado',valor_centavos:300},
+    {id:4,tipo:'saida',situacao:'realizado',valor_centavos:400},
+    {id:5,tipo:'saida',situacao:'cancelado',valor_centavos:500}
+  ];
+  const ids=(m,s)=>F.filtrar(l,m,s).map(x=>x.id);
+  assert.deepEqual(ids('',''),[1,2,3,4,5]);
+  assert.deepEqual(ids('','receber'),[1]);
+  assert.deepEqual(ids('','pagar'),[2]);
+  assert.deepEqual(ids('','recebido'),[3]);
+  assert.deepEqual(ids('','pago'),[4]);
+  assert.deepEqual(ids('','cancelado'),[5]);
+  assert.deepEqual(ids('entrada','receber'),[1]);
+  assert.deepEqual(ids('saida','receber'),[]);
+  assert.deepEqual(ids('saida','cancelado'),[5]);
+  const soma=s=>F.filtrar(l,'',s).reduce((a,x)=>a+x.valor_centavos,0);
+  const t=F.totais(l);
+  assert.equal(soma('receber'),t.receber);
+  assert.equal(soma('pagar'),t.pagar);
+});

@@ -22,7 +22,17 @@
     }
     return {recebidas,pagas,receber,pagar,resultado:recebidas-pagas,margem:recebidas>0?(recebidas-pagas)/recebidas:null};
   }
-  const utils={moeda,hoje,valor,mes,totais};
+  const SITUACOES=[['','Todas'],['receber','A receber'],['pagar','A pagar'],['recebido','Recebido'],['pago','Pago'],['cancelado','Cancelado']];
+  const TIPO_DA_SITUACAO={receber:'entrada',recebido:'entrada',pagar:'saida',pago:'saida'};
+  function chaveSituacao(x){
+    if(x.situacao==='pendente') return x.tipo==='entrada'?'receber':'pagar';
+    if(x.situacao==='realizado') return x.tipo==='entrada'?'recebido':'pago';
+    return 'cancelado';
+  }
+  function filtrar(linhas,movimentacao,situacao){
+    return linhas.filter(x=>(!movimentacao||x.tipo===movimentacao)&&(!situacao||chaveSituacao(x)===situacao));
+  }
+  const utils={moeda,hoje,valor,mes,totais,chaveSituacao,filtrar,SITUACOES,TIPO_DA_SITUACAO};
   if(typeof module!=='undefined'&&module.exports){module.exports=utils;return;}
 
   const db = () => typeof _sb==='undefined' ? null : _sb;
@@ -56,7 +66,7 @@
     const tag = {};
     root._glrFinSocios = tag;
     if(root._portalConfig){el.textContent='Acesso restrito.';return;}
-    let m=hoje().slice(0,7), itens=[], ordem=0, filtro='', edit=null, chaveNovo=null, gravando=false, socioAtivo=null, cofre=null;
+    let m=hoje().slice(0,7), itens=[], ordem=0, filtro='', filtroSit='', edit=null, chaveNovo=null, gravando=false, socioAtivo=null, cofre=null;
     const atual=()=>root._glrFinSocios===tag&&Router.currentPage==='financeiro-socios'&&el.isConnected;
     const limpar=()=>{itens=[];edit=null;chaveNovo=null;socioAtivo=null;cofre=null;ordem++;if(atual())el.textContent='Acesso restrito.';};
     const auth=db()?.auth.onAuthStateChange((ev,session)=>{
@@ -124,17 +134,21 @@
       }catch(e){if(atual()&&r===ordem){el.innerHTML='<div class="page"><p role="alert">Não consegui abrir o financeiro. Tente novamente.</p><button type="button" class="btn">Tentar novamente</button></div>';el.querySelector('button').onclick=carregar;}}
     }
     function render(){
-      const t=totais(itens), vis=itens.filter(x=>!filtro||x.tipo===filtro);
+      const t=totais(itens), vis=filtrar(itens,filtro,filtroSit);
       const kpi=(rot,num,tom="")=>`<div class="card fs-kpi ${tom}"><span>${rot}</span><strong>${num}</strong></div>`;
+      const kpiFiltro=(sit,rot,num)=>`<button type="button" class="card fs-kpi fs-pendente fs-kpi-filtro" data-fs-kpi="${sit}" aria-pressed="${filtroSit===sit}" title="Mostrar só ${rot}"><span>${rot}</span><strong>${num}</strong></button>`;
+      const somaVis=vis.reduce((a,x)=>a+x.valor_centavos,0);
+      const resumo=(filtro||filtroSit)?`<p class="fs-resumo" role="status">${vis.length} ${vis.length===1?'lançamento':'lançamentos'} · ${moeda(somaVis)} <button type="button" class="btn btn-ghost btn-sm" data-fs-limpar>Limpar filtros</button></p>`:'';
       el.innerHTML=`<div class="page fs">
         <div class="fs-head"><div><h1>Contas a Pagar e Receber</h1><p>Caixa da GLR · acesso restrito</p></div>
         <div class="fs-acoes"><label>Mês <input type="month" value="${esc(m)}" data-fs-mes></label><button type="button" class="btn btn-primary" data-fs-novo>Novo lançamento</button></div></div>
         <div class="fs-kpis">${kpi('Recebido',moeda(t.recebidas),'fs-verde')}${kpi('Pago',moeda(t.pagas),'fs-vermelho')}${kpi('Resultado do mês',moeda(t.resultado))}
           ${kpi('Margem',t.margem==null?'—':new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1}).format(t.margem))}
-          ${kpi('A receber',moeda(t.receber),'fs-pendente')}${kpi('A pagar',moeda(t.pagar),'fs-pendente')}</div>
+          ${kpiFiltro('receber','A receber',moeda(t.receber))}${kpiFiltro('pagar','A pagar',moeda(t.pagar))}</div>
         <p>${SALDO}</p>
         <section data-fs-form></section>
-        <div class="card fs-lista"><div class="fs-head"><h2>Lançamentos</h2><label>Movimentação <select data-fs-filtro><option value="">Todas</option><option value="entrada"${filtro==='entrada'?' selected':''}>Entradas</option><option value="saida"${filtro==='saida'?' selected':''}>Saídas</option></select></label></div>
+        <div class="card fs-lista"><div class="fs-head"><h2>Lançamentos</h2><div class="fs-filtros"><label>Movimentação <select data-fs-filtro><option value="">Todas</option><option value="entrada"${filtro==='entrada'?' selected':''}>Entradas</option><option value="saida"${filtro==='saida'?' selected':''}>Saídas</option></select></label>
+        <label>Situação <select data-fs-situacao>${SITUACOES.map(([v,r])=>`<option value="${v}"${filtroSit===v?' selected':''}>${r}</option>`).join('')}</select></label></div></div>${resumo}
         <div class="fs-scroll"><table><thead><tr><th>Data</th><th>Movimentação</th><th>Plano de contas</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
         ${vis.length?vis.map((x,i)=>`<tr><td>${isoBr(x.data)}</td><td><span class="fs-selo ${tomMov(x)}">${x.tipo==='entrada'?'Entrada':'Saída'}</span></td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td class="fs-valor ${tomMov(x)}">${moeda(x.valor_centavos)}</td><td><span class="fs-selo ${tomStatus(x)}">${status(x)}</span></td><td><button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
         <style>
@@ -146,6 +160,10 @@
         .fs-selo,.fs-valor,.fs-kpi strong{color:color-mix(in srgb,var(--fs-tom,var(--text-primary)) 65%,var(--text-primary))}
         .fs-selo{display:inline-block;white-space:nowrap;border-radius:99px;font-size:11px;font-weight:700;padding:3px 9px;background:color-mix(in srgb,var(--fs-tom) 14%,var(--bg-card))}
         .fs-valor{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:650}
+        .fs-kpi-filtro{font:inherit;text-align:left;cursor:pointer;color:inherit;border:1px solid var(--border)}
+        .fs-kpi-filtro[aria-pressed="true"]{outline:2px solid var(--fs-tom);outline-offset:-2px}
+        .fs-filtros{display:flex;gap:10px;flex-wrap:wrap}.fs-filtros label{display:flex;align-items:center;gap:6px;font-size:13px}
+        .fs-resumo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 0}
         .fs-lista,.fs-form{padding:14px;margin:14px 0}.fs-scroll{overflow:auto}
         .fs table{width:100%;border-collapse:collapse;font-size:13px;min-width:680px;margin-top:8px}.fs th,.fs td{padding:8px;text-align:left;border-bottom:1px solid var(--border)}
         .fs input,.fs select{color:var(--text-primary);background:var(--bg-card);border:1px solid var(--border);border-radius:7px;padding:7px;min-width:0}
@@ -153,7 +171,24 @@
         .fs-form label{display:grid;gap:4px;font-size:12px}
         </style></div>`;
       el.querySelector('[data-fs-mes]').onchange=e=>{if(!gravando&&mes(e.target.value)){m=e.target.value;carregar();}};
-      el.querySelector('[data-fs-filtro]').onchange=e=>{if(!gravando){filtro=e.target.value;render();}};
+      const aplicarSituacao=(sit,rolar)=>{
+        filtroSit=sit;
+        const tipo=TIPO_DA_SITUACAO[sit];
+        if(tipo&&filtro&&filtro!==tipo) filtro='';
+        render();
+        if(rolar) el.querySelector('.fs-lista')?.scrollIntoView({behavior:'smooth',block:'start'});
+      };
+      el.querySelector('[data-fs-filtro]').onchange=e=>{
+        if(gravando)return;
+        filtro=e.target.value;
+        const tipo=TIPO_DA_SITUACAO[filtroSit];
+        if(tipo&&filtro&&filtro!==tipo) filtroSit='';
+        render();
+      };
+      el.querySelector('[data-fs-situacao]').onchange=e=>{if(!gravando)aplicarSituacao(e.target.value,false);};
+      el.querySelectorAll('[data-fs-kpi]').forEach(b=>b.onclick=()=>{if(!gravando){const s=b.dataset.fsKpi;aplicarSituacao(filtroSit===s?'':s,filtroSit!==s);}});
+      const limparF=el.querySelector('[data-fs-limpar]');
+      if(limparF) limparF.onclick=()=>{if(!gravando){filtro='';filtroSit='';render();}};
       el.querySelector('[data-fs-novo]').onclick=()=>{if(!gravando){edit={data:hoje().slice(0,7)===m?hoje():m+'-01',tipo:'entrada',situacao:'pendente'};chaveNovo=crypto.randomUUID();form();}};
       el.querySelectorAll('[data-fs-editar]').forEach(b=>b.onclick=()=>{if(!gravando){edit=vis[Number(b.dataset.fsEditar)];chaveNovo=null;form();}});
       form();
