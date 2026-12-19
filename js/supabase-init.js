@@ -110,6 +110,18 @@ const _temMem = k => Object.prototype.hasOwnProperty.call(_memLocal, k);
 const _reservaCustos = {}; // cópia de custos e produtos só desta aba, para quando o navegador não guardar
 const _localGetItem = localStorage.getItem.bind(localStorage);
 const _localRemoveItem = localStorage.removeItem.bind(localStorage);
+// Troca getItem/setItem/removeItem do localStorage. No iPhone (Safari) e no Firefox, atribuir
+// localStorage.setItem = ... não troca o método: vira um item gravado com esse nome e o método
+// original continua valendo — por isso nada do que se salvava pelo iPhone subia para o banco
+// (16 a 18/12/2026). Trocar no Storage.prototype, só para o localStorage, funciona em todos.
+const _trocarMetodo = (nome, fn) => {
+  if (typeof Storage !== 'undefined' && localStorage instanceof Storage) {
+    const nativo = Storage.prototype[nome];
+    Storage.prototype[nome] = function (...a) { return this === localStorage ? fn.apply(this, a) : nativo.apply(this, a); };
+  } else localStorage[nome] = fn;
+};
+// limpa os itens que a troca antiga deixou gravados no Safari (eram só o texto da função)
+for (const nome of ['getItem', 'setItem', 'removeItem']) { try { const v = _localGetItem(nome); if (v != null && /function/.test(v)) _localRemoveItem(nome); } catch (e) {} }
 // Custos e pedidos do portal ficam apenas na aba autenticada. Nunca leem a cópia
 // persistente global da equipe nem ficam disponíveis depois de uma troca de login.
 const _chavesDadosPortal = new Set(['glr_vendas_custos','glr_vendas_custo_catalogo','glr_vendas_custo_historico','glr_aliquotas','glr_vendas_linhas','glr_vendas_cache','glr_fin_cache','glr_portal_produtos_cad']);
@@ -123,15 +135,15 @@ function _limparDadosPortal(){
     if(/^glr_portal_vendas_v|^glr_prod_anuncios_|^glr_prod_var_v|^glr_vendas_cache_cliente$|^glr_portal_contas_sel$/.test(chave))localStorage.removeItem(chave);
   }
 }
-localStorage.getItem = function(k) {
+_trocarMetodo('getItem', function(k) {
   if(window._portalConfig && _chaveDadosPortal(k))return _abaDadosPortal.get(k) ?? null;
   // custos e produtos lidos direto do banco nesta aba (glrGarantirCustos) valem acima da cópia do navegador,
   // que no celular ficava vazia ou pela metade (18/12/2026); toda gravação depois disso atualiza esta cópia
   if (Object.prototype.hasOwnProperty.call(_reservaCustos, k)) return _reservaCustos[k];
   if (_temMem(k)) return _memLocal[k];
   return _localGetItem(k);
-};
-localStorage.removeItem = function(k) { _abaDadosPortal.delete(k); delete _memLocal[k]; delete _reservaCustos[k]; return _localRemoveItem(k); };
+});
+_trocarMetodo('removeItem', function(k) { _abaDadosPortal.delete(k); delete _memLocal[k]; delete _reservaCustos[k]; return _localRemoveItem(k); });
 // Navegador sem espaço (~5 MB): apaga caches que as telas refazem sozinhas (fora do GLR_KEYS)
 // e tenta de novo; se ainda não couber, segue sem a cópia local em vez de travar a entrada.
 function _guardarLocal(k, v) {
@@ -323,7 +335,7 @@ window.glrEditarCarteira = async function(alterar) {
   } finally { _gravando--; }
 };
 
-localStorage.setItem = function(key, value) {
+_trocarMetodo('setItem', function(key, value) {
   if(window._portalConfig && _chaveDadosPortal(key)){_abaDadosPortal.set(key,String(value));return;}
   if (key === 'glr_mc_apikey') { localStorage.removeItem(key); return; }
   if (key === _carteiraKey) return; // carteira só por glrEditarCarteira
@@ -348,7 +360,7 @@ localStorage.setItem = function(key, value) {
       .upsert({ chave: key, dados, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' })
       .then(({ error }) => { if (error) console.warn('[Supabase] Erro sync:', error.message); });
   }
-};
+});
 
 // Converte o valor vindo do Supabase de volta pro formato que o localStorage
 // espera: string simples fica como está, objeto/array vira JSON.stringify
