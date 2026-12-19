@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const code = fs.readFileSync('js/supabase-init.js','utf8').split("const _carteiraKey =")[1].split('localStorage.setItem = function')[0];
+const code = fs.readFileSync('js/supabase-init.js','utf8').split("const _carteiraKey =")[1].split("_trocarMetodo('setItem'")[0];
 const form = fs.readFileSync('js/pages-clientes.js','utf8').split('Router.register(')[0];
 const initial = () => ({ chave:'glr_clientes', atualizado_em:'2026-12-03T20:56:00.925Z',
   dados:[{id:1, gestorId:2, gestor:'Antigo', status:'ativo', historico:[]},{id:2, gestorId:3, nome:'B'}] });
