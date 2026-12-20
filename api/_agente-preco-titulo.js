@@ -14,8 +14,8 @@
 //     dura mais de 45 dias e as vendas dos últimos 14 dias caíram;
 //   • nunca deixa a margem abaixo do piso; espera 3 dias entre mudanças no
 //     mesmo anúncio;
-//   • mede o lucro do anúncio por dia (3 dias antes × 3 dias depois, pelos
-//     pedidos) e volta o preço anterior quando o lucro caiu.
+//   • preço requer margem de cada variação no preço exato; a comparação
+//     estimada de lucro NÃO autoriza reversão automática de preço.
 // TÍTULO (Shopee; Mercado Livre só em anúncio sem venda, que o ML deixa editar):
 //   • escolhe anúncios com visita e pouca venda (conversão abaixo da metade da
 //     mediana da loja) ou com pouca visita e estoque, cujo título não tem as
@@ -28,9 +28,10 @@
 // Arquivo com "_" na frente: não vira rota na Vercel.
 // ============================================================
 const executor = require('./_executor');
+const travaPreco = require('./_preco-trava');
 
 const CFG = {
-  preco: { passo_pct: 5, max_pct: 10, espera_dias: 3, medir_dias: 3, estoque_curto_dias: 10, estoque_longo_dias: 45, folga_pontos: 15, min_vendas30: 3, por_conta: 8 },
+  preco: { passo_pct: 5, max_pct: 10, espera_dias: 3, estoque_curto_dias: 10, estoque_longo_dias: 45, folga_pontos: 15, min_vendas30: 3, por_conta: 8 },
   titulo: { por_cliente_dia: 3, medir_dias: 7, espera_dias: 21, min_visitas30: 300, max_vendas30: 30, max_shopee: 120, max_ml: 60, palavras: 6 },
 };
 const MODELO = 'claude-haiku-5-5';
@@ -156,6 +157,7 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
   const [clientes, vinc] = await Promise.all([lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {})]);
   const portao = h.portao || executor.criarPortao({ sbSelect, sbInsert });
   const aliqs = await lerStorage('glr_aliquotas').catch(() => ({})) || {};
+  const validarPreco = travaPreco.criar({sbSelect,lerStorage,t});
   const out = [];
   for (const cli of clientes) {
     if (clienteId != null && String(cli.id) !== String(clienteId)) continue;
@@ -172,21 +174,21 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
         const [sinais, funil, logs] = await Promise.all([
           sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=eq.sinais&select=cursor`).then(r => r[0]?.cursor || {}).catch(() => ({})),
           sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&recurso=eq.funil&select=cursor`).then(r => r[0]?.cursor || {}).catch(() => ({})),
-          sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(conta)}&origem=in.(agente_preco,agente_titulo,executor)&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 30 * 864e5).toISOString())}&select=id,origem,tipo,resultado,dados,criado_em&order=criado_em.desc&limit=500`).catch(() => []),
+          sbSelect('glr_agente_log', `conta_id=eq.${encodeURIComponent(conta)}&origem=in.(agente_preco,agente_titulo,executor)&criado_em=gte.${encodeURIComponent(new Date(Date.now() - 30 * 864e5).toISOString())}&select=id,origem,tipo,resultado,dados,explicacao,criado_em&order=criado_em.desc&limit=500`).catch(() => []),
         ]);
         const sItens = sinais.itens || {}, margemMin = pol.limites.margem_minima_pct, aliq = Number(aliqs[conta]) || 0;
         const ultima = (frente, item) => logs.find(l => (l.dados?.frente === frente || (frente === 'preco' ? l.origem === 'agente_preco' : l.origem === 'agente_titulo')) && String(l.dados?.item_id ?? l.dados?.alvo) === String(item));
         const nome = s => String(s?.n || '').slice(0, 70);
         const registrar = (origem, titulo, explicacao, dados) => sbInsert('glr_agente_log', { conta_id: conta, cliente_nome: cli.nome, tipo: 'decisao', titulo: titulo.slice(0, 200), explicacao, dados, resultado: 'executado', origem }).catch(() => {});
 
-        // 1) medir o que foi executado e voltar o que deu prejuízo
+        // 1) Título tem acompanhamento próprio. O lucro estimado não desfaz preço.
         const pedidosDe = async (desde) => sbSelect('glr_pedidos', `conta_id=eq.${encodeURIComponent(conta)}&criado_em=gte.${encodeURIComponent(desde)}&situacao=not.in.(cancelado,devolvido,reembolsado)&select=criado_em,liquido,itens&limit=5000`).catch(() => []);
         const aMedir = logs.filter(l => l.tipo === 'decisao' && l.resultado === 'executado' && !l.dados?.medicao && !l.dados?.volta_de &&
-          ((l.origem === 'agente_preco' && diasDesde(l.criado_em) >= CFG.preco.medir_dias + 1) || (l.origem === 'agente_titulo' && diasDesde(l.criado_em) >= CFG.titulo.medir_dias + 1)));
+          (l.origem === 'agente_titulo' && diasDesde(l.criado_em) >= CFG.titulo.medir_dias + 1));
         if (aMedir.length) {
           const peds = await pedidosDe(new Date(Date.now() - 40 * 864e5).toISOString());
           for (const l of aMedir.slice(0, 10)) {
-            const item = l.dados.item_id, s = sItens[item] || { c: l.dados.custo, rz: l.dados.rz }, n = l.origem === 'agente_preco' ? CFG.preco.medir_dias : CFG.titulo.medir_dias;
+            const item = l.dados.item_id, s = sItens[item] || { c: l.dados.custo, rz: l.dados.rz }, n = CFG.titulo.medir_dias;
             const d0 = dia(Date.parse(l.criado_em));
             const antes = lucroDiaItem(peds, item, s, dia(Date.parse(d0) - n * 864e5 + 3 * 3600e3), dia(Date.parse(d0) - 864e5 + 3 * 3600e3), aliq);
             const depois = lucroDiaItem(peds, item, s, dia(Date.parse(d0) + 864e5 + 3 * 3600e3), dia(Date.parse(d0) + n * 864e5 + 3 * 3600e3), aliq);
@@ -194,13 +196,11 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
             if (!simular) await h.sbUpdate?.('glr_agente_log', `id=eq.${l.id}`, { dados: { ...l.dados, medicao } }).catch(() => {});
             res.medidas.push({ item, frente: l.origem, lucro: medicao.lucro });
             if (medicao.lucro < 0) { // piorou: volta o valor anterior, pelo mesmo portão
-              const volta = l.origem === 'agente_preco'
-                ? { acao: 'preco', de: l.dados.preco_para, para: l.dados.preco_de, pct: l.dados.preco_de && l.dados.preco_para ? r2((l.dados.preco_de / l.dados.preco_para - 1) * 100) : null }
-                : { acao: 'anuncio', de: l.dados.titulo_para, para: l.dados.titulo_de };
+              const volta = { acao: 'anuncio', de: l.dados.titulo_para, para: l.dados.titulo_de };
               const g = await portao({ mkt, conta, ...volta, alvo: item, item_id: item, nome: nome(s) || item, cliente_nome: cli.nome, simular, margemDepois: l.dados.margem_antes ?? null,
                 motivo: `Voltando: o lucro do anúncio caiu ${brl(-medicao.lucro)} em ${n} dias depois da mudança.` });
-              if (g.ok && !simular) await aplicarMudanca(t, mkt, conta, item, volta).then(r => r.ok && registrar(l.origem, `Voltou ${l.origem === 'agente_preco' ? 'o preço' : 'o título'} — ${nome(s) || item}`,
-                `O lucro do anúncio caiu ${brl(-medicao.lucro)} em ${n} dias; voltei o valor anterior.`, { item_id: item, volta_de: l.id, frente: l.origem === 'agente_preco' ? 'preco' : 'anuncios', ...(volta.acao === 'preco' ? { preco_de: volta.de, preco_para: volta.para } : { titulo_de: volta.de, titulo_para: volta.para }) }));
+              if (g.ok && !simular) await aplicarMudanca(t, mkt, conta, item, volta).then(r => r.ok && registrar(l.origem, `Voltou o título — ${nome(s) || item}`,
+                `O lucro estimado do anúncio caiu ${brl(-medicao.lucro)} em ${n} dias; voltei o título anterior.`, { item_id: item, volta_de: l.id, frente: 'anuncios', titulo_de: volta.de, titulo_para: volta.para }));
             }
           }
         }
@@ -209,18 +209,28 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
         const decs = [];
         for (const [item, s] of Object.entries(sItens)) {
           const u = ultima('preco', item);
-          const d = decidirPreco(s, { margemMin, ultimaDias: u ? diasDesde(u.criado_em) : null });
-          if (d) decs.push({ item, s, d });
+          const editado = logs.find(l=>l.origem==='agente_preco' && (l.resultado==='executado'||l.dados?.verificacao_pendente===true) && String(l.dados?.item_id)===item);
+          const d = decidirPreco(s, { margemMin, ultimaDias: editado ? diasDesde(editado.criado_em) : null });
+          if (d) decs.push({ item, s, d, u });
         }
         decs.sort((a, b) => (b.s.u30 || 0) * (b.s.p || 0) - (a.s.u30 || 0) * (a.s.p || 0));
-        for (const { item, s, d } of decs.slice(0, CFG.preco.por_conta)) {
-          const g = await portao({ mkt, conta, acao: 'preco', alvo: item, item_id: item, nome: nome(s), de: d.de, para: d.para, margemDepois: d.margemDepois, cliente_nome: cli.nome, simular,
-            motivo: `${d.motivo} ${d.pct > 0 ? 'Subir' : 'Baixar'} ${pctTxt(Math.abs(d.pct))}: margem de ${pctTxt(s.m)} para ${pctTxt(d.margemDepois)}.` });
-          res.preco.push({ item, nome: nome(s), ...d, estado: g.executor || (g.ok ? 'executar' : 'segurado') });
-          if (g.ok && !simular && g.executor === 'executar') {
-            const r = await aplicarMudanca(t, mkt, conta, item, { acao: 'preco', pct: d.pct });
-            if (r.ok) await registrar('agente_preco', `Preço ${d.pct > 0 ? 'subiu' : 'baixou'} ${pctTxt(Math.abs(d.pct))} — ${nome(s)}`, d.motivo,
-              { item_id: item, frente: 'preco', preco_de: r.de, preco_para: r.para, pct: d.pct, margem_antes: s.m, margem_depois: d.margemDepois, custo: s.c, rz: s.rz });
+        for (const { item, s, d, u } of decs.slice(0, CFG.preco.por_conta)) {
+          if (simular || pol.modo === 'simulacao') {
+            const g = await portao({ mkt, conta, acao:'preco', alvo:item, item_id:item, nome:nome(s), de:d.de, para:d.para, cliente_nome:cli.nome,
+              simular, motivo:d.motivo+' Projeção do anúncio, ainda sem a validação individual para publicar.' });
+            res.preco.push({item,nome:nome(s),...d,estado:g.executor||'simulado'});
+            continue;
+          }
+          if (!pol.frentes.preco) continue;
+          const r = await aplicarMudanca(t,mkt,conta,item,{acao:'preco',pct:d.pct},validarPreco({mkt,conta,item,cliente:cli}));
+          res.preco.push({item,nome:nome(s),...d,estado:r.ok?'executado':'segurado',...(r.ok?{de:r.de,para:r.para}:{erro:r.erro})});
+          if (r.ok) await registrar('agente_preco', `Preço ${d.pct > 0 ? 'subiu' : 'baixou'} ${pctTxt(Math.abs(d.pct))} — ${nome(s)}`, d.motivo,
+            {item_id:item,frente:'preco',preco_de:r.de,preco_para:r.para,pct:d.pct,variacoes:r.linhas,custo:s.c,rz:s.rz});
+          else {
+            // Bloqueio, não aprovação: não encaminhar um atalho à Caixa.
+            if (r.enviada||!u||u.resultado!=='bloqueado'||u.explicacao!==r.erro||diasDesde(u.criado_em)>=1)
+              await sbInsert('glr_agente_log',{conta_id:conta,cliente_nome:cli.nome,tipo:'sistema',titulo:`Preço segurado — ${nome(s)||item}`.slice(0,200),
+                explicacao:r.erro,dados:{item_id:item,frente:'preco',cliente_id:cli.id,verificacao_pendente:r.enviada===true},resultado:'bloqueado',origem:'agente_preco'}).catch(()=>{});
           }
         }
 
@@ -268,13 +278,8 @@ async function lerTitulo(t, mkt, conta, id) {
 }
 
 // aplica na conta e só conta como feito o que o canal confirmou
-async function aplicarMudanca(t, mkt, conta, id, m) {
-  if (m.acao === 'preco') {
-    const pct = m.pct != null ? m.pct : null; if (!pct) return { ok: false, erro: 'sem percentual' };
-    const r = await require('./_preco-lote').aplicar(t, { mkt, conta, itens: [id], pct });
-    const x = r.resultados?.[0] || {};
-    return x.ok ? { ok: true, de: x.de, para: x.para } : { ok: false, erro: x.erro };
-  }
+async function aplicarMudanca(t, mkt, conta, id, m, conferir) {
+  if (m.acao === 'preco') return require('./_preco-lote').aplicarGuardado(t,{mkt,conta,id,pct:m.pct},conferir);
   if (m.acao === 'anuncio') {
     const r = mkt === 'shopee' ? await t('shopee_update_item', { shopId: conta, item_id: Number(id), item_name: m.para })
       : await t('update_item', { meliUserId: conta, item_id: id, title: m.para });

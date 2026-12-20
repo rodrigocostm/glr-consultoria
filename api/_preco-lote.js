@@ -91,6 +91,64 @@ async function aplicarShopee(t, conta, id, pct, final90) {
   const de = Math.min(...lista.map(m => m.de)), para = Math.min(...price_list.map(m => m.original_price));
   return erro ? { id, de, para, erro } : { id, ok: true, de, para, variacoes: lista.length };
 }
+// Caminho exclusivo do agente: lê o anúncio da loja, cota o payload inteiro,
+// envia exatamente os centavos cotados e relê todos os preços. Não muda o lote manual.
+async function aplicarGuardado(t, {mkt, conta, id, pct}, conferir) {
+  const falha=erro=>({ok:false,erro});
+  if (typeof conferir!=='function'||!/^\d{1,18}$/.test(conta)
+      || !['shopee','ml'].includes(mkt) || !(mkt==='ml'?ID_ML.test(id):/^\d{5,15}$/.test(id))
+      || !Number.isFinite(pct)||!pct||pct< -50||pct>100) return falha('Proposta de preço inválida');
+  const unico=(lista, campo, valor)=>Array.isArray(lista)&&lista.length===1&&String(lista[0]?.[campo])===valor?lista[0]:null;
+  const ler=async ()=>{
+    if (mkt==='ml') {
+      const r=await t('raw_read',{method:'GET',path:`/items/${id}?attributes=id,seller_id,status,currency_id,price,original_price,variations`,meliUserId:conta});
+      const it=dado(r), p=Number(it?.price);
+      if(erroDe(r)||it?.id!==id||String(it.seller_id)!==conta||it.status!=='active'||it.currency_id!=='BRL'
+        || !Array.isArray(it.variations)||!(p>0)|| (it.original_price!=null&&Number(it.original_price)!==p)) return null;
+      if (!it.variations.length) return [{variacao:null,de:p}];
+      if (it.variations.some(v=>v?.price==null||Number(v.price)!==p)) return null;
+      return it.variations.map(v=>({variacao:String(v.id??''),de:p}));
+    }
+    const q={shopId:conta,item_id:Number(id)};
+    const r=await t('shopee_get_items_batch',{shopId:conta,item_id_list:[q.item_id]});
+    const d=dado(r), it=unico((d?.response||d)?.item_list,'item_id',id);
+    if(erroDe(r)||!it||it.item_status!=='NORMAL'||typeof it.has_model!=='boolean') return null;
+    const de=x=>{
+      if(!Array.isArray(x?.price_info)||x.price_info.length!==1) return null;
+      const i=x.price_info[0],p=Number(i?.original_price);
+      return p>0&&Number(i.current_price)===p&&(!i.currency||i.currency==='BRL')?p:null;
+    };
+    if (!it.has_model) return [{variacao:null,de:de(it)}];
+    const r2=await t('shopee_get_models',q), d2=dado(r2), corpo=d2?.response||d2;
+    if(erroDe(r2)||!Array.isArray(corpo?.model)||corpo.more||corpo.has_next_page) return null;
+    return corpo.model.map(v=>({variacao:String(v?.model_id??''),de:de(v)}));
+  };
+  const valido=lista=>Array.isArray(lista)&&lista.length>0&&lista.length<=50
+    &&lista.every(v=>v.de>0&&Number.isFinite(v.de)&&Math.abs(v.de*100-Math.round(v.de*100))<1e-6
+      &&(v.variacao===null?lista.length===1:/^[1-9]\d{0,18}$/.test(v.variacao)&&(mkt!=='shopee'||Number.isSafeInteger(Number(v.variacao)))))
+    &&new Set(lista.map(v=>v.variacao)).size===lista.length;
+  const iguais=(v,a,b)=>valido(v)&&v.length===a.length&&v.every(x=>a.some(y=>y.variacao===x.variacao&&x.de===y[b]));
+  let enviada=false;
+  try {
+    const antes=await ler();
+    if(!valido(antes)) return falha('Não confirmei preços de todas as variações ou há promoção ativa');
+    const linhas=antes.map(v=>({...v,para:novoPreco(v.de,pct,false)}));
+    if(linhas.some(v=>!(v.para>0)||v.para===v.de)) return falha('Reajuste não altera todos os preços em centavos');
+    const gate=await conferir(linhas);
+    if(!gate?.ok) return falha(gate?.erro||'Margem individual não confirmada');
+    if(!iguais(await ler(),linhas,'de')) return falha('Preço ou variações mudaram durante a conferência');
+    const variacoes=linhas[0].variacao!==null, p=linhas[0].para;
+    enviada=true;
+    const r=mkt==='ml'
+      ? variacoes?await t('ml_update_variations_price',{account_id:conta,item_id:id,price:p})
+        :await t('update_item',{meliUserId:conta,item_id:id,price:p})
+      : await t('shopee_update_price',{shopId:conta,item_id:Number(id),...(variacoes
+        ?{price_list:linhas.map(v=>({model_id:Number(v.variacao),original_price:v.para}))}:{price:p})});
+    if(erroDe(r)||(dado(r)?.response||dado(r))?.failure_list?.length) return {...falha('Marketplace recusou ou aplicou parcialmente; conferir antes de tentar novamente'),enviada};
+    if(!iguais(await ler(),linhas,'para')) return {...falha('Marketplace ainda não confirmou todos os preços'),enviada};
+    return {ok:true,de:Math.min(...linhas.map(v=>v.de)),para:Math.min(...linhas.map(v=>v.para)),linhas};
+  } catch (_) { return {...falha('Marketplace não confirmou a leitura ou a atualização'),enviada}; }
+}
 async function aplicar(t, p) {
   const mkt = mktDe(p), conta = contaDe(p), pct = Number(p?.pct), final90 = !!p?.final90;
   if (!mkt || !conta) throw new Error('Informe a conta do Mercado Livre ou da Shopee.');
@@ -105,4 +163,4 @@ async function aplicar(t, p) {
   return { resultados };
 }
 
-module.exports = { ler, aplicar, novoPreco, MAX_APLICAR };
+module.exports = { ler, aplicar, aplicarGuardado, novoPreco, MAX_APLICAR };
