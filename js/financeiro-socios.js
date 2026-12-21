@@ -32,7 +32,8 @@
   function filtrar(linhas,movimentacao,situacao){
     return linhas.filter(x=>(!movimentacao||x.tipo===movimentacao)&&(!situacao||chaveSituacao(x)===situacao));
   }
-  const utils={moeda,hoje,valor,mes,totais,chaveSituacao,filtrar,SITUACOES,TIPO_DA_SITUACAO};
+  const atrasado=(x,dia=hoje())=>x.tipo==='entrada'&&x.situacao==='pendente'&&!!x.data&&x.data<dia;
+  const utils={moeda,hoje,valor,mes,totais,chaveSituacao,filtrar,atrasado,SITUACOES,TIPO_DA_SITUACAO};
   if(typeof module!=='undefined'&&module.exports){module.exports=utils;return;}
 
   const db = () => typeof _sb==='undefined' ? null : _sb;
@@ -135,7 +136,7 @@
       }catch(e){if(atual()&&r===ordem){el.innerHTML='<div class="page"><p role="alert">Não consegui abrir o financeiro. Tente novamente.</p><button type="button" class="btn">Tentar novamente</button></div>';el.querySelector('button').onclick=carregar;}}
     }
     function render(){
-      const t=totais(itens), vis=filtrar(itens,filtro,filtroSit);
+      const t=totais(itens), vis=filtrar(itens,filtro,filtroSit), diaHoje=hoje();
       const kpi=(rot,num,tom="")=>`<div class="card fs-kpi ${tom}"><span>${rot}</span><strong>${num}</strong></div>`;
       const kpiFiltro=(sit,rot,num)=>`<button type="button" class="card fs-kpi fs-pendente fs-kpi-filtro" data-fs-kpi="${sit}" aria-pressed="${filtroSit===sit}" title="Mostrar só ${rot}"><span>${rot}</span><strong>${num}</strong></button>`;
       const somaVis=vis.reduce((a,x)=>a+x.valor_centavos,0);
@@ -151,7 +152,7 @@
         <div class="card fs-lista"><div class="fs-head"><h2>Lançamentos</h2><div class="fs-filtros"><label>Movimentação <select data-fs-filtro><option value="">Todas</option><option value="entrada"${filtro==='entrada'?' selected':''}>Entradas</option><option value="saida"${filtro==='saida'?' selected':''}>Saídas</option></select></label>
         <label>Situação <select data-fs-situacao>${SITUACOES.map(([v,r])=>`<option value="${v}"${filtroSit===v?' selected':''}>${r}</option>`).join('')}</select></label></div></div>${resumo}
         <div class="fs-scroll"><table><thead><tr><th>Data</th><th>Movimentação</th><th>Plano de contas</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
-        ${vis.length?vis.map((x,i)=>`<tr data-fs-id="${esc(x.id)}"${edit?.id===x.id?' class="fs-editando"':''}><td>${isoBr(x.data)}</td><td><span class="fs-selo ${tomMov(x)}">${x.tipo==='entrada'?'Entrada':'Saída'}</span></td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td class="fs-valor ${tomMov(x)}">${moeda(x.valor_centavos)}</td><td><span class="fs-selo ${tomStatus(x)}">${status(x)}</span></td><td><button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>${edit?.id===x.id?'<tr class="fs-linha-form"><td colspan="7"><section data-fs-form></section></td></tr>':''}`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
+        ${vis.length?vis.map((x,i)=>`<tr data-fs-id="${esc(x.id)}"${edit?.id===x.id?' class="fs-editando"':''}><td>${isoBr(x.data)}</td><td><span class="fs-selo ${tomMov(x)}">${x.tipo==='entrada'?'Entrada':'Saída'}</span></td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td class="fs-valor ${tomMov(x)}">${moeda(x.valor_centavos)}</td><td><span class="fs-selo ${tomStatus(x)}">${status(x)}</span>${atrasado(x,diaHoje)?' <span class="fs-selo fs-vermelho fs-atrasado">Atrasado</span>':''}</td><td><button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>${edit?.id===x.id?'<tr class="fs-linha-form"><td colspan="7"><section data-fs-form></section></td></tr>':''}`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
         <style>
         .fs h1{margin:0;font-size:22px}.fs h2{margin:0;font-size:16px}.fs p{font-size:13px;color:var(--text-muted)}
         .fs-head,.fs-acoes{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -165,6 +166,7 @@
         .fs-kpi-filtro[aria-pressed="true"]{outline:2px solid var(--fs-tom);outline-offset:-2px}
         .fs-filtros{display:flex;gap:10px;flex-wrap:wrap}.fs-filtros label{display:flex;align-items:center;gap:6px;font-size:13px}
         .fs-resumo{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 0}
+        .fs-atrasado{margin-left:4px}
         .fs-lista,.fs-form{padding:14px;margin:14px 0}
         .fs tr.fs-editando td{background:color-mix(in srgb,var(--yellow,#b45309) 8%,transparent)}
         .fs tr.fs-linha-form>td{padding:0 0 8px}.fs tr.fs-linha-form .fs-form{margin:6px 0;max-width:calc(100vw - 48px);position:sticky;left:0}.fs-scroll{overflow:auto}
