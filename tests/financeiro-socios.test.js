@@ -38,3 +38,12 @@ test('filtro de situação separa A receber, A pagar e realizados, junto com a m
   assert.equal(soma('receber'),t.receber);
   assert.equal(soma('pagar'),t.pagar);
 });
+test('atrasado: só A receber com data antes de hoje',()=>{
+  const d='2026-12-21';
+  assert.equal(F.atrasado({tipo:'entrada',situacao:'pendente',data:'2026-12-20'},d),true);
+  assert.equal(F.atrasado({tipo:'entrada',situacao:'pendente',data:'2026-12-21'},d),false);
+  assert.equal(F.atrasado({tipo:'entrada',situacao:'pendente',data:null},d),false);
+  assert.equal(F.atrasado({tipo:'entrada',situacao:'realizado',data:'2026-12-01'},d),false);
+  assert.equal(F.atrasado({tipo:'saida',situacao:'pendente',data:'2026-12-01'},d),false);
+  assert.equal(F.atrasado({tipo:'entrada',situacao:'cancelado',data:'2026-12-01'},d),false);
+});
