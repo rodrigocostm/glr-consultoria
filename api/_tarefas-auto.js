@@ -92,7 +92,7 @@ function novasTarefas(sugeridas, atuais, agora = Date.now(), hoje = isoBRT(0, ag
   }));
 }
 
-async function gerar({ sbSelect, sbUpsert, lerStorage }, simular = false) {
+async function gerar({ sbSelect, gravarLinhas, lerStorage }, simular = false) {
   const ler = (marketplace, conta, recurso) => sbSelect('glr_sync_estado', `marketplace=eq.${marketplace}&conta_id=eq.${encodeURIComponent(conta)}&recurso=eq.${recurso}&select=cursor`).then(r => r[0]?.cursor || null).catch(() => null);
   const [clientes, vinc, metasTacos, inativas, resumos, sinais, conex, saldo, agentes] = await Promise.all([
     lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {}), lerStorage('glr_metas_tacos').then(x => x || {}),
@@ -108,11 +108,9 @@ async function gerar({ sbSelect, sbUpsert, lerStorage }, simular = false) {
   const atuais = (await lerStorage('glr_tarefas')) || [];
   const novas = novasTarefas(sugeridas, atuais);
   if (simular || !novas.length) return { sugeridas: sugeridas.length, novas: novas.length, simulacao: !!simular, titulos: novas.map(t => t.titulo) };
-  // relê logo antes de gravar para não apagar o que um gestor acabou de lançar
-  const agora = (await lerStorage('glr_tarefas')) || [];
-  const final = [...agora, ...novasTarefas(sugeridas, agora)];
-  await sbUpsert('glr_storage', { chave: 'glr_tarefas', dados: final, atualizado_em: new Date().toISOString() }, 'chave');
-  return { sugeridas: sugeridas.length, novas: final.length - agora.length, titulos: novas.map(t => t.titulo) };
+  // acrescenta só as novas (o banco junta): não mexe no que um gestor acabou de lançar
+  await gravarLinhas('glr_tarefas', novas.map(t => ({ id: String(t.id), dados: t, novo: true })));
+  return { sugeridas: sugeridas.length, novas: novas.length, titulos: novas.map(t => t.titulo) };
 }
 
 module.exports = { sugerir, novasTarefas, gerar };
