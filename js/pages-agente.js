@@ -96,7 +96,8 @@
       if (!box) return;
       const id = state.contaAbertaId && state.contaAbertaId !== '__novo__' && configDaConta(state.contaAbertaId) ? String(state.contaAbertaId) : null;
       if (!id || state.carregando) { if (_desempenhoConta) { box.innerHTML = ''; _desempenhoConta = null; } return; }
-      if (_desempenhoConta === id || !window.AdsCentral) return;
+      if (_desempenhoConta === id) return;
+      if (!window.AdsCentral) { GLR.carregarAdsCentral().then(montarDesempenho).catch(e => console.warn('[ads] desempenho:', e.message)); return; }
       _desempenhoConta = id;
       box.innerHTML = '<div class="card" style="padding:20px 22px;margin-top:22px;"><div id="ag-desempenho-corpo"></div></div>';
       window.AdsCentral.montar(document.getElementById('ag-desempenho-corpo'), { marketplace: 'shopee', contaId: id, semCampanhas: true, semIA: true });
@@ -3074,3 +3075,7 @@
   }
 
 })();
+
+// Endereços antigos da Central de ADS (hoje dentro de ADS Shopee e ADS Mercado Livre)
+Router.register('ads', () => setTimeout(() => Router.navigate('agente'), 0));
+Router.register('sugestoes-ads', () => setTimeout(() => Router.navigate('agente'), 0));

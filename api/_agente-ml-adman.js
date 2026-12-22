@@ -297,6 +297,7 @@ async function rodadaConta(cfg, h, opc = {}) {
 }
 
 // A Adman recusa tudo quando a conta não tem o plano Agentic Pro
-const semPlano = e => /agentic pro/i.test(String(e?.message || e || ''));
+// recusa por falta de plano ou assinatura vencida: vale para a conta inteira, não adianta tentar as outras lojas
+const semPlano = e => /agentic pro|subscription has expired|renew the subscription/i.test(String(e?.message || e || ''));
 
 module.exports = { LIMITES_PADRAO, limitesDe, decidir, coletar, aplicar, rodadaConta, alvoAcos, semPlano };

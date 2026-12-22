@@ -6,16 +6,16 @@ const destinos = new Set(['decisoes','rastreamento','atendimento','retencao','sa
 const tiposEquipe = Object.freeze({
   vendometro:'Vendômetro',saldo:'Saldo de Ads',oscilacao:'Oscilação de Ads',
   resumo_diario:'Resumo diário',gestores:'Meta de gestor',projecao:'Projeção em queda',
-  curva_a:'Curva A sem estoque',prejuizo:'Vendas com prejuízo',playbook:'Revisão do playbook',
+  curva_a:'Curva A sem estoque',prejuizo:'Vendas com prejuízo',custos:'Produto vendido sem custo',playbook:'Revisão do playbook',
 });
 function assuntoInterno(tag){
   if(/^preco(?:s|-)/.test(tag))return 'Alteração de preços';
   if(/^rep-/.test(tag))return 'Mudança de reputação';
   if(/^conexoes/.test(tag))return 'Status das conexões';
   if(/^saldo/.test(tag))return 'Saldo de Ads';
-  return ({cota:'Cota de sincronização','saude-api':'Saúde da integração','resumo-manha':'Resumo da manhã','perguntas-ml':'Perguntas do Mercado Livre',retencao:'Alerta de retenção',autonomia:'Autonomia do agente'})[tag] || 'Alerta operacional';
+  return ({cota:'Cota de sincronização','saude-api':'Saúde da integração','saude-sistema':'Saúde do sistema','resumo-manha':'Resumo da manhã','perguntas-ml':'Perguntas do Mercado Livre',retencao:'Alerta de retenção',autonomia:'Autonomia do agente'})[tag] || 'Alerta operacional';
 }
-const categoriasComDetalhes = new Set(['saldo','oscilacao','resumo_diario','vendometro','gestores','projecao','curva_a','prejuizo']);
+const categoriasComDetalhes = new Set(['saldo','oscilacao','resumo_diario','vendometro','gestores','projecao','curva_a','prejuizo','custos']);
 function curto(valor,max){
   const linha=String(valor??'').replace(/https?:\/\/\S+|[^\s@]+@[^\s@]+\.[^\s@]+/gi,'[oculto]').replace(/\s+/g,' ').trim();
   const chars=Array.from(linha);

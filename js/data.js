@@ -32,6 +32,17 @@ GLR.chaveContaRelatorio = (marketplace, id) => {
 };
 GLR.chaveClientesForaDosTotais = () => JSON.stringify(GLR.clientes
   .filter(c => !GLR.clienteNosTotais(c)).map(c => String(c.id)).sort());
+// Painel "Desempenho de ADS" (js/pages-ads.js, 144 KB): só baixa quando alguém abre uma conta
+// em ADS Shopee ou ADS Mercado Livre, em vez de pesar na abertura do sistema.
+let _adsCentral = null;
+GLR.carregarAdsCentral = () => _adsCentral ||= new Promise((ok, erro) => {
+  if (window.AdsCentral) return ok(window.AdsCentral);
+  const s = document.createElement('script');
+  s.src = 'js/pages-ads.js?v=20261222-sob-demanda';
+  s.onload = () => window.AdsCentral ? ok(window.AdsCentral) : erro(new Error('painel não carregou'));
+  s.onerror = () => { _adsCentral = null; s.remove(); erro(new Error('não consegui baixar o painel de ADS')); };
+  document.head.appendChild(s);
+});
 GLR.gestores     = [];
 GLR.tarefas      = [];
 GLR.eventos      = [];

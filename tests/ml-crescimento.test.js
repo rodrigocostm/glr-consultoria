@@ -82,10 +82,10 @@ test('análise lê plano isolado por conta, publica mapa e não escreve no ML',a
 test('campanha elegível gera orçamento limitado em sugestão; teste aberto impede outro ajuste',async()=>{
  for(const aberto of [false,true]) {
   const rows=[],updates=[];
-  const date='2026-11-16',plan=config();
+  const date='2026-11-16',plan=config(),ha2dias=new Date(Date.now()-2*864e5).toISOString(); // teste aberto = aplicado há menos de 28 dias
   const campaign={id:7,name:'Campanha piloto',status:'active',date_created:'2026-01-01',budget:100,roas_target:8,metrics:{cost:500,total_amount:5000,units_quantity:20}};
   const item={item_id:'MLB1',campaign_id:7,status:'active',title:'Produto',price:250,metrics:{cost:500,total_amount:5000,units_quantity:20,clicks:250}};
-  const log=aberto?[{id:'anterior',resultado:'executado',criado_em:'2026-11-14T15:00:00Z',dados:{campaign_id:7,acao:'orcamento',aplicado_em:'2026-11-14T15:00:00Z',experimento:{medir_apos_dias:21}}}]:[];
+  const log=aberto?[{id:'anterior',resultado:'executado',criado_em:ha2dias,dados:{campaign_id:7,acao:'orcamento',aplicado_em:ha2dias,experimento:{medir_apos_dias:21}}}]:[];
   const h={sbSelect:async(t)=>t==='glr_storage'?[{dados:plan}]:t==='glr_agente_log'?log:[],sbInsert:async(t,r)=>rows.push(r),sbUpdate:async()=>{},sbUpsert:async()=>{},lerBase:async()=>({}),lerSinais:async()=>({itens:{MLB1:{aa:35,m:25,e:100,d:40,ne:'ok'}}}),baseCobre:()=>true,baseCobreAds:()=>true,somarBase:()=>({faturamento:10000,ads:500,pedidos:20,valor_cancelado:0,valor_devolvido:0}),isoMenos:(d,n)=>new Date(Date.parse(d+'T12:00:00Z')-n*864e5).toISOString().slice(0,10),dataBRT:()=>({iso:date}),R$:n=>'R$ '+n,mcpCall:async(k,act,p)=>{if(act.includes('update')) updates.push(act);if(act==='ml_ads_campaigns')return {results:[campaign]};if(act==='ml_ads_items')return {results:[item]};return {metrics:{impression_share:.3,lost_impression_share_by_budget:.4,lost_impression_share_by_ad_rank:.3,cost:500,total_amount:5000,organic_units_amount:5000}};}};
   const r=await processarContaML({conta_id:'teste',meta_acos:20,regra_pausa_dias:7},'mock',h);
   assert.equal(r.erro,undefined);assert.equal(updates.length,0);

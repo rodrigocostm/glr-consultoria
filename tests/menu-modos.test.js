@@ -10,7 +10,7 @@ const ler = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
 function montar({ foco = '', hash = '#agente', portal = false } = {}) {
   const trocas = [];
   const casas = { agente: { aba: 'ads', sub: 'ads-shopee' }, financeiro: { aba: 'financeiro', sub: 'financeiro' } };
-  const content = { innerHTML: '', classList: { add() {}, remove() {} }, scrollTop: 0, offsetWidth: 0 };
+  const content = { dataset: {}, style: {}, innerHTML: '', classList: { add() {}, remove() {} }, scrollTop: 0, offsetWidth: 0 };
   const window = { addEventListener() {}, scrollTo() {}, location: { hash, replace: h => trocas.push(h) },
     GLRNav: { casaDe: p => casas[p] || null, atualizarModo() {} }, _portalConfig: portal ? {} : undefined };
   const document = { querySelectorAll: () => [], querySelector: () => null, getElementById: id => id === 'page-title' ? { textContent: '' } : id === 'page-content' ? content : null };

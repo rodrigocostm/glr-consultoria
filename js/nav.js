@@ -38,6 +38,57 @@
     { id: 'financeiro', titulo: 'Financeiro', grupos: ['financeiro'] },
     { id: 'mais', titulo: 'Mais', grupos: ['sistema'] },
   ];
+  // ── Menu do dia a dia: 18 telas ──
+  // As outras não sumiram: ficam como abas de família no topo da tela principal, na busca ⌘K,
+  // no endereço de sempre e em "Ver todas as telas". ESCONDIDAS são módulos ainda sem uso.
+  const FAMILIAS = [
+    { principal: 'central', irmas: ['score-operacao', 'oportunidades'] },
+    { principal: 'dashboard', irmas: ['vendometro'] },
+    { principal: 'decisoes', irmas: [] },
+    { principal: 'tarefas', irmas: ['plano-acao'] },
+    { principal: 'vendas', irmas: ['meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
+    { principal: 'agente', irmas: ['agente-ml'] },
+    { principal: 'promocoes', irmas: ['afiliados'] },
+    { principal: 'precos', irmas: ['calculadora', 'preco-lote', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
+    { principal: 'anuncios', irmas: ['copiar-anuncios', 'prazo-despacho', 'qualidade-anuncios', 'expansao', 'rastreamento'] },
+    { principal: 'produtos', irmas: [] },
+    { principal: 'fabrica', irmas: ['fotos', 'agente-fotos'] },
+    { principal: 'estoque-margem', irmas: [] },
+    { principal: 'atendimento', irmas: [] },
+    { principal: 'clientes', irmas: ['gestores', 'onboarding', 'retencao', 'rentabilidade', 'portal-admin'] },
+    { principal: 'relatorio-semanal', irmas: ['relatorios', 'timeline'] },
+    { principal: 'financeiro', irmas: ['vendas-prejuizo', 'dre', 'conciliacao', 'financeiro-socios'] },
+    { principal: 'leads', irmas: ['blog'] },
+    { principal: 'sistema', irmas: [] },
+  ];
+  const ESCONDIDAS = ['laboratorio', 'playbook-glr'];
+  // O que cada cargo vê no menu (o cargo vem da tela Gestores). Sem cargo reconhecido: as 18.
+  // É só organização do menu: não muda permissão, e a busca ⌘K continua achando tudo.
+  const CARGOS = {
+    dono: { nome: 'Dono', testa: /\b(dono|dona|s[óo]ci[oa]|diretor|diretora|propriet[áa]ri[oa]|ceo)\b/i, telas: ['dashboard', 'central', 'decisoes', 'tarefas', 'vendas', 'agente', 'clientes', 'relatorio-semanal', 'financeiro', 'leads', 'sistema'] },
+    operacional: { nome: 'Gestor Operacional', testa: /operacional|opera[çc][õo]es|coordena/i, telas: ['central', 'decisoes', 'tarefas', 'dashboard', 'vendas', 'agente', 'estoque-margem', 'atendimento', 'clientes', 'relatorio-semanal', 'sistema'] },
+    criador: { nome: 'Criador de Anúncios', testa: /criador|cria[çc][ãa]o|an[úu]ncio|designer|cadastro/i, telas: ['tarefas', 'anuncios', 'fabrica', 'produtos', 'precos'] },
+    comercial: { nome: 'Comercial e CS', testa: /comercial|\bcs\b|sucesso|vendedor|relacionamento|atendimento/i, telas: ['clientes', 'relatorio-semanal', 'leads', 'tarefas', 'vendas', 'dashboard'] },
+    tecnico: { nome: 'Gestor Técnico', testa: /t[ée]cnic|gestora?\b|analista/i, telas: ['central', 'decisoes', 'tarefas', 'vendas', 'agente', 'promocoes', 'precos', 'anuncios', 'produtos', 'estoque-margem', 'atendimento', 'clientes'] },
+  };
+  const CHAVE_COMPLETO = 'glr_menu_completo';
+  const cargoDe = texto => Object.keys(CARGOS).find(k => CARGOS[k].testa.test(String(texto || ''))) || null;
+  function meuCargo() {
+    const email = String(window._glrEmailEquipe || '').trim().toLowerCase();
+    if (!email || typeof GLR === 'undefined') return null;
+    const eu = (GLR.gestores || []).filter(g => [g.email, g.loginEmail].some(e => String(e || '').trim().toLowerCase() === email));
+    return eu.length === 1 ? cargoDe(eu[0].cargo) : null;
+  }
+  const menuCompleto = () => { try { return localStorage.getItem(CHAVE_COMPLETO) === '1'; } catch (e) { return false; } };
+  const familiaDe = p => FAMILIAS.find(f => f.principal === p || f.irmas.includes(p));
+  // Fica no menu? Tela nova que ainda não entrou em família nenhuma aparece, para não sumir sem querer.
+  function noMenu(p, cargo = meuCargo(), completo = menuCompleto()) {
+    if (ESCONDIDAS.includes(p)) return false;
+    if (completo) return true;
+    const f = familiaDe(p);
+    if (!f) return true;
+    return f.principal === p && (!cargo || CARGOS[cargo].telas.includes(p));
+  }
   const paginaAtual = () => (location.hash.replace('#', '') || 'dashboard').split('?')[0];
   const grupoDe = p => (GRUPOS.find(g => g.paginas.includes(p)) || {}).id;
   const abaDe = p => { const g = grupoDe(p); return g && (TOPO.find(t => t.grupos.includes(g)) || {}).id; };
@@ -143,7 +194,7 @@
   function contarAbas(sb) {
     sb.querySelectorAll('.nav-aba').forEach(a => {
       const grupos = [...a.querySelectorAll('.nav-grupo')].filter(g => !g.classList.contains('so-casa'));
-      const n = a.querySelectorAll('.nav-item[data-page]:not(.na-casa)').length;
+      const n = a.querySelectorAll('.nav-item[data-page]:not(.na-casa):not(.fora-menu)').length;
       a.classList.toggle('vazia', !n);
       a.classList.toggle('um-grupo', grupos.length <= 1);
       const el = a.querySelector('.nav-aba-n'); if (el) el.textContent = n;
@@ -155,7 +206,7 @@
   const semAcento = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
   const esc = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   function todasOpcoes() {
-    const telas = [...document.querySelectorAll('#sidebar .nav-item[data-page], .sidebar .nav-item[data-page]')].filter(b => getComputedStyle(b).display !== 'none' || b.closest('.nav-grupo'))
+    const telas = [...document.querySelectorAll('#sidebar .nav-item[data-page], .sidebar .nav-item[data-page]')].filter(b => !ESCONDIDAS.includes(b.dataset.page) && (getComputedStyle(b).display !== 'none' || b.closest('.nav-grupo')))
       .map(b => ({ tipo: 'Tela', nome: b.textContent.replace(/\s+/g, ' ').trim(), grupo: b.closest('.nav-grupo')?.querySelector('.nav-grupo-tit span')?.textContent || '', ir: () => Router.navigate(b.dataset.page) }));
     const G = typeof GLR !== 'undefined' ? GLR : {};
     // cliente também acha pelo responsável ou pela categoria (como a busca antiga do topo)
@@ -287,14 +338,51 @@
       box.querySelectorAll('[data-aba]').forEach(b => { b.onclick = () => Router.navigate('cliente-perfil', { id: foco, aba: b.dataset.aba }); });
     }
     // esconde dos grupos o que já está dentro da Casa (e o grupo que ficar vazio)
+    const cargo = meuCargo(), completo = menuCompleto();
     sb.querySelectorAll('.nav-grupo').forEach(g => {
       const itens = [...g.querySelectorAll('.nav-item[data-page]')];
       let vis = 0;
-      itens.forEach(b => { const dentro = !!foco && !!casaDe(b.dataset.page); b.classList.toggle('na-casa', dentro); if (!dentro) vis++; });
+      itens.forEach(b => { const dentro = !!foco && !!casaDe(b.dataset.page); const fora = !noMenu(b.dataset.page, cargo, completo); b.classList.toggle('na-casa', dentro); b.classList.toggle('fora-menu', fora); if (!dentro && !fora) vis++; });
       g.classList.toggle('so-casa', !vis);
     });
     contarAbas(sb);
     desenharTopo();
+    desenharFamilia();
+    desenharVerTodas(sb);
+  }
+
+  // Botão "Ver todas as telas" (vale para este aparelho) no fim do menu do celular e na conta, no topo
+  const textoVerTodas = () => menuCompleto() ? 'Voltar ao menu enxuto' : 'Ver todas as telas';
+  function alternarCompleto() {
+    try { localStorage.setItem(CHAVE_COMPLETO, menuCompleto() ? '0' : '1'); } catch (e) {}
+    atualizarModo();
+  }
+  function desenharVerTodas(sb) {
+    let bt = sb.querySelector('.nav-todas');
+    if (!bt) {
+      const abas = sb.querySelectorAll('.nav-aba'), ultima = abas[abas.length - 1];
+      if (!ultima) return;
+      bt = document.createElement('button'); bt.type = 'button'; bt.className = 'nav-todas';
+      bt.addEventListener('click', alternarCompleto);
+      ultima.after(bt);
+    }
+    bt.textContent = textoVerTodas();
+  }
+  // Abas da família: as telas parecidas, logo acima do conteúdo da tela aberta
+  function desenharFamilia() {
+    const main = document.getElementById('page-content');
+    if (!main) return;
+    const p = (typeof Router !== 'undefined' && Router.currentPage) || paginaAtual(), f = window._portalConfig ? null : familiaDe(p);
+    const nomes = new Map([...document.querySelectorAll('#sidebar .nav-item[data-page]')].filter(b => !b.hidden && b.style.display !== 'none').map(b => [b.dataset.page, textoBotao(b)]));
+    const telas = f ? [f.principal, ...f.irmas].filter(x => nomes.has(x)) : [];
+    let nav = document.getElementById('nav-familia');
+    if (telas.length < 2) { nav?.remove(); return; }
+    if (!nav) {
+      nav = document.createElement('nav'); nav.id = 'nav-familia'; nav.className = 'nav-familia'; nav.setAttribute('aria-label', 'Telas relacionadas');
+      nav.addEventListener('click', e => { const b = e.target.closest('[data-ir]'); if (b) Router.navigate(b.dataset.ir); });
+      main.before(nav);
+    }
+    nav.innerHTML = telas.map(x => `<button type="button" class="nav-familia-bt${x === p ? ' on' : ''}" data-ir="${esc(x)}"${x === p ? ' aria-current="page"' : ''}>${esc(nomes.get(x))}</button>`).join('');
   }
 
   // ── Menu do topo (versão interna, estilo UpSeller) ──
@@ -329,7 +417,7 @@
         if (!g) return '';
         const pags = [...g.paginas];
         if (gid === 'sistema') for (const pg of botoes.keys()) if (!GRUPOS.some(x => x.paginas.includes(pg))) pags.push(pg); // tela nova sem grupo
-        const itens = pags.map(pg => botoes.get(pg)).filter(b => b && !b.classList.contains('na-casa'));
+        const itens = pags.map(pg => botoes.get(pg)).filter(b => b && !b.classList.contains('na-casa') && !b.classList.contains('fora-menu'));
         if (!itens.length) return '';
         return `<div class="topnav-col"><div class="topnav-col-tit">${esc(g.titulo)}</div>${itens.map(b => {
           const on = b.dataset.page === atual; if (on) temAtual = true;
@@ -349,7 +437,7 @@
     const cargo = sb?.querySelector('.user-info span')?.textContent.trim() || '';
     const ini = sb?.querySelector('.user-avatar')?.textContent.trim() || 'GL';
     bar.querySelector('.topnav-conta').innerHTML = abaTopo('conta', `<span class="topnav-avatar">${esc(ini)}</span>`, false,
-      `<div class="topnav-col"><div class="topnav-col-tit">${esc(nome || 'Sua conta')}</div>${cargo ? `<div class="topnav-cargo">${esc(cargo)}</div>` : ''}<button type="button" class="topnav-item topnav-sair" data-logout role="menuitem">Sair da conta</button></div>`);
+      `<div class="topnav-col"><div class="topnav-col-tit">${esc(nome || 'Sua conta')}</div>${cargo ? `<div class="topnav-cargo">${esc(cargo)}</div>` : ''}<button type="button" class="topnav-item" data-todas role="menuitem">${textoVerTodas()}</button><button type="button" class="topnav-item topnav-sair" data-logout role="menuitem">Sair da conta</button></div>`);
     bar.querySelector('[data-topo="conta"] .topnav-aba-bt').setAttribute('aria-label', 'Sua conta');
   }
   function abrirTopo(aba) {
@@ -386,6 +474,7 @@
       fecharTopo();
       if (it.dataset.page) Router.navigate(it.dataset.page);
       else if (it.dataset.aba) Router.navigate('cliente-perfil', { id: GLR.ctx.cliente(), aba: it.dataset.aba });
+      else if (it.hasAttribute('data-todas')) alternarCompleto();
       else if (it.hasAttribute('data-sair')) GLR.ctx.definir('');
       else if (it.hasAttribute('data-logout')) window.fazerLogout?.();
     });
@@ -397,9 +486,9 @@
     window.GLRLetreiro?.montar?.(); // letreiro de faturamento logo depois da aba "Mais" (js/letreiro.js)
   }
   // Portal do cliente: some o menu do topo e volta o menu lateral de hoje
-  function desligarTopo() { document.getElementById('topnav')?.remove(); document.body.classList.remove('nav-topo'); document.getElementById('sidebar')?.classList.remove('nav-vidro'); }
+  function desligarTopo() { document.getElementById('topnav')?.remove(); document.getElementById('nav-familia')?.remove(); document.body.classList.remove('nav-topo'); document.getElementById('sidebar')?.classList.remove('nav-vidro'); }
 
-  window.GLRNav = { abrirPaleta, fecharPaleta, alternar, filtrar, fecharMenuCelular: () => fecharMenuCelular(), casaDe, atualizarModo, desenharTopo, desligarTopo, TOPO, GRUPOS };
+  window.GLRNav = { abrirPaleta, fecharPaleta, alternar, filtrar, fecharMenuCelular: () => fecharMenuCelular(), casaDe, atualizarModo, desenharTopo, desligarTopo, TOPO, GRUPOS, FAMILIAS, ESCONDIDAS, CARGOS, cargoDe, noMenu };
 
   document.addEventListener('keydown', e => {
     if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 'k') { e.preventDefault(); paleta?.classList.contains('on') ? fecharPaleta() : abrirPaleta(); }
@@ -428,6 +517,8 @@
   }
   window.addEventListener('glr:cliente', () => atualizarModo());
   window.addEventListener('hashchange', () => setTimeout(atualizarModo, 0));
+  // o cargo só é conhecido depois do login e da primeira sincronização
+  for (const ms of [1500, 5000]) setTimeout(() => { if (!window._portalConfig) atualizarModo(); }, ms);
   const iniciar = () => { montar(); montarTopo(); montarSeletorCliente(); ligarBotaoBusca(); ligarMenuCelular(); atualizarModo(); if (typeof GLR !== 'undefined' && GLR.quandoClientes) GLR.quandoClientes(atualizarModo); };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();

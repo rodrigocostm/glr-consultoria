@@ -62,7 +62,7 @@ test('portal mostra a chave simples quando existe; a do portal só preenche o qu
 
 test('tela Produtos da equipe mostra o custo do catálogo e lê a chave simples antes da do portal', () => {
   const js = arquivo('js/pages-produtos.js');
-  assert.match(js, /custoDoAnuncio = a => \{ for \(const k of \[\.\.\.chavesCatalogo\(a\),custoChave\(a\)\]\)/);
+  assert.match(js, /custoDoAnuncio = a => \{ for \(const k of \[String\(a\.id\),custoChave\(a\)\]\)/);
   const fn = js.split('function custoUnicoDoCatalogo(p, cat, cats) {')[1].split('\n  }\n')[0];
   const f = vm.runInNewContext('(function(p,cat,cats){' + fn + '\n})', { num: v => parseFloat(v) || 0, custoTotal: p => (parseFloat(p.custo) || 0) + (parseFloat(p.custoExtra) || 0), Math, Object, Set });
   const p = { custo: 90, custoExtra: 0, anuncios: [{ id: 'A1' }, { id: 'A2' }], custosVariacao: { 'A1#7': 80 } };

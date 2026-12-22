@@ -26,8 +26,8 @@ test('troca de login elimina cache anterior; memória não usa a cópia persiste
  const contexto={localStorage:raw,window:{_portalConfig:null},Map};
  vm.createContext(contexto);
  const trecho=js.slice(js.indexOf('const _localSetItem'),js.indexOf('// Navegador sem espaço'));
- const ramo=js.split('localStorage.setItem = function(key, value) {')[1].split('\n')[1];
- vm.runInContext(trecho+'\nlocalStorage.setItem=function(key,value){'+ramo+' _localSetItem(key,value);};\nwindow.limpar=_limparDadosPortal;',contexto);
+ const ramo=js.split("_trocarMetodo('setItem', function(key, value) {")[1].split('\n')[1];
+ vm.runInContext(trecho+'\nlocalStorage.setItem=function(key,value){'+ramo+' _localSetItem(key,value);};\nfunction _limparReservaCustos(){}\nwindow.limpar=_limparDadosPortal;',contexto);
  assert.equal(raw.getItem('glr_vendas_custo_catalogo'),'{"adm":99}');
  contexto.window.limpar();contexto.window._portalConfig={clienteId:'A'};
  raw.setItem('glr_vendas_custo_catalogo','{"Só A":10}');

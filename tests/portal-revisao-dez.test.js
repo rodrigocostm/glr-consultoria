@@ -76,8 +76,8 @@ test('cadastro de produtos do portal fica só na memória da aba e some na troca
   const ctx = { localStorage: raw, window: { _portalConfig: null }, Map };
   vm.createContext(ctx);
   const trecho = js.slice(js.indexOf('const _localSetItem'), js.indexOf('// Navegador sem espaço'));
-  const ramo = js.split('localStorage.setItem = function(key, value) {')[1].split('\n')[1];
-  vm.runInContext(trecho + '\nlocalStorage.setItem=function(key,value){' + ramo + ' _localSetItem(key,value);};\nwindow.limpar=_limparDadosPortal;', ctx);
+  const ramo = js.split("_trocarMetodo('setItem', function(key, value) {")[1].split('\n')[1];
+  vm.runInContext(trecho + '\nlocalStorage.setItem=function(key,value){' + ramo + ' _localSetItem(key,value);};\nfunction _limparReservaCustos(){}\nwindow.limpar=_limparDadosPortal;', ctx);
   ctx.window._portalConfig = { clienteId: 'A' };
   raw.setItem('glr_portal_produtos_cad', '[{"id":1}]');
   assert.equal(raw.getItem('glr_portal_produtos_cad'), '[{"id":1}]');

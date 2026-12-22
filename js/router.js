@@ -112,6 +112,7 @@ const Router = {
       'gestor-ia': 'Gestor de IA',
       'precos-ml': 'Monitor de preços ML',
       'precos-shopee': 'Monitor de preços Shopee',
+      'painel-saude': 'Painel de Saúde',
       'conexoes': 'Saúde das conexões',
       'saude-api': 'Saúde da API',
       sistema: 'Sistema',

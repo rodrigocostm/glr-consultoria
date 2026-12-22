@@ -82,35 +82,37 @@ test('catálogo: Amazon grava ASIN e nome; Magalu grava o nome; ML só o id',()=
  assert.deepEqual(Array.from(chaves({mkt:'shopee',id:'9',nome:'Mesa'})),['9','Mesa']);
 });
 
-test('sistema: Amazon e Magalu entram pelas vendas de 90 dias; Magalu agrupa pelo nome',async()=>{
- const fn=prod.slice(prod.indexOf('  async function somarVendidosSemAnuncio('),prod.indexOf('  // Cada loja tem sua própria validade'));
- const pedidos={amazon:[{itens:[{item_id:'B0G3Y8W66P',nome:'Mesa',qtd:2,imagem:'a.jpg'}]},{itens:[{item_id:'B0G3Y8W66P',nome:'Mesa',qtd:1}]}],
-  magalu:[{itens:[{item_id:'u1',nome:'Painel X',qtd:1,sku:'S1',imagem:'m.jpg'}]},{itens:[{item_id:'u2',nome:'Painel X ',qtd:2,sku:'S2'}]}]};
- const _sb={from:()=>{const q={mkt:'',select(){return q},eq(c,v){if(c==='marketplace')q.mkt=v;return q},in(){return q},gte(){return q},range:async()=>({data:pedidos[q.mkt]||[],error:null})};return q;}};
- const st={anuncios:[],contas:[{mkt:'amazon',id:'A1',nome:'Amazon'},{mkt:'magalu',id:'GENPUB.1',nome:'Magalu'}]};
- let raw=0;
- const somar=vm.runInNewContext(fn+';somarVendidosSemAnuncio',{portal:false,_sb,st,geracao:1,Map,Set,Date,MarketplaceAPI:{call:async()=>{raw++;return {}}},SO_VENDAS:new Set(['amazon','magalu']),SKU_MAGALU:/^[A-Za-z0-9._-]{1,100}$/,nomearVariacoesMagalu:async l=>{for(const a of l)for(const v of a.variacoes)v.nome='Cor '+v.id;}});
+test('sistema: Amazon e Magalu entram pelas vendas de 90 dias somadas no banco, sem repetir anúncio ativo',async()=>{
+ const fn=prod.slice(prod.indexOf('  function aplicarVendas('),prod.indexOf('  // Cada loja tem sua própria validade'));
+ const chamadas=[];
+ const _sb={rpc:async(nome,args)=>{chamadas.push([nome,args.lojas.join()]);return {data:[
+  {marketplace:'amazon',conta_id:'A1',id:'B0G3Y8W66P',nome:'Mesa',unidades:3},
+  {marketplace:'magalu',conta_id:'GENPUB.1',id:'Painel X',nome:'Painel X',unidades:3,variacoes:[{id:'S2',unidades:2},{id:'S1',unidades:1}]},
+  {marketplace:'shopee',conta_id:'S1',id:'9',nome:'Rack',unidades:5},
+  {marketplace:'amazon',conta_id:'OUTRA',id:'B0ZZZZZZZZ',unidades:9}]};}};
+ const st={anuncios:[{mkt:'shopee',conta:'S1',id:'9'}],contas:[{mkt:'amazon',id:'A1',nome:'Amazon'},{mkt:'magalu',id:'GENPUB.1',nome:'Magalu'},{mkt:'shopee',id:'S1',nome:'Shopee'}]};
+ const somar=vm.runInNewContext(fn+';somarVendidosSemAnuncio',{portal:false,_sb,st,geracao:1,telaAtual:()=>true,Map,Set,MKT:{amazon:1,magalu:1,shopee:1},SO_VENDAS:new Set(['amazon','magalu']),
+  chaveVendaPortal:a=>JSON.stringify([String(a.mkt),String(a.conta),String(a.id)])});
  await somar(1);
- const amz=st.anuncios.find(a=>a.mkt==='amazon'), mgl=st.anuncios.filter(a=>a.mkt==='magalu');
- assert.equal(amz.id,'B0G3Y8W66P');assert.equal(amz.vendidos90,3);assert.equal(amz.soVendas,true);assert.equal(amz.imagem,'a.jpg');
- assert.equal(mgl.length,1);assert.equal(mgl[0].id,'Painel X');assert.equal(mgl[0].vendidos90,3);assert.equal(mgl[0].conta,'GENPUB.1');
- assert.deepEqual(JSON.parse(JSON.stringify(mgl[0].variacoes)),[{id:'S2',sku:'S2',nome:'Cor S2',vendidos:2},{id:'S1',sku:'S1',nome:'Cor S1',vendidos:1}]);
- assert.equal(amz.variacoes,undefined,'Amazon: cada cor já é um ASIN próprio');
- assert.equal(raw,0,'não busca foto no Mercado Livre com conta da Amazon');
+ assert.deepEqual(chamadas,[['glr_conferencia_vendas','A1,GENPUB.1,S1']]);
+ const amz=st.anuncios.find(a=>a.mkt==='amazon'), mgl=st.anuncios.find(a=>a.mkt==='magalu');
+ assert.equal(st.anuncios.length,3,'loja de fora não entra e o anúncio ativo não repete');
+ assert.equal(amz.vendidos90,3);assert.equal(amz.soVendas,true);assert.equal(mgl.contaNome,'Magalu');
+ assert.equal(st.vendasVariacoesPortal.size,1,'Amazon: cada cor já é um ASIN próprio');
 });
 
-test('portal: produtos da Amazon/Magalu aparecem sem o filtro "com venda" e sem variações',async()=>{
- const code=prod.slice(prod.indexOf('  async function carregarVendasPortal()'),prod.indexOf('  // Produto que VENDEU'));
+test('portal: produtos da Amazon/Magalu aparecem sem o filtro "com venda"; Magalu traz a cor de cada SKU',async()=>{
+ const code=prod.slice(prod.indexOf('  async function carregarVendasPortal()'),prod.indexOf('  // Magalu: o nome da cor'))+prod.slice(prod.indexOf('  function aplicarVendas('),prod.indexOf('  async function somarVendidosSemAnuncio('));
  const window={_portalConfig:{id:'A'}},cfgPortal=window._portalConfig,st={contas:[]};
- const carregar=vm.runInNewContext(code+';carregarVendasPortal',{portal:true,window,cfgPortal,st,el:{isConnected:true},render:()=>{},
-  _sb:{rpc:async()=>({data:[{marketplace:'magalu',conta_id:'GENPUB.1',id:'Painel X',nome:'Painel X',unidades:3,variacoes:[{id:'',unidades:3}]},{marketplace:'amazon',conta_id:'A9',id:'B0',unidades:1}]})},
-  contasPortal:new Set(['GENPUB.1']),camposCusto:{magalu:'magalu_account_id',amazon:'amazon_account_id'},SO_VENDAS:new Set(['amazon','magalu']),Map,
+ const carregar=vm.runInNewContext(code+';carregarVendasPortal',{portal:true,window,cfgPortal,st,el:{isConnected:true},render:()=>{},nomearVariacoesMagalu:async()=>{},
+  _sb:{rpc:async()=>({data:[{marketplace:'magalu',conta_id:'GENPUB.1',id:'Painel X',nome:'Painel X',unidades:3,variacoes:[{id:'S1',unidades:3}]},{marketplace:'amazon',conta_id:'A9',id:'B0',unidades:1}]})},
+  contasPortal:new Set(['GENPUB.1']),MKT:{amazon:1,magalu:1},SO_VENDAS:new Set(['amazon','magalu']),Map,Set,
   chaveVendaPortal:a=>JSON.stringify([a.mkt,a.conta,a.id])});
  await carregar();
  assert.equal(st.itensVendidosPortal.length,1,'conta fora do acesso não entra');
  assert.equal(st.itensVendidosPortal[0].soVendas,true);
- assert.equal(st.vendasVariacoesPortal.size,0);
- assert.match(prod,/st\.filtro==='comvenda'\|\|a\.soVendas/);
+ assert.equal(st.vendasVariacoesPortal.size,1);
+ assert.match(prod,/a\.soVendas/);
 });
 
 test('SQL do portal devolve Amazon pelo ASIN e Magalu pelo nome',()=>{
