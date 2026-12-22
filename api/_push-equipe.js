@@ -13,7 +13,7 @@ function assuntoInterno(tag){
   if(/^rep-/.test(tag))return 'Mudança de reputação';
   if(/^conexoes/.test(tag))return 'Status das conexões';
   if(/^saldo/.test(tag))return 'Saldo de Ads';
-  return ({cota:'Cota de sincronização','saude-api':'Saúde da integração','saude-sistema':'Saúde do sistema','resumo-manha':'Resumo da manhã','perguntas-ml':'Perguntas do Mercado Livre',retencao:'Alerta de retenção',autonomia:'Autonomia do agente'})[tag] || 'Alerta operacional';
+  return ({cota:'Cota de sincronização','saude-api':'Saúde da integração','saude-sistema':'Saúde do sistema','chamado-urgente':'Chamado urgente','chamado-atraso':'Chamado fora do prazo','resumo-manha':'Resumo da manhã','perguntas-ml':'Perguntas do Mercado Livre',retencao:'Alerta de retenção',autonomia:'Autonomia do agente'})[tag] || 'Alerta operacional';
 }
 const categoriasComDetalhes = new Set(['saldo','oscilacao','resumo_diario','vendometro','gestores','projecao','curva_a','prejuizo','custos']);
 function curto(valor,max){

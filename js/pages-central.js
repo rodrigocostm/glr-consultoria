@@ -36,7 +36,6 @@
     custo: a => `${k(a.v)} vendidos sem custo cadastrado (${a.n} anúncio${a.n > 1 ? 's' : ''})`, concil: a => `${k(a.v)} em vendas ainda sem valor de repasse`,
     agente: a => `Mudanças do agente de Ads somam − ${k(a.v)} no mês (estimado)`, tarefa: a => `${a.n} tarefa${a.n > 1 ? 's' : ''} com prazo vencido`,
   };
-  const VAL = { queda: v => '− ' + k(v) + ' na semana', meta: v => 'faltam ' + k(v) + ' no ritmo atual', ads: v => k(v) + ' acima do teto', custo: v => k(v) + ' sem custo', concil: v => k(v) + ' sem repasse', agente: v => '− ' + k(v) + ' estimado' };
   const IR = { queda: ['vendas', 'Ver vendas'], meta: ['plano-acao', 'Ver plano do mês'], ads: ['agente', 'Ver campanhas'], estoque: ['estoque-margem', 'Ver estoque'], custo: ['produtos', 'Cadastrar custos'], concil: ['conciliacao', 'Abrir conciliação'], agente: ['agente', 'Ver o agente'], tarefa: ['tarefas', 'Ver tarefas'] };
   const lerJSON = (ch, def) => { try { return JSON.parse(localStorage.getItem(ch)) ?? def; } catch (e) { return def; } };
   const numBR = v => { if (v == null || String(v).trim() === '') return null; const n = parseFloat(String(v).replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : null; };
@@ -151,7 +150,7 @@
     const ST = { atrasada: ['Atrasada', 'ct-c-queda'], em_andamento: ['Em andamento', 'ct-c-concil'], pendente: ['Pendente', 'ct-c-tar'] };
     return `<div class="ct-gaveta-fundo" onclick="_ctFechar()"></div><aside class="ct-gaveta" role="dialog" aria-label="${esc(c.nome)}">
       <div class="ct-gaveta-topo">
-        <div class="ct-gaveta-tit"><div><h2>${esc(c.nome)}</h2><div class="ct-sub-c">Gestor: ${esc(c.g)} · ${(c.ped || 0).toLocaleString('pt-BR')} pedidos no mês</div></div><button class="ct-fechar" onclick="_ctFechar()">Fechar</button></div>
+        <div class="ct-gaveta-tit"><div><h2>${esc(c.nome)}</h2><div class="ct-sub-c">Gestor: ${esc(c.g)} · ${(c.ped || 0).toLocaleString('pt-BR')} pedidos no mês</div></div><button class="ct-fechar" onclick="Router.navigate('dossie',{cliente:'${esc(c.id)}'})">Dossiê</button><button class="ct-fechar" onclick="_ctFechar()">Fechar</button></div>
         <div class="ct-nums">
           <div><span>Faturamento</span><b class="ct-num">${k(c.fat)}</b><small>${c.vsAnt == null ? 'sem base no mês passado' : pc(c.vsAnt) + ' contra o mês passado'}</small></div>
           <div><span>Projeção do mês</span><b class="ct-num">${k(c.proj)}</b><small>${c.meta ? c.pm + '% da meta de ' + k(c.meta) : 'sem meta'}</small></div>

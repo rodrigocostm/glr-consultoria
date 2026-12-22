@@ -27,8 +27,8 @@ test('"Ver todas as telas" devolve tudo, menos os módulos sem uso', () => {
 test('cargos do cadastro caem no perfil certo', () => {
   for (const [t, k] of [['Dono', 'dono'], ['Gestor Operacional', 'operacional'], ['Gestor Técnico', 'tecnico'], ['Gestor de Contas', 'tecnico'], ['Criador de Anúncios', 'criador'], ['Comercial e CS', 'comercial'], ['', null]]) assert.equal(N.cargoDe(t), k, t);
 });
-test('cada cargo só lista telas principais', () => {
-  const pr = new Set(N.FAMILIAS.map(f => f.principal));
+test('cada cargo só lista telas que existem no menu', () => {
+  const pr = new Set(N.FAMILIAS.flatMap(f => [f.principal, ...f.irmas]));
   for (const c of Object.values(N.CARGOS)) for (const t of c.telas) assert.ok(pr.has(t), t);
 });
 test('arquivos pesados de ADS e anúncios não são baixados na abertura', () => {

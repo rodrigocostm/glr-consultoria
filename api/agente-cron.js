@@ -695,7 +695,8 @@ async function handler(req, res) {
       const rodar = async () => {
         // a Tiops fora do ar não pode impedir a conferência do resto
         const conexoes = await monitorarConexoes(mcApiKey, simular).catch(e => { rodadas.falhou('conexoes', e); return { erro: e.message }; });
-        return { conexoes, ...(await saude.monitorar(ajud, { simular })) };
+        const chamados = simular ? null : await require('./_chamados').vigiar({ sbSelect, sbUpdate, avisar: ajud.avisar }).catch(e => { console.error('[chamados]', e.message); return { erro: e.message }; });
+        return { conexoes, chamados, ...(await saude.monitorar(ajud, { simular })) };
       };
       if (simular || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'monitor', ...(await rodar().finally(gravarConsumo)) });
       const { dia, hora } = agoraBRT(), quarto = String(Math.floor(new Date().getUTCMinutes() / 15) * 15).padStart(2, '0');
