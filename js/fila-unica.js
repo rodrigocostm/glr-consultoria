@@ -11,7 +11,7 @@
 window.GLRFila = (function () {
   const POR_GESTOR = 15;
   const esc = v => (window.glrEsc ? window.glrEsc(v) : String(v ?? ''));
-  const TIPOS = { vendas: ['Vendas', 'ct-c-queda'], ads: ['ADS', 'ct-c-ads'], estoque: ['Estoque', 'ct-c-est'], custo: ['Sem custo', 'ct-c-custo'], aprovar: ['Aprovar', 'ct-c-ag'], ajuste: ['Ajustar', 'ct-c-meta'],
+  const TIPOS = { chamado: ['Chamado', 'ct-c-concil'], vendas: ['Vendas', 'ct-c-queda'], ads: ['ADS', 'ct-c-ads'], estoque: ['Estoque', 'ct-c-est'], custo: ['Sem custo', 'ct-c-custo'], aprovar: ['Aprovar', 'ct-c-ag'], ajuste: ['Ajustar', 'ct-c-meta'],
     saldo: ['Saldo de ADS', 'ct-c-queda'], conexao: ['Conexão', 'ct-c-queda'], reclamacao: ['Reclamação', 'ct-c-queda'], score: ['Score', 'ct-c-meta'], retencao: ['Risco de sair', 'ct-c-queda'], onboarding: ['Implantação', 'ct-c-concil'] };
   const SETORES = [['tecnico', 'Gestor técnico'], ['comercial', 'Falar com o cliente'], ['operacional', 'Conexões']];
   const TELAS = { vendas: 'Ver vendas', 'plano-acao': 'Ver plano do mês', agente: 'Ver campanhas', 'estoque-margem': 'Ver estoque', produtos: 'Cadastrar custos', decisoes: 'Abrir na Caixa', integracoes: 'Reconectar', atendimento: 'Responder', 'score-operacao': 'Ver score', retencao: 'Ver cliente', onboarding: 'Ver implantação' };
@@ -22,11 +22,14 @@ window.GLRFila = (function () {
   const CAMPOS = 'id,chave,tipo,setor,cliente_id,cliente_nome,gestor_nome,titulo,detalhe,recomendacao,impacto,prioridade,topo,humano,dados,aberta_em';
 
   async function carregar() {
-    const [a, b] = await Promise.all([
+    const [a, b, ch] = await Promise.all([
       _sb.from('glr_fila_excecoes').select(CAMPOS).eq('status', 'aberta').order('topo', { ascending: false }).order('prioridade', { ascending: false }).limit(1000),
-      _sb.from('glr_fila_excecoes').select('setor,gestor_nome,status').in('status', ['resolvida', 'descartada', 'adiada']).gte('atualizada_em', inicioHoje()).limit(1000)]);
+      _sb.from('glr_fila_excecoes').select('setor,gestor_nome,status').in('status', ['resolvida', 'descartada', 'adiada']).gte('atualizada_em', inicioHoje()).limit(1000),
+      GLRChamados.lerVivos().catch(e => { GLR.avisar?.('Não consegui ler os chamados: ' + (e.message || e), 'erro'); return []; })]);
     st.erro = a.error ? a.error.message : null;
-    st.itens = a.data || []; st.hoje = b.data || [];
+    // chamado do Comercial entra na mesma lista: atrasado ou urgente no topo, os outros logo abaixo
+    st.chamados = ch;
+    st.itens = [...ch.map(c => GLRChamados.naFila(c)), ...(a.data || [])].sort((x, y) => !!y.topo - !!x.topo || !!y.chamado - !!x.chamado); st.hoje = b.data || [];
   }
 
   // Puro: separa o que cabe hoje do que fica para depois, por gestor
@@ -55,10 +58,10 @@ window.GLRFila = (function () {
     return `<div class="fu-item ${i.topo ? 'topo' : ''}">
       <div class="fu-cli"><span class="ct-chip ${cor}">${rot}</span><button class="fu-nome" onclick="_ctAbrir('${esc(i.cliente_id)}')">${esc(i.cliente_nome)}</button><small>${esc(primeiro(i.gestor_nome))}</small></div>
       <div class="fu-txt"><b>${esc(i.titulo)}</b>${i.detalhe ? `<span>${esc(i.detalhe)}</span>` : ''}<span class="fu-rec">${i.humano ? 'Só com uma pessoa. ' : ''}${esc(i.recomendacao || '')}</span></div>
-      <div class="fu-val">${i.impacto ? `<b class="ct-num">${brl(i.impacto)}</b><small>de lucro/mês em jogo</small>` : '<small>sem valor calculado</small>'}</div>
-      <div class="fu-acoes">${i.tipo === 'aprovar' ? `<button class="ct-bt pri" aria-expanded="${aberto}" onclick="GLRFila.abrir('${id}')">${aberto ? 'Fechar' : 'Ver e aprovar'}</button>` : ir && TELAS[ir] ? `<button class="ct-bt pri" onclick="_ctIr('${esc(i.cliente_id)}','${esc(ir)}')">${TELAS[ir]}</button>` : ''}
+      <div class="fu-val">${i.impacto ? `<b class="ct-num">${brl(i.impacto)}</b><small>de lucro/mês em jogo</small>` : i.chamado ? '' : '<small>sem valor calculado</small>'}</div>
+      ${i.chamado ? `<div class="fu-acoes"><button class="ct-bt pri" onclick="Router.navigate('chamados',{id:'${esc(i.chamado)}'})">Abrir chamado</button><button class="ct-bt" onclick="GLRFila.resolverChamado('${esc(i.chamado)}')">Resolver</button></div></div>` : `<div class="fu-acoes">${i.tipo === 'aprovar' ? `<button class="ct-bt pri" aria-expanded="${aberto}" onclick="GLRFila.abrir('${id}')">${aberto ? 'Fechar' : 'Ver e aprovar'}</button>` : ir && TELAS[ir] ? `<button class="ct-bt pri" onclick="_ctIr('${esc(i.cliente_id)}','${esc(ir)}')">${TELAS[ir]}</button>` : ''}
         <button class="ct-bt" onclick="GLRFila.fechar('${id}','resolvida')">Resolvido</button><button class="ct-bt" onclick="GLRFila.fechar('${id}','adiada')">Amanhã</button><button class="ct-bt" onclick="GLRFila.fechar('${id}','descartada')">Não se aplica</button></div>
-      ${aberto ? sugestoesHTML(i) : ''}</div>`;
+      ${aberto ? sugestoesHTML(i) : ''}</div>`}`;
   }
   function html(gestor) {
     if (st.erro) return `<section class="ct-card"><h2>Fila de exceções</h2><span class="ct-neg">Não consegui ler a fila: ${esc(st.erro)}</span></section>`;
@@ -117,6 +120,10 @@ window.GLRFila = (function () {
     try { await GLRAcoes.marcar(l, 'descartado'); st.logs[id] = st.logs[id].filter(x => x.id !== logId); } catch (e) { GLR.avisar?.('Não consegui recusar: ' + (e.message || e), 'erro'); }
     st.aoMudar(); await semMais(id);
   }
-  return { carregar, html, separar, abrir, aprovar, recusar, fechar, setor: s => { st.setor = s; st.resto = false; st.aoMudar(); }, resto: () => { st.resto = !st.resto; st.aoMudar(); }, ligar: f => { st.aoMudar = f; } };
+  async function resolverChamado(id) {
+    const c = (st.chamados || []).find(x => x.id === id); if (!c || !(await GLRChamados.mudar(id, 'resolvido', c))) return;
+    st.itens = st.itens.filter(x => x.chamado !== id); st.hoje.push({ setor: 'tecnico', gestor_nome: c.gestor_nome, status: 'resolvida' }); st.aoMudar();
+  }
+  return { carregar, resolverChamado, html, separar, abrir, aprovar, recusar, fechar, setor: s => { st.setor = s; st.resto = false; st.aoMudar(); }, resto: () => { st.resto = !st.resto; st.aoMudar(); }, ligar: f => { st.aoMudar = f; } };
 })();
 if (typeof module !== 'undefined') module.exports = window.GLRFila;

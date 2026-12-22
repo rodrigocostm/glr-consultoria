@@ -15,13 +15,13 @@
   // Agrupado por tipo de trabalho, grupos curtos (2–8 telas). No menu lateral
   // (celular) cada grupo vira um subtítulo dentro da sua seção do TOPO.
   const GRUPOS = [
-    { id: 'hoje', titulo: 'Hoje', paginas: ['central', 'dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas'] },
+    { id: 'hoje', titulo: 'Hoje', paginas: ['central', 'dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas', 'chamados'] },
     { id: 'vendas', titulo: 'Vendas e metas', paginas: ['vendas', 'meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
     { id: 'ads', titulo: 'ADS e promoções', paginas: ['agente', 'agente-ml', 'promocoes', 'afiliados'] },
     { id: 'precos', titulo: 'Preço e concorrência', paginas: ['precos', 'calculadora', 'preco-lote', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
     { id: 'anuncios', titulo: 'Anúncios e produtos', paginas: ['anuncios', 'copiar-anuncios', 'prazo-despacho', 'produtos', 'fotos', 'agente-fotos', 'expansao', 'fabrica'] },
     { id: 'saude', titulo: 'Saúde das contas', paginas: ['estoque-margem', 'atendimento', 'qualidade-anuncios', 'rastreamento'] },
-    { id: 'clientes', titulo: 'Clientes', paginas: ['clientes', 'gestores', 'onboarding', 'retencao', 'rentabilidade', 'portal-admin'] },
+    { id: 'clientes', titulo: 'Clientes', paginas: ['clientes', 'dossie', 'gestores', 'onboarding', 'retencao', 'rentabilidade', 'portal-admin'] },
     { id: 'relatorios', titulo: 'Relatórios', paginas: ['relatorios', 'relatorio-semanal', 'timeline'] },
     { id: 'financeiro', titulo: 'Financeiro', paginas: ['financeiro', 'vendas-prejuizo', 'dre', 'conciliacao'] },
     { id: 'comercial', titulo: 'Comercial', paginas: ['leads', 'blog'] },
@@ -45,7 +45,7 @@
     { principal: 'central', irmas: ['score-operacao', 'oportunidades'] },
     { principal: 'dashboard', irmas: ['vendometro'] },
     { principal: 'decisoes', irmas: [] },
-    { principal: 'tarefas', irmas: ['plano-acao'] },
+    { principal: 'tarefas', irmas: ['chamados', 'plano-acao'] },
     { principal: 'vendas', irmas: ['meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
     { principal: 'agente', irmas: ['agente-ml'] },
     { principal: 'promocoes', irmas: ['afiliados'] },
@@ -55,7 +55,7 @@
     { principal: 'fabrica', irmas: ['fotos', 'agente-fotos'] },
     { principal: 'estoque-margem', irmas: [] },
     { principal: 'atendimento', irmas: [] },
-    { principal: 'clientes', irmas: ['gestores', 'onboarding', 'retencao', 'rentabilidade', 'portal-admin'] },
+    { principal: 'clientes', irmas: ['dossie', 'gestores', 'onboarding', 'retencao', 'rentabilidade', 'portal-admin'] },
     { principal: 'relatorio-semanal', irmas: ['relatorios', 'timeline'] },
     { principal: 'financeiro', irmas: ['vendas-prejuizo', 'dre', 'conciliacao', 'financeiro-socios'] },
     { principal: 'leads', irmas: ['blog'] },
@@ -66,10 +66,10 @@
   // É só organização do menu: não muda permissão, e a busca ⌘K continua achando tudo.
   const CARGOS = {
     dono: { nome: 'Dono', testa: /\b(dono|dona|s[óo]ci[oa]|diretor|diretora|propriet[áa]ri[oa]|ceo)\b/i, telas: ['dashboard', 'central', 'decisoes', 'tarefas', 'vendas', 'agente', 'clientes', 'relatorio-semanal', 'financeiro', 'leads', 'sistema'] },
-    operacional: { nome: 'Gestor Operacional', testa: /operacional|opera[çc][õo]es|coordena/i, telas: ['central', 'decisoes', 'tarefas', 'dashboard', 'vendas', 'agente', 'estoque-margem', 'atendimento', 'clientes', 'relatorio-semanal', 'sistema'] },
+    operacional: { nome: 'Gestor Operacional', testa: /operacional|opera[çc][õo]es|coordena/i, telas: ['central', 'chamados', 'decisoes', 'tarefas', 'dashboard', 'vendas', 'agente', 'estoque-margem', 'atendimento', 'clientes', 'relatorio-semanal', 'sistema'] },
     criador: { nome: 'Criador de Anúncios', testa: /criador|cria[çc][ãa]o|an[úu]ncio|designer|cadastro/i, telas: ['tarefas', 'anuncios', 'fabrica', 'produtos', 'precos'] },
-    comercial: { nome: 'Comercial e CS', testa: /comercial|\bcs\b|sucesso|vendedor|relacionamento|atendimento/i, telas: ['clientes', 'relatorio-semanal', 'leads', 'tarefas', 'vendas', 'dashboard'] },
-    tecnico: { nome: 'Gestor Técnico', testa: /t[ée]cnic|gestora?\b|analista/i, telas: ['central', 'decisoes', 'tarefas', 'vendas', 'agente', 'promocoes', 'precos', 'anuncios', 'produtos', 'estoque-margem', 'atendimento', 'clientes'] },
+    comercial: { nome: 'Comercial e CS', testa: /comercial|\bcs\b|sucesso|vendedor|relacionamento|atendimento/i, telas: ['dossie', 'chamados', 'clientes', 'relatorio-semanal', 'leads', 'tarefas', 'vendas', 'dashboard'] },
+    tecnico: { nome: 'Gestor Técnico', testa: /t[ée]cnic|gestora?\b|analista/i, telas: ['central', 'chamados', 'decisoes', 'tarefas', 'vendas', 'agente', 'promocoes', 'precos', 'anuncios', 'produtos', 'estoque-margem', 'atendimento', 'clientes'] },
   };
   const CHAVE_COMPLETO = 'glr_menu_completo';
   const cargoDe = texto => Object.keys(CARGOS).find(k => CARGOS[k].testa.test(String(texto || ''))) || null;
@@ -87,7 +87,7 @@
     if (completo) return true;
     const f = familiaDe(p);
     if (!f) return true;
-    return f.principal === p && (!cargo || CARGOS[cargo].telas.includes(p));
+    return cargo ? CARGOS[cargo].telas.includes(p) : f.principal === p;
   }
   const paginaAtual = () => (location.hash.replace('#', '') || 'dashboard').split('?')[0];
   const grupoDe = p => (GRUPOS.find(g => g.paginas.includes(p)) || {}).id;
