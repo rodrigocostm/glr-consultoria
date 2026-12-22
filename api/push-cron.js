@@ -50,6 +50,12 @@ module.exports=async(req,res)=>{
   if(monitor.alterados.length)await db('push_event_state?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(monitor.alterados)});
   // produto que vendeu sem custo: apurado de hora em hora por api/_sem-custo.js
   const semCusto=await db('glr_sync_estado?marketplace=eq.sistema&conta_id=eq.sem_custo&recurso=eq.todas&select=eventos:cursor->eventos').then(r=>Array.isArray(r?.[0]?.eventos)?r[0].eventos:[]).catch(()=>[]);
+  // Fila Única (api/_fila-unica.js): enquanto ela roda, saldo e curva A sem estoque chegam agrupados nela,
+  // e a equipe recebe um aviso por dia. Se a fila parar, os avisos de sempre voltam sozinhos.
+  const filaAberta=await db('glr_fila_excecoes?status=eq.aberta&atualizada_em=gte.'+new Date(agora-10*3600e3).toISOString()+'&select=setor,topo&limit=1000').then(r=>Array.isArray(r)?r:[]).catch(()=>[]);
+  const cobertas=new Set(filaAberta.length?['saldo','curva_a']:[]),paraEquipe=l=>l.filter(e=>!cobertas.has(e.categoria));
+  const horaBRT=new Date(agora-3*3600e3).getUTCHours(),urgentes=filaAberta.filter(x=>x.topo).length;
+  if(filaAberta.length&&horaBRT>=8)monitor.eventos.push({chave:'fila:'+dia,categoria:'resumo_diario',somenteEquipe:true,contas:[],em:agora.toISOString(),titulo:'Fila de exceções',texto:`${filaAberta.length} exceções abertas, ${urgentes} urgentes. Abra a Central de operação.`});
   const clientesAtivos=(Array.isArray(clientes)?clientes:[]).filter(c=>clienteNosTotais(c));
   const retomada=inicioRetomada();
   let enviados=0,falhas=0;const autorizados=new Map();
@@ -65,14 +71,14 @@ module.exports=async(req,res)=>{
    const resumo=audience.resumoVendometro(pedidos,ads,resumoContas,agora,coberto);
    const especificos=audience.oscilacoes(ads,contas,agora);
    const resumoDia=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:resumoContas});
-   const listaPerfil=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&resumoContas.size?[resumo]:[]),...monitor.eventos,...semCusto,...(resumoDia?[resumoDia]:[])]:null;
+   const listaPerfil=perfil.tipo==='consultoria'?paraEquipe([...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&resumoContas.size?[resumo]:[]),...monitor.eventos,...semCusto,...(resumoDia?[resumoDia]:[])]):null;
    // Histórico é completo para o perfil; filtros e silêncio do push não ocultam avisos da central.
    const todas=audience.carteira(vinc,clientes);
    if(perfil.tipo==='portal')for(const [k,c]of todas)if(!perfil.contas.includes(c.id))todas.delete(k);
    const resumoTodas=perfil.tipo==='consultoria'?audience.carteira(vinc,clientesAtivos):todas;
    const coberturaInbox=[...resumoTodas.values()].every(c=>historicos.some(h=>h.marketplace===c.mkt&&String(h.conta_id)===c.id&&h.cursor?.historico_ate&&h.cursor.historico_ate<=Date.parse(dia+'T00:00:00-03:00')/1000-86400));
    const resumoInbox=audience.resumoVendometro(pedidos,ads,resumoTodas,agora,coberturaInbox),diaInbox=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:resumoTodas});
-   const listaInbox=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...audience.oscilacoes(ads,todas,agora),...(resumoInbox&&resumoTodas.size?[resumoInbox]:[]),...monitor.eventos,...semCusto,...(diaInbox?[diaInbox]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...semCusto,...(diaInbox?[diaInbox]:[])];
+   const listaInbox=perfil.tipo==='consultoria'?paraEquipe([...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...audience.oscilacoes(ads,todas,agora),...(resumoInbox&&resumoTodas.size?[resumoInbox]:[]),...monitor.eventos,...semCusto,...(diaInbox?[diaInbox]:[])]):[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'&&!e.somenteEquipe),...semCusto,...(diaInbox?[diaInbox]:[])];
    const inicioHistorico=leitores.find(l=>l.user_id===s.user_id)?.criado_em || s.criado_em;
    await inbox.registrar(s.user_id,perfil,listaInbox,inicioHistorico);
    const inscricao=Date.parse(s.criado_em);

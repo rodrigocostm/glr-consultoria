@@ -157,4 +157,19 @@ function montarCarteira({ clientes, gestores, metas, tetos, vinc, resumos, marge
     tot: { fat: soma(c => c.fat), proj: soma(c => c.proj), ads: soma(c => c.ads), lucro: out.length && out.every(c=>c.lucro!=null) ? Math.round(soma(c => c.lucro)*100)/100 : null, risco: out.filter(c => c.risco).length, n: out.length } };
 }
 
-module.exports = { montarCarteira, clienteDaTarefa, modoAdsShopee, contasDoCliente };
+// Resumo por loja dos canais sem agentes próprios (TikTok Shop, Amazon, Magalu, Shein), para o score.
+function sinaisDosCanais({ margens, resumos, situacao, hoje }) {
+  const canais = new Set(['tiktok', 'amazon', 'magalu', 'shein']), mapa = new Map();
+  const de = (mkt, id) => { const k = `${mktDe(mkt)}:${id}`; if (!mapa.has(k)) mapa.set(k, { marketplace: mktDe(mkt), conta_id: String(id), resumo: { pedidos: 0, perdidos: 0, fat7: 0, fatAnt: 0, bruto: 0, coberto: 0, lucro: 0, semCusto: 0 } }); return mapa.get(k).resumo; };
+  for (const m of margens || []) if (canais.has(mktDe(m.marketplace))) Object.assign(de(m.marketplace, m.conta_id), { bruto: num(m.bruto) || 0, coberto: num(m.coberto) || 0, lucro: num(m.lucro) || 0, semCusto: num(m.sem_custo) || 0 });
+  const ativa = (mkt, id) => canais.has(mktDe(mkt)) && mapa.has(`${mktDe(mkt)}:${id}`); // só lojas de cliente ativo
+  const a0 = isoMais(hoje, -7), b0 = isoMais(hoje, -14);
+  for (const r of resumos || []) if (ativa(r.marketplace, r.conta_id)) for (const [d, v] of Object.entries(r.dias || {})) {
+    const f = num(v?.faturamento) || 0, x = de(r.marketplace, r.conta_id);
+    if (d >= a0 && d < hoje) x.fat7 += f; else if (d >= b0 && d < a0) x.fatAnt += f;
+  }
+  for (const s of situacao || []) if (ativa(s.marketplace, s.conta_id) && s.situacao !== 'em_aberto') { const x = de(s.marketplace, s.conta_id); x.pedidos += Number(s.n); if (s.situacao !== 'valido') x.perdidos += Number(s.n); }
+  return [...mapa.values()];
+}
+
+module.exports = { montarCarteira, sinaisDosCanais, clienteDaTarefa, modoAdsShopee, contasDoCliente };

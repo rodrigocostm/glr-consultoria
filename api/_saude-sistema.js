@@ -12,6 +12,9 @@
 // Nada aqui altera marketplace, campanha ou preço.
 // ============================================================
 const MIN = 60000, H = 3600e3, BRT = 3 * H;
+// As linhas de antes disso vieram da agenda antiga, que se sobrescrevia e perdia rodadas:
+// não servem para dizer que uma rodada faltou.
+const INICIO_REGISTRO = '2026-12-22T04:15:00Z';
 
 // Quando cada rodada deveria acontecer (hora de Brasília) e quanto pode atrasar até virar problema.
 const horas = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
@@ -30,6 +33,7 @@ const AGENDA = [
   { rodada: 'saldo', nome: 'Saldo de ADS da Shopee', horas: horas(6, 23), tolera: 130 },
   { rodada: 'saude-api', nome: 'Conferência de pedidos', horas: horas(0, 23), tolera: 130 },
   { rodada: 'custos', nome: 'Produtos vendidos sem custo', horas: horas(0, 23), tolera: 130 },
+  { rodada: 'fila', nome: 'Fila Única de Exceções', horas: horas(6, 22), tolera: 130 },
   { rodada: 'perguntas', nome: 'Perguntas do Mercado Livre', horas: horas(8, 22), tolera: 130 },
 ];
 
@@ -139,7 +143,7 @@ async function monitorar(h, { agora = Date.now(), simular = false } = {}) {
   const [estado, conex, linhas, primeira, sync] = await Promise.all([
     ler('saude_sistema'), ler('conexoes'),
     h.sbSelect('glr_rodadas', `iniciada_em=gte.${new Date(agora - 8 * 24 * H).toISOString()}&rodada=neq.monitor&select=rodada,iniciada_em,terminada_em,status,erro&order=iniciada_em.desc&limit=1000`),
-    h.sbSelect('glr_rodadas', 'select=iniciada_em&order=iniciada_em.asc&limit=1'),
+    h.sbSelect('glr_rodadas', `iniciada_em=gte.${INICIO_REGISTRO}&select=iniciada_em&order=iniciada_em.asc&limit=1`),
     h.sbSelect('glr_sync_estado', 'recurso=eq.pedidos&select=ultimo_sucesso&order=ultimo_sucesso.desc.nullslast&limit=1'),
   ]);
   const ant = estado[0]?.cursor || {};

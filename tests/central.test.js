@@ -121,7 +121,7 @@ test('a tela esconde estimativa antiga, mantém cartão incompleto e explicita o
   let dados={versao:1,periodo:{de:'2026-12-01',ate:'2026-12-16'},clientes:[{...cliente,lucro:9999,mgPos:99.5}]};
   const query={select(){return this},eq(){return this},gte(){return this},order(){return this},limit(){return Promise.resolve({data:[]})},
     maybeSingle(){return Promise.resolve({data:{cursor:dados}})}};
-  const ctx={window,localStorage:{getItem:()=>null},document:{addEventListener(){},body:{contains:()=>true}},_sb:{from:()=>query},Router:{register(_,fn){ctx.rota=fn}}};
+  const ctx={window,GLRFila:{ligar(){},carregar:async()=>{},html:()=>''},localStorage:{getItem:()=>null},document:{addEventListener(){},body:{contains:()=>true}},_sb:{from:()=>query},Router:{register(_,fn){ctx.rota=fn}}};
   vm.runInNewContext(source,ctx);
   await ctx.rota({cliente:'14'},el);
   assert.doesNotMatch(el.innerHTML,/9.999|99,5|R\$ 10\.0 mil/);
