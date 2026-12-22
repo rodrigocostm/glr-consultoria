@@ -86,7 +86,7 @@ const Router = {
       'segundo-cerebro': 'Segundo Cérebro da operação',
       adviser: 'Adviser · Estratégia GLR',
       dashboard: 'Dashboard Executivo',
-      decisoes: 'Caixa de decisões', chamados: 'Chamados', dossie: 'Dossiê de reunião', 'minha-conta': 'Minha conta', 'meus-relatorios': 'Relatórios', central: 'Central de operação', oportunidades: 'Central de oportunidades', laboratorio: 'Laboratório de conversão', concorrencia: 'Radar de concorrência', fabrica: 'Fábrica de novos produtos',notificacoes:'Notificações',
+      decisoes: 'Caixa de decisões', chamados: 'Chamados', dossie: 'Dossiê de reunião', 'minha-conta': 'Minha conta', 'fabrica-lote': 'Fábrica de anúncios', 'enviar-produtos': 'Enviar produtos', 'meus-relatorios': 'Relatórios', central: 'Central de operação', oportunidades: 'Central de oportunidades', laboratorio: 'Laboratório de conversão', concorrencia: 'Radar de concorrência', fabrica: 'Fábrica de novos produtos',notificacoes:'Notificações',
       chat: 'Chat com os agentes',
       clientes: 'Gestão de Clientes',
       'cliente-perfil': 'Perfil do Cliente',

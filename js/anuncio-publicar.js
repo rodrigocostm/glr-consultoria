@@ -117,6 +117,24 @@
     return out;
   }
 
+  // ── Taxas por marketplace ─────────────────────────────────────
+  function shopeeFaixa(v) {
+    if (v < 8) return { c: 50, f: 0 };
+    if (v < 80) return { c: 20, f: 4 };
+    if (v < 100) return { c: 14, f: 16 };
+    if (v < 200) return { c: 14, f: 20 };
+    return { c: 14, f: 26 };
+  }
+  // ML: % e taxa fixa da API (última consulta para esse preço); sem ela, 12% (+ R$ 6,25 abaixo de R$ 79) estimado
+  function taxaCanal(mkt, preco, cn) {
+    if (!(preco > 0)) return { c: 0, f: 0, est: true };
+    if (mkt === 'shopee') { const x = shopeeFaixa(preco); return { c: x.c, f: x.f, est: false }; }
+    if (mkt === 'tiktok') return { c: 12, f: 5, est: false };
+    const api = cn.taxaApi && Math.abs(cn.taxaApi.preco - preco) < 0.01 ? cn.taxaApi : null;
+    if (api) return { c: api.c, f: api.f, est: false };
+    return { c: cn.taxaApi?.c ?? 12, f: preco < 79 ? 6.25 : 0, est: true };
+  }
+
   // Ficha técnica da categoria no canal: { req, opt, varAttrs, marcas?, marcaObrig? } com cada campo
   // { id, nome, obrig, tipo: lista|multi|numero|texto, opcoes:[{id,nome}], unidades, unidade }
   const FICHA = {
@@ -308,7 +326,7 @@
     return PUB[m](st, String(conta), { call: (a, p) => raiz.MarketplaceAPI.call(a, p), ...deps });
   }
 
-  const api = { MKTS, ficha, combos, fotosDoEixo, estoqueTotal, preenchido, nomeOpcao, valsML, valsShopee, valsTikTok, limiteTexto, excessosFicha, pendencias, publicar, _PUB: PUB };
+  const api = { MKTS, taxaCanal, ficha, combos, fotosDoEixo, estoqueTotal, preenchido, nomeOpcao, valsML, valsShopee, valsTikTok, limiteTexto, excessosFicha, pendencias, publicar, _PUB: PUB };
   raiz.GLRPublicar = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
