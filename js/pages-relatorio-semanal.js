@@ -5,7 +5,8 @@
 // (api/_relatorio.js → glr_sync_estado sistema / cliente:<id> / relatorio_semana):
 // faturamento, pedidos, ADS e TACOS por marketplace × semana anterior, o que os
 // agentes aplicaram e o resultado medido, e o que ficou pendente com o cliente.
-// Aqui você revisa, edita se quiser e copia para mandar — nada é enviado daqui.
+// Aqui você revisa, edita se quiser e copia para mandar. Quem tem
+// portal já recebe a versão automática lá (api/_portal-cliente.js).
 // ============================================================
 Router.register('relatorio-semanal', (params, el) => {
   const R$ = v => 'R$ ' + (parseFloat(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -87,7 +88,7 @@ Router.register('relatorio-semanal', (params, el) => {
   };
 
   el.innerHTML = `<div class="page">
-    <div class="ajuda">O resumo da semana passada de cada cliente, pronto para mandar: faturamento e ADS por marketplace contra a semana anterior, o que os agentes ajustaram e o resultado, e o que precisa do cliente (saldo de ADS, conexões). Revise, edite se quiser e copie — nada é enviado daqui.</div>
+    <div class="ajuda">O resumo da semana passada de cada cliente, pronto para mandar: faturamento e ADS por marketplace contra a semana anterior, o que os agentes ajustaram e o resultado, e o que precisa do cliente (saldo de ADS, conexões). Quem tem portal já recebe o resumo lá, com aviso, toda segunda. Para os demais, revise, edite se quiser e copie.</div>
     <div id="rs-root"></div>
   </div>
   <style>

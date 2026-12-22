@@ -11,10 +11,11 @@ Router.register('portal-admin', async (params, el) => {
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button onclick="window._portalAdminChatTodos()" title="Liga o Chat com IA em todos os acessos do portal (cada um só enxerga as próprias lojas)" style="background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border);border-radius:99px;padding:10px 16px;font-size:13px;font-weight:600;cursor:pointer;">Liberar chat IA para todos</button>
+        <button onclick="window._portalAdminLote()" title="Cria o acesso de vários clientes de uma vez" style="background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border);border-radius:99px;padding:10px 20px;font-size:13px;font-weight:600;cursor:pointer;">Criar em lote</button>
         <button onclick="window._portalAdminNovo()" style="background:var(--primary);color:#fff;border:none;border-radius:99px;padding:10px 20px;font-size:13px;font-weight:600;cursor:pointer;">+ Novo Acesso</button>
       </div>
     </div>
-    <div id="portal-admin-lista">Carregando...</div>
+    <div id="portal-admin-falta"></div><div id="portal-admin-lista">Carregando...</div>
   </div>`;
 
   await _renderPortalAdminLista();
@@ -51,6 +52,9 @@ async function _renderPortalAdminLista() {
   let configs;
   try { configs = await _lerConfigs(); }
   catch (e) { lista.innerHTML = `<div style="padding:20px;color:var(--red);">${String(e.message || e).replace(/</g, '&lt;')}</div>`; return; }
+
+  const falta = document.getElementById('portal-admin-falta'), semPortal = _portalSemAcesso(configs);
+  if (falta) falta.innerHTML = semPortal.length ? `<div style="background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:12px 16px;margin-bottom:14px;font-size:13px;color:var(--text-secondary);"><b style="color:var(--text-primary);">${semPortal.length} ${semPortal.length === 1 ? 'cliente ainda está' : 'clientes ainda estão'} sem portal.</b> Use "Criar em lote" e informe o e-mail de cada um.</div>` : '';
 
   if (!configs.length) {
     lista.innerHTML = `
@@ -393,4 +397,64 @@ window._portalAdminRemover = async function(id) {
   const configs = await _lerConfigs();
   await _salvarConfigs(configs.filter(c => c.id !== id));
   await _renderPortalAdminLista();
+};
+
+// ── Acesso em lote: um e-mail por cliente, senha sorteada e mensagem pronta para mandar ──
+// Só entra cliente ativo, com loja vinculada e sem acesso. Módulos pagos (chat e
+// atendimento com IA) nascem desligados. Nada é enviado daqui: quem manda é a equipe.
+function _portalSemAcesso(configs) {
+  let vinc = {}; try { vinc = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}') || {}; } catch (e) {}
+  const tem = new Set(configs.map(c => String(c.clienteId)));
+  return (GLR?.clientes || []).filter(c => !/inativ|cancel|encerr/i.test(String(c.status || '')) && !tem.has(String(c.id)))
+    .map(c => ({ id: String(c.id), nome: c.nome, contas: vinc[String(c.id)] || [] })).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+}
+// sem caracteres que se confundem (0/O, 1/l/I)
+function _portalSenha() {
+  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789', n = new Uint32Array(12); crypto.getRandomValues(n);
+  return [...n].map(x => abc[x % abc.length]).join('');
+}
+const _portalMensagem = r => `Olá! O portal da ${r.nome} está pronto. Nele você acompanha vendas, anúncios, relatórios e o que precisa da sua ajuda.\n\nEndereço: https://consultoriaglr.com.br\nE-mail: ${r.email}\nSenha: ${r.senha}`;
+window._portalAdminLote = async function () {
+  let configs; try { configs = await _lerConfigs(); } catch (e) { GLR.avisar(e.message, 'erro'); return; }
+  const lista = _portalSemAcesso(configs), prontos = lista.filter(c => c.contas.length), semLoja = lista.filter(c => !c.contas.length);
+  if (!lista.length) { GLR.avisar('Todos os clientes ativos já têm portal.', 'info'); return; }
+  document.getElementById('portal-lote')?.remove();
+  const esc = v => window.glrEsc ? window.glrEsc(v) : String(v ?? ''), d = document.createElement('div'); d.id = 'portal-lote';
+  d.innerHTML = `<div class="ct-gaveta-fundo" data-fechar></div><aside class="ct-gaveta" role="dialog" aria-modal="true" aria-label="Criar acessos em lote" style="color:var(--text-primary)">
+    <div class="ct-gaveta-topo"><div class="ct-gaveta-tit"><div><h2>Criar acessos em lote</h2><div class="ct-sub-c">Preencha o e-mail de quem vai receber. Linha vazia é ignorada.</div></div><button class="ct-fechar" data-fechar>Fechar</button></div></div>
+    <form class="ct-gaveta-corpo">${prontos.map(c => `<label class="pl-linha"><span><b>${esc(c.nome)}</b><small style="display:block;color:var(--text-muted)">${c.contas.length} ${c.contas.length === 1 ? 'loja' : 'lojas'}</small></span><input class="ct-busca" style="width:100%;box-sizing:border-box" type="email" data-cli="${esc(c.id)}" placeholder="cliente@empresa.com" autocomplete="off"></label>`).join('')}
+      ${semLoja.length ? `<small class="ct-sub">Sem loja vinculada, ficam para depois: ${esc(semLoja.map(c => c.nome).join(', '))}.</small>` : ''}
+      <div id="pl-msg" role="status" style="font-size:13px"></div><button class="btn btn-primary" type="submit">Criar acessos</button><div id="pl-res" style="display:flex;flex-direction:column;gap:10px"></div></form></aside>`;
+  d.addEventListener('click', async e => {
+    if (e.target.closest('[data-fechar]')) { const pend = d.dataset.senhas === '1' && !(await GLR.confirmar('As senhas só aparecem aqui. Você já copiou as mensagens?', { ok: 'Já copiei, fechar' })); if (!pend) d.remove(); return; }
+    const b = e.target.closest('[data-copia]'); if (b) { e.preventDefault(); try { await navigator.clipboard.writeText(b.dataset.copia); b.textContent = 'Copiada'; } catch (x) { GLR.avisar('O navegador não deixou copiar.', 'erro'); } }
+  });
+  d.querySelector('form').addEventListener('submit', async e => {
+    e.preventDefault(); if (_portalAdminSaving) return;
+    const msg = d.querySelector('#pl-msg'), bt = d.querySelector('[type=submit]'), pedidos = [...d.querySelectorAll('[data-cli]')].map(i => ({ id: i.dataset.cli, email: i.value.trim().toLowerCase() })).filter(x => x.email);
+    if (!pedidos.length) { msg.textContent = 'Preencha pelo menos um e-mail.'; return; }
+    const rep = pedidos.map(x => x.email).find((x, i, l) => l.indexOf(x) !== i); if (rep) { msg.textContent = `O e-mail ${rep} está repetido. Cada cliente precisa do seu.`; return; }
+    _portalAdminSaving = true; bt.disabled = true; const feitos = [], erros = [];
+    try {
+      const usados = new Set((await _lerConfigs()).map(c => String(c.email || '').toLowerCase())), novos = [];
+      for (const [n, x] of pedidos.entries()) {
+        const c = prontos.find(p => p.id === x.id); msg.textContent = `Criando ${n + 1} de ${pedidos.length}…`;
+        if (usados.has(x.email)) { erros.push(`${c.nome}: este e-mail já tem acesso`); continue; }
+        const senha = _portalSenha();
+        try { await _loginPortalServidor({ tipo: 'criar', email: x.email, senha }); } catch (err) { erros.push(`${c.nome}: ${err.message}`); continue; }
+        const contas = c.contas.map(ct => { const id = String(ct.external_id), mkt = window.BaseDados ? BaseDados.mktDe(ct.marketplace) : null; return { id, mkt, nome: String((GLR.nomeConta && GLR.nomeConta(mkt, id)) || id).replace(`${c.nome} · `, '') }; });
+        novos.push({ id: `portal_${Date.now()}_${n}`, email: x.email, clienteId: c.id, clienteNome: c.nome, contaIds: contas.map(k => k.id), contas, ativo: true, criadoEm: new Date().toISOString() });
+        feitos.push({ nome: c.nome, email: x.email, senha });
+      }
+      // lê a lista de novo na hora de gravar: outra pessoa pode ter mexido enquanto os logins eram criados
+      if (novos.length) await _salvarConfigs([...(await _lerConfigs()), ...novos]);
+      d.dataset.senhas = feitos.length ? '1' : '';
+      msg.textContent = `${feitos.length} ${feitos.length === 1 ? 'acesso criado' : 'acessos criados'}.${erros.length ? ` Não criei: ${erros.join('; ')}.` : ''}`;
+      d.querySelector('#pl-res').innerHTML = feitos.map(r => `<div class="ct-item"><div class="ct-item-top"><b>${esc(r.nome)}</b><button type="button" class="ct-bt pri" data-copia="${esc(_portalMensagem(r))}">Copiar mensagem</button></div><small class="ct-sub">${esc(r.email)} · senha ${esc(r.senha)}</small></div>`).join('');
+      d.querySelectorAll('[data-cli]').forEach(i => { if (feitos.some(f => f.email === i.value.trim().toLowerCase())) i.closest('label').remove(); });
+      await _renderPortalAdminLista();
+    } catch (err) { msg.textContent = 'Erro: ' + (err.message || err) + (feitos.length ? ' Os logins foram criados, mas o acesso não foi salvo. Tente de novo com os mesmos e-mails.' : ''); }
+    finally { _portalAdminSaving = false; bt.disabled = false; }
+  });
+  document.body.appendChild(d); d.querySelector('[data-cli]')?.focus();
 };

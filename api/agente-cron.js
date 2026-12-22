@@ -709,11 +709,16 @@ async function handler(req, res) {
   // ?rodada=fila — Fila Única de Exceções (api/_fila-unica.js), de hora em hora; &agora=1 já; &simular=1 não grava
   if (req.query?.rodada === 'fila') {
     try {
-      const fila = require('./_fila-unica'), ajud = { sbSelect, sbInsert, sbUpdate, sbUpsert, lerStorage }, simular = req.query?.simular === '1';
-      if (simular || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'fila', ...(await fila.rodar(ajud, { simular })) });
+      const ajud = { sbSelect, sbInsert, sbUpdate, sbUpsert, lerStorage }, simular = req.query?.simular === '1';
+      // junto vai a situação que o portal mostra a cada cliente; se ela falhar, a fila segue
+      const rodarFila = async (o = {}) => {
+        const portal = o.simular ? null : await require('./_portal-cliente').publicarStatus(ajud).catch(e => { rodadas.falhou('fila', e); return { erro: e.message }; });
+        return { ...(await require('./_fila-unica').rodar(ajud, o)), portal };
+      };
+      if (simular || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'fila', ...(await rodarFila({ simular })) });
       const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h-fila`;
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(fila.rodar(ajud).then(r => console.log('[fila]', JSON.stringify(r))).catch(e => rodadas.falhou('fila', e)));
+      waitUntil(rodarFila().then(r => console.log('[fila]', JSON.stringify(r))).catch(e => rodadas.falhou('fila', e)));
       return res.status(202).json({ ok: true, rodada: 'fila', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }

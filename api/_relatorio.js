@@ -9,11 +9,13 @@
 //   semana passada (segunda a domingo) × a anterior: faturamento, pedidos, ADS e
 //   TACOS por marketplace, o que os agentes aplicaram e o resultado medido, e o
 //   que ficou pendente. Texto pronto para você revisar e mandar ao cliente —
-//   nada é enviado. Grava em glr_sync_estado (sistema / cliente:<id> /
+//   e, para quem tem portal, publicado lá com aviso. Grava em glr_sync_estado (sistema / cliente:<id> /
 //   relatorio_semana); a tela Relatório semanal lê dali.
 // Tudo por regra, com os números da base sincronizada — nada é inventado.
 // Arquivo com "_" na frente: não vira rota na Vercel.
 // ============================================================
+
+const PC = require('./_portal-cliente');
 
 const MKT = m => { m = String(m || '').toLowerCase(); return m === 'shopee' ? 'shopee' : ['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : m === 'amazon' ? 'amazon' : ['tiktok', 'tiktok_shop', 'tiktokshop'].includes(m) ? 'tiktok' : m === 'magalu' ? 'magalu' : m === 'shein' ? 'shein' : null; };
 const NOME_MKT = { shopee: 'Shopee', ml: 'Mercado Livre', amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' };
@@ -113,11 +115,12 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
     sbSelect('glr_agente_log', `tipo=in.(decisao,alerta)&resultado=eq.executado&criado_em=gte.${encodeURIComponent(new Date(Date.parse(`${antIni}T03:00:00Z`)).toISOString())}&select=conta_id,titulo,dados,criado_em&order=criado_em.desc&limit=8000`).catch(() => []),
     lerStorage('glr_metas').then(x => x || {}).catch(() => ({})), lerStorage('glr_metas_mes').then(x => x || {}).catch(() => ({})),
   ]);
+  const acessos = await lerStorage('glr_portal_configs').then(x => Array.isArray(x) ? x : []).catch(() => []), portais = PC.contasPorCliente(acessos);
+  const comProjecao = cid => acessos.filter(p => p.ativo !== false && String(p.clienteId) === cid).every(p => p.projecao === true);
+  let noPortal = 0; const falhas = [];
   const naSemana = iso => { const d = new Date(Date.parse(iso) - 3 * 3600e3).toISOString().slice(0, 10); return d >= ini && d <= fim; };
-  const saida = [];
-  for (const c of clientes.filter(c => !filtroCliente || String(c.id) === String(filtroCliente))) {
-    const contas = (vinc[String(c.id)] || []).map(ct => ({ mkt: MKT(ct.marketplace), id: String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.param_to_use?.amazon_account_id || ct.param_to_use?.magalu_account_id || ct.param_to_use?.shein_supplier_id || ct.external_id), ext: String(ct.external_id || '') })).filter(x => x.mkt);
-    if (!contas.length) continue;
+  // o relatório de um conjunto de lojas do cliente; null quando não há venda nas duas semanas
+  const montar = (c, contas, comMeta = true) => {
     const ids = new Set(contas.flatMap(x => [x.id, x.ext]));
     // números por marketplace
     const porMkt = {}, diasCli = [];
@@ -129,7 +132,7 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
       m.fat += a.faturamento; m.ped += a.pedidos; m.ads += a.ads; m.fat0 += b.faturamento; m.ped0 += b.pedidos; m.ads0 += b.ads;
     }
     const tot = Object.values(porMkt).reduce((t, m) => { for (const k of Object.keys(m)) t[k] = (t[k] || 0) + m[k]; return t; }, {});
-    if (!tot.fat && !tot.fat0) continue; // cliente sem dados na base
+    if (!tot.fat && !tot.fat0) return null; // cliente sem dados na base
     // o que os agentes aplicaram na semana e o resultado medido
     const doCli = exec.filter(l => ids.has(String(l.conta_id)));
     const aplicadas = doCli.filter(l => naSemana(l.criado_em) && (l.dados?.acao || l.dados?.campaign_id || l.dados?.pausar != null));
@@ -143,7 +146,7 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
     L.push(`Olá! Segue o resumo da semana de ${dm(ini)} a ${dm(fim)} — ${c.nome || 'sua loja'}.`);
     L.push('');
     L.push(`Faturamento: ${R$(tot.fat)}${varTxt(tot.fat, tot.fat0) ? ` (${varTxt(tot.fat, tot.fat0)} vs semana anterior)` : ''} em ${tot.ped} pedido(s).`);
-    const proj = projecaoMes(diasCli, ontem), meta = proj ? metaDoMes(metasMes, metas, proj.mes, c.id) : null;
+    const proj = comMeta ? projecaoMes(diasCli, ontem) : null, meta = proj ? metaDoMes(metasMes, metas, proj.mes, c.id) : null;
     const lProj = linhaProjecao(proj, meta);
     if (lProj) L.push(lProj);
     if (tot.ads > 0) L.push(`Investimento em ADS: ${R$(tot.ads)} — TACOS ${pct(tot.fat > 0 ? tot.ads / tot.fat * 100 : null)}${tot.fat0 > 0 && tot.ads0 > 0 ? ` (semana anterior: ${pct(tot.ads0 / tot.fat0 * 100)})` : ''}.`);
@@ -155,7 +158,7 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
     }
     if (aplicadas.length || medidas.length) {
       L.push('');
-      L.push(`Otimizações: ${aplicadas.length} ajuste(s) nas campanhas de ADS nesta semana${medidas.length ? `; dos ajustes medidos (7 dias antes × 7 depois), ${melhorou} melhoraram${piorou ? ` e ${piorou} pioraram (já revisados)` : ''}` : ''}.`);
+      L.push(`Otimizações: ${aplicadas.length} ajuste(s) nas campanhas de ADS nesta semana${medidas.length ? `; dos ajustes medidos (7 dias antes × 7 depois), ${melhorou} melhoraram${piorou ? ` e ${piorou} pioraram` : ''}` : ''}.`);
     }
     const pend = [];
     for (const s of saldoRuim) pend.push(`saldo de ADS da Shopee ${s.nivel === 'zerado' ? 'zerado (anúncios parados)' : s.nivel === 'critico' ? `acabando (${R$(s.saldo)})` : `baixo (${R$(s.saldo)})`} — recarregar em Marketing → Anúncios Shopee`);
@@ -163,12 +166,26 @@ async function relatoriosSemanais({ sbSelect, sbUpsert, lerStorage }, filtroClie
     if (pend.length) { L.push(''); L.push('Precisamos da sua ajuda com:'); for (const p of pend) L.push(`• ${p}`); }
     L.push('');
     L.push('Qualquer dúvida, estamos à disposição!');
-    const cursor = { em: Date.now(), semana_de: ini, semana_ate: fim, cliente: { id: c.id, nome: c.nome || '' }, texto: L.join('\n'),
+    return { em: Date.now(), semana_de: ini, semana_ate: fim, cliente: { id: c.id, nome: c.nome || '' }, texto: L.join('\n'),
       numeros: { total: tot, porMkt, projecao: proj ? { ...proj, meta } : null, aplicadas: aplicadas.length, medidas: medidas.length, melhorou, piorou, pendencias: pend.length } };
+  };
+  const saida = [];
+  for (const c of clientes.filter(c => !filtroCliente || String(c.id) === String(filtroCliente))) {
+    const contas = (vinc[String(c.id)] || []).map(ct => ({ mkt: MKT(ct.marketplace), id: String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.param_to_use?.amazon_account_id || ct.param_to_use?.magalu_account_id || ct.param_to_use?.shein_supplier_id || ct.external_id), ext: String(ct.external_id || '') })).filter(x => x.mkt);
+    if (!contas.length) continue;
+    const cursor = montar(c, contas);
+    if (!cursor) continue;
     await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'relatorio_semana', ultima_tentativa: new Date().toISOString(), ultimo_sucesso: new Date().toISOString(), cursor }, 'marketplace,conta_id,recurso');
-    saida.push({ cliente: c.nome, fat: Math.round(tot.fat) });
+    // portal: o acesso que mostra só parte das lojas recebe só dessa parte, e a projeção com a meta só vai
+    // para quem tem o módulo Projeção liberado
+    const ids = portais.get(String(c.id));
+    if (ids) try {
+      const dele = contas.filter(ct => PC.visivel(ids, ct)), meta = comProjecao(String(c.id)), rel = dele.length === contas.length && meta ? cursor : dele.length ? montar(c, dele, meta) : null;
+      if (rel) { await PC.publicarRelatorio({ sbSelect, sbUpsert }, String(c.id), rel); noPortal++; }
+    } catch (e) { falhas.push(c.nome); console.error('[relatorio portal]', c.id, e.message); }
+    saida.push(c.nome);
   }
-  return { semana: `${ini} a ${fim}`, clientes: saida.length };
+  return { semana: `${ini} a ${fim}`, clientes: saida.length, no_portal: noPortal, ...(falhas.length ? { falhas_portal: falhas } : {}) };
 }
 
 module.exports = { resumoDaManha, relatoriosSemanais, projecaoMes, metaDoMes, linhaProjecao };
