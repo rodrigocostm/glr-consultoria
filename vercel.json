@@ -15,6 +15,10 @@
     {
       "path": "/api/score-cron",
       "schedule": "50 2 * * *"
+    },
+    {
+      "path": "/api/executor-cron",
+      "schedule": "10 * * * *"
     }
   ],
   "functions": {
@@ -62,6 +66,12 @@
       "maxDuration": 300
     },
     "api/preco-cron.js": {
+      "maxDuration": 300
+    },
+    "api/executor-cron.js": {
+      "maxDuration": 300
+    },
+    "api/executor.js": {
       "maxDuration": 300
     },
     "api/vendas-prejuizo.js": {

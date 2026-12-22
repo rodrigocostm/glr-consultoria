@@ -93,3 +93,13 @@ test('score dos canais novos: critérios próprios, sem mudar o de ML e Shopee',
   a.equal(S.deMetricas({ qualidade: 80, reputacao: 100, margem: 90 }).total, 8);
   a.equal(S.metricas({ mkt: 'ml', canal: x.resumo }).ritmo, null);
 });
+
+test('exceções dos agentes executores viram uma linha por cliente e voltam só com novidade', () => {
+  const carteira = { clientes: [{ id: '11', nome: 'Zion', g: 'Ana', gestorId: 7, contas: [{ id: '900', mp: 'shopee' }], fat: 50000, mg: 10, al: [] }] };
+  const acoes = [{ id: 5, cliente_id: '11', agente: 'financeiro', rotulo: '3 pedidos com repasse abaixo do normal', motivo: 'm', impacto: 120, payload: null }, { id: 6, cliente_id: '11', agente: 'preco', rotulo: 'Mesa', motivo: 'm', impacto: 300, payload: { k: 'preco' } }, { id: 7, cliente_id: '99', agente: 'preco', rotulo: 'fora', motivo: 'm' }];
+  const F = require('../api/_fila-unica'), [x] = F.montar({ carteira, acoes }).filter(i => i.tipo === 'executor');
+  a.deepEqual([x.chave, x.impacto, x.humano, x.setor, x.dados.acao_ids], ['executor:11', 420, false, 'tecnico', [6, 5]]);
+  const fechada = { chave: x.chave, status: 'resolvida', fechada_em: new Date().toISOString(), prioridade: x.prioridade, dados: x.dados };
+  a.equal(F.conciliar([x], [], [fechada]).novas.length, 0);
+  a.equal(F.conciliar([{ ...x, dados: { acao_ids: [6, 5, 8] } }], [], [fechada]).novas.length, 1);
+});

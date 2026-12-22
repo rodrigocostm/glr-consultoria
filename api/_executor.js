@@ -15,9 +15,12 @@
 //   4. o que é sempre da equipe: reclamação, mediação, devolução, reembolso,
 //      disputa e reputação — o agente nunca executa sozinho.
 // As regras da Zion (piloto em R$, _gestor-ia-comando) continuam valendo antes.
-// A política fica em glr_storage 'glr_executor'; a fila é o glr_agente_log
-// (origem 'executor'): simulado e segurado ficam lá, e o que pede aprovação
-// usa o mesmo formato das sugestões, então a Caixa de decisões aprova e executa.
+// A política de cada cliente fica na tabela glr_cliente_politica (api/_executor-politica.js),
+// a mesma dos agentes novos; quem não tem linha ativa lá segue o que estava em glr_storage
+// 'glr_executor', que também guarda o botão de emergência geral. ADS que já rodava
+// sozinho só muda de modo se a política disser (campo ads_atual).
+// O registro é o glr_agente_log (origem 'executor'): simulado e segurado ficam lá, e o que
+// pede aprovação usa o mesmo formato das sugestões, então a Caixa de decisões aprova e executa.
 // ============================================================
 const CHAVE = 'glr_executor';
 const MODOS = ['atual', 'simulacao', 'real'];
@@ -35,13 +38,20 @@ const num = v => (typeof v === 'number' || (typeof v === 'string' && v.trim())) 
 const brl = v => 'R$ ' + Number(v).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = v => String(Math.round(v * 10) / 10).replace('.', ',') + '%';
 
-function politicaCliente(doc, cli) {
+// linha = glr_cliente_politica do cliente; frente = 'ads' usa o modo próprio do ADS atual
+function politicaCliente(doc, cli, linha = null, frente = null) {
   const p = doc?.padrao || {}, c = (doc?.clientes || {})[String(cli)] || {};
   const modo = MODOS.includes(c.modo) ? c.modo : MODOS.includes(p.modo) ? p.modo : 'atual';
   const frentes = Object.fromEntries(FRENTES.map(f => [f, (c.frentes || {})[f] ?? (p.frentes || {})[f] ?? true]));
   const limites = { ...LIMITES };
   for (const k of Object.keys(LIMITES)) { const v = num((c.limites || {})[k]) ?? num((p.limites || {})[k]); if (v != null) limites[k] = v; }
-  return { modo, kill: !!c.kill, frentes, limites, global_kill: !!doc?.global?.kill };
+  const base = { modo, kill: !!c.kill || !!linha?.kill_switch, frentes, limites, global_kill: !!doc?.global?.kill };
+  if (!linha?.ativo) return base;
+  if (frente === 'ads') return { ...base, modo: linha.ads_atual === 'simulacao' ? 'simulacao' : 'atual' };
+  const tem = a => (linha.agentes || []).includes(a);
+  return { ...base, modo: linha.dry_run === false ? 'real' : 'simulacao',
+    frentes: { ...frentes, preco: tem('preco'), promocoes: tem('promocao'), atendimento: tem('prevenda'), anuncios: tem('anuncio') },
+    limites: { ...limites, preco_variacao_max_pct: num(linha.variacao_preco_max_pct) ?? limites.preco_variacao_max_pct, margem_minima_pct: num(linha.margem_minima_pct) ?? limites.margem_minima_pct } };
 }
 
 // Decide uma escrita. Devolve { ok, estado, codigo, motivo }:
@@ -96,7 +106,15 @@ function dadosSugestao(input) {
 
 // Portão para os agentes. base = portão anterior (regras da Zion); deps leem a base.
 function criarPortao({ sbSelect, sbInsert, base = null, agora = () => Date.now() }) {
-  let cacheDoc = null, cacheVinc = null;
+  let cacheDoc = null, cacheVinc = null, cachePol = null;
+  // Sem conseguir ler a política (duas tentativas), nada é escrito: é ela que guarda o botão de emergência.
+  const lerLinha = async cli => {
+    if (!cachePol || agora() - cachePol.em > 60e3) {
+      const ler = () => require('./_executor-politica').ler(sbSelect);
+      cachePol = { em: agora(), v: new Map((await ler().catch(ler)).map(p => [String(p.cliente_id), p])) };
+    }
+    return cachePol.v.get(String(cli)) || null;
+  };
   const lerDoc = async () => {
     if (!cacheDoc || agora() - cacheDoc.em > 60e3) cacheDoc = { em: agora(), v: (await sbSelect('glr_storage', `chave=eq.${CHAVE}&select=dados`).catch(() => []))[0]?.dados || null };
     return cacheDoc.v;
@@ -115,8 +133,12 @@ function criarPortao({ sbSelect, sbInsert, base = null, agora = () => Date.now()
     const anterior = base ? await base(input) : { ok: true };
     if (!anterior.ok) return anterior; // a regra mais estrita vence
     const doc = await lerDoc(), cli = await clienteDa(input.conta);
-    if (!doc || !cli) return anterior; // sem política gravada ou conta sem cliente: nada muda
-    const pol = politicaCliente(doc, cli.cli), d = decidir(pol, input);
+    if (!cli) return anterior; // conta sem cliente: nada muda
+    let linha;
+    try { linha = await lerLinha(cli.cli); }
+    catch (_) { cachePol = null; return { ok: false, piloto: anterior.piloto, executor: 'bloqueado', codigo: 'politica_indisponivel', motivo: 'Não consegui ler a política do cliente: por segurança, nada foi alterado.' }; }
+    if (!doc && !linha) return anterior; // sem política gravada: nada muda
+    const pol = politicaCliente(doc, cli.cli, linha, FRENTE_DA_ACAO[input.acao]), d = decidir(pol, input);
     if (d.estado === 'legado' || d.estado === 'executar') return { ...anterior, ok: true, executor: d.estado, motivo: d.estado === 'executar' ? d.motivo : anterior.motivo };
     if (!input.simular) {
       const chave = ['executor', input.conta, input.acao, input.alvo ?? '-', input.para ?? '-', d.codigo].join(':');

@@ -1043,7 +1043,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
       };
       const travas = Object.fromEntries(C.map(x => [String(x.id), { aprendendo: x.aprendendo, recente: x.recente, acos_dobro: !!(meta && x.acos != null && x.acos > meta * 2) }]));
       travas._criouSemana = logs.some(l => String(l.dados?.chave || '').startsWith('cc:') && Date.now() - Date.parse(l.criado_em) < 7 * 864e5);
-      planoIA = await especialista.planejar({ Anthropic: h.Anthropic, anthropicKey: h.anthropicKey, hoje: hojeIso, dossie, candidatos, travas });
+      planoIA = await especialista.planejar({ Anthropic: h.Anthropic, anthropicKey: h.anthropicKey, hoje: hojeIso, dossie, candidatos, travas, contaId: cfg.conta_id });
       if (opc.simular && planoIA && !planoIA.erro) return { conta_id: contaId, marketplace: 'ml', simulacao: true, candidatos: candidatos.map(c => ({ id: c.id, titulo: c.titulo })), plano: planoIA };
     }
     if (planoIA && !planoIA.erro) {
@@ -1096,7 +1096,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
           acos_30d_painel: x.acos30 != null ? r1(x.acos30) : null, tacos_campanha_30d: x.tacos30 != null ? r1(x.tacos30) : null, idade_dias: Number.isFinite(x.idadeDias) ? Math.floor(x.idadeDias) : null, alterada_ha_dias: Number.isFinite(x.mudouHa) ? Math.floor(x.mudouHa) : null, em_aprendizado: x.aprendendo, alterada_recente: x.recente,
           impressoes: x.share ? { ganha_pct: Math.round(x.share.ganha * 100), topo_pct: Math.round(x.share.topo * 100), perdida_orcamento_pct: Math.round(x.share.orcamento * 100), perdida_classificacao_pct: Math.round(x.share.classificacao * 100), acos_referencia_categoria: x.share.benchmark } : null })),
       };
-      revisao = await especialista.revisar({ Anthropic: h.Anthropic, anthropicKey: h.anthropicKey, conta, candidatos });
+      revisao = await especialista.revisar({ Anthropic: h.Anthropic, anthropicKey: h.anthropicKey, conta, candidatos, contaId: cfg.conta_id });
       // simulação (?simular=1): mostra o pacote que o especialista montaria, sem criar nada na Caixa
       if (opc.simular) return { conta_id: contaId, marketplace: 'ml', simulacao: true, candidatos: candidatos.map(c => ({ id: c.id, titulo: c.titulo, explicacao: String(c.explicacao).slice(0, 400) })), revisao };
       const porId = new Map(candidatos.map(c => [c.id, c])), usadas = new Set();

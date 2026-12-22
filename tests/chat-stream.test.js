@@ -17,10 +17,6 @@ function parserDe(arquivo) {
   return contexto.module.exports.consumirSSE;
 }
 
-test('o chat e o escritório leem o mesmo formato de SSE', () => {
-  assert.equal(bloco('js/pages-chat.js'), bloco('js/pages-escritorio.js'));
-});
-
 test('eventos SSE do servidor são lidos na ordem, com pulso e corte no meio', () => {
   const { eventoSSE } = require('../api/chat-central').interno;
   const consumirSSE = parserDe('js/pages-chat.js');
@@ -43,7 +39,7 @@ test('eventos SSE do servidor são lidos na ordem, com pulso e corte no meio', (
 
 test('texto_limpar chega como evento próprio', () => {
   const { eventoSSE } = require('../api/chat-central').interno;
-  const consumirSSE = parserDe('js/pages-escritorio.js');
+  const consumirSSE = parserDe('js/pages-chat.js');
   const vistos = [];
   consumirSSE(eventoSSE('texto_limpar', {}) + eventoSSE('erro', { error: 'falhou' }), (ev, data) => vistos.push([ev, data]));
   assert.equal(JSON.stringify(vistos), JSON.stringify([['texto_limpar', {}], ['erro', { error: 'falhou' }]]));

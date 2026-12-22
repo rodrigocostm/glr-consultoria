@@ -38,14 +38,13 @@
     }
   </style>
   <link rel="stylesheet" href="css/segundo-cerebro.css?v=1">
-  <link rel="stylesheet" href="css/office-scene.css?v=1">
   <link rel="stylesheet" href="/css/brand.css?v=20261203-privacidade">
   <link rel="stylesheet" href="css/portal-mobile.css?v=1">
   <link rel="stylesheet" href="css/sistema-equipe.css?v=1">
   <link rel="stylesheet" href="css/tim-central.css?v=mobile3-2-nucleo">
   <link rel="stylesheet" href="css/tim-palco.css?v=6-chat-legivel">
   <link rel="stylesheet" href="css/painel-ia-tim.css?v=3-central">
-  <link rel="stylesheet" href="css/central.css?v=20261222-lote">
+  <link rel="stylesheet" href="css/central.css?v=20261222-b4">
   <meta name="theme-color" content="#0B1F3B">
 </head>
 <body class="glr-app">
@@ -133,6 +132,10 @@
       <button class="nav-item" data-page="agente" onclick="Router.navigate('agente')">
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/><line x1="16" y1="16" x2="16" y2="16"/></svg>
         ADS Shopee
+      </button>
+      <button class="nav-item" data-page="painel-agentes" onclick="Router.navigate('painel-agentes')">
+        <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+        Painel dos agentes
       </button>
       <button class="nav-item" data-page="agente-ml" onclick="Router.navigate('agente-ml')">
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2"/><circle cx="12" cy="7" r="4"/><path d="M17 3l2 2 3-3"/></svg>
@@ -403,7 +406,7 @@
 <script src="js/data.js?v=8-com1-ctx5-casa-totais1-inativos2-ticket1-tarefa1-b1"></script>
 <script src="js/metas-mes.js?v=1"></script>
 <script src="js/mkt-icones.js?v=5"></script>
-<script src="js/supabase-init.js?v=20261219-iphone-grava"></script>
+<script src="js/supabase-init.js?v=20261222-b4"></script>
 <script src="js/push-notifications.js?v=20261222-rel"></script>
 <script src="js/contas-inativas.js?v=1"></script>
 <script src="js/status-pedido.js?v=1-st2"></script>
@@ -554,8 +557,8 @@
   }
   atualizarBadges();
 </script>
-<script src="js/router.js?v=20261222-lote"></script>
-<script src="js/nav.js?v=20261222-lote"></script>
+<script src="js/router.js?v=20261222-b4"></script>
+<script src="js/nav.js?v=20261222-b4"></script>
 <script src="js/ui.js?v=9-tabela-cartao"></script>
 <script src="js/dash-clientes.js?v=tend-proj-2-foco1-est-totais1-inativos2"></script>
 <script src="js/tim-revisao.js?v=1"></script>
@@ -599,8 +602,6 @@
 <script src="js/pages-vendometro.js?v=25-incremental1"></script>
 <script src="js/letreiro.js?v=1"></script>
 <script src="js/pages-funil.js?v=20261203-cliente-obrigatorio"></script>
-<script src="js/office-scene.js?v=1"></script>
-<script src="js/pages-escritorio.js?v=office-2"></script>
 <script src="js/pages-conhecimento.js?v=1-painel"></script>
 <script src="js/pages-adviser.js?v=receita-mensal-2"></script>
 <script src="js/pages-rastreamento.js?v=20-ctx2-av2-ctx5-ctx5c-glr-cid"></script>
@@ -644,9 +645,10 @@
 <script src="js/growth-acoes.js?v=1"></script>
 <script src="js/pages-decisoes.js?v=20261125-complete-av2-est-growth1-conc-orq"></script>
 <script src="js/chamados.js?v=1"></script>
-<script src="js/fila-unica.js?v=2"></script>
+<script src="js/fila-unica.js?v=20261222-b4"></script>
 <script src="js/pages-dossie.js?v=1"></script>
-<script src="js/pages-central.js?v=20261222-b3"></script>
+<script src="js/pages-central.js?v=20261222-b4"></script>
+<script src="js/pages-agentes.js?v=20261222-b4"></script>
 <script src="js/impacto.js?v=1"></script>
 <script src="js/pages-oportunidades.js?v=3-imp"></script>
 <script src="js/lab-conversao.js?v=1"></script>
@@ -676,7 +678,7 @@
 <script src="js/pages-agente-fotos.js?v=1-av2-est"></script>
 <script src="js/pages-anuncios-novos.js?v=2-un"></script>
 <script src="js/telas-unidas.js?v=2-b1"></script>
-<script src="js/painel-ia.js?v=so-em-hoje-central"></script>
+<script src="js/painel-ia.js?v=20261222-b4"></script>
 <script>
   // ---- App Init ----
   document.addEventListener('DOMContentLoaded', () => {
