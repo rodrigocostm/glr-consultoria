@@ -150,6 +150,15 @@ async function sbUpdate(table, qs, patch) {
 
 // Upsert por (data,conta_id) — se o cron rodar 2x no mesmo dia (reteste manual,
 // retry), atualiza o relatório existente em vez de quebrar com 409.
+// Coleção compartilhada com a equipe: grava só as linhas mudadas (supabase-base-relacional.sql)
+async function gravarLinhas(chave, mudancas) {
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/glr_gravar_linhas`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` },
+    body: JSON.stringify({ p_chave: chave, p_mudancas: mudancas }),
+  });
+  if (!r.ok) throw new Error(`Não gravei ${chave}: HTTP ${r.status} ${await r.text().catch(() => '')}`);
+}
+
 async function sbUpsert(table, row, onConflict) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${table}?on_conflict=${onConflict}`, {
     method: 'POST',
@@ -867,13 +876,13 @@ async function handler(req, res) {
       if (req.query?.agora !== '1' && !(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
       await limparDecisoes().catch(e => console.error('[limpeza]', e)); // o número de pendências do resumo já sai limpo
       // tarefas automáticas dos gestores (queda de vendas e ADS acima da meta, api/_tarefas-auto.js)
-      waitUntil(require('./_tarefas-auto').gerar({ sbSelect, sbUpsert, lerStorage }).then(r => console.log('[tarefas-auto]', JSON.stringify(r))).catch(e => rodadas.falhou('tarefas-auto', e)));
+      waitUntil(require('./_tarefas-auto').gerar({ sbSelect, gravarLinhas, lerStorage }).then(r => console.log('[tarefas-auto]', JSON.stringify(r))).catch(e => rodadas.falhou('tarefas-auto', e)));
       return res.status(200).json({ ok: true, rodada: 'resumo', ...(await relatorio.resumoDaManha({ sbSelect })) });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
   // ?rodada=tarefas — tarefas automáticas dos gestores; roda sozinha com o resumo das 08:00. &simular=1 só lista
   if (req.query?.rodada === 'tarefas') {
-    try { return res.status(200).json({ ok: true, rodada: 'tarefas', ...(await require('./_tarefas-auto').gerar({ sbSelect, sbUpsert, lerStorage }, req.query?.simular === '1')) }); }
+    try { return res.status(200).json({ ok: true, rodada: 'tarefas', ...(await require('./_tarefas-auto').gerar({ sbSelect, gravarLinhas, lerStorage }, req.query?.simular === '1')) }); }
     catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
   // ?rodada=relatorio — relatório semanal por cliente (segunda 08:00); &cliente_id=X gera só o dele ("Gerar agora" na tela)

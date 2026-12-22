@@ -189,104 +189,81 @@ async function _tentarGravar1(key, fn) {
   return false;
 }
 
-// ── Listas compartilhadas por vários analistas: gravação ITEM A ITEM ──
-// Antes, cada navegador subia a lista INTEIRA e sobrescrevia a do banco: quem
-// estava com a cópia velha (aba aberta de um dia pro outro, notebook dormindo)
-// apagava as ações registradas pelos outros. Agora: lê a lista atual do banco,
-// aplica só o que mudou NESTE navegador (novos, editados e excluídos, pelo id)
-// e grava o resultado. Uma gravação por vez por chave.
-const CHAVES_POR_ITEM = ['glr_acoes', 'glr_tarefas', 'glr_produtos'];
+// ── Dados compartilhados pela equipe: gravação LINHA A LINHA no banco ──
+// Cada navegador já subiu a lista inteira (quem tinha a cópia velha apagava o que os outros lançaram) e depois
+// passou a ler, juntar e regravar (entre a leitura e a gravação, a mudança do colega ainda se perdia).
+// Agora manda SÓ o que mudou aqui, e o banco aplica com a linha travada (glr_gravar_linhas, em
+// supabase-base-relacional.sql): duas pessoas salvando ao mesmo tempo não se atropelam. Uma gravação por vez por chave.
+const CHAVES_POR_ITEM = ['glr_acoes', 'glr_tarefas', 'glr_produtos', 'glr_gestores']; // listas: pelo id do item
+const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custo_historico', 'glr_vendas_custos', 'glr_ncm_catalogo', 'glr_sem_custo_venda',
+  'glr_metas', 'glr_metas_tacos', 'glr_metas_pedidos', 'glr_metas_mes', 'glr_metas_data_combinada', 'glr_aliquotas', 'glr_comissao_contas',
+  'glr_contratos', 'glr_contas_inativas', 'glr_mc_vinculos', 'glr_produtos_cfg', 'glr_margem_minima', 'glr_plano_status']; // mapas: pela chave
+const CHAVES_POR_SUBCHAVE = ['glr_metas_mes', 'glr_metas_data_combinada']; // { mês ou dia: { cliente ou loja: valor } }: pelo valor de dentro
 const _baseSync = {};   // chave → última versão do banco que este navegador conhece
 const _filaSync = {};   // chave → promessa da gravação em andamento
 // chave → nº da última alteração feita NESTE navegador. A gravação que termina só devolve a versão do
 // banco para a tela se ninguém alterou nada depois dela: senão apagava a variação digitada em seguida
 // (custos de variação lançados um atrás do outro sumiam, 01/12/2026).
 const _seqSync = {};
+const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
+const _igualJson = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// O que mudou NESTE navegador numa lista. "Mudou" = diferente do que esta aba tinha antes desta gravação, não
+// do banco: aba com cópia atrasada não regrava item antigo nem apaga o que não conhecia (01/12/2026: 213 produtos).
+function _mudancasLista(local, anterior, base) {
+  const idDe = x => (x && x.id != null) ? String(x.id) : null;
+  const mapa = arr => new Map((Array.isArray(arr) ? arr : []).filter(idDe).map(x => [idDe(x), x]));
+  const temAnterior = Array.isArray(anterior), mA = mapa(anterior), mB = mapa(base), mL = mapa(local), mudancas = [];
+  for (const [id, dados] of mL) {
+    if (!temAnterior) { if (!mB.has(id)) mudancas.push({ id, dados, novo: true }); continue; } // sem cópia anterior: só acrescenta
+    if (!mA.has(id)) mudancas.push({ id, dados, ...(mB.has(id) ? { existente: true } : {}) }); // não ressuscita o que outro apagou
+    else if (!_igualJson(mA.get(id), dados)) mudancas.push({ id, dados });
+  }
+  const antigos = new Set((temAnterior ? anterior : []).filter(x => !idDe(x)).map(x => JSON.stringify(x)));
+  return { mudancas, remover: [...mB.keys()].filter(id => mA.has(id) && !mL.has(id)), soltos: local.filter(x => !idDe(x) && !antigos.has(JSON.stringify(x))) };
+}
+// O mesmo para um mapa { chave: valor }. porDentro: compara o valor de dentro (meta de um cliente num mês).
+function _mudancasMapa(local, anterior, base, porDentro) {
+  const temAnterior = _ehMapa(anterior), ant = temAnterior ? anterior : {}, mudancas = [];
+  for (const [id, dados] of Object.entries(local)) {
+    if (!temAnterior) { mudancas.push({ id, dados, novo: true }); continue; }
+    if (id in ant && _igualJson(ant[id], dados)) continue;
+    if (!porDentro || !_ehMapa(dados)) { mudancas.push({ id, dados }); continue; }
+    const antes = _ehMapa(ant[id]) ? ant[id] : {};
+    for (const [sub, v] of Object.entries(dados)) if (!(sub in antes) || !_igualJson(antes[sub], v)) mudancas.push({ id, sub, dados: v });
+    for (const sub of Object.keys(antes)) if (!(sub in dados)) mudancas.push({ id, sub, tirar: true });
+  }
+  return { mudancas, remover: Object.keys(base || {}).filter(k => k in ant && !(k in local)), soltos: [] };
+}
+function _enviarLinhas(key, seq, calcular) {
+  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(() => {
+    const m = calcular();
+    return _tentarGravar(key, async () => {
+      const { data, error } = await _sb.rpc('glr_gravar_linhas', { p_chave: key, p_mudancas: m.mudancas, p_remover: m.remover, p_soltos: m.soltos });
+      if (error) return { error };
+      if (!data || typeof data !== 'object') return { error: new Error('O banco não devolveu a coleção gravada.') };
+      _baseSync[key] = data; // como ficou no banco, já com o que os colegas salvaram
+      if (_seqSync[key] === seq) _guardarLocal(key, JSON.stringify(data)); // alteração mais nova ainda na fila: ela grava e devolve
+      if (CHAVES_POR_ITEM.includes(key) && typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
+      return {};
+    });
+  }).catch(e => console.warn('[Supabase] Erro ao gravar', key, e.message));
+  return _filaSync[key];
+}
 function _salvarMesclando(key, local, anterior) {
-  const meuSeq = _seqSync[key] = (_seqSync[key] || 0) + 1;
+  const seq = _seqSync[key] = (_seqSync[key] || 0) + 1;
   if (key === 'glr_acoes' && window.glrSalvarAcoes) {
     const base = new Map((_baseSync[key] || []).map(x => [String(x.id), x]));
     const changed = local.filter(x => !base.has(String(x.id)) || JSON.stringify(base.get(String(x.id))) !== JSON.stringify(x));
     if (!changed.length) return Promise.resolve();
     return window.glrSalvarAcoes(changed).catch(e => console.warn('[Relatórios] Lançamentos pendentes:', e.message));
   }
-  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(() => _tentarGravar(key, async () => {
-    const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', key).maybeSingle();
-    if (error) return { error };
-    const remoto = Array.isArray(data?.dados) ? data.dados : [];
-    const base = Array.isArray(_baseSync[key]) ? _baseSync[key] : null;
-    const idDe = x => (x && x.id != null) ? String(x.id) : null;
-    const mapa = arr => new Map(arr.filter(idDe).map(x => [idDe(x), x]));
-    const mB = mapa(base || []), mL = mapa(local), resultado = mapa(remoto);
-    // Excluídos neste navegador: só o que ESTE navegador tinha (cópia local anterior) e tirou agora.
-    // Antes comparava com a última versão do banco: cópia local atrasada (falta de espaço, aba antiga)
-    // não tinha os produtos novos dos outros gestores e o sistema os apagava (01/12/2026: 213 produtos).
-    const mA = mapa(Array.isArray(anterior) ? anterior : []);
-    const excluidosAqui = [];
-    if (base) for (const id of mB.keys()) if (mA.has(id) && !mL.has(id)) { resultado.delete(id); excluidosAqui.push(id); }
-    // Produto excluído de propósito: registra antes de gravar (o banco só aceita tirar produto que está nessa lista)
-    if (key === 'glr_produtos' && excluidosAqui.length) {
-      const { data: ex } = await _sb.from('glr_storage').select('dados').eq('chave', 'glr_produtos_excluidos').maybeSingle();
-      const lista = Array.isArray(ex?.dados) ? ex.dados : [];
-      const agora = new Date().toISOString();
-      const { error: e0 } = await _sb.from('glr_storage').upsert({ chave: 'glr_produtos_excluidos', dados: [...lista, ...excluidosAqui.map(id => ({ id, em: agora }))].slice(-5000), atualizado_em: agora }, { onConflict: 'chave' });
-      if (e0) return { error: e0 };
-    }
-    // Novos ou editados neste navegador (item igual à versão conhecida não reescreve —
-    // assim não ressuscita o que outra pessoa excluiu)
-    // Editado AQUI = diferente do que esta aba tinha antes desta gravação (não do banco): aba com cópia
-    // atrasada não regrava produto antigo por cima do custo que outro gestor acabou de lançar.
-    const temAnterior = Array.isArray(anterior);
-    for (const [id, item] of mL) {
-      if (!temAnterior) { if (!resultado.has(id) && !mB.has(id)) resultado.set(id, item); continue; } // sem cópia anterior: só acrescenta novos
-      const antes = mA.get(id);
-      if (!antes) { if (!(mB.has(id) && !resultado.has(id))) resultado.set(id, item); continue; } // novo aqui (não ressuscita o que outro apagou)
-      if (JSON.stringify(antes) !== JSON.stringify(item)) resultado.set(id, item);
-    }
-    // Itens sem id (formato antigo): mantém os do banco e acrescenta os novos daqui
-    const semIdR = remoto.filter(x => !idDe(x)), vistos = new Set(semIdR.map(x => JSON.stringify(x)));
-    const final = [...resultado.values(), ...semIdR, ...local.filter(x => !idDe(x) && !vistos.has(JSON.stringify(x)))];
-    const { data: gravado, error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' }).select('dados').maybeSingle();
-    if (e2) return { error: e2 };
-    // o banco pode manter a versão mais nova de algum produto (proteção contra cópia antiga): fica com a dele
-    const salvo = Array.isArray(gravado?.dados) ? gravado.dados : final;
-    _baseSync[key] = salvo;
-    if (_seqSync[key] === meuSeq) _guardarLocal(key, JSON.stringify(salvo)); // alteração mais nova ainda na fila: ela grava e devolve
-    if (typeof carregarDadosSalvos === 'function') carregarDadosSalvos();
-    return {};
-  })).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
-  return _filaSync[key];
+  return _enviarLinhas(key, seq, () => _mudancasLista(local, anterior, _baseSync[key]));
 }
-
-// ── Mapas compartilhados (custo por anúncio, NCM): gravação CHAVE A CHAVE ──
-// O catálogo de custos era salvo inteiro: com dois gestores lançando custo ao mesmo tempo, o
-// último a salvar subia a cópia dele e apagava o que o outro acabou de lançar (dez/2026: 432
-// custos de anúncio sumiram em uma semana). Agora: lê o mapa atual do banco, aplica só as chaves
-// que mudaram NESTE navegador (novas, alteradas, apagadas) e grava o resultado.
-const CHAVES_POR_CHAVE = ['glr_vendas_custo_catalogo', 'glr_vendas_custo_historico', 'glr_vendas_custos', 'glr_ncm_catalogo', 'glr_sem_custo_venda'];
-const _ehMapa = v => v && typeof v === 'object' && !Array.isArray(v);
 function _salvarMapaMesclando(key, local, anterior) {
-  const meuSeq = _seqSync[key] = (_seqSync[key] || 0) + 1;
-  const base = _ehMapa(_baseSync[key]) ? _baseSync[key] : null;
-  _filaSync[key] = (_filaSync[key] || Promise.resolve()).then(() => _tentarGravar(key, async () => {
-    const { data, error } = await _sb.from('glr_storage').select('dados').eq('chave', key).maybeSingle();
-    if (error) return { error };
-    const remoto = _ehMapa(data?.dados) ? data.dados : {};
-    const final = { ...remoto };
-    const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-    const ant = _ehMapa(anterior) ? anterior : {};
-    if (base) for (const k of Object.keys(base)) if ((k in ant) && !(k in local)) delete final[k]; // apagadas AQUI (estavam na cópia local e saíram)
-    for (const [k, v] of Object.entries(local)) {
-      if (!_ehMapa(anterior)) { if (!(k in remoto)) final[k] = v; continue; } // sem cópia anterior: só acrescenta, não sobrescreve
-      if (!(k in ant) || !igual(ant[k], v)) final[k] = v;      // novas/alteradas AQUI (comparado com a cópia desta aba)
-    }
-    const { error: e2 } = await _sb.from('glr_storage').upsert({ chave: key, dados: final, atualizado_em: new Date().toISOString() }, { onConflict: 'chave' });
-    if (e2) return { error: e2 };
-    _baseSync[key] = final;
-    if (_seqSync[key] === meuSeq) _guardarLocal(key, JSON.stringify(final));
-    return {};
-  })).catch(e => console.warn('[Supabase] Erro ao mesclar', key, e.message));
-  return _filaSync[key];
+  const seq = _seqSync[key] = (_seqSync[key] || 0) + 1;
+  const m = _mudancasMapa(local, anterior, _ehMapa(_baseSync[key]) ? _baseSync[key] : null, CHAVES_POR_SUBCHAVE.includes(key));
+  return _enviarLinhas(key, seq, () => m);
 }
 
 try { localStorage.removeItem('glr_mc_apikey'); } catch (e) {}
@@ -511,8 +488,9 @@ async function sincronizarDoSupabase() {
     const remoto = data.find(r => r.chave === key);
     if (localBruto != null && remoto) {
       try {
-        remoto.dados = _mesclarProfundo(remoto.dados, JSON.parse(localBruto));
-        mesclarDepois.push(key);
+        const antes = remoto.dados;
+        remoto.dados = _mesclarProfundo(antes, JSON.parse(localBruto));
+        mesclarDepois.push([key, antes]);
       } catch (e) { console.warn('[Supabase] Não mesclei', key, e.message); continue; }
     }
     _localSetItem(flag, '1');
@@ -533,12 +511,20 @@ async function sincronizarDoSupabase() {
   // GLR_KEYS (ex: dado antigo cadastrado antes do sync existir) — empurra pro Supabase
   // uma única vez, re-chamando o setItem interceptado.
   // Sobe a versão mesclada pro banco (dispara o interceptor do setItem).
-  mesclarDepois.forEach(key => localStorage.setItem(key, localStorage.getItem(key)));
+  mesclarDepois.forEach(([key, antes]) => {
+    if (CHAVES_POR_CHAVE.includes(key)) _salvarMapaMesclando(key, JSON.parse(localStorage.getItem(key)), antes); // manda só o que este navegador tinha a mais
+    else localStorage.setItem(key, localStorage.getItem(key));
+  });
   const chavesNoServidor = new Set((remotas || []).map(r => r.chave));
   GLR_KEYS.forEach(key => {
     if (chavesNoServidor.has(key)) return;
     const local = localStorage.getItem(key);
-    if (local != null) localStorage.setItem(key, local); // dispara o interceptor, empurra pro Supabase
+    if (local == null) return;
+    let dados; try { dados = JSON.parse(local); } catch (e) { dados = null; }
+    // coleção que ainda não existe no banco: tudo o que há aqui é novo
+    if (CHAVES_POR_ITEM.includes(key) && Array.isArray(dados)) _salvarMesclando(key, dados, null);
+    else if (CHAVES_POR_CHAVE.includes(key) && _ehMapa(dados)) _salvarMapaMesclando(key, dados, null);
+    else localStorage.setItem(key, local); // dispara o interceptor, empurra pro Supabase
   });
 }
 

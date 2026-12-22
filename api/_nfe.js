@@ -82,14 +82,14 @@ function ncmDe(cat, conta, id) {
   return c[`${conta}:${id}`] || c[String(id)] || '';
 }
 async function salvarNcm(itens) { // itens: [{conta, id, ncm}] já conferidos como da conta
-  const cat = await lerNcm();
+  const mudancas = [], remover = [];
   for (const { conta, id, ncm } of itens) {
-    const k = `${conta}:${id}`;
-    const n = so(ncm);
-    if (n.length === 8) cat[k] = n;
-    else if (!n) delete cat[k];
+    const k = `${conta}:${id}`, n = so(ncm);
+    if (n.length === 8) mudancas.push({ id: k, dados: n });
+    else if (!n) remover.push(k);
   }
-  const w = await fetch(`${SUPABASE_URL}/rest/v1/glr_storage?on_conflict=chave`, { method: 'POST', headers: { ...svc(), Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify({ chave: 'glr_ncm_catalogo', dados: cat, atualizado_em: new Date().toISOString() }) });
+  // só os anúncios mexidos (supabase-base-relacional.sql): não sobrescreve o NCM que outra pessoa salvou junto
+  const w = await fetch(`${SUPABASE_URL}/rest/v1/rpc/glr_gravar_linhas`, { method: 'POST', headers: svc(), body: JSON.stringify({ p_chave: 'glr_ncm_catalogo', p_mudancas: mudancas, p_remover: remover }) });
   if (!w.ok) throw new Error('Não consegui salvar o NCM');
   return { ok: true };
 }
