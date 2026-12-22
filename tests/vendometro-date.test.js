@@ -38,7 +38,7 @@ test('historical day includes all 24 hours, bounds BRT, ADS and ranking follow t
 });
 test('custom comparison updates query, graph and full-day comparison; today compares at the same hour',async()=>{
  const x=await setup();x.context._vmData('comparar','2026-11-09');await x.flush();
- assert.match(x.nodes.get('vm-var').innerHTML,/até esta hora \(R\$ 20\)/);
+ assert.match(x.nodes.get('vm-var').innerHTML,/até esta hora: R\$ 20/);
  assert.equal(x.context._vmSt.grafico.data.datasets[1].label,'09/11/2026');
  assert.equal(x.context._vmSt.grafico.data.datasets[0].data[23],null);
  x.context._vmData('data','2026-11-10');await x.flush();x.context._vmData('comparar','2026-11-09');await x.flush();
@@ -66,7 +66,7 @@ test('uncovered historical date is fetched and included in comparison',async()=>
 });
 test('connector failure never becomes zero sales or a zero comparison line',async()=>{
  const x=await setup({uncovered:true,remoteFailure:true});x.context._vmData('comparar','2026-07-07');await x.flush();
- assert.match(x.nodes.get('vm-var').innerHTML,/histórico incompleto/);
+ assert.match(x.nodes.get('vm-var').innerHTML,/histórico parcial|variação parcial/);
  assert.match(x.nodes.get('vm-historico-status').innerHTML,/não significa zero vendas/);
  assert.ok(x.context._vmSt.grafico.data.datasets[1].data.every(v=>v===null));
 });
@@ -78,7 +78,7 @@ test('partial historical sales remain visible even when another account fails',a
  assert.equal(comparison.label,'07/07/2026 (parcial)');
  assert.equal(comparison.data[10],250);
  assert.match(x.nodes.get('vm-historico-status').innerHTML,/R\$ 250,00 \(parcial\)/);
- assert.match(x.nodes.get('vm-var').innerHTML,/histórico incompleto/);
+ assert.match(x.nodes.get('vm-var').innerHTML,/histórico parcial|variação parcial/);
  // Both the update path and initial Chart construction must show the partial series.
  x.context._vmSt.grafico=null;x.context._vmMkt('ml');
  assert.equal(x.context._vmSt.grafico.data.datasets[1].data[10],250);

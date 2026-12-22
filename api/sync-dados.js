@@ -2065,8 +2065,10 @@ module.exports = async function handler(req, res) {
   if (naAgenda && minuto < 30 && !conta) waitUntil(dispararAgente(req, naAgenda.tipo));
   // Monitor de saldo de ADS da Shopee: de hora em hora, das 06h às 23h (o agente trava por hora)
   if (hora >= 6 && minuto < 30 && !conta) waitUntil(dispararAgente(req, 'saldo'));
-  // Saúde das conexões: de hora em hora, o dia todo (avisa quando uma conta cai ou volta)
-  if (minuto < 30 && !conta) waitUntil(dispararAgente(req, 'conexoes'));
+  // Painel de Saúde: a cada 15 min confere conexões, rodadas, sincronização e créditos (avisa só o que mudou)
+  if (!conta) waitUntil(dispararAgente(req, 'monitor'));
+  // produto que vendeu sem custo cadastrado: de hora em hora
+  if (minuto >= 15 && minuto < 30 && !conta) waitUntil(dispararAgente(req, 'custos'));
   // Agente Saúde da API: confere os pedidos da base × marketplace, de hora em hora
   if (minuto >= 15 && minuto < 30 && !conta) waitUntil(dispararAgente(req, 'saude-api'));
   // limpeza da Caixa de decisões (vencidas/substituídas), de hora em hora

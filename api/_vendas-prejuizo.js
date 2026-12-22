@@ -10,13 +10,9 @@ function chavesPortal(cat,mkt,conta){
  if(!porLoja){porLoja=new Map();for(const k of Object.keys(cat||{})){if(!k.startsWith('pv:'))continue;const pt=k.split(':');if(pt.length!==5)continue;const i=pt[4].indexOf('#');let id=i<0?pt[4]:pt[4].slice(0,i);try{id=decodeURIComponent(id);}catch(e){}const loja=pt[2]+':'+pt[3];if(!porLoja.has(loja))porLoja.set(loja,new Map());porLoja.get(loja).set(i<0?id:id+pt[4].slice(i),k);}_pvIdx.set(cat,porLoja);}
  return porLoja.get(mkt+':'+conta)||new Map();
 }
-function calcularPedido(p,ctx={}){
- if(p.situacao!=='valido'||/^(UNPAID|PENDING|AWAITING_PAYMENT|CANCEL.*|INVALID|INCOMPLETE|ON_HOLD)$/i.test(p.status_original||''))return null;
- const itens=Array.isArray(p.itens)?p.itens:[],cat=ctx.catalogo||{},manual=ctx.custos?.[p.pedido_id]||{};
- const receita=n(p.valor_bruto);if(!(receita>0))return null;
- const produto=itens.map(i=>i.nome||i.item_id||'Produto').join(' + ')||String(p.pedido_id);
- const qtd=itens.reduce((s,i)=>s+(n(i.qtd)>0?n(i.qtd):1),0)||1;
- const unit=i=>{ // custo digitado no pedido (manual.custo) não conta mais: só o cadastro
+// Custo de um item vendido: só o cadastro (custo digitado no pedido não conta mais). null = sem custo.
+function custoDoItem(p,i,ctx={}){
+ const cat=ctx.catalogo||{};
   const ks=p.marketplace==='ml'?[i.item_id,i.nome]:[i.nome,i.item_id];
   const h=ctx.historico;
   if(h&&ks.some(k=>k!=null&&Array.isArray(h[k])))for(const k of ks){if(k==null)continue;const v=historico.valorNaData(h,String(k),Date.parse(p.criado_em));if(v!==undefined)return v>0?v:null;if(n(cat[k])>0)return n(cat[k]);}
@@ -25,7 +21,14 @@ function calcularPedido(p,ctx={}){
   const pv=chavesPortal(cat,p.marketplace,p.conta_id);
   for(const k of [i.variacao_id?`${i.item_id}#${i.variacao_id}`:null,i.sku&&i.nome?`${String(i.nome).trim()}#${i.sku}`:null,...ks]){if(k==null)continue;const c=pv.get(String(k));if(c!=null&&n(cat[c])>0)return n(cat[c]);}
   return null;
- };
+ }
+function calcularPedido(p,ctx={}){
+ if(p.situacao!=='valido'||/^(UNPAID|PENDING|AWAITING_PAYMENT|CANCEL.*|INVALID|INCOMPLETE|ON_HOLD)$/i.test(p.status_original||''))return null;
+ const itens=Array.isArray(p.itens)?p.itens:[],cat=ctx.catalogo||{},manual=ctx.custos?.[p.pedido_id]||{};
+ const receita=n(p.valor_bruto);if(!(receita>0))return null;
+ const produto=itens.map(i=>i.nome||i.item_id||'Produto').join(' + ')||String(p.pedido_id);
+ const qtd=itens.reduce((s,i)=>s+(n(i.qtd)>0?n(i.qtd):1),0)||1;
+ const unit=i=>custoDoItem(p,i,ctx);
  let custo=null;
  if(itens.length&&itens.every(i=>unit(i)!=null))custo=itens.reduce((s,i)=>s+unit(i)*(n(i.qtd)>0?n(i.qtd):1),0);
  // Chave legada de conjunto usada pela página Vendas.
@@ -88,4 +91,4 @@ async function carregar({inicio,fim,conta,gestor,cliente,cache,versaoBase,reusoM
  for(const p of rows)Object.assign(p,{conta:porConta.get(`${p.marketplace}:${p.conta_id}`)?.nome,gestor:porConta.get(`${p.marketplace}:${p.conta_id}`)?.gestor});
  return {inicio,fim,em:new Date().toISOString(),contas:listaContas,gestores:gestores||[],rows,grupos:agrupar(rows),cache:{assinatura,assinaturaCfg,em:Date.now(),grupos:agrupar(rows)},resumo:{pedidos:rows.length,prejuizo:rows.filter(p=>p.status==='prejuizo').length,sem_custo:rows.filter(p=>p.status==='sem_custo').length,taxas_pendentes:rows.filter(p=>p.status==='taxas_pendentes').length,perda:r(rows.filter(p=>p.status==='prejuizo').reduce((s,p)=>s-p.resultado,0))}};
 }
-module.exports={calcularPedido,agrupar,carregar};
+module.exports={custoDoItem,calcularPedido,agrupar,carregar};

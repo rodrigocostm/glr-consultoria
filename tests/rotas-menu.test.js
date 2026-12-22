@@ -16,7 +16,7 @@ const POR_LINK = {
   'cliente-perfil': 'cartões e listas de clientes',
   'anuncios-ml': 'Criar anúncio', 'anuncios-shopee': 'Criar anúncio', 'anuncios-tiktok': 'Criar anúncio',
   'analytics-conteudo': 'embutida no Painel',
-  'ia': 'ícone de IA no topo',
+  'ia': 'ícone de IA no topo', 'chat': 'painel de IA', 'adviser': 'painel de IA', 'segundo-cerebro': 'painel de IA', 'escritorio': 'painel de IA',
   'portal-dashboard': 'portal antigo (admin cai no Painel)', 'portal-vendas': 'portal antigo', 'portal-abc': 'portal antigo',
 };
 

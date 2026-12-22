@@ -680,7 +680,7 @@ Router.register('gestores', (params, el) => {
         <input class="form-input" id="g-nome" placeholder="Ex: Ana Souza" value="${g?.nome||''}" oninput="atualizarAvatar(this.value)">
       </div>
       <div class="form-group"><label class="form-label">Cargo</label>
-        <input class="form-input" id="g-cargo" placeholder="Ex: Gestora de Contas Sênior" value="${g?.cargo||''}">
+        <input class="form-input" id="g-cargo" list="g-cargos" placeholder="Escolha ou escreva" title="O cargo define o menu que a pessoa vê" value="${g?.cargo||''}"><datalist id="g-cargos">${['Dono','Gestor Operacional','Gestor Técnico','Criador de Anúncios','Comercial e CS'].map(x=>`<option value="${x}">`).join('')}</datalist>
       </div>
       <div class="grid-2" style="gap:12px;">
         <div class="form-group"><label class="form-label">E-mail</label>

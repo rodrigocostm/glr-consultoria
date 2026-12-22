@@ -21,6 +21,7 @@
       { id: 'anuncios-novos', nome: 'Anúncios novos' },
     ] },
     { rota: 'sistema', titulo: 'Sistema', abas: [
+      { id: 'painel-saude', nome: 'Painel de Saúde' },
       { id: 'integracoes', nome: 'Integrações' },
       { id: 'conexoes', nome: 'Conexões' },
       { id: 'saude-api', nome: 'Saúde da API' },

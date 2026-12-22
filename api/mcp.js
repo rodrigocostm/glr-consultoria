@@ -108,17 +108,17 @@ async function tiops(apiKey, action, params, signal) {
 // Valida posse na origem e grava uma chave por cliente, plataforma, conta e anúncio.
 async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarVendidos) {
   if (!clienteId) throw new Error('Acesso sem cliente vinculado');
-  const selecao = [['ml',p.meliUserId],['shopee',p.shopId],['tiktok',p.open_id],['amazon',p.amazon_account_id],['magalu',p.magalu_account_id]].filter(([,id])=>id!=null&&id!=='');
+  const selecao = [['ml',p.meliUserId],['shopee',p.shopId],['tiktok',p.open_id],['amazon',p.amazon_account_id],['magalu',p.magalu_account_id],['shein',p.shein_supplier_id]].filter(([,id])=>id!=null&&id!=='');
   if(selecao.length!==1)throw new Error('Informe uma única conta');
   const [mkt,entrada]=selecao[0], conta=String(entrada);
   // Magalu: "GENPUB.<uuid>" (o ponto é parte do id da conta)
   if(!/^[a-zA-Z0-9_-]{1,150}$/.test(conta)&&!(mkt==='magalu'&&/^[A-Za-z0-9]{1,20}\.[0-9a-fA-F-]{1,64}$/.test(conta))||!contasPermitidas.has(conta))throw new Error('Conta não vinculada ao seu acesso');
-  // Amazon (ASIN) e Magalu (nome do produto: o id do item muda a cada pedido) só se comprovam
+  // Shein (código do produto), Amazon (ASIN) e Magalu (nome do produto: o id do item muda a cada pedido) só se comprovam
   // pela venda registrada nesta loja; não têm variação.
-  const soVendas = mkt==='amazon'||mkt==='magalu';
+  const soVendas = mkt==='amazon'||mkt==='magalu'||mkt==='shein';
   // Variação: número (ML/Shopee/TikTok) ou, na Magalu, o SKU de cada cor; a Amazon não tem.
   const VARIACAO = mkt==='magalu' ? /^[A-Za-z0-9._-]{1,100}$/ : /^[0-9]{1,30}$/;
-  const idValido = id => mkt==='ml' ? /^MLB[0-9]{1,30}$/.test(id) : mkt==='amazon' ? /^[A-Z0-9]{10}$/.test(id)
+  const idValido = id => mkt==='ml' ? /^MLB[0-9]{1,30}$/.test(id) : mkt==='amazon' ? /^[A-Z0-9]{10}$/.test(id) : mkt==='shein' ? /^[A-Za-z0-9._-]{1,100}$/.test(id)
     : mkt==='magalu' ? id.length>0 && id.length<=200 && id===id.trim() && !/[\u0000-\u001f\u007f]/.test(id) : /^[0-9]{1,30}$/.test(id);
   const itens = Array.isArray(p.itens) ? p.itens : [];
   if (!itens.length || itens.length>100) throw new Error('Informe de 1 a 100 anúncios');
@@ -132,7 +132,7 @@ async function salvarCustoPortal(apiKey, p, clienteId, contasPermitidas, buscarV
   const valorDe = new Map(), porAnuncio=new Map(), chaveGravada=new Map();
   for (const it of itens) {
     const id=String(it?.id??''), v=it?.valor, variacao=String(it?.variacaoId??'');
-    if(variacao&&(mkt==='amazon'||!VARIACAO.test(variacao)))throw new Error('Variação inválida');
+    if(variacao&&(mkt==='amazon'||mkt==='shein'||!VARIACAO.test(variacao)))throw new Error('Variação inválida');
     if (!idValido(id) || typeof v!=='number' || !Number.isFinite(v) || v<0.01 || v>1e6) throw new Error('Informe um custo válido e maior que zero');
     const chave=variacao?id+'#'+variacao:id;
     valorDe.set(chave, Math.round(v * 100) / 100);

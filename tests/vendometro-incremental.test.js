@@ -6,7 +6,8 @@ const fs = require('node:fs');
 const source = fs.readFileSync('js/pages-vendometro.js', 'utf8');
 function setup(base) {
   const consultas = [];
-  const ctx = { console, Map, Set, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, Router: { register() {} },
+  class DiaFixo extends Date { constructor(...a) { super(...(a.length ? a : [INI + 12 * 36e5])); } static now() { return INI + 12 * 36e5; } }
+  const ctx = { Date: DiaFixo, console, Map, Set, localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, Router: { register() {} },
     _sb: { from() { const f = [], usados = []; const q = {
       select() { return q; }, order() { return q; },
       gte(k, v) { usados.push(k); f.push(r => r[k] >= v); return q; }, lt(k, v) { usados.push(k); f.push(r => r[k] < v); return q; },

@@ -34,7 +34,9 @@
 const SHOPEE_ROAS_TARGET_MAX = 50;
 const FREIO_MEMORIA_DIAS = 14; // memória do freio de volume (ver os apertos da Shopee)
 
-const { waitUntil } = require('@vercel/functions');
+const { waitUntil: aguardarVercel } = require('@vercel/functions');
+const rodadas = require('./_rodadas'); // trava e registro de cada rodada (glr_rodadas)
+const waitUntil = p => rodadas.emFundo(aguardarVercel, p);
 const sdk = require('@anthropic-ai/sdk');
 const Anthropic = sdk.default || sdk;
 const { agoraBRT } = require('./_agenda-agente');
@@ -389,16 +391,7 @@ function ajudantesML() {
 
 // Trava de rodada agendada: a mesma rodada (dia + horário) roda uma vez só,
 // mesmo que o disparo chegue duas vezes (agendador do Supabase + reserva da Vercel).
-async function reservarRodada(slot) {
-  const rows = await sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.agente&recurso=eq.agenda&select=cursor').catch(() => []);
-  const feitas = { ...(rows[0]?.cursor?.rodadas || {}) };
-  if (feitas[slot]) return false;
-  feitas[slot] = new Date().toISOString();
-  const ultimas = Object.fromEntries(Object.keys(feitas).sort().slice(-60).map(k => [k, feitas[k]]));
-  const agoraIso = new Date().toISOString();
-  await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: 'agente', recurso: 'agenda', ultima_tentativa: agoraIso, ultimo_sucesso: agoraIso, cursor: { rodadas: ultimas } }, 'marketplace,conta_id,recurso');
-  return true;
-}
+const reservarRodada = slot => rodadas.reservar(slot);
 
 // ── Monitor de saldo de ADS da Shopee (?rodada=saldo — de hora em hora, 06h às 23h) ──
 // A Shopee cobra o ADS de um saldo pré-pago: zerou, os anúncios param na hora.
@@ -473,6 +466,7 @@ async function monitorarSaldoShopee(mcApiKey, simular = false) {
 const MKT_TODOS = m => { m = String(m || '').toLowerCase(); return m === 'shopee' ? 'shopee' : ['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : m === 'amazon' ? 'amazon' : ['tiktok', 'tiktok_shop', 'tiktokshop'].includes(m) ? 'tiktok' : m === 'magalu' ? 'magalu' : m === 'shein' ? 'shein' : null; };
 const NOME_MKT = { shopee: 'Shopee', ml: 'Mercado Livre', amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' };
 const contasInativas = require('../js/contas-inativas');
+const ACESSO_RECUSADO = /refresh_token|token.*expir|invalid_grant|reconect|no linked|não vinculad|nao vinculad|unlinked/i;
 function problemaConexao(erro) {
   const e = String(erro || '');
   if (/refresh_token|token.*expir|expired|invalid_grant|reconect|renovar token/i.test(e)) return 'A conexão expirou. Reconecte a conta na Tiops.';
@@ -491,6 +485,7 @@ async function monitorarConexoes(mcApiKey, simular = false) {
     const mkt = MKT_TODOS(c.marketplace), p = c.param_to_use || {};
     return mkt && { mkt, id: String(p.shopId || p.meliUserId || p.amazon_account_id || p.magalu_account_id || p.shein_supplier_id || c.external_id), nome: (c.tags || []).find(t => t && t.name)?.name || c.nickname || c.label || String(c.external_id), conectada: c.connected !== false, vence: c.expires_at || null };
   }).filter(Boolean);
+  if (!contas.length) throw new Error('A Tiops não devolveu nenhuma conta; mantive a última conferência.');
   // lojas marcadas como inativas saem da Saúde das conexões e dos avisos de conta caída
   const inativas = (await sbSelect('glr_storage', 'chave=eq.glr_contas_inativas&select=dados').catch(() => []))[0]?.dados;
   for (let i = contas.length - 1; i >= 0; i--) if (contasInativas.inativa(inativas, contas[i].mkt, contas[i].id)) contas.splice(i, 1);
@@ -506,7 +501,8 @@ async function monitorarConexoes(mcApiKey, simular = false) {
     const adsErro = c.mkt === 'shopee' && saldo[c.id]?.erro && !saldo[c.id]?.nivel ? saldo[c.id].erro : null;
     let status = 'ok', erro = null;
     if (!c.conectada) { status = 'erro'; erro = 'A Tiops mostra a conta como desconectada.'; }
-    else if (p?.ultimo_erro && (!sucessoMs || agoraMs - sucessoMs > 2 * H)) { status = 'erro'; erro = p.ultimo_erro; }
+    // recusa de acesso (token vencido, loja desvinculada) não volta sozinha: avisa na primeira passada; o resto espera 2 h
+    else if (p?.ultimo_erro && (!sucessoMs || agoraMs - sucessoMs > (ACESSO_RECUSADO.test(p.ultimo_erro) ? H / 3 : 2 * H))) { status = 'erro'; erro = p.ultimo_erro; }
     else if (!p || !tentativaMs) status = 'sem_sync';
     else if (agoraMs - tentativaMs > 6 * H) status = 'atrasada';
     if (status === 'ok' && adsErro) { status = 'ads'; erro = adsErro; }
@@ -555,7 +551,7 @@ async function limparDecisoes(simular = false) {
   return { simulacao: simular || undefined, pendentes: pend.length, fechadas: fechar.length, ficam: pend.length - fechar.length, motivos };
 }
 
-module.exports = async function handler(req, res) {
+async function handler(req, res) {
   const secret = process.env.CRON_SECRET;
   const isVercelCron = require('./_auth').cronAuthorized(req);
   if (!isVercelCron && !await require('./_auth').requireStaff(req, res)) return;
@@ -665,7 +661,7 @@ module.exports = async function handler(req, res) {
       waitUntil(Promise.all(cfgs.map(cfg => (ehML(cfg)
         ? comTetoML(cfg).then(c => processarContaML(c, mcApiKey, ajudantesML(), { soMomento: true }))
         : processarConta(cfg, mcApiKey, anthropicKey, ontem, dataBRT(Math.max(1, cfg.regra_pausa_dias || 3)), { soMomento: true })).catch(e => ({ conta_id: cfg.conta_id, erro: e.message }))))
-        .then(r => console.log('[momento]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[momento] falhou', e)));
+        .then(r => console.log('[momento]', JSON.stringify(r))).finally(gravarConsumo).catch(e => rodadas.falhou('momento', e)));
       return res.status(202).json({ ok: true, rodada: 'momento', contas: cfgs.length });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -676,7 +672,7 @@ module.exports = async function handler(req, res) {
       // ?agora=1 roda já e devolve o resultado; &simular=1 só calcula (não grava nem avisa); a agenda responde na hora e trabalha em segundo plano
       if (req.query?.agora === '1' || req.query?.simular === '1') return res.status(200).json({ ok: true, rodada: 'saldo', ...(await monitorarSaldoShopee(mcApiKey, req.query?.simular === '1').finally(gravarConsumo)) });
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(monitorarSaldoShopee(mcApiKey).then(r => console.log('[saldo]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[saldo] falhou', e)));
+      waitUntil(monitorarSaldoShopee(mcApiKey).then(r => console.log('[saldo]', JSON.stringify(r))).finally(gravarConsumo).catch(e => rodadas.falhou('saldo', e)));
       return res.status(202).json({ ok: true, rodada: 'saldo', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -686,8 +682,38 @@ module.exports = async function handler(req, res) {
       const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h-conexoes`;
       if (req.query?.agora === '1' || req.query?.simular === '1') return res.status(200).json({ ok: true, rodada: 'conexoes', ...(await monitorarConexoes(mcApiKey, req.query?.simular === '1').finally(gravarConsumo)) });
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(monitorarConexoes(mcApiKey).then(r => console.log('[conexoes]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[conexoes] falhou', e)));
+      waitUntil(monitorarConexoes(mcApiKey).then(r => console.log('[conexoes]', JSON.stringify(r))).finally(gravarConsumo).catch(e => rodadas.falhou('conexoes', e)));
       return res.status(202).json({ ok: true, rodada: 'conexoes', slot });
+    } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
+  // ?rodada=monitor — Painel de Saúde (api/_saude-sistema.js): a cada 15 min confere conexões, rodadas,
+  // sincronização e créditos (Google, Anthropic, Adman) e avisa só o que mudou; &agora=1 espera; &simular=1 não grava
+  if (req.query?.rodada === 'monitor') {
+    try {
+      const simular = req.query?.simular === '1', saude = require('./_saude-sistema');
+      const ajud = { sbSelect, sbUpsert, avisar: (t, x, tag) => require('./_alerta').avisar(sbSelect, t, x, tag), adman: require('./_adman'), geminiKey: process.env.GEMINI_API_KEY, anthropicKey };
+      const rodar = async () => {
+        // a Tiops fora do ar não pode impedir a conferência do resto
+        const conexoes = await monitorarConexoes(mcApiKey, simular).catch(e => { rodadas.falhou('conexoes', e); return { erro: e.message }; });
+        return { conexoes, ...(await saude.monitorar(ajud, { simular })) };
+      };
+      if (simular || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'monitor', ...(await rodar().finally(gravarConsumo)) });
+      const { dia, hora } = agoraBRT(), quarto = String(Math.floor(new Date().getUTCMinutes() / 15) * 15).padStart(2, '0');
+      const slot = `${dia}-${String(hora).padStart(2, '0')}h${quarto}-monitor`;
+      if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
+      waitUntil(rodar().then(r => console.log('[monitor]', JSON.stringify(r))).finally(gravarConsumo).catch(e => rodadas.falhou('monitor', e)));
+      return res.status(202).json({ ok: true, rodada: 'monitor', slot });
+    } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
+  // ?rodada=custos — produto que vendeu sem custo (api/_sem-custo.js), de hora em hora; &agora=1 já; &simular=1 só conta
+  if (req.query?.rodada === 'custos') {
+    try {
+      const semCusto = require('./_sem-custo'), ajud = { sbSelect, sbUpsert, lerStorage };
+      if (req.query?.simular === '1' || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'custos', ...(await semCusto.rodada(ajud, { simular: req.query?.simular === '1' })) });
+      const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h-custos`;
+      if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
+      waitUntil(semCusto.rodada(ajud).then(r => console.log('[custos]', JSON.stringify(r))).catch(e => rodadas.falhou('custos', e)));
+      return res.status(202).json({ ok: true, rodada: 'custos', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
   // ?rodada=saude-api — Agente Saúde da API (api/sync-dados.js saudeAPI): pedidos da base × marketplace,
@@ -729,7 +755,7 @@ module.exports = async function handler(req, res) {
         let i = 0, n = 0;
         await Promise.all([1, 2].map(async () => { while (i < fila.length && Date.now() < prazo - 60000) { const f = fila[i++]; try { await gravar(f.marketplace, f.conta_id, await fotosAg.analisarConta(h, f.marketplace, f.conta_id)); n++; } catch (e) { console.warn('[fotos]', f.marketplace, f.conta_id, e.message); } } }));
         console.log('[fotos]', JSON.stringify({ analisadas: n, fila: fila.length }));
-      })().finally(gravarConsumo).catch(e => console.error('[fotos] falhou', e)));
+      })().finally(gravarConsumo).catch(e => rodadas.falhou('fotos', e)));
       return res.status(202).json({ ok: true, rodada: 'fotos', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -742,7 +768,7 @@ module.exports = async function handler(req, res) {
       if (req.query?.conta) return res.status(200).json({ ok: true, rodada: 'conversao', ...(await require('./_conversao').rodada(ajud, { conta: req.query.conta, limiteMs: 250000 }).finally(gravarConsumo)) });
       const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h${String(Math.floor(new Date().getUTCMinutes() / 15) * 15).padStart(2, '0')}-conversao`;
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(require('./_conversao').rodada(ajud).then(r => console.log('[conversao]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[conversao] falhou', e)));
+      waitUntil(require('./_conversao').rodada(ajud).then(r => console.log('[conversao]', JSON.stringify(r))).finally(gravarConsumo).catch(e => rodadas.falhou('conversao', e)));
       return res.status(202).json({ ok: true, rodada: 'conversao', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -755,7 +781,7 @@ module.exports = async function handler(req, res) {
       if (req.query?.conta) return res.status(200).json({ ok: true, rodada: 'concorrencia', ...(await require('./_concorrencia').rodada(ajud, { conta: req.query.conta, limiteMs: 250000 }).finally(gravarConsumo)) });
       const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h-concorrencia`;
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(require('./_concorrencia').rodada(ajud).then(r => console.log('[concorrencia]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[concorrencia] falhou', e)));
+      waitUntil(require('./_concorrencia').rodada(ajud).then(r => console.log('[concorrencia]', JSON.stringify(r))).finally(gravarConsumo).catch(e => rodadas.falhou('concorrencia', e)));
       return res.status(202).json({ ok: true, rodada: 'concorrencia', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -774,7 +800,7 @@ module.exports = async function handler(req, res) {
   if (req.query?.rodada === 'blog') {
     try {
       if (!(await reservarRodada(`${agoraBRT().dia}-blog`))) return res.status(200).json({ ok: true, skip: 'rodada de hoje já executada' });
-      waitUntil(require('./_blog').gerarRascunhos({ lerStorage, sbUpsert: (t, row, c) => sbUpsert(t, row, c), anthropicKey }).then(r => console.log('[blog]', JSON.stringify(r))).catch(e => console.error('[blog] falhou', e)));
+      waitUntil(require('./_blog').gerarRascunhos({ lerStorage, sbUpsert: (t, row, c) => sbUpsert(t, row, c), anthropicKey }).then(r => console.log('[blog]', JSON.stringify(r))).catch(e => rodadas.falhou('blog', e)));
       return res.status(202).json({ ok: true, rodada: 'blog' });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -794,7 +820,7 @@ module.exports = async function handler(req, res) {
       if (req.query?.simular === '1' || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'retencao', ...(await require('./_retencao').avaliarCarteira(ajud, { simular: req.query?.simular === '1' })) });
       const slot = `${agoraBRT().dia}-retencao`;
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(require('./_retencao').avaliarCarteira(ajud).then(r => console.log('[retencao]', JSON.stringify(r))).catch(e => console.error('[retencao] falhou', e)));
+      waitUntil(require('./_retencao').avaliarCarteira(ajud).then(r => console.log('[retencao]', JSON.stringify(r))).catch(e => rodadas.falhou('retencao', e)));
       return res.status(202).json({ ok: true, rodada: 'retencao', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -807,7 +833,7 @@ module.exports = async function handler(req, res) {
       if (req.query?.cliente_id) return res.status(200).json({ ok: true, rodada: 'expansao', ...(await require('./_expansao').rodada(ajud, { clienteId: req.query.cliente_id, limiteMs: 250000 }).finally(gravarConsumo)) });
       const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h-expansao`;
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(require('./_expansao').rodada(ajud).then(r => console.log('[expansao]', JSON.stringify(r))).finally(gravarConsumo).catch(e => console.error('[expansao] falhou', e)));
+      waitUntil(require('./_expansao').rodada(ajud).then(r => console.log('[expansao]', JSON.stringify(r))).finally(gravarConsumo).catch(e => rodadas.falhou('expansao', e)));
       return res.status(202).json({ ok: true, rodada: 'expansao', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -824,7 +850,7 @@ module.exports = async function handler(req, res) {
       if (req.query?.agora !== '1' && !(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
       await limparDecisoes().catch(e => console.error('[limpeza]', e)); // o número de pendências do resumo já sai limpo
       // tarefas automáticas dos gestores (queda de vendas e ADS acima da meta, api/_tarefas-auto.js)
-      waitUntil(require('./_tarefas-auto').gerar({ sbSelect, sbUpsert, lerStorage }).then(r => console.log('[tarefas-auto]', JSON.stringify(r))).catch(e => console.error('[tarefas-auto] falhou', e)));
+      waitUntil(require('./_tarefas-auto').gerar({ sbSelect, sbUpsert, lerStorage }).then(r => console.log('[tarefas-auto]', JSON.stringify(r))).catch(e => rodadas.falhou('tarefas-auto', e)));
       return res.status(200).json({ ok: true, rodada: 'resumo', ...(await relatorio.resumoDaManha({ sbSelect })) });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -840,7 +866,7 @@ module.exports = async function handler(req, res) {
       if (req.query?.cliente_id || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'relatorio', ...(await relatorio.relatoriosSemanais(ajud, req.query?.cliente_id || null)) });
       const slot = `${agoraBRT().dia}-relatorio`;
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(relatorio.relatoriosSemanais(ajud).then(r => console.log('[relatorio]', JSON.stringify(r))).catch(e => console.error('[relatorio] falhou', e)));
+      waitUntil(relatorio.relatoriosSemanais(ajud).then(r => console.log('[relatorio]', JSON.stringify(r))).catch(e => rodadas.falhou('relatorio', e)));
       return res.status(202).json({ ok: true, rodada: 'relatorio', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -871,14 +897,21 @@ module.exports = async function handler(req, res) {
         for (const l of linhas) {
           const cfg = { ...l, meta_acos: metas.find(m => m.conta_id === l.conta_id)?.meta_acos ?? null };
           const r = await agenteAdman.rodadaConta(cfg, h, { simular }).catch(e => ({ conta_id: l.conta_id, erro: e.message || String(e), sem_plano: agenteAdman.semPlano(e) }));
-          if (r.sem_plano) return [{ skip: 'A Adman recusou: falta o plano Agentic Pro na conta da Adman (perfil → Plano). Nenhuma conta foi lida.' }];
+          if (r.sem_plano) {
+            const motivo = 'A Adman recusou o acesso (assinatura vencida ou plano sem o MCP). Nenhuma conta foi lida e nada foi ajustado.';
+            if (!simular) {
+              rodadas.falhou('adman', new Error(motivo));
+              await sbInsert('glr_agente_log', { conta_id: 'sistema', cliente_nome: null, tipo: 'sistema', titulo: 'ADS do Mercado Livre pela Adman não rodou', explicacao: `${motivo} ${String(r.erro || '').slice(0, 300)}`, dados: { contas: linhas.map(x => x.conta_id) }, resultado: 'erro', origem: 'adman' }).catch(() => {});
+            }
+            return [{ skip: motivo }];
+          }
           resultados.push(r);
         }
         return resultados;
       };
       // a agenda responde na hora e trabalha em segundo plano; ?agora=1 ou &simular=1 devolve o resultado
       if (simular || req.query?.agora === '1' || req.query?.conta_id) return res.status(200).json({ ok: true, rodada: 'adman', simulacao: simular || undefined, resultados: await rodar() });
-      waitUntil(rodar().then(r => console.log('[adman]', JSON.stringify(r).slice(0, 4000))).catch(e => console.error('[adman] falhou', e)));
+      waitUntil(rodar().then(r => console.log('[adman]', JSON.stringify(r).slice(0, 4000))).catch(e => rodadas.falhou('adman', e)));
       return res.status(202).json({ ok: true, rodada: 'adman', contas: linhas.length });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -920,7 +953,7 @@ module.exports = async function handler(req, res) {
       if (req.query?.cliente_id) return res.status(200).json({ ok: true, planos: await gerente.gerarPlanos(ajud, req.query.cliente_id, metaNova) });
       const slot = `${agoraBRT().dia}-gerente`;
       if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
-      waitUntil(gerente.gerarPlanos(ajud).then(r => console.log('[gerente]', JSON.stringify(r))).catch(e => console.error('[gerente] falhou', e)));
+      waitUntil(gerente.gerarPlanos(ajud).then(r => console.log('[gerente]', JSON.stringify(r))).catch(e => rodadas.falhou('gerente', e)));
       return res.status(202).json({ ok: true, rodada: 'gerente', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
@@ -957,7 +990,7 @@ module.exports = async function handler(req, res) {
           : processarAcompanhamento(cfg, mcApiKey))))
         .then(r => console.log('[agente]', slot, JSON.stringify(r)))
         .finally(gravarConsumo)
-        .catch(e => console.error('[agente] rodada falhou', slot, e)));
+        .catch(e => rodadas.falhou('agente', e)));
       return res.status(202).json({ ok: true, rodada, slot, contas: configs.length });
     } catch (e) {
       return res.status(500).json({ error: e.message || String(e) });
@@ -1003,6 +1036,8 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ error: e.message || String(e) });
   }
 };
+
+module.exports = rodadas.acompanhar(handler, aguardarVercel);
 
 // Resultado das ações que o agente (ou o analista) aplicou na Shopee: a campanha
 // 7 dias antes × 7 dias depois do dia da ação. Mede ações de 8 a 45 dias atrás

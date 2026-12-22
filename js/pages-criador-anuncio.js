@@ -7,7 +7,7 @@
 // Ao lado, sempre: prévia do anúncio no canal escolhido e a nota de qualidade
 // (o que falta para chegar a 100).
 // Marketplaces: Mercado Livre, Shopee e TikTok Shop — as mesmas chamadas das
-// telas antigas (js/pages-anuncios.js), que continuam no ar.
+// telas antigas (Criar anúncio ML, Shopee e TikTok), que hoje só redirecionam para cá.
 //  • ML com variações: um anúncio por variação com o mesmo family_name (modelo
 //    de user products — o ML agrupa na mesma página do produto).
 //  • Shopee com variações: cria o item e depois shopee_init_variation (tiers).
@@ -1008,4 +1008,6 @@
     // fotos do rascunho (IndexedDB); quem veio da Expansão já trouxe as dele
     if (!rasc && !st.fotos.length) idb('readonly', os => os.get('rascunho')).then(f => { if (Array.isArray(f) && f.length && window._caSt === st && !st.fotos.length) { st.fotos = f; tudo(); } }).catch(() => {});
   });
+  // endereços das três telas antigas: equipe e portal caem no Criar anúncio
+  for (const antiga of ['anuncios-ml', 'anuncios-shopee', 'anuncios-tiktok']) Router.register(antiga, () => Router.navigate('criar-anuncio'));
 })();

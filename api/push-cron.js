@@ -12,9 +12,11 @@ function avisoVendaPortal(eventos){const n=eventos.length;if(!n)return null;cons
  const total=eventos.reduce((s,x)=>s+(+x.valor||0),0);
  return {title:`${n} novas vendas · ${core.dinheiro(total)}`,body:eventos.slice(0,3).map(x=>nome(x).slice(0,60)||'Venda').join('\n')+(n>3?`\n+ ${n-3} outra(s)`:'')};}
 const {previaEquipe}=require('./_push-equipe');
-const textoPortal={vendas:'Você tem novas vendas.',saldo:'Há um aviso de saldo de Ads.',metas:'Há um aviso sobre suas metas.',projecao:'Há um aviso sobre sua projeção.'};
+const textoPortal={vendas:'Você tem novas vendas.',saldo:'Há um aviso de saldo de Ads.',metas:'Há um aviso sobre suas metas.',projecao:'Há um aviso sobre sua projeção.',custos:'Há produto vendido sem custo cadastrado.'};
 module.exports=async(req,res)=>{
  if(!require('./_auth').cronAuthorized(req))return res.status(401).json({error:'unauthorized'});
+ // o agendador do Supabase parou? Este cron é da Vercel e continua vivo para avisar.
+ try{const rod=require('./_rodadas');await require('./_saude-sistema').vigiar({sbSelect:(t,q)=>db(t+'?'+q),reservar:rod.reservar,avisar:(t,x,tag)=>require('./_alerta').avisar(null,t,x,tag)});}catch(e){console.warn('[vigia]',e.message);}
  try{
   let webpush=null;try{webpush=vapid();}catch(e){console.warn('[push-cron] histórico ativo sem envio push:',e.message);}
   const agora=new Date(),desde=new Date(agora-48*3600e3).toISOString();
@@ -46,6 +48,8 @@ module.exports=async(req,res)=>{
   let prejuizos=null;try{const ap=await require('./_vendas-prejuizo').carregar({cache:estado.cache_prejuizos,reusoMs:30*60000,versaoBase:resumos.map(r=>[r.marketplace,r.conta_id,r.ultimo_sucesso]).sort()});prejuizos=ap.grupos;if(ap.cache.em!==estado.cache_prejuizos?.em)await db('push_event_state?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify({chave:'cache_prejuizos',dados:ap.cache,atualizado_em:agora.toISOString()})});}catch(e){console.warn('[push-cron] prejuízos não apurados:',e.message);}
   const monitor=novosAvisos.gerarEventos({agora,clientes,gestores:gestores||[],vinc,metas,pedidos,ads,resumos,historicos,sinais,curva,prejuizos,estado});
   if(monitor.alterados.length)await db('push_event_state?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(monitor.alterados)});
+  // produto que vendeu sem custo: apurado de hora em hora por api/_sem-custo.js
+  const semCusto=await db('glr_sync_estado?marketplace=eq.sistema&conta_id=eq.sem_custo&recurso=eq.todas&select=eventos:cursor->eventos').then(r=>Array.isArray(r?.[0]?.eventos)?r[0].eventos:[]).catch(()=>[]);
   const clientesAtivos=(Array.isArray(clientes)?clientes:[]).filter(c=>clienteNosTotais(c));
   const retomada=inicioRetomada();
   let enviados=0,falhas=0;const autorizados=new Map();
@@ -61,20 +65,20 @@ module.exports=async(req,res)=>{
    const resumo=audience.resumoVendometro(pedidos,ads,resumoContas,agora,coberto);
    const especificos=audience.oscilacoes(ads,contas,agora);
    const resumoDia=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:resumoContas});
-   const listaPerfil=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&resumoContas.size?[resumo]:[]),...monitor.eventos,...(resumoDia?[resumoDia]:[])]:null;
+   const listaPerfil=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...especificos,...(resumo&&resumoContas.size?[resumo]:[]),...monitor.eventos,...semCusto,...(resumoDia?[resumoDia]:[])]:null;
    // Histórico é completo para o perfil; filtros e silêncio do push não ocultam avisos da central.
    const todas=audience.carteira(vinc,clientes);
    if(perfil.tipo==='portal')for(const [k,c]of todas)if(!perfil.contas.includes(c.id))todas.delete(k);
    const resumoTodas=perfil.tipo==='consultoria'?audience.carteira(vinc,clientesAtivos):todas;
    const coberturaInbox=[...resumoTodas.values()].every(c=>historicos.some(h=>h.marketplace===c.mkt&&String(h.conta_id)===c.id&&h.cursor?.historico_ate&&h.cursor.historico_ate<=Date.parse(dia+'T00:00:00-03:00')/1000-86400));
    const resumoInbox=audience.resumoVendometro(pedidos,ads,resumoTodas,agora,coberturaInbox),diaInbox=novosAvisos.resumoAnterior({agora,pedidos,ads,contas:resumoTodas});
-   const listaInbox=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...audience.oscilacoes(ads,todas,agora),...(resumoInbox&&resumoTodas.size?[resumoInbox]:[]),...monitor.eventos,...(diaInbox?[diaInbox]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...(diaInbox?[diaInbox]:[])];
+   const listaInbox=perfil.tipo==='consultoria'?[...avisosPlaybook,...eventos.filter(e=>e.categoria==='saldo'),...audience.oscilacoes(ads,todas,agora),...(resumoInbox&&resumoTodas.size?[resumoInbox]:[]),...monitor.eventos,...semCusto,...(diaInbox?[diaInbox]:[])]:[...eventos.filter(e=>['vendas','saldo'].includes(e.categoria)||(e.categoria==='metas'&&e.chave.startsWith('meta:'))),...monitor.eventos.filter(e=>e.categoria!=='gestores'),...semCusto,...(diaInbox?[diaInbox]:[])];
    const inicioHistorico=leitores.find(l=>l.user_id===s.user_id)?.criado_em || s.criado_em;
    await inbox.registrar(s.user_id,perfil,listaInbox,inicioHistorico);
    const inscricao=Date.parse(s.criado_em);
    if(!s.endpoint||!webpush||!(inscricao>=retomada))continue;
    const candidatos=(listaPerfil||listaInbox).filter(e=>(!silencio||e.categoria==='resumo_diario')&&Date.parse(e.em)>=inscricao&&audience.autorizadoPush(perfil,p,e));
-   for(const categoria of ['vendas','saldo','metas','vendometro','oscilacao','resumo_diario','gestores','projecao','curva_a','prejuizo','playbook']){
+   for(const categoria of ['vendas','saldo','metas','vendometro','oscilacao','resumo_diario','gestores','projecao','curva_a','prejuizo','custos','playbook']){
     const grupo=candidatos.filter(e=>e.categoria===categoria);if(!grupo.length)continue;
     // Inserção atômica: apenas eventos ainda não enviados entram no resumo.
     const claims=await db('push_deliveries?on_conflict=endpoint,evento',{method:'POST',headers:{Prefer:'resolution=ignore-duplicates,return=representation'},body:JSON.stringify(grupo.map(e=>({endpoint:s.endpoint,evento:e.chave})))});

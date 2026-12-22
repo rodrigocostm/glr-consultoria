@@ -50,7 +50,7 @@ async function mcpCall(apiKey, action, params) {
 const R$ = v => 'R$ ' + (parseFloat(v)||0).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});
 const novoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
-module.exports = async function handler(req, res) {
+async function handler(req, res) {
   const isVercelCron = require('./_auth').cronAuthorized(req);
   if (!isVercelCron) return res.status(401).json({ error: 'unauthorized' });
 
@@ -60,6 +60,7 @@ module.exports = async function handler(req, res) {
     if (!apiKey) return res.status(200).json({ ok: true, skip: 'MCP_API_KEY não configurada no servidor' });
     if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return res.status(200).json({ ok: true, skip: 'SUPABASE_SERVICE_ROLE_KEY não configurada no servidor' });
 
+    await rodadas.reservar(`${new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 10)}-precos`).catch(e => console.warn('[preco-cron] rodada:', e.message));
     const contasResp = await mcpCall(apiKey, 'list_accounts', {});
     const contas = contasResp.data?.accounts || contasResp.data || [];
 
@@ -141,3 +142,5 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ error: e.message });
   }
 };
+const rodadas = require('./_rodadas'); // registra a rodada para o Painel de Saúde
+module.exports = rodadas.acompanhar(handler, require('@vercel/functions').waitUntil);

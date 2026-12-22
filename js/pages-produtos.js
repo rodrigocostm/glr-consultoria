@@ -37,7 +37,7 @@ Router.register('produtos', (params, el) => {
   // Amazon e Magalu: a lista vem das vendas dos últimos 90 dias (não há lista de anúncios por aqui).
   // Na Magalu o id do item muda a cada pedido, então o produto é o nome (o mesmo de Vendas/Financeiro).
   const SO_VENDAS = new Set(['amazon', 'magalu','shein']);
-  const idConta = c => String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.param_to_use?.amazon_account_id || c.param_to_use?.magalu_account_id || c.external_id);
+  const idConta = c => String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.param_to_use?.amazon_account_id || c.param_to_use?.magalu_account_id || c.param_to_use?.shein_supplier_id || c.external_id);
   const POR_PAGINA = 25;
   const cfgPortal = window._portalConfig || null;
   const portal = !!cfgPortal;
@@ -46,7 +46,7 @@ Router.register('produtos', (params, el) => {
   const sessaoPortalAtual = () => portal && window._portalConfig === cfgPortal && _prEscopoPortal(cfgPortal) === escopoPortal;
   let raiz;
   const telaAtual = () => !!raiz?.isConnected && (portal ? sessaoPortalAtual() : !window._portalConfig);
-  const camposCusto = {ml:'meliUserId',shopee:'shopId',tiktok:'open_id',amazon:'amazon_account_id',magalu:'magalu_account_id'};
+  const camposCusto = {ml:'meliUserId',shopee:'shopId',tiktok:'open_id',amazon:'amazon_account_id',magalu:'magalu_account_id',shein:'shein_supplier_id'};
   const podeEditarCustoPortal = r => !!r?.anuncios?.length && r.anuncios.every(a => Object.hasOwn(camposCusto,a.mkt) && contasPortal.has(String(a.conta)));
   const custoChave = a => 'pv:'+encodeURIComponent(String(st.cliente))+':'+a.mkt+':'+a.conta+':'+encodeURIComponent(String(a.id)); // id codificado: nome da Magalu pode ter ":"
 
@@ -58,6 +58,7 @@ Router.register('produtos', (params, el) => {
   };
 
   // Dashboard pediu para abrir um cliente no filtro "sem custo com venda" (ou conferir todos)
+  if (['comvenda', 'semcusto'].includes(params?.filtro)) st.filtro = params.filtro; // aviso "produto vendido sem custo"
   let _abrir = null; try { _abrir = JSON.parse(sessionStorage.getItem('glr_prod_abrir') || 'null'); sessionStorage.removeItem('glr_prod_abrir'); } catch (e) {}
   if (!portal && _abrir?.cliente) { st.cliente = String(_abrir.cliente); st.filtro = _abrir.filtro || 'todos'; if (_abrir.busca) { st.busca = String(_abrir.busca); st.abrirVar = !!_abrir.abrirVar; } try { localStorage.setItem('glr_prod_cliente', st.cliente); } catch (e) {} }
   // Veio de Pedidos pelo custo de um pedido: procura o anúncio, abre a variação vendida e põe o campo de custo em foco
@@ -264,7 +265,7 @@ Router.register('produtos', (params, el) => {
         const soVendas=SO_VENDAS.has(mkt);
         const produto={mkt,conta,id,nome:String(r.nome||id),sku:String(r.sku||''),contaNome:lojas.get(mkt+':'+conta)||conta,semAnuncio:true,...(soVendas?{soVendas:true}:{}),vendidos90:qtd};
         vendas.set(chaveVendaPortal(produto),qtd);
-        if(mkt!=='amazon'&&Array.isArray(r.variacoes))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
+        if(mkt!=='amazon'&&!(portal&&mkt==='shein')&&Array.isArray(r.variacoes))vendasVariacoes.set(chaveVendaPortal(produto),r.variacoes);
 
         itens.push(produto);
       }

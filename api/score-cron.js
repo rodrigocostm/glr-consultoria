@@ -49,10 +49,13 @@ async function gravarRegistro() {
   return { dia: hoje, lojas: Object.keys(reg.lojas).length };
 }
 
-module.exports = async function handler(req, res) {
+async function handler(req, res) {
   if (!require('./_auth').cronAuthorized(req)) return res.status(401).json({ error: 'unauthorized' });
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) return res.status(500).json({ error: 'SUPABASE_SERVICE_ROLE_KEY ausente' });
+  await rodadas.reservar(`${SC.hojeBRT()}-score`).catch(e => console.warn('[score] rodada:', e.message));
   try { return res.status(200).json({ ok: true, ...(await gravarRegistro()) }); }
   catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
 };
+const rodadas = require('./_rodadas'); // registra a rodada para o Painel de Saúde
+module.exports = rodadas.acompanhar(handler, require('@vercel/functions').waitUntil);
 module.exports.gravarRegistro = gravarRegistro;

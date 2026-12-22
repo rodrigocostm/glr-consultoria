@@ -70,8 +70,10 @@ test('as telas não chamam a Tiops para loja desconectada; Integrações ainda p
 test('portal: pedido da base sai no mesmo formato da busca pela API', () => {
   const src = fs.readFileSync('js/pages-portal.js', 'utf8');
   const trecho = src.slice(src.indexOf('const PORTAL_THUMBS'), src.indexOf('async function _portalPedidosDaBase'));
-  const ctx = { localStorage: { getItem: () => null }, JSON, Date, Number, parseFloat, parseInt, Array, String };
+  const ctx = { localStorage: { getItem: () => null }, JSON, Date, Number, parseFloat, parseInt, Array, String, Intl };
+  ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync('js/pedido-base.js', 'utf8'), ctx);
   vm.runInContext(trecho + '\n;globalThis.conv = _portalPedidoDaBase;', ctx);
   const sh = ctx.conv('shopee', { pedido_id: 'SN1', criado_em: '2026-12-13T01:00:22Z', status_original: 'PROCESSED', situacao: 'valido', valor_bruto: '166.90', liquido: '123.53',
     taxas: { comissao: 21.03, taxaServico: 22.34, liquido: 123.53 }, itens: [{ nome: 'Painel', qtd: 1, preco: 166.9, item_id: 23595154319, variacao_id: '149' }] }, '219', { 's:23595154319': 'https://img/1.jpg' });
@@ -82,7 +84,7 @@ test('portal: pedido da base sai no mesmo formato da busca pela API', () => {
   assert.equal(pend.taxas, null, 'sem o valor a receber da Shopee não inventa líquido');
   const dev = ctx.conv('ml', { pedido_id: '9', criado_em: '2026-12-13T01:00:22Z', status_original: 'paid', situacao: 'devolvido', valor_bruto: 100, liquido: null, frete: 10,
     taxas: { tarifa_venda: 12, payment_id: 55 }, itens: [{ nome: 'Mesa', qtd: 2, preco: 50, item_id: 'MLB1' }] }, '777', {});
-  assert.equal(dev.status, 'devolvido'); assert.equal(dev.taxas.liquido, 88); assert.equal(dev.taxas.frete, null); assert.equal(dev.paymentId, 55); assert.equal(dev.qtd, 2);
+  assert.equal(dev.status, 'devolvido'); assert.equal(dev.taxas.liquido, 78, 'sem repasse, a prévia desconta tarifa e frete do vendedor'); assert.equal(dev.taxas.frete, 10); assert.equal(dev.paymentId, 55); assert.equal(dev.qtd, 2);
 });
 
 test('portal, Conciliação e Produtos em queda leem a base antes de ir à Tiops', () => {

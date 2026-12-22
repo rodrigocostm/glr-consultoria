@@ -1028,7 +1028,8 @@ Router.register('agente-ml', (params, el) => {
     if (!box) return;
     const id = state.aberta && state.aberta !== '__novo__' && !state.carregando && cfgDe(state.aberta) ? String(state.aberta) : null;
     if (!id) { if (_desempenhoConta) { box.innerHTML = ''; _desempenhoConta = null; } return; }
-    if (_desempenhoConta === id || !window.AdsCentral) return;
+    if (_desempenhoConta === id) return;
+    if (!window.AdsCentral) { GLR.carregarAdsCentral().then(montarDesempenho).catch(e => console.warn('[ads] desempenho:', e.message)); return; }
     _desempenhoConta = id;
     box.innerHTML = '<div class="card" style="padding:20px 22px;margin-top:4px;"><div id="aml-desempenho-corpo"></div></div>';
     window.AdsCentral.montar(document.getElementById('aml-desempenho-corpo'), { marketplace: 'ml', contaId: id, semCampanhas: true, semIA: false });

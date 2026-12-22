@@ -26,6 +26,13 @@ function carregar({ url, campanhas, eventos = {}, anuncios = [], diario = [] }) 
     },
   };
   win.window = win;
+  // a ponte real (extensao-mercado-ads/ponte.js) é uma função que só responde com a senha da página
+  win.__glrPonteNonce = 'teste';
+  win.__glrPonte = (caminho, nonce) => new Promise(ok => {
+    if (nonce !== 'teste') return ok({ ok: false, erro: 'senha errada' });
+    const id = Math.random(), fn = e => { if (e.data?.id === id) ok(e.data); };
+    ouvintes.push(fn); win.postMessage({ glr: 'req', id, caminho });
+  });
   vm.runInNewContext(FONTE, { window: win, location: win.location, URLSearchParams, setTimeout, clearTimeout, Date, Math, Promise, Map, Set, String, JSON, Array, Object, Number, parseFloat });
   return { ia: win.__glrIA, chamadas };
 }

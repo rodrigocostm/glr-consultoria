@@ -2436,13 +2436,4 @@ function _renderRankingHistorico() {
     </div>`;
 }
 
-// ─── Registro da rota ─────────────────────────────────────────
-if (typeof Router !== 'undefined') {
-  // A Central de ADS deixou de ser uma aba: vive dentro de "ADS Shopee" e
-  // "ADS Mercado Livre" (window.AdsCentral.montar). Link antigo #ads → ADS Shopee.
-  Router.register('ads', () => setTimeout(() => Router.navigate('agente'), 0));
-  // "Sugestões de ADS" também saiu do menu (as sugestões ficam na fila do agente): link antigo → ADS Shopee
-  Router.register('sugestoes-ads', () => setTimeout(() => Router.navigate('agente'), 0));
-}
-
 })();
