@@ -4,7 +4,7 @@
 // Minha conta: o que falta para a conta render (lojas conectadas, permissão e saldo
 // de anúncios, custos), com o botão que resolve cada coisa. É também a primeira tela
 // de quem acabou de receber o acesso. Relatórios: a semana fechada, toda segunda.
-// Lê glr_cliente_colecao (api/_portal-cliente.js), que o banco só entrega ao dono.
+// Lê glr_portal_publicado (api/_portal-cliente.js), que o banco só entrega ao dono.
 // ============================================================
 window.GLRPortalConta = (function () {
   const esc = v => (window.glrEsc ? window.glrEsc(v) : String(v ?? ''));
@@ -13,7 +13,7 @@ window.GLRPortalConta = (function () {
   const SIT = { ok: ['Conectada', 'ok'], sem_ads: ['Sem permissão de anúncios', 'at'], caiu: ['Desconectada', 'mal'], conferindo: ['Em conferência', ''] };
   async function ler(colecao) {
     const cli = String(window._portalConfig?.clienteId ?? ''); if (!cli) return null;
-    const { data, error } = await _sb.from('glr_cliente_colecao').select('dados').eq('cliente_id', cli).eq('colecao', colecao).maybeSingle();
+    const { data, error } = await _sb.from('glr_portal_publicado').select('dados').eq('cliente_id', cli).eq('colecao', colecao).maybeSingle();
     if (error) throw new Error(error.message);
     return data?.dados || null;
   }

@@ -49,7 +49,7 @@ module.exports=async(req,res)=>{
   const monitor=novosAvisos.gerarEventos({agora,clientes,gestores:gestores||[],vinc,metas,pedidos,ads,resumos,historicos,sinais,curva,prejuizos,estado});
   if(monitor.alterados.length)await db('push_event_state?on_conflict=chave',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(monitor.alterados)});
   // relatório da semana publicado no portal (api/_portal-cliente.js)
-  const relatorios=await db('glr_cliente_colecao?colecao=eq.relatorios&atualizado_em=gte.'+new Date(agora-48*3600e3).toISOString()+'&select=cliente_id,dados').then(r=>require('./_portal-cliente').eventosRelatorio(Array.isArray(r)?r:[],Array.isArray(portais)?portais:[],+agora)).catch(()=>[]);
+  const relatorios=await db('glr_portal_publicado?colecao=eq.relatorios&atualizado_em=gte.'+new Date(agora-48*3600e3).toISOString()+'&select=cliente_id,dados').then(r=>require('./_portal-cliente').eventosRelatorio(Array.isArray(r)?r:[],Array.isArray(portais)?portais:[],+agora)).catch(()=>[]);
   // produto que vendeu sem custo: apurado de hora em hora por api/_sem-custo.js
   const semCusto=await db('glr_sync_estado?marketplace=eq.sistema&conta_id=eq.sem_custo&recurso=eq.todas&select=eventos:cursor->eventos').then(r=>Array.isArray(r?.[0]?.eventos)?r[0].eventos:[]).catch(()=>[]);
   // Fila Única (api/_fila-unica.js): enquanto ela roda, saldo e curva A sem estoque chegam agrupados nela,
