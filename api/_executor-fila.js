@@ -9,7 +9,7 @@ async function pedir(caminho, metodo = 'GET', corpo, prefer) {
   const r = await fetch(BASE + caminho, { method: metodo, signal: AbortSignal.timeout(20000),
     headers: { apikey: k, Authorization: `Bearer ${k}`, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : {}) }, ...(corpo === undefined ? {} : { body: JSON.stringify(corpo) }) });
   if (!r.ok) throw new Error(`Banco (${caminho.split('?')[0]}): HTTP ${r.status} ${(await r.text().catch(() => '')).slice(0, 200)}`);
-  return prefer === 'return=minimal' ? null : r.json();
+  return prefer?.includes('return=minimal') ? null : r.json(); // gravação sem retorno responde vazio
 }
 const sbSelect = (t, qs) => pedir(`${t}?${qs}`);
 const sbInsert = (t, linhas) => pedir(t, 'POST', linhas, 'return=minimal');

@@ -71,6 +71,27 @@ function validar(entrada, atual = {}, agora = Date.now()) {
   return { patch };
 }
 
+// Modelo de regras da ativação em lote (editável no Painel Executivo). Não guarda modo, emergência nem a
+// margem ideal, que é combinada cliente a cliente.
+const PADRAO = { margem_minima_pct: 8, verba_ads_mes_max: null, tacos_max_pct: null, variacao_preco_max_pct: 8, desconto_max_pct: 15, variacao_ads_max_pct: 20, acoes_dia_max: 25, agentes: IDS };
+const modelo = salvo => Object.fromEntries(Object.keys(PADRAO).map(k => [k, salvo?.[k] === undefined ? PADRAO[k] : salvo[k]]));
+function validarModelo(entrada) {
+  if (!entrada || typeof entrada !== 'object') return { erro: 'Dados inválidos.' };
+  const fora = Object.keys(entrada).find(k => !(k in PADRAO)); if (fora) return { erro: `Campo desconhecido: ${fora}.` };
+  const v = validar(modelo(entrada)); if (v.erro) return v;
+  return v.patch.agentes.length ? { modelo: v.patch } : { erro: 'Escolha pelo menos um agente.' };
+}
+// O que o lote grava num cliente. Quem já está no automático continua nele; o que foi combinado com o cliente
+// (teto de verba e de TACOS) não é trocado pelo modelo. Cliente novo entra em simulação.
+function patchDoLote(m, atual) {
+  const patch = { ...m, ativo: true, ...(atual ? {} : { dry_run: true }) };
+  if (atual && !atual.ativo) patch.dry_run = true;
+  for (const k of ['verba_ads_mes_max', 'tacos_max_pct']) if (num(atual?.[k]) != null) delete patch[k];
+  const ideal = num(atual?.margem_ideal_pct); // a mínima do modelo nunca passa da ideal já combinada
+  if (ideal != null && patch.margem_minima_pct > ideal) patch.margem_minima_pct = num(atual.margem_minima_pct);
+  return patch;
+}
+
 // Motivo para NÃO executar sozinho, ou null. ctx: { gastoMes, tacos }
 const SOBE_ADS = new Set(['subir_orcamento', 'baixar_roas', 'voltar_verba']);
 function trava(p, a, ctx = {}) {
@@ -113,4 +134,4 @@ async function ler(sbSelect, clienteId) {
   return r;
 }
 
-module.exports = { AGENTES, IDS, LIMITES, LIBERA_EM, travado, validar, trava, classificar, ler, num, pct };
+module.exports = { AGENTES, IDS, LIMITES, LIBERA_EM, travado, validar, modelo, validarModelo, patchDoLote, trava, classificar, ler, num, pct };

@@ -104,6 +104,8 @@ const Router = {
       'vendometro': 'Vendômetro',
       'funil': 'Funil de vendas',
       'painel-agentes': 'Painel de Comando dos Agentes',
+      'torre-controle': 'Torre de Controle',
+      'painel-executivo': 'Painel Executivo',
       'estoque-margem': 'Estoque e margem',
       'vendas-prejuizo': 'Vendas com prejuízo',
       'atendimento': 'Reputação e atendimento',

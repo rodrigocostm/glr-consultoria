@@ -33,25 +33,14 @@ Router.register('rentabilidade', (params, el) => {
   // por cliente: o mesmo recorte da tela Gestores (só contas com a base cobrindo o período)
   function linhas(foco) {
     if (!st.base) return [];
-    const { de, ate, dias } = intervalo(), escala = 30 / dias; // tudo "por mês" de 30 dias
+    const { de, ate } = intervalo(); // tudo "por mês" de 30 dias
     const vinc = lerJSON('glr_mc_vinculos', {});
     const gest = id => (GLR.gestores || []).find(g => String(g.id) === String(id))?.nome || '';
     const out = [];
     for (const c of (GLR.clientes || [])) {
       if (!GLR.clienteNosTotais(c, foco)) continue;
-      const r = { fat: 0, ped: 0, fatCom: 0, unidCom: 0, cobertas: 0, contas: (vinc[String(c.id)] || []).length };
-      for (const ct of (vinc[String(c.id)] || [])) {
-        const mkt = BaseDados.mktDe(ct.marketplace), id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
-        const info = mkt ? st.base[BaseDados.chave(mkt, id)] : null;
-        if (!info || !BaseDados.cobre(info, de)) continue;
-        r.cobertas++;
-        const t = BaseDados.somar(info, de, ate);
-        r.fat += t.faturamento; r.ped += t.pedidos;
-        if (GLR.contaGeraComissao(ct)) { r.fatCom += t.faturamento; r.unidCom += GLR.vendasComissao(ct, t.unidades, t.pedidos); }
-      }
-      if (!r.cobertas || r.fat <= 0) continue;
-      const com = GLR.comissao.temComissao(c) ? GLR.comissao.estimar(c, r.unidCom * escala, r.fatCom * escala) : 0;
-      const fat = r.fat * escala, ped = r.ped * escala;
+      const r = BaseDados.comissaoCliente(st.base, c, vinc[String(c.id)], de, ate), { fat, ped, com } = r;
+      if (!r.cobertas || fat <= 0) continue;
       out.push({ id: String(c.id), nome: c.nome, gestor: gest(c.gestorId) || c.gestor || 'Sem gestor', modelo: GLR.comissao.temComissao(c) ? GLR.comissao.descricao(c, true) : 'sem comissão',
         fat, ped, com, taxa: fat > 0 ? com / fat * 100 : null, ticket: ped > 0 ? fat / ped : null, porPedido: ped > 0 ? com / ped : null, parcial: r.cobertas < r.contas });
     }

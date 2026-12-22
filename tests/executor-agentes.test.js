@@ -205,3 +205,36 @@ test('placar: janelas iguais e gasto de IA direto mais rateio', () => {
   const l = (x) => ({ modelo: 'claude-sonnet-5-5', entrada: 1e6, saida: 1e5, ...x });
   assert.deepEqual(Placar.gastoIA([l({ conta_id: '900' }), l({ extra: { cliente_id: '11' } }), l({ conta_id: '901' }), l({}), l({ modelo: 'outro' })], [{ id: '900' }], '11', 10), { direto: 6, rateio: 0.3, total: 6.3, sem_preco: 1 });
 });
+
+test('lote: aplica o modelo salvo, sempre em simulação, e respeita o que já foi combinado', async () => {
+  const chamar = async (b, body) => { const res = { status(s) { this.s = s; return this; }, json(j) { this.j = j; return this; } };
+    await criarHandler({ ambiente: () => b.h, auth: { requireStaff: async () => ({ email: 'dono@x' }) } })({ method: 'POST', body }, res); return res; };
+  const b = banco({ tab: { glr_cliente_politica: [pol({ ativo: false, dry_run: false, margem_ideal_pct: 7, margem_minima_pct: 5, tacos_max_pct: 9, kill_switch: true })] } });
+  b.h.sbUpsert = async (t, ls) => { assert.equal(t, 'glr_storage'); b.docs[ls[0].chave] = ls[0].dados; };
+  assert.equal((await chamar(b, { acao: 'painel' })).j.modelo.margem_minima_pct, 8);
+  assert.match((await chamar(b, { acao: 'modelo', modelo: { dry_run: false } })).j.error, /desconhecido/);
+  assert.match((await chamar(b, { acao: 'modelo', modelo: { margem_minima_pct: 95 } })).j.error, /Margem mínima/);
+  assert.match((await chamar(b, { acao: 'modelo', modelo: { agentes: [] } })).j.error, /pelo menos um agente/);
+  assert.equal((await chamar(b, { acao: 'modelo', modelo: { margem_minima_pct: 10, tacos_max_pct: 12, agentes: ['preco', 'estoque'] } })).s, 200);
+  assert.deepEqual(b.docs.glr_executor, { global: { kill: false } }); // salvar o modelo não mexe na emergência
+  const r = await chamar(b, { acao: 'lote', clientes: [11, '12', 12, 99] });
+  assert.deepEqual(r.j.resultados.map(x => [x.id, x.ok]), [['11', true], ['12', true], ['99', false]]);
+  const [a, n] = ['11', '12'].map(id => b.tab.glr_cliente_politica.find(p => p.cliente_id === id));
+  assert.deepEqual([a.ativo, a.dry_run, a.margem_ideal_pct, a.margem_minima_pct, a.tacos_max_pct, a.kill_switch], [true, true, 7, 5, 9, true]);
+  assert.deepEqual([n.ativo, n.dry_run, n.margem_minima_pct, n.tacos_max_pct, n.agentes.slice().sort().join()], [true, true, 10, 12, 'estoque,preco']);
+  assert.equal(n.margem_ideal_pct ?? null, null); assert.equal(b.tab.glr_agente_log.length, 2); assert.equal(b.chamadas.length, 0);
+  assert.match((await chamar(b, { acao: 'lote', clientes: [] })).j.error, /pelo menos um/);
+});
+test('lote em janeiro não desliga o automático de quem já foi ligado', () => {
+  const m = P.modelo({ margem_minima_pct: 6 });
+  assert.equal('dry_run' in P.patchDoLote(m, { ativo: true, dry_run: false, margem_ideal_pct: 12 }), false);
+  assert.equal(P.patchDoLote(m, null).dry_run, true);
+});
+test('banco: gravação sem retorno responde vazio e não pode virar erro', async () => {
+  const F = require('../api/_executor-fila'), original = global.fetch;
+  global.fetch = async (_, o) => new Response(/return=minimal/.test(o.headers.Prefer || '') ? '' : '[{"id":1}]', { status: 200 });
+  try {
+    assert.equal(await F.sbUpsert('glr_storage', [{}], 'chave'), null); assert.equal(await F.sbInsert('glr_agente_log', {}), null);
+    assert.deepEqual(await F.mudar('glr_acao_fila', 'id=eq.1', {}), [{ id: 1 }]); assert.deepEqual(await F.inserirNovas('glr_acao_fila', [{}], 'chave'), [{ id: 1 }]);
+  } finally { global.fetch = original; }
+});

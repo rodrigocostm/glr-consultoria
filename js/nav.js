@@ -15,7 +15,7 @@
   // Agrupado por tipo de trabalho, grupos curtos (2–8 telas). No menu lateral
   // (celular) cada grupo vira um subtítulo dentro da sua seção do TOPO.
   const GRUPOS = [
-    { id: 'hoje', titulo: 'Hoje', paginas: ['central', 'dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas', 'chamados'] },
+    { id: 'hoje', titulo: 'Hoje', paginas: ['central', 'dashboard', 'torre-controle', 'painel-executivo', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas', 'chamados'] },
     { id: 'vendas', titulo: 'Vendas e metas', paginas: ['vendas', 'meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
     { id: 'ads', titulo: 'ADS e promoções', paginas: ['agente', 'painel-agentes', 'agente-ml', 'promocoes', 'afiliados'] },
     { id: 'precos', titulo: 'Preço e concorrência', paginas: ['precos', 'calculadora', 'preco-lote', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
@@ -42,8 +42,8 @@
   // As outras não sumiram: ficam como abas de família no topo da tela principal, na busca ⌘K,
   // no endereço de sempre e em "Ver todas as telas". ESCONDIDAS são módulos ainda sem uso.
   const FAMILIAS = [
-    { principal: 'central', irmas: ['score-operacao', 'oportunidades'] },
-    { principal: 'dashboard', irmas: ['vendometro'] },
+    { principal: 'central', irmas: ['torre-controle', 'score-operacao', 'oportunidades'] },
+    { principal: 'dashboard', irmas: ['painel-executivo', 'vendometro'] },
     { principal: 'decisoes', irmas: [] },
     { principal: 'tarefas', irmas: ['chamados', 'plano-acao'] },
     { principal: 'vendas', irmas: ['meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
@@ -65,8 +65,8 @@
   // O que cada cargo vê no menu (o cargo vem da tela Gestores). Sem cargo reconhecido: as 18.
   // É só organização do menu: não muda permissão, e a busca ⌘K continua achando tudo.
   const CARGOS = {
-    dono: { nome: 'Dono', testa: /\b(dono|dona|s[óo]ci[oa]|diretor|diretora|propriet[áa]ri[oa]|ceo)\b/i, telas: ['dashboard', 'central', 'decisoes', 'tarefas', 'vendas', 'agente', 'clientes', 'relatorio-semanal', 'financeiro', 'leads', 'sistema'] },
-    operacional: { nome: 'Gestor Operacional', testa: /operacional|opera[çc][õo]es|coordena/i, telas: ['central', 'chamados', 'decisoes', 'tarefas', 'dashboard', 'vendas', 'agente', 'estoque-margem', 'atendimento', 'clientes', 'relatorio-semanal', 'sistema'] },
+    dono: { nome: 'Dono', testa: /\b(dono|dona|s[óo]ci[oa]|diretor|diretora|propriet[áa]ri[oa]|ceo)\b/i, telas: ['painel-executivo', 'dashboard', 'torre-controle', 'central', 'decisoes', 'tarefas', 'vendas', 'agente', 'clientes', 'relatorio-semanal', 'financeiro', 'leads', 'sistema'] },
+    operacional: { nome: 'Gestor Operacional', testa: /operacional|opera[çc][õo]es|coordena/i, telas: ['torre-controle', 'central', 'chamados', 'decisoes', 'tarefas', 'dashboard', 'vendas', 'agente', 'estoque-margem', 'atendimento', 'clientes', 'relatorio-semanal', 'sistema'] },
     criador: { nome: 'Criador de Anúncios', testa: /criador|cria[çc][ãa]o|an[úu]ncio|designer|cadastro/i, telas: ['tarefas', 'fabrica-lote', 'anuncios', 'produtos', 'precos'] },
     comercial: { nome: 'Comercial e CS', testa: /comercial|\bcs\b|sucesso|vendedor|relacionamento|atendimento/i, telas: ['dossie', 'chamados', 'clientes', 'relatorio-semanal', 'leads', 'tarefas', 'vendas', 'dashboard'] },
     tecnico: { nome: 'Gestor Técnico', testa: /t[ée]cnic|gestora?\b|analista/i, telas: ['central', 'chamados', 'decisoes', 'tarefas', 'vendas', 'agente', 'promocoes', 'precos', 'anuncios', 'produtos', 'estoque-margem', 'atendimento', 'clientes'] },

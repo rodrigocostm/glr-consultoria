@@ -87,6 +87,22 @@ const BaseDados = (() => {
     return t;
   }
 
+  // Comissão da GLR de um cliente entre duas datas, em ritmo de 30 dias. Só soma lojas cuja base cobre o
+  // período. É a conta única das telas Rentabilidade e Painel Executivo.
+  function comissaoCliente(base, cliente, contas, de, ate) {
+    const r = { fat: 0, ped: 0, fatCom: 0, unidCom: 0, cobertas: 0, contas: (contas || []).length }, escala = 30 / (Math.round((Date.parse(ate) - Date.parse(de)) / 864e5) + 1);
+    for (const ct of (contas || [])) {
+      const mkt = mktDe(ct.marketplace), id = String(ct.param_to_use?.shopId || ct.param_to_use?.meliUserId || ct.contaId || ct.external_id);
+      const info = mkt ? base[chave(mkt, id)] : null;
+      if (!info || !cobre(info, de)) continue;
+      r.cobertas++;
+      const t = somar(info, de, ate);
+      r.fat += t.faturamento; r.ped += t.pedidos;
+      if (GLR.contaGeraComissao(ct)) { r.fatCom += t.faturamento; r.unidCom += GLR.vendasComissao(ct, t.unidades, t.pedidos); }
+    }
+    return { ...r, fat: r.fat * escala, ped: r.ped * escala, com: GLR.comissao.temComissao(cliente) ? GLR.comissao.estimar(cliente, r.unidCom * escala, r.fatCom * escala) : 0 };
+  }
+
   // Chave do produto no catálogo de custo (glr_vendas_custo_catalogo) para um pedido
   // da base — mesma regra de pedidoDaBaseVendas (pages-vendas.js), que é onde o
   // custo é lançado: ML usa o item_id; demais usam o nome do produto.
@@ -391,7 +407,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, desconectada, somar, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, estimarRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, desconectada, somar, comissaoCliente, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, estimarRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();
