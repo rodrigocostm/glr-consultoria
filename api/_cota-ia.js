@@ -14,12 +14,13 @@ function erro(msg, status) {
   return e;
 }
 
-async function consumir(userId, rota) {
+// teto: a Fábrica em lote (equipe) precisa de mais que o padrão; portal segue no padrão
+async function consumir(userId, rota, teto) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const uid = String(userId || '');
   if (!key || !uid) throw erro('Cota indisponível.', 503);
   const dia = hoje();
-  const max = limite();
+  const max = Math.max(limite(), teto || 0);
   const conta = `iacota:${rota}:${uid}:${dia}`.slice(0, 180);
   const H = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
   const ler = await fetch(`${URL}?marketplace=eq.sistema&recurso=eq.cota&conta_id=eq.${encodeURIComponent(conta)}&select=cursor`, { headers: H, signal: AbortSignal.timeout(10000) });

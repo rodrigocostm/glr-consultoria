@@ -42,23 +42,8 @@
   const LISTING_ML = [{ id: 'gold_special', nome: 'Clássico' }, { id: 'gold_pro', nome: 'Premium (parcelado sem juros)' }];
   const dado = r => r?.data ?? r;
 
-  // ── Taxas por marketplace ─────────────────────────────────────
-  function shopeeFaixa(v) {
-    if (v < 8) return { c: 50, f: 0 };
-    if (v < 80) return { c: 20, f: 4 };
-    if (v < 100) return { c: 14, f: 16 };
-    if (v < 200) return { c: 14, f: 20 };
-    return { c: 14, f: 26 };
-  }
-  // ML: % e taxa fixa da API (última consulta para esse preço); sem ela, 12% (+ R$ 6,25 abaixo de R$ 79) estimado
-  function taxaCanal(mkt, preco, cn) {
-    if (!(preco > 0)) return { c: 0, f: 0, est: true };
-    if (mkt === 'shopee') { const x = shopeeFaixa(preco); return { c: x.c, f: x.f, est: false }; }
-    if (mkt === 'tiktok') return { c: 12, f: 5, est: false };
-    const api = cn.taxaApi && Math.abs(cn.taxaApi.preco - preco) < 0.01 ? cn.taxaApi : null;
-    if (api) return { c: api.c, f: api.f, est: false };
-    return { c: cn.taxaApi?.c ?? 12, f: preco < 79 ? 6.25 : 0, est: true };
-  }
+  // taxas por marketplace: as mesmas da Fábrica em lote (js/anuncio-publicar.js)
+  const taxaCanal = GLRPublicar.taxaCanal;
 
   Router.register('criar-anuncio', (params, el) => {
     const novoCanal = () => ({ cat: null, catRes: [], catBusca: '', buscando: false, aviso: '', req: [], opt: [], varAttrs: [], vals: {}, carregando: false, mostrarOpc: false, titulo: '', preco: '', frete: '', tipo: 'gold_special', mapaEixo: {}, marcas: [], marcaObrig: false, marcaId: '', taxaApi: null, iaFicha: false });

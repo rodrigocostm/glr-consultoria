@@ -1055,7 +1055,7 @@ window._initPortalCliente = async function(cfg) {
 // rotas permitidas quando o acesso tem a chave ligada (cfg.financeiro / cfg.notas). Desligado:
 // quem abre o endereço direto cai no Dashboard (e o servidor recusa as ações de nota fiscal).
 window.PORTAL_MODULOS = { financeiro: 'financeiro', notas: 'notas', 'minha-projecao': 'projecao' }; // rota → chave no acesso
-const _PORTAL_ROTAS_BASE = ['meu-dashboard', 'vendometro', 'meus-pedidos', 'minha-curva-abc', 'produtos', 'promocoes', 'criar-anuncio', 'anuncios-ml', 'anuncios-shopee', 'financeiro', 'notas', 'meu-estoque', 'vendas', 'atendimento-ia', 'meus-ads', 'meu-analitico', 'minha-projecao', 'meus-reembolsos', 'calculadora', 'meu-chat', 'minha-conta', 'meus-relatorios'];
+const _PORTAL_ROTAS_BASE = ['meu-dashboard', 'vendometro', 'meus-pedidos', 'minha-curva-abc', 'produtos', 'promocoes', 'criar-anuncio', 'anuncios-ml', 'anuncios-shopee', 'financeiro', 'notas', 'meu-estoque', 'vendas', 'atendimento-ia', 'meus-ads', 'meu-analitico', 'minha-projecao', 'meus-reembolsos', 'calculadora', 'meu-chat', 'minha-conta', 'meus-relatorios', 'enviar-produtos'];
 Object.defineProperty(window, 'PORTAL_ROTAS', { configurable: true, get() { const cfg = window._portalConfig || {}; return _PORTAL_ROTAS_BASE.filter(r => !(r in window.PORTAL_MODULOS) || cfg[window.PORTAL_MODULOS[r]] === true); } });
 
 function _portalMostrarLoading(msg) {
@@ -1203,6 +1203,10 @@ function _configurarSidebarCliente(cfg) {
       <button class="nav-item" data-page="criar-anuncio" onclick="Router.navigate('criar-anuncio')">
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/></svg>
         Criar anúncio
+      </button>
+      <button class="nav-item" data-page="enviar-produtos" onclick="Router.navigate('enviar-produtos')">
+        <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v4h16v-4"/></svg>
+        Enviar produtos
       </button>
       <div class="sidebar-section-title" style="margin-top:10px;">Envios</div>
       ${!cfg.notas ? '' : `<button class="nav-item" data-page="notas" onclick="Router.navigate('notas')">

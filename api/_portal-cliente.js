@@ -25,7 +25,7 @@ function contasPorCliente(portais) {
 const visivel = (ids, ct) => ids.has(String(ct.id)) || ids.has(String(ct.ext));
 
 // Puro: situação das lojas e lista de passos, em linguagem de cliente
-function status({ contas, conexoes, onboarding, semCusto = 0, agora = new Date().toISOString() }) {
+function status({ contas, conexoes, onboarding, semCusto = 0, aprovar = 0, agora = new Date().toISOString() }) {
   const porId = new Map(Object.values(conexoes || {}).map(x => [String(x.id), x]));
   const lojas = contas.map(ct => { const x = porId.get(ct.id) || porId.get(ct.ext); return { mkt: ct.mkt, nome: x?.nome || ct.nome || NOME[ct.mkt] || ct.mkt, canal: NOME[ct.mkt] || ct.mkt, situacao: x?.status === 'erro' ? 'caiu' : x?.status === 'ads' ? 'sem_ads' : x ? 'ok' : 'conferindo' }; });
   const caidas = lojas.filter(l => l.situacao === 'caiu'), semAds = lojas.filter(l => l.situacao === 'sem_ads'), nomes = ls => ls.map(l => `${l.nome} (${l.canal})`).join(', ');
@@ -38,6 +38,7 @@ function status({ contas, conexoes, onboarding, semCusto = 0, agora = new Date()
   if (contas.some(c => c.mkt === 'shopee')) { const s = feito('saldo'); if (s) add('saldo', 'Saldo de anúncios na Shopee', s.ok, s.ok ? 'Com saldo.' : 'Há loja com saldo zerado e os anúncios estão parados. Recarregue em Marketing, Anúncios Shopee.', 'meus-ads', 'Ver saldo'); }
   const c = feito('custos'), temVenda = !!c && !/^sem vendas/.test(c.detalhe || ''); // sem venda lida não há o que cobrar
   if (temVenda || semCusto) add('custos', 'Custo dos produtos', c?.ok && !semCusto, semCusto ? `${semCusto} ${semCusto === 1 ? 'produto vendeu' : 'produtos venderam'} sem custo cadastrado. Com o custo, você vê o lucro de verdade.` : c.ok ? 'Custos preenchidos.' : 'Faltam custos em parte do que você vende. Com eles, você vê o lucro de verdade.', 'produtos', 'Preencher custos');
+  if (aprovar) add('aprovar', 'Anúncios para aprovar', false, `${aprovar} ${aprovar === 1 ? 'anúncio espera' : 'anúncios esperam'} o seu ok para ser${aprovar === 1 ? '' : 'em'} publicado${aprovar === 1 ? '' : 's'}.`, 'enviar-produtos', 'Ver anúncios');
   const pct = Math.round(passos.filter(p => p.ok).length / passos.length * 100);
   return { em: agora, lojas, passos, pct, pendentes: passos.filter(p => !p.ok).length };
 }
@@ -45,11 +46,13 @@ function status({ contas, conexoes, onboarding, semCusto = 0, agora = new Date()
 async function publicarStatus({ sbSelect, sbUpsert, lerStorage }) {
   const um = async (conta, recurso) => (await sbSelect('glr_sync_estado', `marketplace=eq.sistema&conta_id=eq.${conta}&recurso=eq.${recurso}&select=cursor`))[0]?.cursor || null;
   const [portais, vinc, con, onb, sc] = await Promise.all([lerStorage('glr_portal_configs'), lerStorage('glr_mc_vinculos'), um('conexoes', 'todas'), um('onboarding', 'todas'), um('sem_custo', 'todas').catch(() => null)]);
+  const fila = await sbSelect('glr_fabrica_itens', 'status=eq.aprovacao&select=cliente_id,destinos&limit=2000').catch(() => []);
   const permitidas = contasPorCliente(Array.isArray(portais) ? portais : []); let n = 0;
   for (const [cid, ids] of permitidas) {
     const contas = ((vinc || {})[cid] || []).map(ct => ({ mkt: mk(ct.marketplace), id: idDe(ct), ext: String(ct.external_id || ''), nome: ct.nickname || '' })).filter(ct => ct.id && visivel(ids, ct));
     const semCusto = Object.values(sc?.itens || {}).filter(x => contas.some(ct => ct.mkt === x.mkt && (ct.id === x.conta || ct.ext === x.conta))).length;
-    await sbUpsert('glr_cliente_colecao', { cliente_id: cid, colecao: 'portal_status', dados: status({ contas, conexoes: con?.contas, onboarding: onb?.clientes?.[cid], semCusto }), atualizado_em: new Date().toISOString() }, 'cliente_id,colecao');
+    const aprovar = fila.filter(i => String(i.cliente_id) === cid && (i.destinos || []).every(d => ids.has(d.slice(d.indexOf(':') + 1)))).length;
+    await sbUpsert('glr_cliente_colecao', { cliente_id: cid, colecao: 'portal_status', dados: status({ contas, conexoes: con?.contas, onboarding: onb?.clientes?.[cid], semCusto, aprovar }), atualizado_em: new Date().toISOString() }, 'cliente_id,colecao');
     n++;
   }
   return { clientes: n };
