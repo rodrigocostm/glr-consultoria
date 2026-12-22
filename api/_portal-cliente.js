@@ -1,7 +1,7 @@
 // ============================================================
 // GLR Consultoria — O que o portal mostra pronto para cada cliente
 // ------------------------------------------------------------
-// Grava em glr_cliente_colecao (o banco só entrega ao dono do acesso):
+// Grava em glr_portal_publicado (o banco só entrega ao dono do acesso):
 //   • portal_status — implantação e pendências que dependem do cliente: lojas
 //     conectadas, permissão de ADS, saldo e custos (de hora em hora);
 //   • relatorios    — os últimos 12 relatórios semanais (toda segunda).
@@ -52,7 +52,7 @@ async function publicarStatus({ sbSelect, sbUpsert, lerStorage }) {
     const contas = ((vinc || {})[cid] || []).map(ct => ({ mkt: mk(ct.marketplace), id: idDe(ct), ext: String(ct.external_id || ''), nome: ct.nickname || '' })).filter(ct => ct.id && visivel(ids, ct));
     const semCusto = Object.values(sc?.itens || {}).filter(x => contas.some(ct => ct.mkt === x.mkt && (ct.id === x.conta || ct.ext === x.conta))).length;
     const aprovar = fila.filter(i => String(i.cliente_id) === cid && (i.destinos || []).every(d => ids.has(d.slice(d.indexOf(':') + 1)))).length;
-    await sbUpsert('glr_cliente_colecao', { cliente_id: cid, colecao: 'portal_status', dados: status({ contas, conexoes: con?.contas, onboarding: onb?.clientes?.[cid], semCusto, aprovar }), atualizado_em: new Date().toISOString() }, 'cliente_id,colecao');
+    await sbUpsert('glr_portal_publicado', { cliente_id: cid, colecao: 'portal_status', dados: status({ contas, conexoes: con?.contas, onboarding: onb?.clientes?.[cid], semCusto, aprovar }), atualizado_em: new Date().toISOString() }, 'cliente_id,colecao');
     n++;
   }
   return { clientes: n };
@@ -63,10 +63,10 @@ function juntarRelatorios(anteriores, novo, max = 12) {
   return [novo, ...(Array.isArray(anteriores) ? anteriores : []).filter(r => r?.semana_de !== novo.semana_de)].sort((a, b) => String(b.semana_de).localeCompare(String(a.semana_de))).slice(0, max);
 }
 async function publicarRelatorio({ sbSelect, sbUpsert }, cid, r) {
-  const ant = (await sbSelect('glr_cliente_colecao', `cliente_id=eq.${encodeURIComponent(cid)}&colecao=eq.relatorios&select=dados`))[0]?.dados;
+  const ant = (await sbSelect('glr_portal_publicado', `cliente_id=eq.${encodeURIComponent(cid)}&colecao=eq.relatorios&select=dados`))[0]?.dados;
   const t = r.numeros.total || {};
   const novo = { em: r.em, semana_de: r.semana_de, semana_ate: r.semana_ate, texto: r.texto, fat: t.fat || 0, fat0: t.fat0 || 0, pedidos: t.ped || 0, ads: t.ads || 0 };
-  await sbUpsert('glr_cliente_colecao', { cliente_id: cid, colecao: 'relatorios', dados: juntarRelatorios(ant, novo), atualizado_em: new Date().toISOString() }, 'cliente_id,colecao');
+  await sbUpsert('glr_portal_publicado', { cliente_id: cid, colecao: 'relatorios', dados: juntarRelatorios(ant, novo), atualizado_em: new Date().toISOString() }, 'cliente_id,colecao');
 }
 // Aviso no portal: um por semana e cliente, só com as lojas que o acesso enxerga
 function eventosRelatorio(linhas, portais, agora = Date.now()) {

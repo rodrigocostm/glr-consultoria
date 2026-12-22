@@ -37,7 +37,14 @@ test('relatório do portal: parte das lojas recebe só a sua parte e meta só co
   const sbSelect = async (t, q) => t === 'glr_sync_estado' && q.includes('recurso=eq.resumo') ? [{ marketplace: 'shopee', conta_id: '10', dias }, { marketplace: 'shopee', conta_id: '20', dias }] : [];
   const r = await relatoriosSemanais({ sbSelect, lerStorage, sbUpsert: async (t, row) => grava.push([t, row]) });
   assert.equal(r.no_portal, 1);
-  const equipe = grava.find(g => g[0] === 'glr_sync_estado')[1].cursor, portal = grava.find(g => g[0] === 'glr_cliente_colecao')[1].dados[0];
+  const equipe = grava.find(g => g[0] === 'glr_sync_estado')[1].cursor, portal = grava.find(g => g[0] === 'glr_portal_publicado')[1].dados[0];
   assert.equal(equipe.numeros.total.fat, 1400); assert.equal(portal.fat, 700);
   assert.match(equipe.texto, /meta/); assert.doesNotMatch(portal.texto, /meta|Projeção/);
+});
+test('o banco aceita toda coleção que o servidor publica no portal', () => {
+  const fs = require('node:fs'), raiz = require('node:path').join(__dirname, '..');
+  const sql = fs.readFileSync(raiz + '/supabase-portal-publicado.sql', 'utf8'), codigo = fs.readFileSync(raiz + '/api/_portal-cliente.js', 'utf8');
+  const aceitas = [...sql.match(/check \(colecao in \(([^)]*)\)/)[1].matchAll(/'(\w+)'/g)].map(m => m[1]).sort();
+  const gravadas = [...new Set([...codigo.matchAll(/sbUpsert\('glr_portal_publicado', \{ cliente_id: cid, colecao: '(\w+)'/g)].map(m => m[1]))].sort();
+  assert.deepEqual(gravadas, aceitas);
 });
