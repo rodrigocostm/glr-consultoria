@@ -49,19 +49,21 @@ function falhou(rotulo, erro) {
   if (ctx) ctx.erro = ctx.erro || erro || new Error('falhou');
 }
 // Envolve um handler: se ele reservar uma rodada, fecha a linha no fim (ok ou erro).
+// O waitUntil entra antes de começar: o Vercel congela a função assim que a resposta sai, e o que o
+// handler ainda faz depois dela (gravar consumo, fechar a linha) ficaria no meio do caminho.
 function acompanhar(handler, waitUntil) {
   return (req, res) => contexto.run({ slot: null, erro: null, pendentes: [] }, async () => {
     const ctx = contexto.getStore();
+    let acabou; waitUntil(new Promise(ok => { acabou = ok; }));
     try { return await handler(req, res); }
     catch (e) { ctx.erro = e; throw e; }
     finally {
-      if (ctx.slot) {
-        const respostaRuim = res.statusCode >= 500;
-        waitUntil(Promise.allSettled(ctx.pendentes).then(rs => {
-          const ruim = rs.find(x => x.status === 'rejected');
-          return terminar(ctx.slot, ctx.erro || ruim?.reason || (respostaRuim ? `resposta HTTP ${res.statusCode}` : null));
-        }).catch(e => console.warn('[rodadas] não fechei', ctx.slot, e.message)));
-      }
+      const respostaRuim = res.statusCode >= 500;
+      const fechar = ctx.slot ? Promise.allSettled(ctx.pendentes).then(rs => {
+        const ruim = rs.find(x => x.status === 'rejected');
+        return terminar(ctx.slot, ctx.erro || ruim?.reason || (respostaRuim ? `resposta HTTP ${res.statusCode}` : null));
+      }).catch(e => console.warn('[rodadas] não fechei', ctx.slot, e.message)) : Promise.resolve();
+      fechar.then(acabou);
     }
   });
 }

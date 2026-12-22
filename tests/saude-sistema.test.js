@@ -82,3 +82,15 @@ test('rodada fecha com erro quando o trabalho em segundo plano falha', async () 
   const [, fim] = chamadas.find(c => c[0] === 'PATCH');
   assert.equal(fim.status, 'erro'); assert.equal(fim.erro, 'caiu');
 });
+
+test('rodada registra o trabalho no Vercel antes de responder, para a linha não ficar aberta', async () => {
+  const orig = global.fetch, ordem = [];
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||= 'teste';
+  global.fetch = async (u, o) => { ordem.push(o.method); return { ok: true, json: async () => [{ slot: 'x' }] }; };
+  let espera = null;
+  try {
+    const rodada = R.acompanhar(async (req, res) => { await R.reservar('2026-12-22-08h-executor'); ordem.push('resposta'); await new Promise(ok => setTimeout(ok, 5)); }, p => { ordem.push('waitUntil'); espera = p; })({}, { statusCode: 200 });
+    await espera; await rodada;
+  } finally { global.fetch = orig; }
+  assert.deepEqual(ordem, ['waitUntil', 'POST', 'resposta', 'PATCH']);
+});

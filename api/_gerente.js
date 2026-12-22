@@ -521,7 +521,7 @@ async function escreverUmaVez(Anthropic, anthropicKey, fatos) {
 
 // h: { sbSelect, sbUpsert, lerStorage, anthropicKey, Anthropic }
 async function gerarPlanos(h, filtroCliente, metaNova) {
-  const { sbSelect, sbUpsert, lerStorage, anthropicKey, Anthropic } = h;
+  const { sbSelect, sbUpsert, lerStorage, anthropicKey, Anthropic } = h, inicio = Date.now();
   const [clientes, vinc, metas, metasPed, metasTac, gestores, nicks, estados, configs, pendentes, medidos, resumosOutros] = await Promise.all([
     lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {}), lerStorage('glr_metas').then(x => x || {}), lerStorage('glr_metas_pedidos').then(x => x || {}), lerStorage('glr_metas_tacos').then(x => x || {}), lerStorage('glr_gestores').then(x => x || []), lerStorage('glr_mc_nicknames').then(x => x || {}),
     // em 2 partes: juntas passam de 1000 linhas e o Supabase corta o excesso (lojas sumiam do plano)
@@ -577,6 +577,12 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
   const saida = [], paraCerebro = [], contasCerebro = new Set();
   const prazo = Date.now() + 200000; // raio-x lê pedidos; depois disso os planos saem sem ele
   const alvo = clientes.filter(c => !filtroCliente || String(c.id) === String(filtroCliente));
+  // plano mais antigo primeiro: se o tempo acabar, quem ficou de fora hoje abre a fila amanhã
+  if (!filtroCliente) {
+    const feitoEm = new Map((await sbSelect('glr_sync_estado', 'marketplace=eq.sistema&recurso=eq.plano&select=conta_id,ultimo_sucesso').catch(() => [])).map(r => [r.conta_id, r.ultimo_sucesso || '']));
+    alvo.sort((a, b) => (feitoEm.get(`cliente:${a.id}`) || '').localeCompare(feitoEm.get(`cliente:${b.id}`) || ''));
+  }
+  const parar = inicio + 240000; // o Vercel encerra a função em 300 s: sobra tempo para o último lote e o fechamento
   let iCli = 0;
   const processar = async (c) => {
     const lojas = [];
@@ -747,10 +753,11 @@ async function gerarPlanos(h, filtroCliente, metaNova) {
     await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: `cliente:${c.id}`, recurso: 'plano', ultimo_sucesso: new Date().toISOString(), ultima_tentativa: new Date().toISOString(), ultimo_erro: null, registros: acoes.length, cursor: plano }, 'marketplace,conta_id,recurso');
     saida.push({ cliente: c.nome, semaforo, acoes: acoes.length });
   };
-  // 2 clientes por vez (a IA leva alguns segundos por cliente; mais que isso esbarra no limite da API)
-  await Promise.all(Array.from({ length: Math.min(2, alvo.length) }, async () => { while (iCli < alvo.length) { const c = alvo[iCli++]; try { await processar(c); } catch (e) { saida.push({ cliente: c.nome, erro: e.message }); } } }));
+  // 5 clientes por vez: com 2, a carteira passava dos 300 s e a rodada morria antes do fim. Se a IA recusar por limite, escrever() tenta de novo e, por fim, sai o texto por regra
+  await Promise.all(Array.from({ length: Math.min(5, alvo.length) }, async () => { while (iCli < alvo.length && Date.now() < parar) { const c = alvo[iCli++]; try { await processar(c); } catch (e) { saida.push({ cliente: c.nome, erro: e.message }); } } }));
   // nota-índice da carteira (só na rodada de todos os clientes)
   if (!filtroCliente && paraCerebro.length) { try { await cerebro.anotarCarteira(paraCerebro, medicoes, contasCerebro); } catch (e) { console.warn('[gerente] segundo cérebro (carteira)', e.message); } }
+  if (iCli < alvo.length) throw new Error(`${alvo.length - iCli} de ${alvo.length} clientes ficaram sem o plano de hoje por falta de tempo; eles abrem a fila de amanhã.`);
   return saida;
 }
 
