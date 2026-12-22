@@ -115,7 +115,7 @@ async function promocoesShopee(ctx, conta, sinais) {
       if (emDesconto && atual > 0) {
         const m = margemNo(x, atual, aliq);
         emPromo = { tipo: 'Desconto da loja', nome: '', preco: r2(atual), recebido: r2(atual), m, aa: m == null ? null : Math.max(0, r1(m - (sinais.margem_minima_ads ?? mMin))), desconto: orig > 0 ? r1((1 - atual / orig) * 100) : null };
-      } else if (parado && x.c && atual > 0) {
+      } else if (parado && x.c && atual > 0 && x.fr === 'produto' && x.taxaRef && !x.taxaRef.estimada) {
         const piso = precoParaMargem(x, mMin + FOLGA_ADS, aliq);
         if (piso != null && piso < atual) {
           const desc = Math.min(DESCONTO_MAX_SUGERIDO, Math.floor((1 - piso / atual) * 100));

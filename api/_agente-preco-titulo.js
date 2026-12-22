@@ -213,6 +213,7 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
         // 2) preço
         const decs = [];
         for (const [item, s] of Object.entries(sItens)) {
+          if (!simular && pol.modo !== 'simulacao' && mkt === 'shopee' && (s.fr !== 'produto' || !s.taxaRef || s.taxaRef.estimada)) continue;
           const u = ultima('preco', item);
           const editado = logs.find(l=>l.origem==='agente_preco' && (l.resultado==='executado'||l.dados?.verificacao_pendente===true) && String(l.dados?.item_id)===item);
           const d = decidirPreco(s, { margemMin, ultimaDias: editado ? diasDesde(editado.criado_em) : null });

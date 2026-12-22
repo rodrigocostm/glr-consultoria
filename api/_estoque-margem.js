@@ -27,7 +27,7 @@ const r2 = v => Math.round(v * 100) / 100;
 async function lerPedidos(sbSelect, mkt, conta, desdeIso) {
   const rows = [];
   for (let off = 0; off < 10000; off += 1000) {
-    const lote = await sbSelect('glr_pedidos', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&situacao=eq.valido&criado_em=gte.${encodeURIComponent(desdeIso)}&select=criado_em,valor_bruto,liquido,taxas,itens&limit=1000&offset=${off}`).catch(() => []);
+    const lote = await sbSelect('glr_pedidos', `marketplace=eq.${mkt}&conta_id=eq.${encodeURIComponent(conta)}&situacao=eq.valido&criado_em=gte.${encodeURIComponent(desdeIso)}&select=criado_em,valor_bruto,liquido,taxas,itens,status_original&order=criado_em.desc,pedido_id.desc&limit=1000&offset=${off}`).catch(() => []);
     rows.push(...lote);
     if (lote.length < 1000) break;
   }
@@ -63,6 +63,38 @@ async function lerEstoque(mcpCall, apiKey, mkt, conta, ids, prazo) {
   return out;
 }
 
+// Exclui estornos só da referência de precificação. O histórico de pedidos é preservado.
+const componentes = ['comissao','taxaServico','frete','afiliado','cupomVendedor','imposto','taxaCartao'];
+function amostraShopee(p, total) {
+  const t = p.taxas, liq = Number(p.liquido);
+  if (!t || !(total > 0 && liq > 0 && liq <= total) || !(Number(p.valor_bruto)>0)) return null;
+  if (Object.entries(t.detalhes || {}).some(([k,v]) => /refund|return|chargeback/i.test(k) && Number(v))) return null;
+  const valores = componentes.map(k => Number(t[k] || 0));
+  if (!valores.every(Number.isFinite) || !(valores[0]+valores[1]>0)) return null;
+  const ajuste = total - liq - valores.reduce((a,b)=>a+b,0);
+  // Um desconto não explicado pelo detalhamento pode ser um estorno parcial.
+  if (Math.abs(ajuste) > 0.02 + 1e-8) return null;
+  return { total, liq, valores, estimada: !!t.estimado || p.status_original !== 'COMPLETED' };
+}
+function acumularTaxa(grupo, amostra, peso, porProduto) {
+  if (!amostra || !(peso > 0)) return;
+  // Primeiro os concluídos. Para simular a oferta sem cupom, prefira vendas sem cupom do vendedor.
+  const prioridade = (amostra.estimada ? 0 : 2) + (porProduto && !amostra.valores[4] ? 1 : 0);
+  if (!grupo.ref || prioridade > grupo.ref.prioridade)
+    grupo.ref = { prioridade, n:0, total:0, liq:0, estimada:amostra.estimada, valores:componentes.map(()=>0) };
+  const r = grupo.ref;
+  if (r.prioridade !== prioridade) return;
+  r.n++;
+  r.total += amostra.total*peso;
+  r.liq += amostra.liq*peso;
+  amostra.valores.forEach((v,i)=>{ r.valores[i] += v*peso; });
+}
+function detalheTaxa(r) {
+  const partes = {};
+  componentes.forEach((k,i)=>{ if (r.valores[i]) partes[k] = r.valores[i]/r.total; });
+  return { n:r.n, estimada:r.estimada, partes };
+}
+
 // ctx: { sbSelect, mcpCall, apiKey, lerStorage, prazo }
 async function calcularSinais(ctx, mkt, conta) {
   const { sbSelect, mcpCall, apiKey, lerStorage, prazo } = ctx;
@@ -71,12 +103,15 @@ async function calcularSinais(ctx, mkt, conta) {
   const pedidos = await lerPedidos(sbSelect, mkt, conta, d30);
 
   // Vendas, receita e repasse por produto (pedido com vários itens: repasse dividido pela receita de cada um)
-  const P = new Map();
+  const P = new Map(), contaTaxa = {}, shopee = mkt === 'shopee';
   let brutoLiq = 0, liqConta = 0;
   for (const p of pedidos) {
     const itens = (p.itens || []).filter(i => i.item_id);
     const recPed = itens.reduce((s, i) => s + (parseFloat(i.preco) || 0) * (parseInt(i.qtd) || 1), 0) || parseFloat(p.valor_bruto) || 0;
-    const temLiq = p.liquido != null && parseFloat(p.valor_bruto) > 0;
+    const amostra = shopee ? amostraShopee(p,recPed) : null;
+    acumularTaxa(contaTaxa, amostra, 1, false);
+    const pesos = new Map();
+    const temLiq = !shopee && p.liquido != null && parseFloat(p.valor_bruto) > 0;
     if (temLiq) { brutoLiq += parseFloat(p.valor_bruto); liqConta += parseFloat(p.liquido); }
     for (const i of itens) {
       const id = String(i.item_id), q = parseInt(i.qtd) || 1, rec = (parseFloat(i.preco) || 0) * q;
@@ -87,9 +122,11 @@ async function calcularSinais(ctx, mkt, conta) {
       x.tarifa += (parseFloat(i.tarifa_venda) || 0) * q;
       if (i.nome) x.nome = i.nome;
       P.set(id, x);
+      if (amostra) pesos.set(id,(pesos.get(id)||0)+rec/recPed);
     }
+    for (const [id,peso] of pesos) acumularTaxa(P.get(id),amostra,peso,true);
   }
-  const razaoConta = brutoLiq > 0 ? liqConta / brutoLiq : null;
+  const razaoConta = contaTaxa.ref ? contaTaxa.ref.liq/contaTaxa.ref.total : brutoLiq > 0 ? liqConta / brutoLiq : null;
   const produtos = [...P.values()].sort((a, b) => b.rec - a.rec).slice(0, MAX_PRODUTOS);
 
   const [catalogo, aliquotas, margensMin] = await Promise.all([
@@ -114,7 +151,9 @@ async function calcularSinais(ctx, mkt, conta) {
 
     const preco = x.u30 > 0 ? x.rec / x.u30 : 0;
     let razao = null, fonte = null;
-    if (x.nLiq >= 2 && x.recLiq >= x.rec * 0.3) { razao = x.liq / x.recLiq; fonte = 'produto'; }
+    const ref = x.ref || contaTaxa.ref;
+    if (shopee && ref) { razao = ref.liq/ref.total; fonte = x.ref ? 'produto' : 'conta'; }
+    else if (x.nLiq >= 2 && x.recLiq >= x.rec * 0.3) { razao = x.liq / x.recLiq; fonte = 'produto'; }
     else if (razaoConta != null) { razao = razaoConta; fonte = 'conta'; }
     else if (mkt === 'ml' && x.tarifa > 0 && x.rec > 0) { razao = 1 - x.tarifa / x.rec; fonte = 'tarifa'; }
     const custo = parseFloat((catalogo || {})[x.id]) || parseFloat((catalogo || {})[x.nome]) || 0;
@@ -130,7 +169,8 @@ async function calcularSinais(ctx, mkt, conta) {
     itens[x.id] = {
       n: String(x.nome).slice(0, 90), p: r2(preco), u30: x.u30, u14: x.u14, vd: r2(vd),
       e, st: es?.st || null, vz: es?.vz || 0, vt: es?.vt || 0, d: dias == null ? null : r1(dias), ne,
-      c: custo || null, rz: razao == null ? null : Math.round(razao * 1000) / 1000, fr: fonte, m, ac, aa, nm,
+      c: custo || null, ...(ref ? { taxaRef: detalheTaxa(ref) } : {}),
+      rz: razao == null ? null : shopee ? razao : Math.round(razao * 1000) / 1000, fr: fonte, m, ac, aa, nm,
     };
   }
   // Destaques curtos (o Escritório lê só isto, sem baixar a lista inteira)

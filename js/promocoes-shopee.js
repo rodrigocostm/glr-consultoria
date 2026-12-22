@@ -36,7 +36,16 @@ const FAIXAS = [
 const faixaDe = p => FAIXAS.find(x => p < x.ate) || FAIXAS[FAIXAS.length - 1];
 
 // Taxa da Shopee num preço: medida nas vendas (rz = recebido ÷ preço) ou pela tabela
+function referenciaShopee(s) {
+  if (!s?.taxaRef || !(s.rz > 0 && s.rz <= 1)) return null;
+  const fonte = s.fr === 'conta' ? 'conta' : 'produto';
+  return { razao:s.rz, fonte, ...s.taxaRef };
+}
 function taxaShopee(preco, rz) {
+  if (rz?.razao && preco>0) {
+    const partes = Object.fromEntries(Object.entries(rz.partes || {}).map(([k,v]) => [k,preco*v]));
+    return { valor:preco*(1-rz.razao), fonte:rz.fonte, ref:{n:rz.n,estimada:rz.estimada,partes} };
+  }
   if (!(preco > 0)) return null;
   if (rz != null && isFinite(rz) && rz > 0 && rz <= 1) return { valor: preco * (1 - rz), fonte: 'medida' };
   const x = faixaDe(preco);
@@ -48,13 +57,14 @@ function margemNoPreco(preco, custo, rz, d) {
   const tx = taxaShopee(preco, rz);
   if (!tx) return null;
   const desp = preco * ((d.imp || 0) + (d.extraPct || 0)) / 100 + (d.extraFixo || 0);
-  if (custo == null || !(custo > 0)) return { taxa: tx.valor, fonte: tx.fonte, despesas: desp, lucro: null, margem: null };
+  if (custo == null || !(custo > 0)) return { taxa: tx.valor, fonte: tx.fonte, ref: tx.ref, despesas: desp, lucro: null, margem: null };
   const lucro = preco - tx.valor - custo - desp;
-  return { taxa: tx.valor, fonte: tx.fonte, despesas: desp, lucro, margem: lucro / preco * 100 };
+  return { taxa: tx.valor, fonte: tx.fonte, ref: tx.ref, despesas: desp, lucro, margem: lucro / preco * 100 };
 }
 
 // Menor preço que ainda deixa a margem mínima m (%). null = nenhum preço deixa / sem custo.
 function precoMinimo(custo, rz, d, m) {
+  rz = rz?.razao ?? rz;
   if (custo == null || !(custo > 0)) return null;
   const pctDesp = ((d.imp || 0) + (d.extraPct || 0) + m) / 100;
   const fixos = custo + (d.extraFixo || 0);
@@ -227,7 +237,7 @@ function faltasCria(c, l) {
   }
   return faltas;
 }
-const calc = { faltasCria, opcoesDescontoShopee, opcaoRecomendadaShopee, listaDescontos, origensDasPromocoes, FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
+const calc = { referenciaShopee, faltasCria, opcoesDescontoShopee, opcaoRecomendadaShopee, listaDescontos, origensDasPromocoes, FAIXAS, taxaShopee, margemNoPreco, precoMinimo, custoCupom, criterioDoItem, checarModeloFlash, montarItensFlash, recusasFlash, respostaShopee, janelasShopee, numeroOferta };
 if (typeof module !== 'undefined' && module.exports) { module.exports = calc; return; }
 
 // ── Tela ──
@@ -289,7 +299,7 @@ function custoDe(id, nome, modelo, ctx) {
   const v = (variacao_id ? parseFloat(cat[id+'#'+variacao_id]) : 0) || parseFloat(cat[nome]) || parseFloat(cat[String(id)]);
   return v > 0 ? v : null;
 }
-const rzDe = id => { const v = st.sinais?.[String(id)]?.rz; return v != null && isFinite(v) ? v : null; };
+const rzDe = id => referenciaShopee(st.sinais?.[String(id)]);
 const nomeDe = (id, alt) => st.itens[String(id)]?.nome || alt || `Anúncio ${id}`;
 function avaliar(id, nome, preco, modelo, ctx) {
   const c=ctx||contextoMargemShopee();
@@ -549,7 +559,14 @@ function chip(mg, m) {
   const c = mg == null ? 'var(--text-muted)' : mg >= m ? 'var(--green)' : mg >= 0 ? 'var(--yellow)' : 'var(--red)';
   return `<span class="pm-chip" style="--c:${c}">${mg == null ? 'sem custo' : P(mg)}</span>`;
 }
-const fonteTxt = f => f === 'medida' ? '<span class="pm-mut" title="Comissão, taxa de serviço e frete medidos nos pedidos deste anúncio">medida nas vendas</span>' : f === 'tabela' ? '<span class="pm-mut" title="Sem vendas para medir: tabela de comissão da Shopee 2026 por faixa de preço">tabela 2026</span>' : '';
+function fonteTxt(f,ref) {
+  if (!ref) return f==='tabela' ? '<span class="pm-mut">estimativa da tabela 2026</span>' : '';
+  const nomes = {comissao:'Comissão',taxaServico:'Serviço',frete:'Frete do vendedor',afiliado:'Afiliado',cupomVendedor:'Cupom do vendedor',imposto:'Tributos e transações',taxaCartao:'Cartão'};
+  const origem = f === 'conta' ? 'média da conta' : 'do anúncio';
+  const itens = Object.entries(nomes).filter(([k])=>ref.partes[k]).map(([k,n])=>n+' '+R(ref.partes[k]));
+  return '<details class="pm-mut"><summary style="cursor:pointer">'+(ref.estimada?'Estimativa':'Concluídos')+' · '+origem+'</summary>'+
+    ref.n+' pedido(s) em 30 dias<br>Valores proporcionais ao preço<br>'+itens.join('<br>')+'</details>';
+}
 const anuncioCel = (id, nome, img) => `<div class="pm-anuncio">${img ? `<img src="${h(img)}" alt="" loading="lazy">` : ''}<div><a href="https://shopee.com.br/product/${h(st.conta)}/${h(id)}" target="_blank" rel="noopener">${h(nome)}</a><div class="pm-mut">${h(id)}</div></div></div>`;
 const card = (k, rot, n, sub, cor, ativo) => `<button class="pm-card ${ativo ? 'on' : ''}" style="--c:${cor}" onclick="window._pmsFiltro('${k}')"><span class="pm-rot">${rot}</span><b>${n}</b><span class="pm-sub">${sub}</span></button>`;
 
@@ -557,7 +574,7 @@ function descontoCel(x) {
   return x.desc == null ? '—' : x.desc < 0 ? `<span style="color:var(--red)" title="Preço da promoção acima do preço cheio">+${P(-x.desc)}</span>` : '−' + P(x.desc);
 }
 function taxaCel(x) {
-  return R(x.taxa)+(x.fonte?'<br>'+fonteTxt(x.fonte):'');
+  return R(x.taxa)+(x.fonte?'<br>'+fonteTxt(x.fonte,x.ref):'');
 }
 function statusLucroEdicao(x) {
   if(x.lucro==null)return {valor:null,rotulo:'Sem estimativa',cor:'var(--text-muted)'};
@@ -602,7 +619,7 @@ function tabelaPromoItens(itens, chave, extraCols, desconto) {
   const edit=desconto?estadoEdicao():null;
   const linhas = itens.filter(i => i.modelos.length).map(i=>linhaPromo(i,c)).sort((a, b) => (a.pior?.margem ?? 999) - (b.pior?.margem ?? 999));
   if (!linhas.length) return '<div class="pm-mut" style="padding:10px">Nenhum produto nesta promoção.</div>';
-  return `<div class="pms-promotab" style="overflow-x:auto"><table class="pm-tab"><thead><tr><th>Produto</th><th class="pm-n">Preço cheio</th><th class="pm-n">Preço na promoção</th><th class="pm-n">Desconto</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n" title="Estimativa com o custo, as taxas e as despesas disponíveis">Lucro</th><th>Margem</th>${extraCols ? '<th>Na campanha</th>' : desconto ? '<th>Ações</th>' : ''}</tr></thead><tbody>
+  return `<div class="pms-promotab" style="overflow-x:auto"><table class="pm-tab"><thead><tr><th>Produto</th><th class="pm-n">Preço cheio</th><th class="pm-n">Preço na promoção</th><th class="pm-n">Desconto</th><th class="pm-n">Taxas e descontos</th><th class="pm-n">Custo</th><th class="pm-n" title="Estimativa com o custo, as taxas e as despesas disponíveis">Lucro</th><th>Margem</th>${extraCols ? '<th>Na campanha</th>' : desconto ? '<th>Ações</th>' : ''}</tr></thead><tbody>
     ${linhas.map(l => {
       const k = `${chave}|${l.id}`, p = l.pior || {}, temVariacao=l.ms.length>1;
       const mesmo=edit?.ds===desconto && edit?.it.id===l.id;
@@ -993,12 +1010,12 @@ function htmlAnuncio() {
       ${card('semcusto', 'Sem custo', F.semcusto.length, 'cadastre em Produtos para ver a margem', 'var(--red)', st.filtro === 'semcusto')}
     </div>
     <div class="pm-mut" style="margin-bottom:8px">${lista.length} anúncio(s) · sugestões da GLR primeiro · preço de hoje = variação mais barata. O preço sugerido é uma simulação, não uma campanha da Shopee.</div>
-    <div class="card" style="padding:0;overflow-x:auto"><table class="pm-tab"><thead><tr><th>Anúncio</th><th class="pm-n">Preço hoje</th><th>Sugestão GLR</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem hoje</th><th>Promoção</th><th class="pm-n" title="Maior desconto sobre o preço de hoje que ainda deixa a margem mínima">Desconto máximo na margem</th></tr></thead><tbody>
+    <div class="card" style="padding:0;overflow-x:auto"><table class="pm-tab"><thead><tr><th>Anúncio</th><th class="pm-n">Preço hoje</th><th>Sugestão GLR</th><th class="pm-n">Taxas e descontos</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem hoje</th><th>Promoção</th><th class="pm-n" title="Maior desconto sobre o preço de hoje que ainda deixa a margem mínima">Desconto máximo na margem</th></tr></thead><tbody>
       ${lista.slice(0, 300).map(x => `<tr>
         <td>${anuncioCel(x.id, x.nome, x.foto)}</td>
         <td class="pm-n"><b>${R(x.atual)}</b>${x.orig > x.atual + 0.01 ? `<div class="pm-mut"><s>${R(x.orig)}</s></div>` : ''}</td>
         <td>${celulaSugestaoShopee(x)}</td>
-        <td class="pm-n">${R(x.taxa)}<br>${fonteTxt(x.fonte)}</td>
+        <td class="pm-n">${taxaCel(x)}</td>
         <td class="pm-n">${x.custo == null ? '<span class="pm-mut" style="color:var(--red)">sem custo</span>' : R(x.custo)}</td>
         <td class="pm-n">${x.lucro == null ? '—' : `<span style="color:${x.lucro >= 0 ? 'var(--green)' : 'var(--red)'}">${R(x.lucro)}</span>`}</td>
         <td>${chip(x.margem, m)}</td>
@@ -1276,7 +1293,7 @@ function selecionados() {
 function celulasCalc(e) {
   const m = margemMin();
   return `<td class="pm-n">${e.desc == null ? '—' : '−' + P(e.desc)}</td>
-    <td class="pm-n">${e.preco > 0 ? `${R(e.a.taxa)}<br>${fonteTxt(e.a.fonte)}` : '—'}</td>
+    <td class="pm-n">${e.preco > 0 ? taxaCel(e.a) : '—'}</td>
     <td class="pm-n">${e.a.custo == null ? '<span class="pm-mut" style="color:var(--red)">sem custo</span>' : R(e.a.custo)}</td>
     <td class="pm-n">${e.a.lucro == null ? '—' : `<span style="color:${e.a.lucro >= 0 ? 'var(--green)' : 'var(--red)'}">${R(e.a.lucro)}</span>`}</td>
     <td>${e.preco > 0 ? chip(e.a.margem ?? null, m) : '—'}</td>
@@ -1319,7 +1336,7 @@ function htmlCria() {
       ${!ids.length ? '<div class="pm-mut" style="margin-top:6px">Adicione produtos acima.</div>' : `
       <div class="pmc-glob"><label>Desconto sobre o preço cheio <input type="text" inputmode="decimal" value="${h(c.desc)}" oninput="window._pmcCampo('desc',this.value)" placeholder="ex.: 20">%</label><button class="btn btn-secondary btn-sm" onclick="window._pmcAplicarDesc()">Aplicar a todos</button>
       <label>Limite por cliente <input type="text" inputmode="numeric" value="${h(c.limite)}" oninput="window._pmcCampo('limite',this.value)" placeholder="sem limite"></label></div>
-      <div style="overflow-x:auto"><table class="pm-tab"><thead><tr><th></th><th>Produto / variação</th><th class="pm-n">Preço cheio</th><th class="pm-n">Hoje</th><th class="pm-n" title="Menor preço que ainda deixa a margem mínima">Piso na margem</th><th class="pm-n">Preço da oferta</th><th class="pm-n">Estoque</th><th class="pm-n">Estoque na oferta</th><th class="pm-n">Desconto</th><th class="pm-n">Taxa Shopee</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem</th><th>Conferência</th></tr></thead><tbody>
+      <div style="overflow-x:auto"><table class="pm-tab"><thead><tr><th></th><th>Produto / variação</th><th class="pm-n">Preço cheio</th><th class="pm-n">Hoje</th><th class="pm-n" title="Menor preço que ainda deixa a margem mínima">Piso na margem</th><th class="pm-n">Preço da oferta</th><th class="pm-n">Estoque</th><th class="pm-n">Estoque na oferta</th><th class="pm-n">Desconto</th><th class="pm-n">Taxas e descontos</th><th class="pm-n">Custo</th><th class="pm-n">Lucro</th><th>Margem</th><th>Conferência</th></tr></thead><tbody>
       ${ids.map(id => {
         const it = st.itens[id], ms = modelosDe(it), cr = c.crit[id];
         return `<tr><td colspan="14" style="background:var(--bg-card-hover)"><div style="display:flex;justify-content:space-between;gap:10px;align-items:center">${anuncioCel(it.id, it.nome, it.foto)}<span class="pm-mut">${cr === 'carregando' ? 'conferindo as regras da Shopee…' : cr ? `regra da Shopee: desconto ${lim(cr.min_discount) ?? '—'}% a ${lim(cr.max_discount) ?? '—'}%, estoque ${lim(cr.min_promo_stock) ?? '—'} a ${lim(cr.max_promo_stock) ?? '—'}` : 'regras da Shopee não carregadas'}</span><button class="pm-link" onclick="window._pmcTirar('${h(id)}')">tirar</button></div></td></tr>` +
@@ -1453,7 +1470,7 @@ function render() {
     <div class="pm-config card">
       <label>Margem mínima <input type="number" step="0.5" value="${m}" onchange="window._pmsMargem(this.value)">%</label>
       <span class="pm-mut">Imposto da conta: <b>${d.imp ? P(d.imp) : 'não definido'}</b>${d.extraPct || d.extraFixo ? ` · despesas extras de Vendas: ${d.extraPct ? P(d.extraPct) : ''}${d.extraPct && d.extraFixo ? ' + ' : ''}${d.extraFixo ? R(d.extraFixo) + '/pedido' : ''}` : ''}</span>
-      <span class="pm-mut" style="flex:1">Margem antes de Ads = (preço − taxa da Shopee − custo − imposto − despesas) ÷ preço. Taxa medida nas vendas do anúncio; sem vendas, tabela 2026.</span>
+      <span class="pm-mut" style="flex:1">Margem antes de Ads = (preço − taxa da Shopee − custo − imposto − despesas) ÷ preço. Abra a origem para ver a composição projetada. Priorizamos pedidos concluídos e, na mesma situação, vendas sem cupom do vendedor. Sem referência do anúncio, usamos a média da conta ou a tabela.</span>
       <button class="btn btn-secondary btn-sm" ${st.carregando ? 'disabled' : ''} onclick="window._pmsAtualizar()">Atualizar</button>
     </div>
     ${st.carregando ? `<div class="pm-prog">⏳ Buscando na Shopee… ${h(st.progresso)}</div>` : st.buscadoEm ? `<div class="pm-mut" style="margin:-4px 0 10px">Buscado na Shopee às ${new Date(st.buscadoEm).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>` : ''}
