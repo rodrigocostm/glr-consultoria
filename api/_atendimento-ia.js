@@ -44,8 +44,8 @@ Decida a ação:
 Regras do texto: não passe telefone, e-mail, WhatsApp, redes sociais nem links; não peça dados pessoais; não mencione que é uma IA; respeite o limite de caracteres informado.
 Responda APENAS com JSON: {"acao":"responder|humano|nada","texto":"...","motivo":"frase curta para o lojista quando a ação não for responder"}`;
 
-async function gerar(anthropicKey, { canal, limite, dados, conversa }) {
-  const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'atendimento-ia');
+async function gerar(anthropicKey, { canal, limite, dados, conversa, conta }) {
+  const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'atendimento-ia', { conta_id: conta });
   const r = await client.messages.create({
     model: MODELO, max_tokens: 500, system: SISTEMA,
     messages: [{ role: 'user', content: `CANAL: ${canal}\nLIMITE DO TEXTO: ${limite} caracteres\n\nDADOS:\n${dados || '—'}\n\nCONVERSA (mais antiga primeiro):\n${conversa}` }],
@@ -129,7 +129,7 @@ async function atenderConta(ctx, mkt, conta) {
       if (!tempo()) break;
       const ref = `ml:q:${q.id}`; if (vistos.has(ref)) continue;
       const an = await dadosDoAnuncio(mcpCall, apiKey, conta, q.item_id).catch(() => null);
-      await tratar({ canal: 'Pergunta no anúncio do Mercado Livre', rotulo: 'pergunta no Mercado Livre', ref, envio: { tipo: 'ml_pergunta', question_id: String(q.id) }, pergunta: q.text, produto: an?.titulo || q.item_id,
+      await tratar({ conta, canal: 'Pergunta no anúncio do Mercado Livre', rotulo: 'pergunta no Mercado Livre', ref, envio: { tipo: 'ml_pergunta', question_id: String(q.id) }, pergunta: q.text, produto: an?.titulo || q.item_id,
         dados: an?.texto || null, conversa: `Comprador: ${corta(q.text, 800)}`, limite: 800,
         enviar: texto => mcpCall(apiKey, 'ml_answer_question', { meliUserId: conta, question_id: String(q.id), text: texto }) });
     }

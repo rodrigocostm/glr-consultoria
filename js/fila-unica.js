@@ -11,7 +11,7 @@
 window.GLRFila = (function () {
   const POR_GESTOR = 15;
   const esc = v => (window.glrEsc ? window.glrEsc(v) : String(v ?? ''));
-  const TIPOS = { chamado: ['Chamado', 'ct-c-concil'], vendas: ['Vendas', 'ct-c-queda'], ads: ['ADS', 'ct-c-ads'], estoque: ['Estoque', 'ct-c-est'], custo: ['Sem custo', 'ct-c-custo'], aprovar: ['Aprovar', 'ct-c-ag'], ajuste: ['Ajustar', 'ct-c-meta'],
+  const TIPOS = { chamado: ['Chamado', 'ct-c-concil'], vendas: ['Vendas', 'ct-c-queda'], ads: ['ADS', 'ct-c-ads'], estoque: ['Estoque', 'ct-c-est'], custo: ['Sem custo', 'ct-c-custo'], aprovar: ['Aprovar', 'ct-c-ag'], ajuste: ['Ajustar', 'ct-c-meta'], executor: ['Agentes', 'ct-c-ag'],
     saldo: ['Saldo de ADS', 'ct-c-queda'], conexao: ['Conexão', 'ct-c-queda'], reclamacao: ['Reclamação', 'ct-c-queda'], score: ['Score', 'ct-c-meta'], retencao: ['Risco de sair', 'ct-c-queda'], onboarding: ['Implantação', 'ct-c-concil'] };
   const SETORES = [['tecnico', 'Gestor técnico'], ['comercial', 'Falar com o cliente'], ['operacional', 'Conexões']];
   const TELAS = { vendas: 'Ver vendas', 'plano-acao': 'Ver plano do mês', agente: 'Ver campanhas', 'estoque-margem': 'Ver estoque', produtos: 'Cadastrar custos', decisoes: 'Abrir na Caixa', integracoes: 'Reconectar', atendimento: 'Responder', 'score-operacao': 'Ver score', retencao: 'Ver cliente', onboarding: 'Ver implantação' };
@@ -44,7 +44,16 @@ window.GLRFila = (function () {
     return { hoje, depois, feitasHoje };
   }
 
+  // exceções dos agentes executores (glr_acao_fila): a decisão passa pelo servidor, que relê limites e emergência
+  function acoesHTML(i) {
+    const ls = st.logs[i.id], off = st.ocupado ? 'disabled' : '', bt = (rot, acao, id, pri) => `<button class="ct-bt ${pri ? 'pri' : ''}" ${off} onclick="GLRFila.decidir('${esc(i.id)}','${acao}',${Number(id)})">${rot}</button>`;
+    if (!ls) return '<small class="ct-sub">Carregando as exceções…</small>';
+    if (!ls.length) return '<small class="ct-sub">Essas exceções já foram resolvidas ou venceram.</small>';
+    return `<div class="fu-sugs">${ls.map(a => `<div class="fu-sug"><div><b>${esc(a.rotulo || a.tipo)}</b><small>${esc(a.motivo)}</small>${a.antes?.pergunta ? `<small>Pergunta: ${esc(a.antes.pergunta)}</small>` : ''}${a.trava ? `<small>Parou aqui: ${esc(a.trava)}</small>` : ''}${a._erro ? `<small class="ct-neg">Não executou: ${esc(a._erro)}</small>` : ''}</div>
+      ${a.payload ? bt('Aprovar', 'aprovar', a.id, true) + bt('Recusar', 'recusar', a.id) : bt('Já tratei', 'aprovar', a.id, true)}</div>`).join('')}</div>`;
+  }
   function sugestoesHTML(i) {
+    if (i.tipo === 'executor') return acoesHTML(i);
     const ls = st.logs[i.id];
     if (!ls) return '<small class="ct-sub">Carregando as sugestões…</small>';
     if (!ls.length) return '<small class="ct-sub">Essas sugestões já foram resolvidas ou venceram.</small>';
@@ -59,7 +68,7 @@ window.GLRFila = (function () {
       <div class="fu-cli"><span class="ct-chip ${cor}">${rot}</span><button class="fu-nome" onclick="_ctAbrir('${esc(i.cliente_id)}')">${esc(i.cliente_nome)}</button><small>${esc(primeiro(i.gestor_nome))}</small></div>
       <div class="fu-txt"><b>${esc(i.titulo)}</b>${i.detalhe ? `<span>${esc(i.detalhe)}</span>` : ''}<span class="fu-rec">${i.humano ? 'Só com uma pessoa. ' : ''}${esc(i.recomendacao || '')}</span></div>
       <div class="fu-val">${i.impacto ? `<b class="ct-num">${brl(i.impacto)}</b><small>de lucro/mês em jogo</small>` : i.chamado ? '' : '<small>sem valor calculado</small>'}</div>
-      ${i.chamado ? `<div class="fu-acoes"><button class="ct-bt pri" onclick="Router.navigate('chamados',{id:'${esc(i.chamado)}'})">Abrir chamado</button><button class="ct-bt" onclick="GLRFila.resolverChamado('${esc(i.chamado)}')">Resolver</button></div></div>` : `<div class="fu-acoes">${i.tipo === 'aprovar' ? `<button class="ct-bt pri" aria-expanded="${aberto}" onclick="GLRFila.abrir('${id}')">${aberto ? 'Fechar' : 'Ver e aprovar'}</button>` : ir && TELAS[ir] ? `<button class="ct-bt pri" onclick="_ctIr('${esc(i.cliente_id)}','${esc(ir)}')">${TELAS[ir]}</button>` : ''}
+      ${i.chamado ? `<div class="fu-acoes"><button class="ct-bt pri" onclick="Router.navigate('chamados',{id:'${esc(i.chamado)}'})">Abrir chamado</button><button class="ct-bt" onclick="GLRFila.resolverChamado('${esc(i.chamado)}')">Resolver</button></div></div>` : `<div class="fu-acoes">${['aprovar', 'executor'].includes(i.tipo) ? `<button class="ct-bt pri" aria-expanded="${aberto}" onclick="GLRFila.abrir('${id}')">${aberto ? 'Fechar' : i.tipo === 'executor' ? 'Ver e decidir' : 'Ver e aprovar'}</button>` : ir && TELAS[ir] ? `<button class="ct-bt pri" onclick="_ctIr('${esc(i.cliente_id)}','${esc(ir)}')">${TELAS[ir]}</button>` : ''}
         <button class="ct-bt" onclick="GLRFila.fechar('${id}','resolvida')">Resolvido</button><button class="ct-bt" onclick="GLRFila.fechar('${id}','adiada')">Amanhã</button><button class="ct-bt" onclick="GLRFila.fechar('${id}','descartada')">Não se aplica</button></div>
       ${aberto ? sugestoesHTML(i) : ''}</div>`}`;
   }
@@ -96,6 +105,11 @@ window.GLRFila = (function () {
   async function abrir(id) {
     st.aberto = st.aberto === id ? null : id; st.aoMudar();
     const i = achar(id); if (!i || st.aberto !== id) return;
+    if (i.tipo === 'executor') {
+      const { data, error } = await _sb.from('glr_acao_fila').select('id,cliente_nome,tipo,rotulo,motivo,trava,impacto,antes,payload').in('id', i.dados?.acao_ids || []).eq('status', 'escalada').order('impacto', { ascending: false, nullsFirst: false });
+      if (error) GLR.avisar?.('Não consegui ler as exceções: ' + error.message, 'erro');
+      st.logs[id] = data || []; return st.aoMudar();
+    }
     const { data, error } = await _sb.from('glr_agente_log').select('id,conta_id,cliente_nome,titulo,explicacao,dados').in('id', i.dados?.log_ids || []).eq('resultado', 'so_alerta');
     if (error) GLR.avisar?.('Não consegui ler as sugestões: ' + error.message, 'erro');
     const ordem = i.dados?.log_ids || []; st.logs[id] = (data || []).filter(l => GLRAcoes.tipoDe(l.dados)).sort((a, b) => ordem.indexOf(a.id) - ordem.indexOf(b.id));
@@ -120,10 +134,21 @@ window.GLRFila = (function () {
     try { await GLRAcoes.marcar(l, 'descartado'); st.logs[id] = st.logs[id].filter(x => x.id !== logId); } catch (e) { GLR.avisar?.('Não consegui recusar: ' + (e.message || e), 'erro'); }
     st.aoMudar(); await semMais(id);
   }
+  async function decidir(id, acao, acaoId) {
+    const i = achar(id), a = (st.logs[id] || []).find(x => x.id === acaoId); if (!i || !a || st.ocupado) return;
+    if (acao === 'aprovar' && a.payload && !(await GLR.confirmar(`Executar agora na conta da ${i.cliente_nome}: ${a.rotulo || a.tipo}?`, { ok: 'Executar', cancelar: 'Cancelar' }))) return;
+    st.ocupado = id; st.aoMudar();
+    try {
+      const r = await window.glrApiFetch('/api/executor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ acao, ids: [acaoId] }) }), j = await r.json().catch(() => ({})), x = j.resultados?.[0];
+      if (!r.ok || !x?.ok) throw new Error(j.error || x?.erro || `HTTP ${r.status}`);
+      st.logs[id] = st.logs[id].filter(y => y.id !== acaoId); GLR.avisar?.(acao === 'recusar' ? 'Recusada.' : a.payload ? 'Executada na conta.' : 'Marcada como tratada.', 'sucesso');
+    } catch (e) { a._erro = e.message || String(e); GLR.avisar?.('Não consegui concluir: ' + a._erro, 'erro'); }
+    st.ocupado = null; st.aoMudar(); await semMais(id);
+  }
   async function resolverChamado(id) {
     const c = (st.chamados || []).find(x => x.id === id); if (!c || !(await GLRChamados.mudar(id, 'resolvido', c))) return;
     st.itens = st.itens.filter(x => x.chamado !== id); st.hoje.push({ setor: 'tecnico', gestor_nome: c.gestor_nome, status: 'resolvida' }); st.aoMudar();
   }
-  return { carregar, resolverChamado, html, separar, abrir, aprovar, recusar, fechar, setor: s => { st.setor = s; st.resto = false; st.aoMudar(); }, resto: () => { st.resto = !st.resto; st.aoMudar(); }, ligar: f => { st.aoMudar = f; } };
+  return { carregar, resolverChamado, html, separar, abrir, decidir, aprovar, recusar, fechar, setor: s => { st.setor = s; st.resto = false; st.aoMudar(); }, resto: () => { st.resto = !st.resto; st.aoMudar(); }, ligar: f => { st.aoMudar = f; } };
 })();
 if (typeof module !== 'undefined') module.exports = window.GLRFila;

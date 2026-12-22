@@ -1,7 +1,7 @@
 // ============================================================
 // GLR Consultoria — Fila Única de Exceções
 // ------------------------------------------------------------
-// Junta tudo que pede uma pessoa (carteira da Central, sugestões dos agentes,
+// Junta tudo que pede uma pessoa (carteira da Central, sugestões e exceções dos agentes,
 // score, conexões, reclamações com prazo, saldo de ADS, implantação e retenção)
 // em UMA exceção por assunto e cliente, com o R$ em jogo e quem resolve:
 //   • tecnico      — gestor técnico (meta: 10 a 15 por dia);
@@ -40,11 +40,11 @@ function notas(registros, cfgSalva) {
   return saida;
 }
 
-function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}, conexoes = {}, reclamacoes = [], agora = Date.now() }) {
+function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}, conexoes = {}, reclamacoes = [], acoes = [], agora = Date.now() }) {
   const gestorDe = new Map(gestores.map(g => [String(g.id), g.nome])), cadastro = new Map(clientes.map(c => [String(c.id), c]));
   const donos = new Map(), porCli = new Map(), itens = [];
   for (const c of carteira?.clientes || []) {
-    porCli.set(String(c.id), { c, logs: [], quedas: [], saldo: [], conexoes: [], reclamacoes: [], notas: [] });
+    porCli.set(String(c.id), { c, logs: [], quedas: [], saldo: [], conexoes: [], reclamacoes: [], notas: [], acoes: [] });
     for (const ct of c.contas || []) donos.set(`${mktDe(ct.mp)}:${ct.id}`, String(c.id));
   }
   const doDono = (mkt, conta) => porCli.get(donos.get(`${mktDe(mkt)}:${conta}`));
@@ -58,6 +58,7 @@ function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}
   }
   for (const x of Object.values(conexoes || {})) if (['erro', 'ads'].includes(x?.status)) doDono(x.mkt, x.id)?.conexoes.push(x);
   for (const r of reclamacoes) { const f = doDono(r.marketplace, r.conta_id); if (f) f.reclamacoes.push(...(r.itens || []).map(x => ({ ...x, mkt: r.marketplace }))); }
+  for (const a of acoes) porCli.get(String(a.cliente_id))?.acoes.push(a);
   for (const [loja, n] of Object.entries(scores)) { const [mkt, ...id] = loja.split(':'); doDono(mkt, id.join(':'))?.notas.push({ ...n, mkt, loja }); }
 
   for (const [cid, f] of porCli) {
@@ -94,6 +95,11 @@ function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}
     if (mao.length) por('ajuste', { impacto: ganho(mao), peso: 0.01, titulo: pl(mao.length, 'ajuste para fazer no painel do marketplace', 'ajustes para fazer no painel do marketplace'),
       detalhe: maiores(mao).slice(0, 3).map(l => l.titulo).join('; '), recomendacao: 'O passo a passo de cada um está na Caixa de decisões.', dados: { ir: 'decisoes', log_ids: maiores(mao).slice(0, 40).map(l => l.id) } });
 
+    // o que os agentes executores não fazem sozinhos: passou do limite do cliente ou é assunto de pessoa
+    if (f.acoes.length) { const as = [...f.acoes].sort((a, b) => num(b.impacto) - num(a.impacto)), perguntas = as.filter(a => a.agente === 'prevenda').length;
+      por('executor', { humano: as.every(a => !a.payload), impacto: as.reduce((s, a) => s + num(a.impacto), 0), peso: perguntas ? 0.1 : 0.05, titulo: pl(as.length, 'exceção dos agentes espera decisão', 'exceções dos agentes esperam decisão'),
+        detalhe: as.slice(0, 3).map(a => a.rotulo || a.motivo).join('; '), recomendacao: perguntas ? `${pl(perguntas, 'pergunta de comprador precisa', 'perguntas de compradores precisam')} de resposta sua no Mercado Livre.` : 'Abra, leia o motivo e decida cada uma.', dados: { acao_ids: as.slice(0, 40).map(a => a.id) } }); }
+
     const zerado = f.saldo.filter(l => l.dados.nivel === 'zerado');
     if (f.saldo.length) por('saldo', { peso: zerado.length ? 0.25 : 0.08, topo: zerado.length > 0 && num(c.fat) >= 20000, titulo: zerado.length ? `Anúncios parados: ${pl(zerado.length, 'loja', 'lojas')} sem saldo de ADS` : 'Saldo de ADS da Shopee acabando',
       detalhe: f.saldo.slice(0, 3).map(l => String(l.titulo)).join('; '), recomendacao: 'Peça ao cliente a recarga do saldo de ADS na Shopee.', dados: { ir: 'agente' } });
@@ -127,8 +133,8 @@ function conciliar(itens, vivas, fechadas, agora = Date.now()) {
     const v = viva.get(i.chave), f = fechada.get(i.chave);
     if (v) { atualizar.push({ ...i, id: v.id, atualizada_em: iso }); continue; }
     if (f && agora - Date.parse(f.fechada_em) < 7 * DIA) {
-      const vistos = new Set(f.dados?.log_ids || []), novidade = (i.dados.log_ids || []).some(id => !vistos.has(id));
-      const lista = !!i.dados.log_ids;
+      const ids = d => d?.log_ids || d?.acao_ids, vistos = new Set(ids(f.dados) || []), novidade = (ids(i.dados) || []).some(id => !vistos.has(id));
+      const lista = !!ids(i.dados);
       if (lista ? !novidade : !(num(i.prioridade) > num(f.prioridade) * 1.5)) continue;
     }
     novas.push(i);
@@ -141,18 +147,19 @@ function conciliar(itens, vivas, fechadas, agora = Date.now()) {
 async function rodar({ sbSelect, sbInsert, sbUpdate, sbUpsert, lerStorage }, { simular = false, agora = Date.now() } = {}) {
   const paginar = async (t, qs) => { const out = []; for (let o = 0; o < 20000; o += 1000) { const p = await sbSelect(t, `${qs}&limit=1000&offset=${o}`); out.push(...p); if (p.length < 1000) break; } return out; };
   const hoje = SC.hojeBRT(agora), enc = encodeURIComponent, dez = enc(new Date(agora - 10 * DIA).toISOString());
-  const [central, clientes, gestores, logs, regs, cfg, con, rec, vivas, fechadas] = await Promise.all([
+  const [central, clientes, gestores, logs, regs, cfg, con, rec, vivas, fechadas, acoes] = await Promise.all([
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.central&recurso=eq.carteira&select=cursor,ultimo_sucesso'), lerStorage('glr_clientes'), lerStorage('glr_gestores'),
     paginar('glr_agente_log', `tipo=eq.alerta&resultado=eq.so_alerta&criado_em=gte.${dez}&select=id,conta_id,cliente_nome,titulo,dados,criado_em&order=criado_em.desc,id`),
     sbSelect('glr_storage', `chave=gte.${SC.CHAVE_DIA}${SC.diaMenos(hoje, 9)}&chave=lte.${SC.CHAVE_DIA}${hoje}&select=chave,dados`), lerStorage('glr_dc_score').catch(() => null),
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.conexoes&recurso=eq.todas&select=cursor'),
     paginar('glr_sync_estado', 'recurso=eq.reputacao&select=marketplace,conta_id,itens:cursor->reclamacoes&order=marketplace,conta_id'),
     paginar('glr_fila_excecoes', 'status=in.(aberta,adiada)&select=id,chave,status,adiada_ate&order=id'),
-    paginar('glr_fila_excecoes', `status=in.(resolvida,descartada)&fechada_em=gte.${enc(new Date(agora - 7 * DIA).toISOString())}&select=chave,status,fechada_em,prioridade,dados&order=id`)]);
+    paginar('glr_fila_excecoes', `status=in.(resolvida,descartada)&fechada_em=gte.${enc(new Date(agora - 7 * DIA).toISOString())}&select=chave,status,fechada_em,prioridade,dados&order=id`),
+    paginar('glr_acao_fila', 'status=eq.escalada&select=id,cliente_id,agente,rotulo,motivo,impacto,payload&order=id')]);
   const carteira = central[0]?.cursor;
   if (!carteira?.clientes?.length) throw new Error('A Central ainda não tem o retrato da carteira; a fila ficou como estava.');
   const registros = Object.fromEntries(regs.filter(r => r.dados?.lojas).map(r => [r.chave.slice(SC.CHAVE_DIA.length), r.dados]));
-  const itens = montar({ carteira, clientes: clientes || [], gestores: gestores || [], logs, scores: notas(registros, cfg), conexoes: con[0]?.cursor?.contas, reclamacoes: rec.map(r => ({ ...r, itens: Array.isArray(r.itens) ? r.itens : [] })), agora });
+  const itens = montar({ carteira, clientes: clientes || [], gestores: gestores || [], logs, scores: notas(registros, cfg), conexoes: con[0]?.cursor?.contas, reclamacoes: rec.map(r => ({ ...r, itens: Array.isArray(r.itens) ? r.itens : [] })), acoes, agora });
   const p = conciliar(itens, vivas, fechadas, agora);
   const resumo = { excecoes: itens.length, novas: p.novas.length, atualizadas: p.atualizar.length, normalizadas: p.normalizadas.length, voltaram: p.voltam.length };
   if (simular) return { simulacao: true, ...resumo, itens };

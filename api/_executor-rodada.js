@@ -1,0 +1,263 @@
+'use strict';
+// ============================================================
+// GLR Consultoria — Rodada dos agentes executores (de hora em hora)
+// ------------------------------------------------------------
+// Para cada cliente ativo em glr_cliente_politica: lê o que o sistema já sincronizou, pede as
+// propostas de cada agente ligado (api/_executor-agentes.js), confere os limites
+// (api/_executor-politica.js), grava na fila e executa o que ficou 'pendente'.
+// Em simulação a proposta é gravada e nada é enviado. Um agente que falha não derruba os outros:
+// o motivo fica em glr_executor_rodada e aparece no painel.
+// ============================================================
+const P = require('./_executor-politica');
+const A = require('./_executor-agentes');
+const X = require('./_executor-aplicar');
+const PT = require('./_agente-preco-titulo');
+const placar = require('./_executor-placar');
+const { contasAtivas } = require('./_central-rentabilidade');
+
+const DIA = 864e5, HORA = 36e5, enc = encodeURIComponent;
+// de = primeira hora do dia (Brasília); cada = horas entre leituras (24 = uma vez por dia)
+const AGENDA = { ads_shopee: { de: 0, cada: 1 }, ads_ml: { de: 7, cada: 24 }, preco: { de: 8, cada: 24 }, promocao: { de: 8, cada: 24 }, estoque: { de: 6, cada: 3 }, anuncio: { de: 9, cada: 24 }, prevenda: { de: 8, cada: 1 }, expansao: { de: 9, cada: 24 }, financeiro: { de: 9, cada: 24 } };
+const ESPERA = { preco: 3, promocao: 7, anuncio: 21 }; // dias sem repetir o mesmo tipo de ação no mesmo anúncio
+const PERGUNTAS = 6, TENTATIVAS = 3;
+const brt = ms => new Date(ms - 3 * HORA), diaDe = ms => brt(ms).toISOString().slice(0, 10), limpo = e => String(e?.message || e).slice(0, 300);
+const dado = r => r?.data ?? r;
+
+// feito = { em, ok, n } da última vez hoje
+function deveRodar(agente, agora, feito) {
+  const g = AGENDA[agente], hora = brt(agora).getUTCHours();
+  if (!g || hora < g.de || (agente === 'prevenda' && hora > 21)) return false;
+  if (!feito) return true;
+  if (feito.ok === false) return (feito.n || 1) < TENTATIVAS && agora - Date.parse(feito.em) >= 0.8 * HORA;
+  return g.cada < 24 && agora - Date.parse(feito.em) >= (g.cada - 0.3) * HORA;
+}
+// mesmo anúncio, mesmo assunto, há poucos dias: não propõe de novo (vale também para o que foi só simulado)
+function emEspera(a, passadas, agora) {
+  const dias = ESPERA[a.agente]; if (!dias || !a.item_id) return false;
+  const familia = t => /preco/.test(t) ? 'preco' : /desconto|campanha/.test(t) ? 'promo' : t;
+  return passadas.some(x => x.agente === a.agente && String(x.item_id) === String(a.item_id) && familia(x.tipo) === familia(a.tipo) && x.status !== 'expirada'
+    && agora - Date.parse(x.criado_em) < (x.status === 'erro' ? 1 : x.parecer === 'errado' ? 30 : dias) * DIA);
+}
+
+async function campanhasShopee(t, conta) {
+  const lista = r => r?.data?.response?.campaign_list || r?.response?.campaign_list || [];
+  const ids = lista(await t('shopee_ads_campaigns', { shopId: conta })).map(c => c.campaign_id), out = [];
+  for (let i = 0; i < ids.length; i += 20) for (const c of lista(await t('shopee_ads_campaign_settings', { shopId: conta, campaign_id_list: ids.slice(i, i + 20).join(',') }))) {
+    const ci = c.common_info || {};
+    out.push({ id: String(c.campaign_id), nome: ci.ad_name, status: String(ci.campaign_status || '').toLowerCase(), orcamento: Number(ci.campaign_budget) || 0, roas: Number(c.auto_bidding_info?.roas_target) || 0, itens: ci.item_id_list || [] });
+  }
+  return out;
+}
+
+// ── Leitura e proposta de cada agente. c = { cli, p, contas, estado, passadas, agora, dia, h } ──
+const est = (c, ct, r) => c.estado.get(`${ct.mkt}:${ct.id}:${r}`)?.cursor || {};
+const fresco = (c, ct, r, horas) => c.agora - Date.parse(c.estado.get(`${ct.mkt}:${ct.id}:${r}`)?.ultimo_sucesso || 0) < horas * HORA;
+const lojas = (c, ...m) => c.contas.filter(x => m.includes(x.mkt));
+const logsDe = (c, conta, origens) => c.h.sbSelect('glr_agente_log', `conta_id=eq.${enc(conta)}&origem=in.(${origens})&tipo=eq.decisao&resultado=in.(executado,simulado)&criado_em=gte.${enc(new Date(c.agora - 3 * DIA).toISOString())}&select=id,origem,titulo,explicacao,resultado,dados,criado_em&order=criado_em.desc&limit=200`);
+
+const LER = {
+  async ads_shopee(c) {
+    const out = [];
+    for (const ct of lojas(c, 'shopee')) out.push(...A.espelho({ agente: 'ads_shopee', mkt: 'shopee', conta: ct.id, logs: (await logsDe(c, ct.id, 'cron,executor')).filter(l => l.origem === 'cron' || ['ads', 'pausas'].includes(l.dados?.frente)) }));
+    return out;
+  },
+  async ads_ml(c) {
+    const cts = lojas(c, 'ml'); if (!cts.length) return [];
+    const cfgs = await c.h.sbSelect('glr_ads_autonomo', `conta_id=in.(${enc(cts.map(x => `"${x.id}"`).join(','))})&select=*`), out = [], falhas = [];
+    const ad = await c.h.adman(), M = require('./_agente-ml-adman'), teto = P.num(c.p.verba_ads_mes_max), v = P.num(c.p.variacao_ads_max_pct);
+    for (const ct of cts) {
+      const cfg = cfgs.find(x => String(x.conta_id) === ct.id);
+      if (cfg?.ligado) { out.push(...A.espelho({ agente: 'ads_ml', mkt: 'ml', conta: ct.id, logs: await logsDe(c, ct.id, 'adman') })); continue; } // já tem agente: só espelha
+      if (!ad) { falhas.push('A Adman não está conectada.'); continue; }
+      try {
+        const lim = { orcamento_var_max_pct: v, roas_subir_max_pct: v, ...(teto ? { orcamento_teto_conta: teto / 30 } : {}) }, L = M.limitesDe({ limites: lim });
+        const dados = await M.coletar(ad, cfg?.adman_cust_id || ct.id, c.dia, L);
+        const hist = c.passadas.filter(x => x.agente === 'ads_ml' && x.conta_id === ct.id && ['executada', 'dry_run'].includes(x.status)).map(x => ({ entidade: x.antes?.entidade, criado_em: x.criado_em, resultado: 'executado', pausa: /^pausar/.test(x.tipo) }));
+        out.push(...M.decidir({ ...dados, metaAcos: P.num(c.p.tacos_max_pct) || cfg?.meta_acos }, { limites: lim }, hist).acoes.map(a => A.deAdman(ct.id, c.dia, a)));
+      } catch (e) { falhas.push(M.semPlano(e) ? 'A assinatura da Adman está vencida.' : limpo(e)); }
+    }
+    if (falhas.length) c.avisos.ads_ml = [...new Set(falhas)].join(' ');
+    return out;
+  },
+  async preco(c) { return lojas(c, 'ml', 'shopee').filter(ct => fresco(c, ct, 'sinais', 12)).flatMap(ct => A.preco({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p })); },
+  async promocao(c) { return lojas(c, 'ml', 'shopee').filter(ct => fresco(c, ct, 'promocoes', 36)).flatMap(ct => A.promocao({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p })); },
+  async estoque(c) {
+    const out = [];
+    for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'sinais', 12))) {
+      const itens = est(c, ct, 'sinais').itens || {}, minhas = c.passadas.filter(a => a.agente === 'estoque' && a.conta_id === ct.id && ['executada', 'dry_run'].includes(a.status));
+      const voltas = new Set(minhas.map(a => a.chave.match(/^est-volta:(\d+)$/)?.[1]).filter(Boolean)), abertas = minhas.filter(a => ['pausar_ads', 'baixar_orcamento', 'subir_roas'].includes(a.tipo) && !voltas.has(String(a.id)));
+      const alvo = Object.entries(itens).filter(([, s]) => s.ne === 'zerado' || (ct.mkt === 'shopee' && s.ne === 'critico')).map(([id]) => id);
+      if (!alvo.length && !abertas.length) continue;
+      let campanhas = [], grupos = [];
+      if (alvo.length && ct.mkt === 'shopee') campanhas = await campanhasShopee(c.h.t, ct.id);
+      if (alvo.length && ct.mkt === 'ml') {
+        const ad = await c.h.adman();
+        // o grupo pode juntar variações: só entra se todos os anúncios ativos dele estiverem zerados
+        const ativos = g => (g.listings || []).filter(l => String(l.status).toLowerCase() === 'active').map(l => String(l.listingId));
+        try { if (ad) grupos = ((await ad.chamar('get_adgroups', { marketplace: 'meli', custId: ct.id, listingIds: alvo.slice(0, 40).join(','), page: 1 })).adgroups || [])
+          .filter(g => ativos(g).length && ativos(g).every(i => alvo.includes(i))).map(g => ({ id: g.adgroupId, item_id: ativos(g)[0], status: String(g.status || 'active').toLowerCase() })); }
+        catch (e) { c.avisos.estoque = require('./_agente-ml-adman').semPlano(e) ? 'No Mercado Livre o corte de ADS depende da Adman, que está com a assinatura vencida.' : limpo(e); }
+      }
+      out.push(...A.estoque({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens, campanhas, grupos, abertas, p: c.p }));
+    }
+    return out;
+  },
+  async anuncio(c) {
+    const out = [], extra = { cliente_id: c.cli.id }, livre = (tipo, id) => !emEspera({ agente: 'anuncio', tipo, item_id: id }, c.passadas, c.agora);
+    for (const ct of lojas(c, 'shopee')) for (const x of PT.candidatosTitulo(est(c, ct, 'sinais').itens, est(c, ct, 'funil'))) {
+      if (out.length >= PT.CFG.titulo.por_cliente_dia || c.acabou()) break;
+      if (!livre('titulo', x.id)) continue;
+      const n = await PT.tituloNovo(c.h, 'shopee', ct.id, x.id, extra); if (!n) continue;
+      out.push({ agente: 'anuncio', tipo: 'titulo', marketplace: 'shopee', conta_id: ct.id, item_id: x.id, rotulo: String(x.s.n).slice(0, 90), chave: `titulo:${ct.id}:${x.id}:${c.dia}`,
+        motivo: `${x.motivo} O título não tem as buscas ${n.buscas.slice(0, 3).map(b => `"${b.original}"`).join(', ')}.`, antes: { texto: n.atual.titulo, custo: x.s.c, rz: x.s.rz }, depois: { texto: n.novo }, payload: { k: 'titulo', para: n.novo }, rollback: { k: 'titulo', para: n.atual.titulo } });
+    }
+    for (const ct of lojas(c, 'ml')) {
+      const cand = Object.entries(est(c, ct, 'qualidade').itens || {}).filter(([, q]) => ['ruim', 'melhorar'].includes(q.nivel)).sort((a, b) => (b[1].nivel === 'ruim') - (a[1].nivel === 'ruim') || (b[1].u30 || 0) - (a[1].u30 || 0)).filter(([id]) => livre('ficha', id) && livre('descricao', id)).slice(0, 2);
+      for (const [id, q] of cand) { if (c.acabou()) break; out.push(...await melhorarML(c, ct.id, id, q)); }
+    }
+    return out;
+  },
+  async prevenda(c) {
+    const out = [], cts = lojas(c, 'ml'); if (!cts.length) return out;
+    const AI = require('./_atendimento-ia'), ja = await AI.contasLiberadas(c.h.lerStorage); let n = 0;
+    for (const ct of cts) {
+      if (ja.has(ct.id)) continue; // o atendimento do portal já cuida desta loja
+      const r = await c.h.t('ml_list_questions', { meliUserId: ct.id, status: 'UNANSWERED', limit: 30, sort_fields: 'date_created', sort_types: 'ASC' }), vistas = new Set(c.passadas.filter(x => x.agente === 'prevenda').map(x => x.chave));
+      for (const q of r?.questions || r?.data?.questions || []) {
+        if (vistas.has(`pv:${q.id}`) || n >= PERGUNTAS || c.acabou()) continue;
+        n++;
+        let an = null, g = null;
+        if (!A.SENSIVEL.test(q.text || '')) {
+          an = await require('./_reputacao').dadosDoAnuncio((_, acao, q2) => c.h.t(acao, q2), null, ct.id, q.item_id);
+          if (!an || !c.h.anthropicKey) continue;
+          g = await (c.h.gerarResposta || AI.gerar)(c.h.anthropicKey, { canal: 'Pergunta no anúncio do Mercado Livre', limite: 800, dados: an.texto, conversa: `Comprador: ${String(q.text).slice(0, 800)}`, conta: ct.id });
+          if (g.acao === 'responder' && A.SENSIVEL.test(g.texto)) g = { acao: 'humano', texto: g.texto, motivo: 'a resposta tocou em assunto que só uma pessoa trata' };
+        }
+        const a = A.prevenda({ conta: ct.id, q, produto: an?.titulo, g }); if (a) out.push(a);
+      }
+    }
+    return out;
+  },
+  async expansao(c) {
+    const e = (await c.h.sbSelect('glr_sync_estado', `marketplace=eq.sistema&conta_id=eq.${enc(`cliente:${c.cli.id}`)}&recurso=eq.expansao&select=cursor`))[0]?.cursor; if (!e) return [];
+    const usadas = new Set(c.passadas.map(x => x.chave)), sinais = Object.fromEntries(c.contas.map(ct => [ct.id, est(c, ct, 'sinais').itens || {}]));
+    return A.expansao({ oportunidades: (e.oportunidades || []).filter(o => !usadas.has(`exp:${o.alvo}:${o.fonte?.conta}:${o.fonte?.item_id}`)), sinais, contas: c.contas });
+  },
+  async financeiro(c) {
+    const out = [], de = enc(new Date(c.agora - 30 * DIA).toISOString());
+    for (const ct of lojas(c, 'ml', 'shopee')) out.push(...A.financeiro({ mkt: ct.mkt, conta: ct.id, dia: c.dia, pedidos: await c.h.paginar('glr_pedidos', `marketplace=eq.${ct.mkt}&conta_id=eq.${enc(ct.id)}&situacao=eq.valido&liquido=not.is.null&criado_em=gte.${de}&select=pedido_id,criado_em,valor_bruto,liquido,taxas&order=pedido_id`) }));
+    return out;
+  },
+};
+
+async function melhorarML(c, conta, id, q) {
+  const { t } = c.h, out = [], it = dado(await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,title,status,category_id,attributes`, meliUserId: conta }));
+  if (it?.id !== id || it.status !== 'active') return out;
+  const desc = String(dado(await t('get_description', { meliUserId: conta, item_id: id }).catch(() => null))?.plain_text || ''), texto = `${it.title}\n${desc}`;
+  const base = { agente: 'anuncio', marketplace: 'ml', conta_id: conta, item_id: id, rotulo: String(it.title).slice(0, 90) }, porque = (q.pend || []).length ? `O Mercado Livre pede: ${q.pend.slice(0, 2).join('; ')}.` : 'A qualidade do anúncio está baixa no Mercado Livre.';
+  const r = dado(await t('category_attributes', { categoryId: it.category_id, meliUserId: conta })), ficha = A.fichaDoTexto(Array.isArray(r) ? r : r?.items || [], it.attributes, texto);
+  if (ficha.length) out.push({ ...base, tipo: 'ficha', chave: `ficha:${conta}:${id}:${c.dia}`, motivo: `${porque} Preencho só o que já está escrito no anúncio: ${ficha.map(f => `${f.nome}: ${f.value_name}`).join('; ')}.`,
+    antes: { texto: 'em branco' }, depois: { texto: ficha.map(f => `${f.nome}: ${f.value_name}`).join('; ') }, payload: { k: 'ficha', attributes: ficha.map(f => ({ id: f.id, value_id: f.value_id })) }, rollback: { k: 'ficha', attributes: ficha.map(f => ({ id: f.id, value_id: null, value_name: null })) } });
+  if (desc.length >= 200 && (desc.length < 900 || (q.pend || []).some(p => /descri/i.test(p))) && c.h.anthropicKey) {
+    const attrs = (it.attributes || []).filter(a => a.value_name).map(a => `${a.name}: ${a.value_name}`).join('\n'), fonte = `${texto}\n${attrs}`;
+    const nova = A.validarDescricao(await (c.h.gerarDescricao || gerarDescricao)(c.h.anthropicKey, { fonte, conta, cliente_id: c.cli.id }).catch(() => null), fonte, desc);
+    if (nova) out.push({ ...base, tipo: 'descricao', chave: `descricao:${conta}:${id}:${c.dia}`, motivo: `${porque} Reorganizo a descrição com o que já está no anúncio e na ficha, sem acrescentar medida, material ou promessa.`, antes: { texto: desc }, depois: { texto: nova }, payload: { k: 'descricao', texto: nova }, rollback: { k: 'descricao', texto: desc } });
+  }
+  return out;
+}
+async function gerarDescricao(chave, { fonte, conta, cliente_id }) {
+  const sdk = require('@anthropic-ai/sdk'), Anthropic = sdk.default || sdk;
+  const r = await require('./_ia-uso').medir(new Anthropic({ apiKey: chave }), 'agente-descricao', { conta_id: conta, cliente_id }).messages.create({ model: 'claude-haiku-5-5', max_tokens: 2500,
+    system: 'Você reescreve a descrição de um anúncio brasileiro do Mercado Livre em texto simples, sem HTML, sem emoji e sem caixa alta. Use somente os fatos recebidos: não invente medida, cor, material, quantidade, garantia, prazo, compatibilidade nem promessa. Não tire nenhum fato. Organize assim: uma frase dizendo o que é e para quem serve, depois os benefícios que os fatos sustentam, depois as medidas e características em linhas curtas, depois o que vem na embalagem se isso estiver nos fatos. Sem telefone, link, preço ou pedido de contato. Responda só com a descrição.',
+    messages: [{ role: 'user', content: `FATOS DO ANÚNCIO:\n${fonte.slice(0, 8000)}` }] });
+  return r.stop_reason === 'max_tokens' ? null : (r.content || []).map(b => b.text || '').join('').trim();
+}
+
+// título executado há mais de 7 dias: compara o lucro do anúncio e volta o anterior se piorou
+async function medirTitulos(c) {
+  const n = PT.CFG.titulo.medir_dias, alvo = c.passadas.filter(a => a.tipo === 'titulo' && a.status === 'executada' && !a.resultado?.medicao && c.agora - Date.parse(a.executado_em) >= (n + 1) * DIA).slice(0, 5);
+  for (const a of alvo) {
+    const d0 = diaDe(Date.parse(a.executado_em)), m = (d, k) => new Date(Date.parse(`${d}T12:00:00Z`) + k * DIA).toISOString().slice(0, 10);
+    const peds = await c.h.paginar('glr_pedidos', `marketplace=eq.${a.marketplace}&conta_id=eq.${enc(a.conta_id)}&situacao=eq.valido&criado_em=gte.${m(d0, -n - 1)}&criado_em=lt.${m(d0, n + 2)}&select=criado_em,liquido,itens&order=criado_em,pedido_id`);
+    const s = { c: a.antes?.custo, rz: a.antes?.rz }, al = Number(c.aliquotas?.[a.conta_id]) || 0;
+    const antes = PT.lucroDiaItem(peds, a.item_id, s, m(d0, -n), m(d0, -1), al), depois = PT.lucroDiaItem(peds, a.item_id, s, m(d0, 1), m(d0, n), al), lucro = Math.round((depois.lucroDia - antes.lucroDia) * n * 100) / 100;
+    await c.h.mudar('glr_acao_fila', `id=eq.${a.id}`, { resultado: { ...a.resultado, medicao: { antes, depois, lucro } } });
+    if (lucro < 0 && !c.p.dry_run && !c.killGlobal) await X.desfazer(c.h, a, 'agente (o lucro do anúncio caiu)');
+  }
+}
+
+const COLUNAS = ['cliente_id', 'cliente_nome', 'marketplace', 'conta_id', 'agente', 'tipo', 'status', 'chave', 'item_id', 'rotulo', 'motivo', 'trava', 'impacto', 'antes', 'depois', 'payload', 'rollback', 'log_id', 'criado_em', 'executado_em'];
+// todas as linhas do lote precisam das mesmas colunas para o PostgREST
+const linhaDe = (c, a, status, trava) => { const x = { ...a, cliente_id: String(c.cli.id), cliente_nome: c.cli.nome, status, trava: trava || null, criado_em: a.criado_em || new Date(c.agora).toISOString(), executado_em: a.espelho === 'executada' ? a.criado_em : null, antes: a.antes || {}, depois: a.depois || {} }; return Object.fromEntries(COLUNAS.map(k => [k, x[k] ?? null])); };
+
+// Uma passada em um cliente. simular = devolve o que faria, sem gravar nada.
+async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killGlobal, aliquotas, memo }, { simular = false, forcar = false, prazo = Infinity } = {}) {
+  const agora = h.agora(), dia = diaDe(agora), cid = String(cli.id);
+  const [linhasEst, passadas, hojeLinha] = await Promise.all([
+    contas.length ? h.sbSelect('glr_sync_estado', `conta_id=in.(${enc(contas.map(x => `"${x.id}"`).join(','))})&recurso=in.(sinais,promocoes,qualidade,funil)&select=marketplace,conta_id,recurso,ultimo_sucesso,cursor`) : [],
+    h.paginar('glr_acao_fila', `cliente_id=eq.${enc(cid)}&criado_em=gte.${enc(new Date(agora - 45 * DIA).toISOString())}&select=id,agente,tipo,status,chave,conta_id,marketplace,item_id,antes,depois,payload,rollback,resultado,parecer,log_id,criado_em,executado_em&order=id`),
+    h.sbSelect('glr_executor_rodada', `cliente_id=eq.${enc(cid)}&dia=eq.${dia}&select=*`),
+  ]);
+  const feitos = { ...(hojeLinha[0]?.agentes || {}) }, mercado = carteira?.clientes?.find(x => String(x.id) === cid);
+  const c = { h, cli, p, contas, passadas, agora, dia, aliquotas, killGlobal, avisos: {}, acabou: () => h.agora() > prazo - 25000, estado: new Map(linhasEst.map(r => [`${r.marketplace}:${r.conta_id}:${r.recurso}`, r])) };
+  const ctx = { killGlobal, gastoMes: mercado?.ads ?? null, tacos: mercado?.adsPct ?? null };
+  const saida = [], conta = x => !x.log_id && ['dry_run', 'executada', 'pendente', 'executando', 'erro'].includes(x.status);
+  let usadas = passadas.filter(x => conta(x) && diaDe(Date.parse(x.criado_em)) === dia).length;
+  const parado = killGlobal || p.kill_switch;
+  if (!parado) for (const id of p.agentes || []) {
+    if (c.acabou()) break;
+    if (!forcar && !deveRodar(id, agora, feitos[id])) continue;
+    const reg = { em: new Date(h.agora()).toISOString(), ok: true, propostas: 0 };
+    try {
+      const props = (await LER[id](c)).filter(a => !emEspera(a, passadas, agora)), linhas = [];
+      for (const a of props) {
+        if (a.espelho) { linhas.push(linhaDe(c, a, a.espelho)); continue; }
+        const r = P.classificar(p, a, ctx); if (!r) continue;
+        if (r.status !== 'escalada') { if (usadas >= p.acoes_dia_max) { c.avisos[id] = `Parou no limite de ${p.acoes_dia_max} ações por dia.`; continue; } if (!passadas.some(x => x.chave === a.chave)) usadas++; }
+        linhas.push(linhaDe(c, a, r.status, r.trava));
+      }
+      const novas = simular || !linhas.length ? linhas : await h.inserirNovas('glr_acao_fila', linhas, 'chave');
+      reg.propostas = novas.length; saida.push(...novas);
+      if (!simular) for (const a of novas.filter(x => x.status === 'pendente')) { if (c.acabou()) break; await X.executar(h, a); }
+    } catch (e) { reg.ok = false; reg.n = (feitos[id]?.ok === false ? feitos[id].n || 1 : 0) + 1; reg.nota = limpo(e); console.warn(`[executor] ${cli.nome} ${id}:`, e.message); }
+    if (c.avisos[id]) reg.nota = c.avisos[id];
+    reg.hoje = (feitos[id]?.hoje || 0) + reg.propostas; feitos[id] = reg;
+  }
+  if (simular) return { cliente: cli.nome, agentes: feitos, acoes: saida };
+  let erro = null, pl = hojeLinha[0]?.placar || null;
+  if (!parado) await medirTitulos(c).catch(e => { erro = `Medição: ${limpo(e)}`; });
+  if (!pl && brt(agora).getUTCHours() >= 6 && !c.acabou()) pl = await placar.calcular(h, { cli, p, contas, clientes, vinc, memo }).catch(e => { erro = `Placar: ${limpo(e)}`; return null; });
+  await h.sbUpsert('glr_executor_rodada', [{ cliente_id: cid, dia, agentes: feitos, placar: pl, erro, ultima_em: new Date(h.agora()).toISOString() }], 'cliente_id,dia');
+  return { cliente: cli.nome, propostas: saida.length, erro, falhas: Object.entries(feitos).filter(([, x]) => x.ok === false).map(([k]) => k) };
+}
+
+async function preparar(h) {
+  const [clientes, vinc, inativas, doc, cart, aliquotas] = await Promise.all([h.lerStorage('glr_clientes'), h.lerStorage('glr_mc_vinculos'), h.lerStorage('glr_contas_inativas'), h.lerStorage('glr_executor'),
+    h.sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.central&recurso=eq.carteira&select=cursor'), h.lerStorage('glr_aliquotas')]);
+  if (!Array.isArray(clientes) || !vinc) throw new Error('Cadastro de clientes indisponível.');
+  const mapa = [...contasAtivas(clientes, vinc, inativas || {}).values()];
+  return { clientes, vinc, carteira: cart[0]?.cursor, killGlobal: !!doc?.global?.kill, aliquotas: aliquotas || {}, memo: {}, de: id => { const cli = clientes.find(x => String(x.id) === String(id) && x.status !== 'inativo'); return cli ? { cli, contas: mapa.filter(x => String(x.cliente.id) === String(id)).map(x => ({ mkt: x.mp, id: x.id })) } : null; } };
+}
+
+// Sobra de rodadas interrompidas: nada fica pendurado nem é reenviado sozinho
+async function limpar(h) {
+  const antes = ms => enc(new Date(h.agora() - ms).toISOString());
+  await h.mudar('glr_acao_fila', `status=eq.executando&executado_em=lt.${antes(20 * 6e4)}`, { status: 'erro', erro: 'A execução foi interrompida no meio. Confira no marketplace antes de repetir.' });
+  await h.mudar('glr_acao_fila', `status=eq.pendente&criado_em=lt.${antes(3 * HORA)}`, { status: 'expirada' });
+  await h.mudar('glr_acao_fila', `status=eq.escalada&criado_em=lt.${antes(14 * DIA)}`, { status: 'expirada' });
+}
+
+async function rodar(h, { clienteId = null, simular = false, forcar = false, limiteMs = 270000 } = {}) {
+  const prazo = h.agora() + limiteMs; if (!simular) await limpar(h);
+  const [pols, base, ultimas] = await Promise.all([P.ler(h.sbSelect, clienteId), preparar(h), h.sbSelect('glr_executor_rodada', `dia=eq.${diaDe(h.agora())}&select=cliente_id,ultima_em`)]);
+  const quando = new Map(ultimas.map(x => [x.cliente_id, x.ultima_em])), fila = pols.filter(p => p.ativo).sort((a, b) => String(quando.get(a.cliente_id) || '').localeCompare(String(quando.get(b.cliente_id) || ''))), feitos = [], total = fila.length;
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    while (fila.length && h.agora() < prazo - 40000) {
+      const p = fila.shift(), alvo = base.de(p.cliente_id); if (!alvo) continue;
+      feitos.push(await rodarCliente(h, { ...base, ...alvo, p }, { simular, forcar, prazo }).catch(e => ({ cliente: p.cliente_nome, erro: limpo(e) })));
+    }
+  }));
+  return { clientes: total, feitos, ficaram: fila.length };
+}
+
+module.exports = { rodar, rodarCliente, preparar, deveRodar, emEspera, AGENDA, campanhasShopee };

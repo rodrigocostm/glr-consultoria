@@ -46,7 +46,7 @@ const MODELO = 'claude-sonnet-5-5';
 const sistemaComCache = texto => [{ type: 'text', text: texto, cache_control: { type: 'ephemeral' } }];
 const PEDIDO = { model: MODELO, output_config: { effort: 'medium' } };
 
-async function revisar({ Anthropic, anthropicKey, conta, candidatos }) {
+async function revisar({ Anthropic, anthropicKey, conta, candidatos, contaId }) {
   const porRegra = () => ({ escolhidas: [...candidatos].sort((a, b) => (b.dados?.prioridade || 0) - (a.dados?.prioridade || 0)).slice(0, 8).map((c, i) => ({ id: c.id, prioridade: i + 1, porque: null })), estrategia: null, esperar: [], fonte: 'regra' });
   if (!anthropicKey || !Anthropic) return { ...porRegra(), erro: 'sem chave da API ou cliente da Anthropic' };
   const entrada = {
@@ -54,7 +54,7 @@ async function revisar({ Anthropic, anthropicKey, conta, candidatos }) {
     candidatas: candidatos.map(c => ({ id: c.id, titulo: c.titulo, explicacao: String(c.explicacao || '').slice(0, 600), acao: c.dados?.acao, campanha: c.dados?.campanha || null, impacto_semana_rs: c.dados?.impacto ?? null, tipo_impacto: c.dados?.impacto_tipo || null, crescimento: c.dados?.crescimento || null, experimento: c.dados?.experimento || null, prioridade_calculada: c.dados?.prioridade ?? null })),
   };
   try {
-    const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'especialista-ml');
+    const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'especialista-ml', { conta_id: contaId });
     const r = await client.messages.create({
       ...PEDIDO, max_tokens: 6000,
       system: sistemaComCache(`${SISTEMA}\n\n${GUIA}`),
@@ -122,7 +122,7 @@ const isoMais = (iso, d) => new Date(Date.parse(`${iso}T12:00:00Z`) + d * DIA).t
 const txt = (v, n = 300) => typeof v === 'string' && v.trim() ? v.trim().replace(/\s+/g, ' ').slice(0, n) : null;
 
 // Camada 3 — conferência: só passa o que bate com o dossiê e com as travas
-function conferirPlano(j, { hoje, dossie, candidatos, travas }) {
+function conferirPlano(j, { hoje, dossie, candidatos, travas, contaId }) {
   const cand = new Map(candidatos.map(c => [String(c.id), c]));
   const camp = new Map(dossie.campanhas.map(c => [String(c.id), c]));
   const itemCamp = new Map(); // item → campanha onde está ativo
@@ -182,14 +182,14 @@ function conferirPlano(j, { hoje, dossie, candidatos, travas }) {
   return { planos, fora: foraAcoes, descartes };
 }
 
-async function planejar({ Anthropic, anthropicKey, hoje, dossie, candidatos, travas }) {
+async function planejar({ Anthropic, anthropicKey, hoje, dossie, candidatos, travas, contaId }) {
   if (!anthropicKey || !Anthropic) return null; // sem IA: o agente usa o caminho antigo (revisar)
   const entrada = {
     dossie,
     travas,
     candidatas: candidatos.map(c => ({ id: c.id, titulo: c.titulo, explicacao: String(c.explicacao || '').slice(0, 500), acao: c.dados?.acao, campaign_id: c.dados?.campaign_id ?? null, item_ids: c.dados?.item_ids || null, de: c.dados?.de ?? null, para: c.dados?.para ?? null, impacto_semana_rs: c.dados?.impacto ?? null, tipo_impacto: c.dados?.impacto_tipo || null, grupo: c.dados?.crescimento?.grupo || null })),
   };
-  const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'especialista-ml');
+  const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'especialista-ml', { conta_id: contaId });
   const pedir = msgs => client.messages.create({ ...PEDIDO, max_tokens: 16000, system: sistemaComCache(`${SISTEMA_PLANO}\n\n${GUIA}`), messages: msgs });
   const texto = r => (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
   const ler = t => JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
@@ -203,7 +203,7 @@ async function planejar({ Anthropic, anthropicKey, hoje, dossie, candidatos, tra
       j = ler(texto(await pedir([...msgs, { role: 'assistant', content: t1 }, { role: 'user', content: `Esse JSON é inválido (${String(e1.message).slice(0, 120)}). Responda de novo SÓ o JSON válido, com o mesmo conteúdo e sem aspas duplas dentro dos textos.` }])));
     }
     if (!Array.isArray(j?.planos)) return { erro: 'resposta fora do formato' };
-    const conferido = conferirPlano(j, { hoje, dossie, candidatos, travas });
+    const conferido = conferirPlano(j, { hoje, dossie, candidatos, travas, contaId });
     return { ...conferido, estrategia: txt(j.estrategia, 900), esperar: (Array.isArray(j.esperar) ? j.esperar : []).map(x => txt(x, 300)).filter(Boolean).slice(0, 3), fonte: 'planejador' };
   } catch (e) {
     return { erro: String(e.message || e).slice(0, 300) };

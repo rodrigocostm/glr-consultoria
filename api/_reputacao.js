@@ -27,10 +27,10 @@ const NIVEL = { '5_green': ['Verde', 5], '4_light_green': ['Verde-claro', 4], '3
 const corta = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 // Rascunho de resposta com IA — só com os dados do anúncio; sem dado, devolve null (precisa de humano)
-async function rascunhar(anthropicKey, pergunta, anuncio) {
+async function rascunhar(anthropicKey, pergunta, anuncio, conta) {
   if (!anthropicKey || !anuncio) return null;
   try {
-    const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'reputacao');
+    const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'reputacao', { conta_id: conta });
     const r = await client.messages.create({
       model: 'claude-haiku-5-5',
       max_tokens: 300,
@@ -75,7 +75,7 @@ async function reputacaoML(ctx, conta, ant) {
       if (p.rascunho || p.semResposta) continue;
       const an = await dadosDoAnuncio(mcpCall, apiKey, conta, p.item);
       if (an) p.titulo = corta(an.titulo, 90);
-      const r = await rascunhar(anthropicKey, p.texto, an?.texto);
+      const r = await rascunhar(anthropicKey, p.texto, an?.texto, conta);
       if (r) { if (r.texto) p.rascunho = r.texto; else p.semResposta = r.motivo; feitos++; }
     }
     out.perguntas = perguntas;

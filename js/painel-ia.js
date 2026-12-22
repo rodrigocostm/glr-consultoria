@@ -1,7 +1,7 @@
 // ============================================================
 // GLR Consultoria — Painel único de IA (lateral)
 // ------------------------------------------------------------
-// Chat, Adviser, Segundo Cérebro e Escritório ficam na Central Hoje. O chat usa a mesma conversa em SSE de /api/chat-central e recebe o
+// Chat, Adviser e Segundo Cérebro ficam na Central Hoje. O chat usa a mesma conversa em SSE de /api/chat-central e recebe o
 // cliente em foco (seletor do topo) e a tela em que a pessoa está.
 // Os endereços antigos (#chat, #adviser, #segundo-cerebro, #ia) abrem o painel
 // em Hoje, nunca sobre outras páginas. O portal do cliente não usa este painel.
@@ -12,7 +12,6 @@
     { id: 'chat', nome: 'Chat', largo: false },
     { id: 'adviser', nome: 'Adviser', largo: true },
     { id: 'segundo-cerebro', nome: 'Segundo Cérebro', largo: true },
-    { id: 'escritorio', nome: 'Escritório', largo: true },
   ];
   Router.embutiveis = Router.embutiveis || {};
   ABAS.forEach(a => { if (Router.routes[a.id]) Router.embutiveis[a.id] = Router.embutiveis[a.id] || Router.routes[a.id]; });

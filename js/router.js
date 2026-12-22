@@ -103,7 +103,7 @@ const Router = {
       'anuncios-amazon': 'Buy Box Amazon',
       'vendometro': 'Vendômetro',
       'funil': 'Funil de vendas',
-      'escritorio': 'Escritório dos agentes',
+      'painel-agentes': 'Painel de Comando dos Agentes',
       'estoque-margem': 'Estoque e margem',
       'vendas-prejuizo': 'Vendas com prejuízo',
       'atendimento': 'Reputação e atendimento',

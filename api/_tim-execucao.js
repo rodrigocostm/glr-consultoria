@@ -360,7 +360,7 @@ async function executarShopee(t, e) {
   // conta a partir do clique em Confirmar (o preparo pode ter sido até 30 min antes).
   if (!e.discount_id) { const ini = Math.floor((Date.now() + 65 * 60e3) / 1000); e = { ...e, ini, fim: ini + (e.dias || 7) * 86400 }; }
   const r = e.discount_id ? await shopeeDesc.adicionarExistente(t, e) : await shopeeDesc.criar(t, e);
-  if (r?.ok) return { ok: true, texto: e.discount_id ? `Incluído no desconto nº ${e.discount_id} e conferido na Shopee.` : `Desconto nº ${r.discount_id} criado e conferido na Shopee (começa ${dataBRT(e.ini)}).` };
+  if (r?.ok) return { ok: true, texto: e.discount_id ? `Incluído no desconto nº ${e.discount_id} e conferido na Shopee.` : `Desconto nº ${r.discount_id} criado e conferido na Shopee (começa ${dataBRT(e.ini)}).`, discount_id: String(e.discount_id || r.discount_id), ini: e.ini };
   return { ok: false, texto: r?.mensagem || 'A Shopee não confirmou a inclusão.' };
 }
 
@@ -400,5 +400,5 @@ const logDe = r => ({ conta_id: r.conta_id, cliente_nome: r.cliente, tipo: 'deci
   dados: { via: 'tim', execucao_id: r.id, tipo: r.tipo, marketplace: r.marketplace, item_id: r.exec.item_id, preco: r.exec.preco ?? null, ...(r.tipo === 'shopee_pausa_anuncio' ? { status_antes: r.exec.anterior, status_pedido: r.exec.novo, confirmada: r.resultado.ok, ja_pausado: !!r.resultado.jaPausado } : {}), ...(r.tipo === 'prazo' ? { dias: r.exec.dias, dias_antes: r.exec.anterior } : {}), margem: r.margem ?? null, ok: r.resultado.ok },
   resultado: r.resultado.ok && !r.resultado.jaPausado ? 'executado' : 'so_alerta', origem: 'analista' });
 
-module.exports = { TOOLS, GUIA, EXEC: { promocoes_disponiveis: promocoesDisponiveis, preparar_promocao: prepararPromocao, preparar_prazo: prepararPrazo, preparar_pausa_anuncio: prepararPausaAnuncio }, ROTULO: { promocoes_disponiveis: 'promoções do anúncio', preparar_promocao: 'execução preparada', preparar_prazo: 'prazo preparado', preparar_pausa_anuncio: 'pausa de anúncio preparada' },
+module.exports = { lerML, lerShopee, executarML, executarShopee, TOOLS, GUIA, EXEC: { promocoes_disponiveis: promocoesDisponiveis, preparar_promocao: prepararPromocao, preparar_prazo: prepararPrazo, preparar_pausa_anuncio: prepararPausaAnuncio }, ROTULO: { promocoes_disponiveis: 'promoções do anúncio', preparar_promocao: 'execução preparada', preparar_prazo: 'prazo preparado', preparar_pausa_anuncio: 'pausa de anúncio preparada' },
   executar, cancelar, logDe, margemApos, PISO_MARGEM, VALIDADE_MS };

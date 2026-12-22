@@ -50,7 +50,8 @@ function margemNoPreco(s, preco) {
 }
 
 // Decide o preço de um anúncio (só lê os sinais). Devolve null ou { pct, motivo, margemDepois }.
-function decidirPreco(s, { margemMin, ultimaDias = null, cfg = CFG.preco } = {}) {
+// margemIdeal (opcional): onde o preço quer chegar; sem ela, o alvo é o próprio piso.
+function decidirPreco(s, { margemMin, margemIdeal = null, ultimaDias = null, cfg = CFG.preco } = {}) {
   if (!s || !(s.c > 0) || s.m == null || !(s.p > 0) || s.rz == null) return null;
   if (s.st && s.st !== 'NORMAL' && s.st !== 'active') return null;
   if ((s.u30 || 0) < cfg.min_vendas30 || s.ne === 'zerado') return null;
@@ -58,21 +59,22 @@ function decidirPreco(s, { margemMin, ultimaDias = null, cfg = CFG.preco } = {})
   const ritmo14 = (s.u14 || 0) / 14, ritmo30 = (s.u30 || 0) / 30;
   let pct = 0, motivo = '';
   if (s.m < margemMin) {
-    // margem abaixo do piso: sobe o necessário para chegar nele, até o máximo por vez
-    let alvo = null;
-    for (let p = 1; p <= cfg.max_pct; p++) { const m = margemNoPreco(s, s.p * (1 + p / 100)); if (m != null && m >= margemMin) { alvo = p; break; } }
+    // margem abaixo do piso: sobe o necessário para chegar no alvo, até o máximo por vez
+    let alvo = null; const meta = margemIdeal ?? margemMin;
+    for (let p = 1; p <= cfg.max_pct; p++) { const m = margemNoPreco(s, s.p * (1 + p / 100)); if (m != null && m >= meta) { alvo = p; break; } }
     pct = alvo ?? cfg.max_pct;
     motivo = `A margem está em ${pctTxt(s.m)}, abaixo do piso de ${pctTxt(margemMin)}.`;
   } else if (s.d != null && s.d < cfg.estoque_curto_dias && s.e > 0) {
     pct = cfg.passo_pct;
     motivo = `O estoque (${s.e} un.) acaba em ${String(r1(s.d)).replace('.', ',')} dias no ritmo atual: subir o preço ganha margem e segura a ruptura.`;
-  } else if (s.m >= margemMin + cfg.folga_pontos && (s.d == null || s.d > cfg.estoque_longo_dias) && ritmo30 > 0 && ritmo14 < ritmo30 * 0.8) {
+  } else if (s.m >= (margemIdeal != null ? margemIdeal + 5 : margemMin + cfg.folga_pontos) && (s.d == null || s.d > cfg.estoque_longo_dias) && ritmo30 > 0 && ritmo14 < ritmo30 * 0.8) {
     pct = -cfg.passo_pct;
     motivo = `As vendas dos últimos 14 dias caíram ${pctTxt((1 - ritmo14 / ritmo30) * 100)} contra o mês, com margem folgada (${pctTxt(s.m)}) e estoque para ${s.d == null ? 'muito tempo' : Math.round(s.d) + ' dias'}.`;
   } else return null;
   let margemDepois = margemNoPreco(s, s.p * (1 + pct / 100));
-  if (pct < 0) { // descida não passa do piso + 5 pontos
-    while (pct < 0 && margemDepois != null && margemDepois < margemMin + 5) { pct += 1; margemDepois = margemNoPreco(s, s.p * (1 + pct / 100)); }
+  if (pct < 0) { // descida não passa do piso + 5 pontos nem da margem ideal
+    const chao = Math.max(margemMin + 5, margemIdeal ?? 0);
+    while (pct < 0 && margemDepois != null && margemDepois < chao) { pct += 1; margemDepois = margemNoPreco(s, s.p * (1 + pct / 100)); }
     if (pct >= 0) return null;
   }
   return { pct, motivo, margemDepois, de: r2(s.p), para: r2(s.p * (1 + pct / 100)) };
@@ -137,9 +139,9 @@ function validarTitulo(novo, antigo, max) {
   return t;
 }
 
-async function gerarTitulo(anthropicKey, { antigo, buscas, max, marketplace }) {
+async function gerarTitulo(anthropicKey, { antigo, buscas, max, marketplace, extra }) {
   const sdk = require('@anthropic-ai/sdk'), Anthropic = sdk.default || sdk;
-  const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'agente-titulo');
+  const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'agente-titulo', extra);
   const r = await client.messages.create({
     model: MODELO, max_tokens: 200,
     system: `Você reescreve títulos de anúncio de marketplace brasileiro (${marketplace}) para aparecer nas buscas. Use só o que o título atual já diz do produto: nunca invente medida, cor, material, quantidade, marca ou função. Coloque primeiro o nome do produto como as pessoas buscam, depois as buscas de maior volume que combinam com ele, sem repetir palavra e sem caixa alta. Até ${max} caracteres. Responda só com o título.`,
@@ -152,6 +154,8 @@ async function gerarTitulo(anthropicKey, { antigo, buscas, max, marketplace }) {
 async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 } = {}) {
   const ini = Date.now();
   const { sbSelect, sbInsert, lerStorage, t } = h;
+  // quem já está no executor novo tem preço e título cuidados por ele (api/_executor-rodada.js)
+  const noExecutor = new Set((await require('./_executor-politica').ler(sbSelect)).filter(p => p.ativo).map(p => String(p.cliente_id)));
   const doc = await lerStorage(executor.CHAVE).catch(() => null);
   if (!doc) return { clientes: 0, motivo: 'nenhum cliente fora de "Como hoje"' };
   const [clientes, vinc] = await Promise.all([lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {})]);
@@ -161,6 +165,7 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
   const out = [];
   for (const cli of clientes) {
     if (clienteId != null && String(cli.id) !== String(clienteId)) continue;
+    if (noExecutor.has(String(cli.id))) continue;
     const pol = executor.politicaCliente(doc, cli.id);
     if (pol.modo === 'atual' || pol.kill || pol.global_kill) continue;
     let titulosHoje = 0;
@@ -240,15 +245,8 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
           for (const c of cands) {
             if (titulosHoje >= CFG.titulo.por_cliente_dia || Date.now() - ini > limiteMs - 30000) break;
             const u = ultima('anuncios', c.id); if (u && diasDesde(u.criado_em) < CFG.titulo.espera_dias) continue;
-            const atual = await lerTitulo(t, mkt, conta, c.id).catch(() => null); if (!atual?.titulo) continue;
-            if (mkt === 'ml' && atual.vendidos > 0) continue; // o ML não deixa mudar o título de anúncio com venda
-            const kw = await t('shopee_ads_recommended_keywords', { shopId: conta, item_id: Number(c.id) }).catch(() => null);
-            const buscas = buscasFaltando(atual.titulo, (kw?.response || kw?.data?.response || {}).suggested_keyword_list || []);
-            if (buscas.length < 2) continue; // o título já cobre as buscas que importam
-            const max = mkt === 'ml' ? CFG.titulo.max_ml : CFG.titulo.max_shopee;
-            let novo = null;
-            if (h.anthropicKey) { try { novo = validarTitulo(await (h.gerarTitulo || gerarTitulo)(h.anthropicKey, { antigo: atual.titulo, buscas, max, marketplace: mkt === 'ml' ? 'Mercado Livre' : 'Shopee' }), atual.titulo, max); } catch (_) {} }
-            if (!novo) continue;
+            const prop = await tituloNovo(h, mkt, conta, c.id); if (!prop) continue;
+            const { atual, novo, buscas } = prop;
             titulosHoje++;
             const g = await portao({ mkt, conta, acao: 'anuncio', alvo: c.id, item_id: c.id, nome: nome(c.s), de: atual.titulo, para: novo, cliente_nome: cli.nome, simular,
               motivo: `${c.motivo} O título não tem as buscas ${buscas.slice(0, 3).map(b => `"${b.original}"`).join(', ')}.` });
@@ -264,6 +262,20 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
     }
   }
   return { clientes: new Set(out.map(o => o.cliente)).size, contas: out, ms: Date.now() - ini };
+}
+
+// Título novo para um anúncio, com as buscas que faltam nele. null = não há o que melhorar.
+async function tituloNovo(h, mkt, conta, id, extra) {
+  const atual = await lerTitulo(h.t, mkt, conta, id).catch(() => null); if (!atual?.titulo) return null;
+  if (mkt === 'ml' && atual.vendidos > 0) return null; // o ML não deixa mudar o título de anúncio com venda
+  const kw = mkt === 'shopee' ? await h.t('shopee_ads_recommended_keywords', { shopId: conta, item_id: Number(id) }).catch(() => null) : null;
+  const buscas = buscasFaltando(atual.titulo, h.buscas || (kw?.response || kw?.data?.response || {}).suggested_keyword_list || []);
+  if (buscas.length < 2 || !h.anthropicKey) return null; // o título já cobre as buscas que importam
+  const max = mkt === 'ml' ? CFG.titulo.max_ml : CFG.titulo.max_shopee;
+  try {
+    const novo = validarTitulo(await (h.gerarTitulo || gerarTitulo)(h.anthropicKey, { antigo: atual.titulo, buscas, max, marketplace: mkt === 'ml' ? 'Mercado Livre' : 'Shopee', extra: { conta_id: conta, ...extra } }), atual.titulo, max);
+    return novo ? { atual, novo, buscas } : null;
+  } catch (_) { return null; }
 }
 
 async function lerTitulo(t, mkt, conta, id) {
@@ -290,4 +302,4 @@ async function aplicarMudanca(t, mkt, conta, id, m, conferir) {
   return { ok: false, erro: 'ação desconhecida' };
 }
 
-module.exports = { CFG, margemNoPreco, decidirPreco, lucroDiaItem, buscasFaltando, candidatosTitulo, validarTitulo, rodada, aplicarMudanca };
+module.exports = { CFG, margemNoPreco, decidirPreco, lucroDiaItem, buscasFaltando, candidatosTitulo, validarTitulo, tituloNovo, rodada, aplicarMudanca };

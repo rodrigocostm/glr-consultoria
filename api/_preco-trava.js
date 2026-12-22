@@ -85,18 +85,18 @@ function criar({sbSelect,lerStorage,t,agora=()=>Date.now()}) {
     if (!Array.isArray(linhas) || !linhas.length || linhas.length>50) return negado('Cadastro de variações incompleto ou acima do limite seguro');
     const agoraMs=agora();
     try {
-      const [doc,vinc,rows] = await Promise.all([
-        lerStorage('glr_executor'),lerStorage('glr_mc_vinculos'),
+      const [doc,linhasPol,vinc,rows] = await Promise.all([
+        lerStorage('glr_executor'),require('./_executor-politica').ler(sbSelect,cliente.id),lerStorage('glr_mc_vinculos'),
         sbSelect('glr_storage',`chave=in.(${campos.join(',')})&select=chave,dados`),
       ]);
       const executor=require('./_executor');
-      const pol=executor.politicaCliente(doc,cliente.id);
+      const pol=executor.politicaCliente(doc,cliente.id,linhasPol[0]||null);
       const donos=Object.entries(vinc||{}).filter(([,a])=>Array.isArray(a)&&a.some(c=>{
         const mp=String(c.marketplace||'').toLowerCase();
         return (mkt==='ml'?['ml','meli','mercadolivre'].includes(mp):mp===mkt)
           && idDe(c.param_to_use?.shopId||c.param_to_use?.meliUserId||c.external_id)===conta;
       }));
-      if (!doc || pol.modo!=='real'||pol.kill||pol.global_kill||!pol.frentes.preco||donos.length!==1||donos[0][0]!==idDe(cliente.id)) return negado('Política de preço ou vínculo não confirmado');
+      if (!(doc||linhasPol[0]) || pol.modo!=='real'||pol.kill||pol.global_kill||!pol.frentes.preco||donos.length!==1||donos[0][0]!==idDe(cliente.id)) return negado('Política de preço ou vínculo não confirmado');
       const d=Object.fromEntries(rows.map(r=>[r.chave,r.dados]));
       if (!objeto(d.glr_aliquotas) || !Array.isArray(d.glr_produtos)||!objeto(d.glr_vendas_custo_catalogo)) return negado('Cadastro de custo ou impostos indisponível');
       d.glr_vendas_custo_historico??={}; d.glr_vendas_linhas??=[]; d.glr_comissao_contas??={}; d.glr_vendas_custos??={};

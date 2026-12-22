@@ -17,7 +17,7 @@
   const GRUPOS = [
     { id: 'hoje', titulo: 'Hoje', paginas: ['central', 'dashboard', 'decisoes', 'oportunidades', 'laboratorio', 'vendometro', 'score-operacao', 'plano-acao', 'tarefas', 'chamados'] },
     { id: 'vendas', titulo: 'Vendas e metas', paginas: ['vendas', 'meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
-    { id: 'ads', titulo: 'ADS e promoções', paginas: ['agente', 'agente-ml', 'promocoes', 'afiliados'] },
+    { id: 'ads', titulo: 'ADS e promoções', paginas: ['agente', 'painel-agentes', 'agente-ml', 'promocoes', 'afiliados'] },
     { id: 'precos', titulo: 'Preço e concorrência', paginas: ['precos', 'calculadora', 'preco-lote', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
     { id: 'anuncios', titulo: 'Anúncios e produtos', paginas: ['anuncios', 'copiar-anuncios', 'prazo-despacho', 'produtos', 'fotos', 'agente-fotos', 'expansao', 'fabrica-lote', 'fabrica'] },
     { id: 'saude', titulo: 'Saúde das contas', paginas: ['estoque-margem', 'atendimento', 'qualidade-anuncios', 'rastreamento'] },
@@ -47,7 +47,7 @@
     { principal: 'decisoes', irmas: [] },
     { principal: 'tarefas', irmas: ['chamados', 'plano-acao'] },
     { principal: 'vendas', irmas: ['meu-analitico', 'projecao', 'meta-diaria', 'data-combinada', 'datas-especiais'] },
-    { principal: 'agente', irmas: ['agente-ml'] },
+    { principal: 'agente', irmas: ['painel-agentes', 'agente-ml'] },
     { principal: 'promocoes', irmas: ['afiliados'] },
     { principal: 'precos', irmas: ['calculadora', 'preco-lote', 'concorrencia', 'conversao-ml', 'anuncios-amazon', 'mercado-tiops'] },
     { principal: 'anuncios', irmas: ['copiar-anuncios', 'prazo-despacho', 'qualidade-anuncios', 'expansao', 'rastreamento'] },

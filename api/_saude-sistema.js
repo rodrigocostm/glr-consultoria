@@ -34,6 +34,7 @@ const AGENDA = [
   { rodada: 'saude-api', nome: 'Conferência de pedidos', horas: horas(0, 23), tolera: 130 },
   { rodada: 'custos', nome: 'Produtos vendidos sem custo', horas: horas(0, 23), tolera: 130 },
   { rodada: 'fila', nome: 'Fila Única de Exceções', horas: horas(6, 22), tolera: 130 },
+  { rodada: 'executor', nome: 'Agentes executores', horas: horas(0, 23), tolera: 130 },
   { rodada: 'perguntas', nome: 'Perguntas do Mercado Livre', horas: horas(8, 22), tolera: 130 },
 ];
 

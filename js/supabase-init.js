@@ -71,7 +71,6 @@ const GLR_KEYS = [
   'glr_metas_data_combinada', // Data combinada: meta do dia de campanha por loja { 'AAAA-MM-DD': { 'mkt:conta': valor } }
   'glr_dc_semaforo',    // Data combinada: semáforo da % sobre meta (limites e cores) — igual para a equipe toda
   'glr_dc_score',       // Score da operação: pesos, faixas e cores do score de saúde das lojas — igual para a equipe toda
-  'glr_executor',        // Agente executor: modo por cliente (como hoje/simulação/real), botões de emergência, frentes e limites — o portão lê no servidor
   'glr_contratos',       // contrato do cliente: perfil (crescer/equilíbrio/lucrar) e autonomia do agente — o agente lê no servidor
   'glr_plano_status',    // Plano de ação: ação feita / virou tarefa / descartada (Gerente de Conta)
   'glr_vendas_linhas',  // linhas extras de custo/desconto lançadas no admin
