@@ -1043,7 +1043,7 @@ window._initPortalCliente = async function(cfg) {
   try { localStorage.setItem('glr_promo_aba', 'auto'); } catch (e) {}
   const atual = (window.location.hash || '').replace('#', '').split('?')[0];
   if (typeof Router !== 'undefined') {
-    if (window.PORTAL_ROTAS.includes(atual) && atual !== 'vendas') Router.resolve(); else Router.navigate('meu-dashboard');
+    if (window.PORTAL_ROTAS.includes(atual) && atual !== 'vendas') Router.resolve(); else Router.navigate(await window.GLRPortalConta?.primeiroAcesso(cfg) ? 'minha-conta' : 'meu-dashboard');
   }
   // custos lançados pela GLR chegam sozinhos (a cada 5 min)
   if (_portalAutoRefreshTimer) clearInterval(_portalAutoRefreshTimer);
@@ -1055,7 +1055,7 @@ window._initPortalCliente = async function(cfg) {
 // rotas permitidas quando o acesso tem a chave ligada (cfg.financeiro / cfg.notas). Desligado:
 // quem abre o endereço direto cai no Dashboard (e o servidor recusa as ações de nota fiscal).
 window.PORTAL_MODULOS = { financeiro: 'financeiro', notas: 'notas', 'minha-projecao': 'projecao' }; // rota → chave no acesso
-const _PORTAL_ROTAS_BASE = ['meu-dashboard', 'vendometro', 'meus-pedidos', 'minha-curva-abc', 'produtos', 'promocoes', 'criar-anuncio', 'anuncios-ml', 'anuncios-shopee', 'financeiro', 'notas', 'meu-estoque', 'vendas', 'atendimento-ia', 'meus-ads', 'meu-analitico', 'minha-projecao', 'meus-reembolsos', 'calculadora', 'meu-chat'];
+const _PORTAL_ROTAS_BASE = ['meu-dashboard', 'vendometro', 'meus-pedidos', 'minha-curva-abc', 'produtos', 'promocoes', 'criar-anuncio', 'anuncios-ml', 'anuncios-shopee', 'financeiro', 'notas', 'meu-estoque', 'vendas', 'atendimento-ia', 'meus-ads', 'meu-analitico', 'minha-projecao', 'meus-reembolsos', 'calculadora', 'meu-chat', 'minha-conta', 'meus-relatorios'];
 Object.defineProperty(window, 'PORTAL_ROTAS', { configurable: true, get() { const cfg = window._portalConfig || {}; return _PORTAL_ROTAS_BASE.filter(r => !(r in window.PORTAL_MODULOS) || cfg[window.PORTAL_MODULOS[r]] === true); } });
 
 function _portalMostrarLoading(msg) {
@@ -1170,6 +1170,14 @@ function _configurarSidebarCliente(cfg) {
       <button class="nav-item" data-page="meu-dashboard" onclick="Router.navigate('meu-dashboard')">
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
         Dashboard
+      </button>
+      <button class="nav-item" data-page="minha-conta" onclick="Router.navigate('minha-conta')">
+        <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8.5 9l2 2 4.5-4.5"/><path d="M8.5 16.5h7"/></svg>
+        Minha conta <span id="portal-pendencias" class="pc-badge" hidden></span>
+      </button>
+      <button class="nav-item" data-page="meus-relatorios" onclick="Router.navigate('meus-relatorios')">
+        <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+        Relatórios
       </button>
       <button class="nav-item" data-page="vendometro" onclick="Router.navigate('vendometro')">
         <svg class="nav-icon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 14l4-4"/><path d="M3.3 17a9 9 0 1117.4 0"/><circle cx="12" cy="14" r="1.5"/></svg>
