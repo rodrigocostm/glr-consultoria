@@ -23,6 +23,13 @@
 //   malAvaliados  ML: % dos anúncios COM nota de experiência de compra que têm
 //                 nota < 50 (agente de Qualidade; sem nota do ML não entra); Shopee: % dos produtos com nota < 4,5 e pelo
 //                 menos 5 avaliações (recurso 'funil').
+// TikTok Shop, Amazon, Magalu e Shein (desde 22/12/2026) não têm esses agentes. Lá a nota
+// usa quatro critérios próprios (canal: true), do resumo que a Central grava todo dia
+// (recurso 'sinais_canal'), mais o TACOS quando o canal tem ADS lido (Amazon):
+//   cancelamento  % dos pedidos de 30 dias cancelados ou devolvidos.
+//   ritmo         vendas dos últimos 7 dias contra os 7 anteriores, em %.
+//   margemCanal   lucro ÷ faturamento dos pedidos do mês com custo e repasse.
+//   custoCadastro % do faturamento do mês com custo cadastrado.
 // Cada critério vira nota 0–100 por uma faixa linear: "nota 0 em" e "nota 100
 // em" (vale nos dois sentidos — para TACOS, 0 em 20% e 100 em 8%). O score é a
 // média ponderada dos critérios que têm dado; critério sem dado fica de fora
@@ -50,8 +57,14 @@ const GLRScoreContas = (() => {
     { id: 'semCampanha', nome: 'Produtos sem campanha', peso: 10, zero: 60, cem: 10, ajuda: '% dos produtos vendidos em 30 dias que estão fora do ADS' },
     { id: 'semPromocao', nome: 'Produtos sem promoção', peso: 10, zero: 90, cem: 40, ajuda: '% dos produtos analisados que não estão em promoção' },
     { id: 'malAvaliados', nome: 'Anúncios mal avaliados', peso: 10, zero: 20, cem: 2, ajuda: 'ML: % dos anúncios com nota de experiência de compra abaixo de 50; Shopee: % com nota abaixo de 4,5 (5+ avaliações)' },
+    { id: 'cancelamento', canal: true, nome: 'Cancelados e devolvidos', peso: 15, zero: 40, cem: 8, ajuda: 'TikTok Shop, Amazon, Magalu e Shein: % dos pedidos de 30 dias cancelados ou devolvidos' },
+    { id: 'ritmo', canal: true, nome: 'Ritmo de vendas', peso: 15, zero: -50, cem: 0, ajuda: 'TikTok Shop, Amazon, Magalu e Shein: vendas dos últimos 7 dias contra os 7 anteriores' },
+    { id: 'margemCanal', canal: true, nome: 'Margem do canal', peso: 15, zero: 0, cem: 15, ajuda: 'TikTok Shop, Amazon, Magalu e Shein: lucro antes do ADS nos pedidos do mês com custo e repasse' },
+    { id: 'custoCadastro', canal: true, nome: 'Custos cadastrados', peso: 10, zero: 40, cem: 95, ajuda: 'TikTok Shop, Amazon, Magalu e Shein: % do faturamento do mês com custo cadastrado' },
   ];
+  const CANAIS = ['tiktok', 'amazon', 'magalu', 'shein'];
   const FAIXAS_PADRAO = { limites: [50, 75], cores: ['#ef4444', '#facc15', '#22c55e'] };
+  const MIN_PEDIDOS = 10; // com menos pedidos no mês, cancelamento é acaso
   const NOTA_RUIM_SHOPEE = 4.5, MIN_AVALIACOES = 5;
   const MIN_CRITERIOS = 3; // abaixo disso a loja fica "poucos dados", sem score
   const VERSAO = 2;        // versão do registro diário (2 = qualidade com "pode melhorar" valendo ½)
@@ -109,6 +122,11 @@ const GLRScoreContas = (() => {
       const av = Object.values(d.funil).filter(x => n(x?.r) != null && (parseInt(x?.nr) || 0) >= MIN_AVALIACOES);
       m.malAvaliados = av.length ? pctDe(av.filter(x => +x.r < NOTA_RUIM_SHOPEE).length, av.length) : null;
     } else m.malAvaliados = null;
+    const cn = CANAIS.includes(d.mkt) ? d.canal || {} : {};
+    m.cancelamento = cn.pedidos >= MIN_PEDIDOS ? pctDe(cn.perdidos || 0, cn.pedidos) : null;
+    m.ritmo = cn.fatAnt > 0 && cn.fat7 != null ? r1(Math.min(200, (cn.fat7 / cn.fatAnt - 1) * 100)) : null;
+    m.margemCanal = cn.coberto > 0 && cn.lucro != null ? r1(cn.lucro / cn.coberto * 100) : null;
+    m.custoCadastro = cn.bruto > 0 && cn.semCusto != null ? pctDe(cn.bruto - cn.semCusto, cn.bruto) : null;
     return m;
   }
 
@@ -125,13 +143,16 @@ const GLRScoreContas = (() => {
   function deMetricas(m, cfg) {
     const c = cfg || config(null);
     let soma = 0, pesos = 0, usados = 0;
-    const itens = CRITERIOS.map(k => {
+    // cada canal mostra só os critérios que existem para ele
+    const doCanal = CRITERIOS.some(k => k.canal && m[k.id] != null);
+    const valem = CRITERIOS.filter(k => doCanal ? k.canal || m[k.id] != null : !k.canal);
+    const itens = valem.map(k => {
       const f = c.criterios[k.id], nt = nota(m[k.id], f);
       if (nt != null && f.peso > 0) { soma += nt * f.peso; pesos += f.peso; usados++; }
       return { id: k.id, nome: k.nome, ajuda: k.ajuda, valor: m[k.id], nota: nt, peso: f.peso };
     });
     const poucos = usados > 0 && usados < MIN_CRITERIOS;
-    return { score: pesos > 0 && !poucos ? Math.round(soma / pesos) : null, usados, total: CRITERIOS.length, poucos, itens };
+    return { score: pesos > 0 && !poucos ? Math.round(soma / pesos) : null, usados, total: valem.length, poucos, itens };
   }
   // pontos fracos: todos os critérios com dado abaixo do limite de cima das faixas, do pior ao melhor
   function fracos(r, cfg) {
@@ -167,7 +188,7 @@ const GLRScoreContas = (() => {
     por(rows.qualidade, 'qualidade', r => r.resumo); por(rows.promocoes, 'promocoes', r => r.resumo); por(rows.sinais, 'sinais', r => r.resumo);
     por(rows.conversao, 'conversao', r => r.resumo); por(rows.reputacao, 'reputacao', r => r.rep);
     por(rows.oportunidades, 'oport', r => ({ vendidos_30d: r.vendidos_30d, vendidos_em_ads: r.vendidos_em_ads, gmv_loja: r.gmv_loja }));
-    por(rows.funil, 'funil', r => r.itens);
+    por(rows.funil, 'funil', r => r.itens); por(rows.sinais_canal, 'canal', r => r.resumo);
     return mapa;
   }
   // o que cada recurso precisa ler (colunas no formato do select do Supabase/PostgREST)
@@ -175,16 +196,16 @@ const GLRScoreContas = (() => {
     qualidade: 'resumo:cursor->resumo', promocoes: 'resumo:cursor->resumo', sinais: 'resumo:cursor->resumo',
     conversao: 'resumo:cursor->resumo', reputacao: 'rep:cursor->reputacao',
     oportunidades: 'vendidos_30d:cursor->vendidos_30d,vendidos_em_ads:cursor->vendidos_em_ads,gmv_loja:cursor->gmv_loja',
-    funil: 'itens:cursor->itens',
+    funil: 'itens:cursor->itens', sinais_canal: 'resumo:cursor->resumo',
   };
 
-  // registro do dia: valores brutos de cada loja ML/Shopee
+  // registro do dia: valores brutos de cada loja
   //   agentes = mapaAgentes(...), base = { 'mkt:conta': info da BaseDados }
   function registroDoDia(agentes, base, hojeIso, agora = Date.now()) {
     const lojas = {};
     const chaves = new Set([...Object.keys(agentes || {}), ...Object.keys(base || {})]);
     for (const k of chaves) {
-      const mkt = k.split(':')[0]; if (mkt !== 'ml' && mkt !== 'shopee') continue;
+      const mkt = k.split(':')[0]; if (mkt !== 'ml' && mkt !== 'shopee' && !CANAIS.includes(mkt)) continue;
       const m = metricas({ ...((agentes || {})[k] || {}), mkt, ads: ads30((base || {})[k], hojeIso) });
       const vals = CRITERIOS.map(c => m[c.id] ?? null);
       if (vals.some(v => v != null)) lojas[k] = vals;
@@ -240,7 +261,7 @@ const GLRScoreContas = (() => {
     return w.error ? null : reg;
   }
 
-  return { CRITERIOS, FAIXAS_PADRAO, MIN_CRITERIOS, fracos, LEITURAS, CHAVE_DIA, config, metricas, nota, calcular, deMetricas, cor, ads30, hojeBRT, diaMenos, mapaAgentes, registroDoDia, metricasDoRegistro, carregar, historico, gravarHojeSeFaltar };
+  return { CRITERIOS, CANAIS, FAIXAS_PADRAO, MIN_CRITERIOS, fracos, LEITURAS, CHAVE_DIA, config, metricas, nota, calcular, deMetricas, cor, ads30, hojeBRT, diaMenos, mapaAgentes, registroDoDia, metricasDoRegistro, carregar, historico, gravarHojeSeFaltar };
 })();
 if (typeof window !== 'undefined') window.GLRScoreContas = GLRScoreContas;
 if (typeof module !== 'undefined') module.exports = GLRScoreContas;

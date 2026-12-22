@@ -2,13 +2,13 @@
 // GLR Consultoria — Score da operação
 // ------------------------------------------------------------
 // Acompanhamento do dia a dia da saúde das lojas: a nota de 0 a 100 de cada
-// loja (8 critérios — js/score-contas.js) e a média por cliente e da operação,
+// loja (critérios em js/score-contas.js) e a média por cliente e da operação,
 // com a evolução dia a dia. Hoje = cálculo ao vivo com o que os agentes já
 // gravaram; dias anteriores = registro diário (glr_score_dia_AAAA-MM-DD, gravado
 // pelo cron api/score-cron.js às 23:50 e pela própria página quando o dia ainda
 // não tem registro). A nota de todos os dias é refeita com os pesos atuais
 // (glr_dc_score, editáveis no botão "Pesos do score"), para a evolução comparar
-// sempre a mesma régua. Só Mercado Livre e Shopee.
+// sempre a mesma régua. Todos os marketplaces: TikTok Shop, Amazon, Magalu e Shein com critérios próprios.
 // ============================================================
 Router.register('score-operacao', (params, el) => {
   const h = t => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -22,7 +22,7 @@ Router.register('score-operacao', (params, el) => {
     const n = parseInt(hex.slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255;
     return (r * 299 + g * 587 + b * 114) / 1000 > 128 ? '#111827' : '#ffffff';
   };
-  const MKT = { ml: 'Mercado Livre', shopee: 'Shopee' };
+  const MKT = { ml: 'Mercado Livre', shopee: 'Shopee', tiktok: 'TikTok Shop', amazon: 'Amazon', magalu: 'Magalu', shein: 'Shein' };
   const hoje = SC.hojeBRT();
   const dm = iso => iso.split('-').reverse().slice(0, 2).join('/');
   const PERIODOS = [7, 15, 30, 60];
@@ -62,10 +62,10 @@ Router.register('score-operacao', (params, el) => {
       if (!foco && st.gestor !== 'todos' && st.gestor !== gestorId) continue;
       const lojas = [], vistas = new Set();
       for (const ct of (vinc[String(c.id)] || [])) {
-        const mkt = BaseDados.mktDe(ct.marketplace); if (mkt !== 'ml' && mkt !== 'shopee') continue;
+        const mkt = BaseDados.mktDe(ct.marketplace); if (!MKT[mkt]) continue;
         if (st.mkt !== 'todos' && st.mkt !== mkt) continue;
         const p = ct.param_to_use || {};
-        const id = String(p.shopId || p.meliUserId || ct.contaId || ct.external_id);
+        const id = String(p.shopId || p.meliUserId || p.amazon_account_id || p.magalu_account_id || p.shein_supplier_id || ct.contaId || ct.external_id);
         const chave = `${mkt}:${id}`; if (vistas.has(chave)) continue; vistas.add(chave);
         const info = st.base ? (st.base[chave] || st.base[BaseDados.chave(mkt, ct.external_id)]) : null;
         const agora = st.agentes ? SC.calcular({ ...(st.agentes[chave] || {}), mkt, ads: SC.ads30(info, hoje) }, cfg) : null;
@@ -201,7 +201,7 @@ Router.register('score-operacao', (params, el) => {
       </div>
       <div class="card so-graf-box"><div class="so-graf-tit"><b>Evolução do score médio</b><span class="so-mut">${st.dias} dias · ${regs} dia(s) com registro antes de hoje · notas refeitas com os pesos atuais</span></div>${grafico(serieOp, dias, cfg)}</div>
       ${quedas.length ? `<div class="card so-alerta"><b>Caíram 5 pontos ou mais desde ontem:</b> ${quedas.slice(0, 12).map(x => `<span>${h(x.l.nome)} ${fmtDelta(x.d)}</span>`).join(' · ')}${quedas.length > 12 ? ` e mais ${quedas.length - 12}` : ''}</div>` : ''}
-      <div class="so-sub">${clientes.length} cliente(s), ${lojas.length} loja(s) do Mercado Livre e Shopee. Hoje é o cálculo ao vivo com o que os agentes já leram; os dias anteriores vêm do registro diário (desde 27/11). A coluna Evolução do score mostra o score da loja dia a dia no período escolhido. Pontos fracos lista todos os critérios com nota abaixo de ${cfg.faixas.limites[1]}; clique no score para ver os 8.</div>
+      <div class="so-sub">${clientes.length} cliente(s), ${lojas.length} loja(s). Hoje é o cálculo ao vivo com o que os agentes já leram; os dias anteriores vêm do registro diário (desde 27/11). A coluna Evolução do score mostra o score da loja dia a dia no período escolhido. Pontos fracos lista todos os critérios com nota abaixo de ${cfg.faixas.limites[1]}; clique no score para ver os 8.</div>
       ${clientes.length ? clientes.map(c => `<section class="card so-cli">
         <div class="so-cli-cab"><div><b>${h(c.nome)}</b><span>${h(c.gestor)}</span></div>
           <div class="so-cli-tot"><span title="Média do score das lojas do cliente">Score ${badge(c.score, cfg, 'so-nota so-nota-p')}</span><span>vs. ontem ${fmtDelta(deltaGrupo(c.lojas, 1))}</span><span>vs. ${st.dias} dias ${fmtDelta(deltaGrupo(c.lojas, 'ini'))}</span>${spark(c.serie, cfg)}</div></div>
@@ -209,7 +209,7 @@ Router.register('score-operacao', (params, el) => {
           <colgroup><col style="width:10%"><col style="width:16%"><col style="width:8%"><col style="width:7%"><col style="width:7%"><col style="width:12%"><col style="width:34%"><col style="width:6%"></colgroup>
           <thead><tr><th>Marketplace</th><th>Loja</th><th class="num">Score</th><th class="num">vs. ontem</th><th class="num">vs. ${st.dias} dias</th><th title="Score desta loja em cada dia dos últimos ${st.dias} dias (linhas pontilhadas: limites das faixas)">Evolução do score</th><th title="Todos os critérios com nota abaixo de ${cfg.faixas.limites[1]}, do pior para o melhor">Pontos fracos (nota abaixo de ${cfg.faixas.limites[1]})</th><th class="num" title="Critérios com dado">Dados</th></tr></thead>
           <tbody>${c.lojas.map(l => linha(l, cfg)).join('')}</tbody>
-        </table></div></section>`).join('') : '<div class="card so-vazio">Nenhum cliente com lojas do Mercado Livre ou Shopee para este filtro.</div>'}`;
+        </table></div></section>`).join('') : '<div class="card so-vazio">Nenhum cliente com lojas para este filtro.</div>'}`;
   }
 
   window._soAbrir = chave => { if (st.abertos.has(chave)) st.abertos.delete(chave); else st.abertos.add(chave); render(); };
@@ -267,7 +267,7 @@ Router.register('score-operacao', (params, el) => {
         <div class="so-visao" role="group" aria-label="Visão"><button data-v="lojas" onclick="window._soVisao('lojas')">Lojas (saúde)</button><button data-v="growth" onclick="window._soVisao('growth')">Clientes (Growth Score)</button></div></div>
       <div class="so-filtros">
         <label>Gestor<select class="form-input" onchange="window._soFiltro('gestor', this.value)">${opt('todos', 'Todos', st.gestor)}${gestores.map(g => opt(g.id, g.nome, st.gestor)).join('')}${opt('sem', 'Sem gestor', st.gestor)}</select></label>
-        <label class="so-so-lojas">Marketplace<select class="form-input" onchange="window._soFiltro('mkt', this.value)">${opt('todos', 'Todos', st.mkt)}${opt('ml', 'Mercado Livre', st.mkt)}${opt('shopee', 'Shopee', st.mkt)}</select></label>
+        <label class="so-so-lojas">Marketplace<select class="form-input" onchange="window._soFiltro('mkt', this.value)">${opt('todos', 'Todos', st.mkt)}${Object.entries(MKT).map(([id, nome]) => opt(id, nome, st.mkt)).join('')}</select></label>
         <label>Período<select class="form-input" onchange="window._soFiltro('dias', this.value)">${PERIODOS.map(p => opt(p, `${p} dias`, st.dias)).join('')}</select></label>
         <label class="so-so-lojas">Ordem<select class="form-input" onchange="window._soFiltro('ordem', this.value)">${opt('pior', 'Pior score primeiro', st.ordem)}${opt('queda', 'Maior queda desde ontem', st.ordem)}${opt('nome', 'Nome do cliente', st.ordem)}</select></label>
         <button class="btn btn-secondary btn-sm so-so-lojas" onclick="window._soPesos()" title="Pesos e faixas dos critérios do score">Pesos do score</button>

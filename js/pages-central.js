@@ -2,7 +2,7 @@
 // GLR Consultoria — Central de operação (tela)
 // ------------------------------------------------------------
 // A carteira inteira numa tela, com os agentes no centro: números da GLR,
-// fila do que precisa da equipe (maiores em R$ primeiro), tabela de todos os
+// Fila Única de Exceções (js/fila-unica.js), tabela de todos os
 // clientes e o detalhe de cada um, de onde se age (modo do agente de Ads,
 // meta e teto, anúncio, tarefa). Lê o retrato que o cron grava
 // (glr_sync_estado sistema/central/carteira, api/_central.js). As ações gravam
@@ -254,7 +254,6 @@
     if (st.erro) { el.innerHTML = `<div class="card" style="padding:24px">Não consegui ler a Central: ${esc(st.erro)}</div>`; return; }
     if (!st.dados) { el.innerHTML = `<div class="card" style="padding:24px;display:flex;flex-direction:column;gap:12px"><b>A Central ainda não tem o retrato da carteira.</b><span>Ele é montado toda manhã na revisão dos agentes. Dá para montar agora.</span><div><button class="btn btn-primary" onclick="_ctAtualizar()" ${st.atualizando ? 'disabled' : ''}>${st.atualizando ? 'Montando…' : 'Montar agora'}</button></div></div>`; return; }
     const cs = base(), ls = linhas(cs);
-    const todos = []; cs.forEach(c => c.al.forEach(a => { if (a.v > 0) todos.push({ c, a }); })); todos.sort((x, y) => y.a.v - x.a.v);
     const GS = [...new Set((st.dados.clientes || []).map(c => c.g))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'pt-BR'));
     const COLS = [['nome', 'Cliente'], ['fat', 'Faturamento'], ['pm', 'Meta'], ['lucro', 'Lucro depois do Ads'], ['ads', 'Ads × teto'], ['sem', 'Semana'], ['ag', 'Agentes'], ['al', 'Alertas']];
     const FIL = [['todos', 'Todos'], ['risco', 'Em risco'], ['ads', 'Acima do teto de Ads'], ['estoque', 'Estoque crítico'], ['custo', 'Sem custo']];
@@ -270,10 +269,8 @@
       ${execBarraHTML()}
       <div class="ct-gest">${GS.map(g => { const gc = st.dados.clientes.filter(c => c.g === g), r = gc.filter(c => c.risco).length, at = gc.reduce((t, c) => t + c.tar.filter(x => x.atr).length, 0);
         return `<button class="ct-gcard ${st.g === g ? 'on' : ''}" onclick="_ctGestor('${esc(st.g === g ? 'Todos' : g)}')"><span class="ct-ini">${esc(g[0])}</span><span><b>${esc(g)} · ${gc.length} clientes</b><small>${k(gc.reduce((t, c) => t + c.fat, 0))} no mês · <em class="${r ? 'ct-neg' : 'ct-pos'}">${r ? r + ' em risco' : 'nenhum em risco'}</em> · ${at ? at + ' tarefas vencidas' : 'tarefas em dia'}</small></span></button>`; }).join('')}</div>
-      <div class="ct-corpo">
-        <aside class="ct-card ct-fila"><div class="ct-h"><h2>Precisa de você</h2><span class="ct-sub">${todos.length} itens, os maiores em R$ primeiro</span></div>
-          ${todos.slice(0, 12).map(({ c, a }) => `<div class="ct-item"><div class="ct-item-top"><span class="ct-chip ${AL[a.k][1]}">${AL[a.k][0]}</span><b>${esc(c.nome)}</b><small>${esc(c.g)}</small></div><div>${esc(TXT[a.k](a))}</div><div class="ct-item-pe"><span class="ct-num ct-neg">${esc(VAL[a.k] ? VAL[a.k](a.v) : '')}</span><button class="ct-bt" onclick="_ctAbrir('${esc(c.id)}')">Abrir cliente</button></div></div>`).join('') || '<div class="ct-ok">Nada pendente neste recorte.</div>'}
-        </aside>
+      ${GLRFila.html(st.g)}
+      <div class="ct-corpo ct-corpo-unico">
         <section class="ct-card ct-cart"><div class="ct-h"><h2>Carteira</h2>${FIL.map(([id, t]) => `<button class="ct-fl ${st.filtro === id ? 'on' : ''}" onclick="_ctFiltro('${id}')">${t}</button>`).join('')}<span class="ct-sub" style="margin-left:auto">${ls.length} clientes · clique para abrir</span></div>
           <div class="ct-row ct-cab">${COLS.map(([id, t]) => `<button class="ct-th ${st.ord === id ? 'on' : ''}" onclick="_ctOrd('${id}')">${t}</button>`).join('')}</div>
           ${ls.map(linhaHTML).join('')}
@@ -350,7 +347,9 @@
   window._ctIr = (id, pagina) => { try { GLR.ctx?.definir?.(String(id)); } catch (e) {} st.sel = null; Router.navigate(pagina); };
   window._ctAtualizar = async () => {
     st.atualizando = true; render();
-    try { const r = await window.glrApiFetch('/api/agente-cron?rodada=central'); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); await carregar(); }
+    try { const r = await window.glrApiFetch('/api/agente-cron?rodada=central'); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      const f = await window.glrApiFetch('/api/agente-cron?rodada=fila&agora=1'); if (!f.ok) throw new Error((await f.json().catch(() => ({}))).error || `HTTP ${f.status}`);
+      await Promise.all([carregar(), GLRFila.carregar()]); }
     catch (e) { GLR.avisar?.('Não consegui atualizar a Central agora: ' + (e.message || e), 'erro'); }
     st.atualizando = false; render();
   };
@@ -395,7 +394,14 @@
   Router.register('central', async (params, el) => {
     st.el = el; st.sel = params?.cliente ? String(params.cliente) : null;
     el.innerHTML = '<div class="card" style="padding:24px">Carregando a Central…</div>';
-    await Promise.all([carregar(), carregarExecutor()]); render();
+    GLRFila.ligar(render);
+    // na primeira vez, cada gestor já entra na própria carteira
+    await Promise.all([carregar(), carregarExecutor(), GLRFila.carregar()]);
+    if (!localStorage.getItem('glr_central_gestor')) {
+      const eu = String(window._glrEmailEquipe || '').toLowerCase(), g = eu && (GLR.gestores || []).find(x => [x.loginEmail, x.email].some(e => String(e || '').toLowerCase() === eu)), nome = String(g?.nome || '').split(' ')[0];
+      if (nome && (st.dados?.clientes || []).some(c => c.g === nome)) st.g = nome;
+    }
+    render();
     if (st.sel) { const c = cli(st.sel); if (c) carregarMudancas(c).catch(() => { st.ex.mud[c.id] = []; }).then(render); }
   });
 })();

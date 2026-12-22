@@ -60,7 +60,7 @@ test('histórico: registro do dia guarda o valor bruto e a nota é refeita com o
     'tiktok:5': { dias, historicoAte: 1, resumoEm: 'x', adsHistAte: 1 },
   };
   const reg = S.registroDoDia(agentes, base, '2026-11-27', agora);
-  a.deepEqual(Object.keys(reg.lojas), ['ml:1']); // shopee sem nenhum dado e tiktok ficam de fora
+  a.deepEqual(Object.keys(reg.lojas), ['ml:1', 'tiktok:5']); // shopee sem nenhum dado fica de fora
   const m = S.metricasDoRegistro(reg, 'ml:1');
   a.equal(m.reputacao, 100); a.equal(m.ads, 10); // só 28/10–26/11 entram: 1000 + 3×100 de fat., 100 + 3×10 de ADS
   a.equal(S.deMetricas(m).score, S.calcular({ mkt: 'ml', reputacao: { nota: 5 }, ads: { ads: 130, fat: 1300 } }).score);

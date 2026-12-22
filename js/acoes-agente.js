@@ -7,7 +7,7 @@
 // decisão no formato "de → para" (o mesmo das decisões do cron), com
 // origem 'aprovacao_manual'.
 // ============================================================
-window.GLRAcoes = (function () {
+const GLRAcoes = (function () {
   // ads (campanha Shopee), estoque e preço — o resto é informativo
   function tipoDe(d) {
     d = d || {};
@@ -102,3 +102,5 @@ window.GLRAcoes = (function () {
 
   return { tipoDe, executar, marcar };
 })();
+if (typeof window !== 'undefined') window.GLRAcoes = GLRAcoes;
+if (typeof module !== 'undefined') module.exports = GLRAcoes;

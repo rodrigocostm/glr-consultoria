@@ -705,6 +705,17 @@ async function handler(req, res) {
       return res.status(202).json({ ok: true, rodada: 'monitor', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
+  // ?rodada=fila — Fila Única de Exceções (api/_fila-unica.js), de hora em hora; &agora=1 já; &simular=1 não grava
+  if (req.query?.rodada === 'fila') {
+    try {
+      const fila = require('./_fila-unica'), ajud = { sbSelect, sbInsert, sbUpdate, sbUpsert, lerStorage }, simular = req.query?.simular === '1';
+      if (simular || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'fila', ...(await fila.rodar(ajud, { simular })) });
+      const { dia, hora } = agoraBRT(), slot = `${dia}-${String(hora).padStart(2, '0')}h-fila`;
+      if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
+      waitUntil(fila.rodar(ajud).then(r => console.log('[fila]', JSON.stringify(r))).catch(e => rodadas.falhou('fila', e)));
+      return res.status(202).json({ ok: true, rodada: 'fila', slot });
+    } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
   // ?rodada=custos — produto que vendeu sem custo (api/_sem-custo.js), de hora em hora; &agora=1 já; &simular=1 só conta
   if (req.query?.rodada === 'custos') {
     try {
@@ -1307,7 +1318,17 @@ async function atualizarCentral() {
   const adsVerificados = centralRentabilidade.resumirAds(ads, Number(ontem.slice(-2)));
   const cursor = central.montarCarteira({ clientes, gestores, metas, tetos, vinc, resumos, margens, sinais, logs, tarefas, contratos, autonomia, pilotoDoc, pilotoEstados, hoje, adsVerificados, historicoPedidos, inativas:conf.inativas });
   await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: 'central', recurso: 'carteira', cursor, ultimo_sucesso: new Date().toISOString() }, 'marketplace,conta_id,recurso');
+  // resumo por loja de TikTok Shop, Amazon, Magalu e Shein para o score (js/score-contas.js)
+  await gravarSinaisCanal(margens, resumos, hoje).catch(e => rodadas.falhou('sinais_canal', e));
   return { clientes: cursor.clientes.length, periodo: cursor.periodo, tot: cursor.tot };
+}
+
+async function gravarSinaisCanal(margens, resumos, hoje) {
+  const situacao = await sbSelect('rpc/glr_pedidos_situacao', `desde=${encodeURIComponent(new Date(Date.now() - 30 * 864e5).toISOString())}`);
+  const em = new Date().toISOString();
+  const linhas = central.sinaisDosCanais({ margens, resumos, situacao, hoje }).map(x => ({ marketplace: x.marketplace, conta_id: x.conta_id, recurso: 'sinais_canal', cursor: { em, resumo: x.resumo }, ultimo_sucesso: em, ultima_tentativa: em }));
+  if (linhas.length) await sbUpsert('glr_sync_estado', linhas, 'marketplace,conta_id,recurso');
+  return linhas.length;
 }
 
 // ── Situação da meta do cliente: o que todos os agentes leem ──
