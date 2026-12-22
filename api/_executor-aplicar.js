@@ -156,6 +156,6 @@ const TIPO = { subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desco
   subir_roas: 'Meta de ROAS subiu', baixar_roas: 'Meta de ROAS baixou', pausar_anuncio: 'Anúncio pausado no ADS', pausar_campanha: 'Campanha pausada', titulo: 'Título melhorado', descricao: 'Descrição melhorada', ficha: 'Ficha completada', responder: 'Pergunta respondida', criar_anuncio: 'Enviado para a Fábrica' };
 // entra no histórico comum (Dossiê, relatório semanal); acao_id evita que volte como espelho
 const registrar = (h, a, resultado, explicacao, pre = '') => h.sbInsert('glr_agente_log', { conta_id: a.conta_id, cliente_nome: a.cliente_nome, tipo: 'decisao', titulo: `${pre}${TIPO[a.tipo] || a.tipo} — ${a.rotulo || ''}`.slice(0, 200), explicacao, resultado, origem: 'executor',
-  dados: { acao_id: a.id, cliente_id: a.cliente_id, agente: a.agente, tipo: a.tipo, marketplace: a.marketplace, item_id: a.item_id, antes: a.antes, depois: a.depois } }).catch(e => console.warn('[executor] histórico:', e.message));
+  dados: { acao_id: a.id, cliente_id: a.cliente_id, agente: a.agente, tipo: a.tipo, marketplace: a.marketplace, item_id: a.item_id, antes: a.antes, depois: a.depois, ...(a.decidido_por ? { aprovado_por: a.decidido_por } : {}) } }).catch(e => console.warn('[executor] histórico:', e.message));
 
 module.exports = { enviar, executar, desfazer, lerAcao, emergencia, TIPO };
