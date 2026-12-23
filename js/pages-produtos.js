@@ -158,19 +158,45 @@ Router.register('produtos', (params, el) => {
     });
     if (SO_VENDAS.has(c.mkt)) return out; // entram pelas vendas de 90 dias (somarVendidosSemAnuncio / carregarVendasPortal)
     if (c.mkt === 'ml') {
-      for (let off = 0; off < 3000; off += 100) {
-        anunciar(`${c.nome}: anúncios ${off}…`);
-        const r = await ler('list_items', { meliUserId: c.id, status: 'active', limit: 100, offset: off, com_atributos: true });
+      // O ML recusa offset + limit acima de 1.050 ("Invalid limit and offset values", bad_request).
+      // Até 1.050 anúncios lê por páginas sem passar desse teto; conta maior lê pelo modo scan (scroll_id).
+      // Antes a página de offset 1000 com limit 100 quebrava a conta inteira (Doce Festa, 1.047 anúncios, 23/12/2026).
+      const TETO_ML = 1050, vistos = new Set();
+      const pagina = async extra => {
+        const r = await ler('list_items', { meliUserId: c.id, status: 'active', com_atributos: true, ...extra });
         const lote = r?.results || r?.data?.results;
         if (r?.error || r?.data?.error || !Array.isArray(lote)) throw new Error('Lista de anúncios indisponível.');
-        for (const e of (lote || [])) {
-          const b = e && typeof e === 'object' ? (e.body || e) : null; if (!b?.id) continue;
+        const total = Number(r?.paging?.total ?? r?.data?.paging?.total);
+        return { lote, total: Number.isFinite(total) ? total : null, scroll: r?.scroll_id || r?.data?.scroll_id || '' };
+      };
+      const juntar = lote => {
+        for (const e of lote) {
+          const b = e && typeof e === 'object' ? (e.body || e) : null; if (!b?.id || vistos.has(String(b.id))) continue;
+          vistos.add(String(b.id));
           const skuAttr = (b.attributes || []).find(a => a.id === 'SELLER_SKU')?.value_name;
           const vars = variacoesML(b);
           out.push({ mkt: 'ml', conta: c.id, contaNome: c.nome, id: String(b.id), nome: b.title, sku: skuAttr || b.seller_custom_field || '', imagem: (b.thumbnail || '').replace(/^http:/, 'https:'), preco: b.price, ...(vars.length ? { variacoes: vars } : {}) });
         }
-        if ((lote || []).length < 100) break;
-        if (off === 2900) throw new Error('Catálogo excedeu o limite de leitura; conferência incompleta.');
+      };
+      anunciar(`${c.nome}: anúncios 0…`);
+      let pg = await pagina({ limit: 100, offset: 0 }), lim = 100;
+      juntar(pg.lote);
+      if (pg.total > TETO_ML) {
+        let sc = await pagina({ limit: 100, search_type: 'scan' });
+        for (let i = 0; ; i++) {
+          juntar(sc.lote);
+          if (!sc.scroll || !sc.lote.length) break;
+          if (i >= 100) throw new Error('Catálogo excedeu o limite de leitura; conferência incompleta.');
+          anunciar(`${c.nome}: anúncios ${vistos.size}…`);
+          sc = await pagina({ limit: 100, scroll_id: sc.scroll });
+        }
+      } else {
+        for (let off = 100; off < TETO_ML && pg.lote.length >= lim && !(pg.total != null && off >= pg.total); off += 100) {
+          anunciar(`${c.nome}: anúncios ${off}…`);
+          lim = Math.min(100, TETO_ML - off);
+          pg = await pagina({ limit: lim, offset: off });
+          juntar(pg.lote);
+        }
       }
     } else if (c.mkt === 'tiktok') {
       let token = '';
