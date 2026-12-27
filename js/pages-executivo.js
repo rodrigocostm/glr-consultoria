@@ -79,7 +79,7 @@ const GLRExecutivo = (function () {
   }
   function loteHTML(d) {
     const m = d.info.modelo, off = st.ocupado ? 'disabled' : '', ls = d.linhas.slice().sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')), fora = ls.filter(l => !d.pols.get(l.id)?.ativo);
-    return `<section class="ct-card"><h2>Ativar clientes no executor em lote</h2><span class="ct-sub">Os clientes entram em simulação: os agentes registram o que fariam e nada muda nas contas. O automático continua sendo ligado cliente a cliente${d.info.travado ? ', a partir de 1º de janeiro' : ''}, com a margem ideal combinada.</span>
+    return `<section class="ct-card"><h2>Ativar clientes no executor em lote</h2><span class="ct-sub">Os clientes entram em simulação: os agentes registram o que fariam e nada muda nas contas. O automático continua sendo ligado manualmente, cliente a cliente, com a margem ideal combinada.</span>
       <form class="ch-campos" id="pe-modelo" onsubmit="event.preventDefault();GLRExecutivo.salvarModelo()"><h3>Modelo de regras</h3><small class="ct-sub">A margem ideal fica fora do modelo porque é combinada com cada cliente, no Painel dos Agentes.</small>
         <div class="fl-g">${CAMPOS.map(([k, t, ph]) => `<label>${t}<input name="${k}" inputmode="decimal" placeholder="${ph}" value="${m[k] == null ? '' : esc(String(Number(m[k])).replace('.', ','))}"></label>`).join('')}</div>
         <div class="ag-agentes">${d.info.agentes.map(a => `<label class="ag-agente"><input type="checkbox" name="ag" value="${a.id}" ${m.agentes.includes(a.id) ? 'checked' : ''}><span><b>${esc(a.nome)}</b></span></label>`).join('')}</div>

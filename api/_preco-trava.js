@@ -140,4 +140,4 @@ function criar({sbSelect,lerStorage,t,agora=()=>Date.now()}) {
   };
 }
 
-module.exports={criar,margemConfirmada,custoExato};
+module.exports={criar,margemConfirmada,custoExato,comissaoUnidade,extrasValidos};

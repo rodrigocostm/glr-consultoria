@@ -36,7 +36,7 @@ function emEspera(a, passadas, agora) {
   const dias = ESPERA[a.agente]; if (!dias || !a.item_id) return false;
   const familia = t => /preco/.test(t) ? 'preco' : /desconto|campanha/.test(t) ? 'promo' : t;
   return passadas.some(x => x.agente === a.agente && String(x.item_id) === String(a.item_id) && familia(x.tipo) === familia(a.tipo) && x.status !== 'expirada'
-    && agora - Date.parse(x.criado_em) < (x.status === 'erro' ? 1 : x.parecer === 'errado' ? 30 : dias) * DIA);
+    && (x.resultado?.confirmacao_pendente || agora - Date.parse(x.criado_em) < (x.status === 'erro' ? 1 : x.parecer === 'errado' ? 30 : dias) * DIA));
 }
 
 async function campanhasShopee(t, conta) {
@@ -242,7 +242,11 @@ async function preparar(h) {
 // Sobra de rodadas interrompidas: nada fica pendurado nem é reenviado sozinho
 async function limpar(h) {
   const antes = ms => enc(new Date(h.agora() - ms).toISOString());
-  await h.mudar('glr_acao_fila', `status=eq.executando&executado_em=lt.${antes(20 * 6e4)}`, { status: 'erro', erro: 'A execução foi interrompida no meio. Confira no marketplace antes de repetir.' });
+  const antigas=await h.sbSelect('glr_acao_fila',`status=eq.executando&executado_em=lt.${antes(20 * 6e4)}&select=*&limit=100`);
+  for(const a of antigas) {
+    if(a.resultado?.confirmacao_pendente) { await X.reconciliar(h,a).catch(()=>false); continue; }
+    await h.mudar('glr_acao_fila',`id=eq.${a.id}&status=eq.executando`,{status:'erro',erro:'A execução foi interrompida no meio. Confira no marketplace antes de repetir.'});
+  }
   await h.mudar('glr_acao_fila', `status=eq.pendente&criado_em=lt.${antes(3 * HORA)}`, { status: 'expirada' });
   await h.mudar('glr_acao_fila', `status=eq.escalada&criado_em=lt.${antes(14 * DIA)}`, { status: 'expirada' });
 }
