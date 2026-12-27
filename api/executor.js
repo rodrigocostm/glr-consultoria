@@ -65,7 +65,7 @@ function criarHandler({ ambiente = () => require('./_executor-ambiente').criar()
 
       const cid = String(b.cliente_id ?? '');
       if (b.acao === 'politica') {
-        const cli = (await h.lerStorage('glr_clientes') || []).find(c => String(c.id) === cid); if (!cli) return ruim('Cliente não encontrado.', 404);
+        const cli = (await h.lerStorage('glr_clientes') || []).find(c => String(c.id) === cid); if (!cli || cli.status === 'inativo') return ruim('Cliente não encontrado ou inativo.', 404);
         const [atual] = await P.ler(h.sbSelect, cid), r = await gravar(cli, atual, b.patch); if (r.erro) return ruim(r.erro, r.s);
         return res.status(200).json({ ok: true, politica: r.linha });
       }

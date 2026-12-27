@@ -4,12 +4,11 @@
 // ------------------------------------------------------------
 // Fonte única: tabela glr_cliente_politica (supabase-executor.sql). Diz se o
 // cliente está no executor, se é simulação, quais agentes agem e até onde.
-// Trava do dono (22/12/2026): até a virada do ano tudo fica em simulação; depois,
-// liga cliente a cliente, só com a margem ideal preenchida. A trava vale só para o
-// executor novo: ADS Shopee e Adman, que já rodavam sozinhos, seguem como estão.
+// Ativação exclusivamente manual, cliente a cliente (27/12/2026).
+// Cliente novo ou reingresso entra em simulação; ADS legado segue sua própria política.
 // Puro, menos ler(). Arquivo com "_" na frente: não vira rota na Vercel.
 // ============================================================
-const LIBERA_EM = '2027-01-01T00:00:00-03:00';
+const LIBERA_EM = null; // compatibilidade com o painel antigo: não há bloqueio por data
 
 // tipo: 'age' propõe e executa; 'espelho' mostra o que outro agente já faz; 'avisa' só leva para uma pessoa
 const AGENTES = [
@@ -36,7 +35,7 @@ const LIMITES = {
 };
 const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const pct = v => String(Math.round(v * 10) / 10).replace('.', ',') + '%';
-const travado = (agora = Date.now()) => agora < Date.parse(LIBERA_EM);
+const travado = () => false;
 
 // Confere o que veio da tela. atual = linha de hoje; devolve { patch } ou { erro }.
 function validar(entrada, atual = {}, agora = Date.now()) {
@@ -62,10 +61,17 @@ function validar(entrada, atual = {}, agora = Date.now()) {
       patch[k] = k === 'acoes_dia_max' ? Math.round(n) : n;
     } else return { erro: `Campo desconhecido: ${k}.` };
   }
+  // Entrar/reentrar nunca liga o modo real implicitamente. Só a troca explícita
+  // em cliente já ativo pode fazê-lo; lote/modelo não enviam esse comando.
+  if (patch.ativo === true && !atual.ativo) {
+    if (patch.dry_run === false) return { erro: 'Coloque o cliente em simulação antes de ligar o automático.' };
+    patch.dry_run = true;
+  }
+  if (patch.ativo === false) patch.dry_run = true;
   const p = { dry_run: true, margem_minima_pct: 8, ...atual, ...patch }, ideal = num(p.margem_ideal_pct);
   if (ideal != null && ideal < num(p.margem_minima_pct)) return { erro: 'A margem ideal não pode ser menor que a mínima.' };
   if (p.dry_run === false) {
-    if (travado(agora)) return { erro: 'O automático só pode ser ligado a partir de 1º de janeiro de 2027. Até lá, tudo fica em simulação.' };
+    if (!p.ativo) return { erro: 'Coloque o cliente em simulação antes de ligar o automático.' };
     if (ideal == null) return { erro: 'Preencha a margem ideal combinada com o cliente antes de ligar o automático.' };
   }
   return { patch };
@@ -123,7 +129,7 @@ function classificar(p, a, ctx = {}) {
   if (!p?.ativo || p.kill_switch || ctx.killGlobal || !(p.agentes || []).includes(a.agente)) return null;
   if (a.escalar) return { status: 'escalada', trava: a.trava || null };
   const t = trava(p, a, ctx);
-  if (p.dry_run) return { status: 'dry_run', trava: t };
+  if (p.dry_run !== false || num(p.margem_ideal_pct) == null) return { status: 'dry_run', trava: t };
   if (t) return { status: 'escalada', trava: t };
   return { status: 'pendente', trava: null };
 }

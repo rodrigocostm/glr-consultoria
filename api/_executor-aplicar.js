@@ -10,6 +10,8 @@
 const P = require('./_executor-politica');
 const PT = require('./_agente-preco-titulo');
 const Tim = require('./_tim-execucao');
+const Promo = require('./_executor-promo-trava');
+const ML = require('../js/promocoes-ml-aplicar');
 
 const dado = r => r?.data ?? r, limpo = e => String(e?.message || e).slice(0, 400);
 const TABELA = 'glr_acao_fila';
@@ -50,16 +52,20 @@ async function enviar(h, a, p) {
     return { resultado: { campos: p.attributes.length } };
   }
   if (p.k === 'promo_ml') {
-    // relê a oferta: a faixa de preço e a campanha podem ter mudado desde a análise
-    const { item, promos } = await Tim.lerML(t, conta, a.item_id), propria = p.tipo === 'PRICE_DISCOUNT';
-    const promo = propria ? { type: p.tipo } : promos.find(x => x.type === p.tipo && x.status === 'candidate' && String(x.id) === String(p.id));
-    if (!promo) throw new Error('Essa campanha não está mais disponível para o anúncio.');
-    if (item.status !== 'active' || Math.abs(Number(item.price) - Number(a.antes?.valor)) > 0.01) throw new Error('O preço do anúncio mudou desde a análise.');
-    const M = require('../js/promocoes-ml-aplicar'), f = M.faixa(promo, Number(item.price)), fixo = M.PRECO_FIXO.has(p.tipo) ? Number(promo.price) : null;
-    if (fixo != null ? Math.abs(fixo - p.preco) > 0.01 : p.preco < f.min - 0.005 || p.preco > f.max + 0.005) throw new Error('O Mercado Livre mudou o preço aceito nessa campanha.');
-    const r = await Tim.executarML(t, { meli: conta, item_id: a.item_id, preco: p.preco, estoque: item.available_quantity ?? null, promo });
-    if (!r.ok) throw new Error(r.texto);
-    return { resultado: { texto: r.texto, aviso: !!r.aviso }, rollback: { k: 'promo_ml_sair', tipo: p.tipo, id: p.id || null } };
+    const ler = () => lerPromoML(h,a,p);
+    const primeira = await ler();
+    const margens = await Promo.conferirML(h,a,p,primeira.item,primeira.promo);
+    // Não usa a margem da proposta nem aceita um tipo de promoção diferente.
+    const fresca = await ler();
+    if (assinaturaML(primeira) !== assinaturaML(fresca)) throw new Error('Preço, variações ou condições da campanha mudaram durante a conferência.');
+    const params = ML.parametros(fresca.promo,a.item_id,p.preco,conta,new Date(h.agora()));
+    const esperado = { tipo:p.tipo,id:p.id||null,preco:p.preco, margem:margens };
+    // Reserva a confirmação ANTES da única escrita. Se a função cair ou o
+    // provedor devolver erro depois de receber, a próxima rodada só relê.
+    await marcarEnvio(h,a,esperado);
+    try { await t('ml_add_promotion_items',params); } catch (_) { /* ainda pode ter chegado */ }
+    const confirmado = await confirmarML(h,a,esperado).catch(()=>null);
+    return confirmado || { pendente:true,resultado:{...esperado,confirmacao_pendente:true,texto:'Aguardando o Mercado Livre mostrar esta promoção no preço exato. Não será reenviada.'} };
   }
   if (p.k === 'promo_ml_sair') {
     await t('raw_write', { method: 'DELETE', path: `/seller-promotions/items/${a.item_id}?app_version=v2&promotion_type=${encodeURIComponent(p.tipo)}${p.id ? `&promotion_id=${encodeURIComponent(p.id)}` : ''}`, meliUserId: conta });
@@ -68,11 +74,34 @@ async function enviar(h, a, p) {
     return { resultado: { saiu: true } };
   }
   if (p.k === 'promo_shopee') {
-    const x = await Tim.lerShopee(t, conta, a.item_id); if (x.modelos.length) throw new Error('O anúncio tem variações sem custo próprio conferido.');
-    const cheio = x.item.cheio; if (!cheio || x.item.atual !== cheio || Math.abs(cheio / 100 - Number(a.antes?.valor)) > 0.01) throw new Error('O preço mudou ou já existe desconto no anúncio.');
-    const r = await Tim.executarShopee(t, { shopId: conta, item_id: Number(a.item_id), confirmado: true, limite: 0, model_id: 0, preco_cheio_centavos: cheio, preco_centavos: Math.round(cheio * (1 - p.desconto / 100)), nome: `GLR ${a.id}`, dias: 7 });
-    if (!r.ok) throw new Error(r.texto);
-    return { resultado: { texto: r.texto }, rollback: { k: 'promo_shopee_sair', discount_id: r.discount_id, ini: r.ini } };
+    const ler = async () => {
+      const r=await t('shopee_get_items_batch',{shopId:conta,item_id_list:[Number(a.item_id)]});
+      const d=r?.data?.response??r?.response??r?.data??r;
+      const it=d?.item_list?.find(v=>String(v.item_id)===String(a.item_id));
+      if(!it||it.item_status!=='NORMAL'||![false,0,'false'].includes(it.has_model)||it.shop_id!=null&&String(it.shop_id)!==String(conta)) throw new Error('Não consegui confirmar o anúncio Shopee sem variações nesta loja.');
+      const x = await Tim.lerShopee(t,conta,a.item_id);
+      if (x.modelos.length) throw new Error('Promoção automática Shopee ainda não confirma custo de todas as variações.');
+      const cheio=x.item.cheio, preco=Math.round(cheio*(1-Number(p.desconto)/100));
+      if (!cheio||x.item.atual!==cheio||Math.abs(cheio/100-Number(a.antes?.valor))>0.01||!(preco>0&&preco<cheio)) throw new Error('O preço mudou ou já existe desconto no anúncio.');
+      return {de:cheio,preco,ids:[null],extra:0};
+    };
+    const x=await ler(), margem=await Promo.conferirShopee(h,a,x);
+    const ini=Math.floor((h.agora()+65*60e3)/1000), fim=ini+7*86400, nome=`GLR ${a.id}`;
+    let escrevendo=false, esperado={preco:x.preco/100,margem,ini,fim,nome};
+    const call=async (acao,q)=>{
+      if (['shopee_add_discount','shopee_add_discount_item'].includes(acao)) {
+        const nova=await ler(); if (nova.de!==x.de||nova.preco!==x.preco) throw new Error('O preço mudou antes do envio.');
+        esperado={...esperado,margem:await Promo.conferirShopee(h,a,nova),...(q.discount_id?{discount_id:String(q.discount_id)}:{})};
+        await marcarEnvio(h,a,esperado); escrevendo=true;
+      }
+      return t(acao,q);
+    };
+    let r;
+    try { r=await require('./_shopee-discount-create').criar(call,{shopId:conta,item_id:Number(a.item_id),confirmado:true,limite:0,model_id:0,preco_cheio_centavos:x.de,preco_centavos:x.preco,nome,ini,fim},Math.floor(h.agora()/1000)); }
+    catch(e) { if(!escrevendo) throw e; r={ok:false,mensagem:limpo(e)}; }
+    if (r.ok) return {resultado:{...esperado,discount_id:String(r.discount_id),texto:'Desconto e preço conferidos na Shopee.'},rollback:{k:'promo_shopee_sair',discount_id:String(r.discount_id),ini}};
+    if (!escrevendo) throw new Error(r.mensagem||'Shopee não confirmou o desconto.');
+    return {pendente:true,resultado:{...esperado,...(r.discount_id||r.retomar_id?{discount_id:String(r.discount_id||r.retomar_id)}:{}),confirmacao_pendente:true,texto:r.mensagem||'Aguardando confirmação do desconto na Shopee. Não será reenviado.'}};
   }
   if (p.k === 'promo_shopee_sair') {
     await t(Date.now() / 1000 < p.ini ? 'shopee_delete_discount' : 'shopee_end_discount', { shopId: conta, discount_id: Number(p.discount_id) });
@@ -117,11 +146,78 @@ const contaDoCliente = async (h, a) => {
   return String(contasAtivas(clientes, vinc, inativas || {}).get(`${a.marketplace}:${a.conta_id}`)?.cliente.id) === String(a.cliente_id);
 };
 
+// Promoções: só considera confirmação o tipo, a campanha e o preço exatos.
+async function listaML(h,a) {
+  const r=await h.t('ml_item_promotions',{meliUserId:a.conta_id,item_id:a.item_id});
+  const ls=r?.items||r?.data?.items||(Array.isArray(r?.data)?r.data:Array.isArray(r)?r:null);
+  if (!Array.isArray(ls)) throw new Error('Não consegui ler as promoções da loja.');
+  return ls;
+}
+async function lerPromoML(h,a,p) {
+  const [{item},promos]=await Promise.all([Tim.lerML(h.t,a.conta_id,a.item_id),listaML(h,a)]);
+  if (promos.some(v=>['started','pending'].includes(v.status))) throw new Error('Já existe promoção ativa ou agendada; não sobrepor automaticamente.');
+  const promo=p.tipo==='PRICE_DISCOUNT'?{type:p.tipo}:promos.find(v=>v.type===p.tipo&&v.status==='candidate'&&String(v.id)===String(p.id));
+  if(!promo) throw new Error('Essa campanha não está mais disponível.');
+  const f=ML.faixa(promo,Number(item.price)),fixo=ML.PRECO_FIXO.has(p.tipo)?Number(promo.price):null;
+  if(fixo!=null?Math.abs(fixo-p.preco)>0.005:p.preco<f.min-0.005||p.preco>f.max+0.005) throw new Error('O preço aceito nessa campanha mudou.');
+  Promo.precosML(item,promo,p,a);
+  return {item,promo};
+}
+const assinaturaML = ({item,promo})=>JSON.stringify({id:item.id,seller:item.seller_id,price:item.price,status:item.status,variacoes:item.variations.map(v=>[v.id,v.price]),promo});
+const ehPromo=a=>['promo_ml','promo_shopee'].includes(a.payload?.k);
+async function marcarEnvio(h,a,esperado) {
+  const [p]=await P.ler(h.sbSelect,a.cliente_id);
+  if (!p?.ativo||p.dry_run!==false||P.num(p.margem_ideal_pct)==null||p.kill_switch||!(p.agentes||[]).includes('promocao')||await emergencia(h)||!(await contaDoCliente(h,a))) throw new Error('Política ou vínculo mudou antes do envio.');
+  const min=Math.max(P.num(p.margem_minima_pct)??Infinity, String(a.cliente_id)==='11'||require('./_gestor-ia-margem-zion').noEscopo(a.marketplace,a.conta_id)?8:0);
+  const desc=100*(Number(a.antes.valor)-Number(esperado.preco))/Number(a.antes.valor);
+  if (!Array.isArray(esperado.margem)||!esperado.margem.length||esperado.margem.some(l=>!Number.isFinite(l.margem)||l.margem<min)||!(desc>0&&desc<=P.num(p.desconto_max_pct)+1e-9)) throw new Error('Margem ou desconto passou do limite atual antes do envio.');
+  const outras=await h.sbSelect(TABELA,`marketplace=eq.${a.marketplace}&conta_id=eq.${encodeURIComponent(a.conta_id)}&item_id=eq.${encodeURIComponent(a.item_id)}&agente=eq.promocao&status=eq.executando&select=id`);
+  if (outras.some(v=>String(v.id)!==String(a.id))) throw new Error('Já há promoção em envio ou aguardando confirmação neste anúncio.');
+  const [reserva]=await h.mudar(TABELA,`id=eq.${a.id}&status=eq.executando`,{resultado:{...esperado,confirmacao_pendente:true}});
+  if (!reserva) throw new Error('A ação perdeu a reserva de envio.');
+}
+async function confirmarML(h,a,e) {
+  const promo=(await listaML(h,a)).find(v=>v.type===e.tipo&&(!e.id||String(v.id)===String(e.id))&&['started','pending'].includes(v.status)&&Math.abs(Number(v.price)-Number(e.preco))<0.005);
+  if (!promo) return null;
+  return {resultado:{...e,confirmacao_pendente:false,texto:'Promoção e preço conferidos no Mercado Livre.'},rollback:{k:'promo_ml_sair',tipo:e.tipo,id:promo.id||e.id||null}};
+}
+async function confirmarShopee(h,a,e) {
+  // A campanha de nome único GLR <id> pode ter sido criada mesmo se a resposta
+  // se perdeu. Não cria outra; só procura e confere o produto e o preço.
+  const dados=r=>r?.data?.response??r?.response??r?.data??r;
+  let id=e.discount_id;
+  if(!id) {
+    const encontrados=[];
+    for(const status of ['upcoming','ongoing']) for(let page_no=1;page_no<=3;page_no++){
+      const d=dados(await h.t('shopee_get_discount_list',{shopId:a.conta_id,discount_status:status,page_no,page_size:100}));
+      if(!Array.isArray(d?.discount_list))return null;
+      for(const x of d.discount_list) if(x.discount_name===e.nome&&Number(x.start_time)===e.ini&&Number(x.end_time)===e.fim) encontrados.push(String(x.discount_id));
+      if(!d.more)break;
+    }
+    if(new Set(encontrados).size!==1)return null; id=encontrados[0];
+  }
+  const d=dados(await h.t('shopee_get_discount',{shopId:a.conta_id,discount_id:Number(id),page_no:1,page_size:50}));
+  if(String(d?.discount_id)!==String(id)||d.discount_name!==e.nome||Number(d.start_time)!==e.ini||Number(d.end_time)!==e.fim)return null;
+  const i=d.item_list?.find(v=>String(v.item_id)===String(a.item_id));
+  if(!i||i.model_list?.length||Math.abs(Number(i.item_promotion_price??i.promotion_price)-Number(e.preco))>=0.005||!Number.isFinite(Number(i.item_promotion_price??i.promotion_price)))return null;
+  return {resultado:{...e,discount_id:String(id),confirmacao_pendente:false,texto:'Desconto e preço conferidos na Shopee.'},rollback:{k:'promo_shopee_sair',discount_id:String(id),ini:e.ini}};
+}
+async function concluir(h,a,r) {
+  const [linha]=await h.mudar(TABELA,`id=eq.${a.id}&status=eq.executando`,{status:'executada',resultado:r.resultado||null,erro:null,...(r.rollback?{rollback:r.rollback}:{})});
+  if(linha) await registrar(h,a,'executado',a.motivo);
+  return {ok:!!linha};
+}
+async function reconciliar(h,a) {
+  if(!ehPromo(a)||!a.resultado?.confirmacao_pendente||!(await contaDoCliente(h,a)))return false;
+  const r=await (a.payload.k==='promo_ml'?confirmarML(h,a,a.resultado):confirmarShopee(h,a,a.resultado)).catch(()=>null);
+  return r?!!(await concluir(h,a,r)).ok:false;
+}
+
 // Executa uma ação da fila. de = status esperado ('pendente' na rodada, 'escalada' quando uma pessoa aprova).
 async function executar(h, a, { de = 'pendente', quem = 'agente' } = {}) {
   const [p] = await P.ler(h.sbSelect, a.cliente_id), pessoa = de === 'escalada';
   const nao = !p?.ativo ? 'O cliente está fora do executor.' : p.kill_switch || await emergencia(h) ? 'O botão de emergência está ligado.'
-    : p.dry_run !== false || P.travado(h.agora()) ? 'O cliente está em simulação: nada é enviado ao marketplace.'
+    : p.dry_run !== false || P.num(p.margem_ideal_pct)==null ? 'O cliente está em simulação: nada é enviado ao marketplace.'
       : !pessoa && !(p.agentes || []).includes(a.agente) ? 'O agente está desligado neste cliente.' : !(await contaDoCliente(h, a)) ? 'A loja não está mais vinculada a este cliente.' : null;
   if (nao) return { ok: false, erro: nao };
   const agora = () => new Date(h.agora()).toISOString();
@@ -129,10 +225,14 @@ async function executar(h, a, { de = 'pendente', quem = 'agente' } = {}) {
   if (!minha) return { ok: false, erro: 'Esta ação já foi resolvida por outra pessoa ou pela rodada.' };
   try {
     const r = await enviar(h, minha, minha.payload);
-    await h.mudar(TABELA, `id=eq.${a.id}`, { status: 'executada', resultado: r.resultado || null, erro: null, ...(r.rollback ? { rollback: r.rollback } : {}) });
-    await registrar(h, minha, 'executado', minha.motivo);
-    return { ok: true };
+    if(r.pendente) {
+      await h.mudar(TABELA, `id=eq.${a.id}&status=eq.executando`, { resultado:r.resultado,erro:null });
+      return {ok:false,pendente:true,erro:r.resultado.texto};
+    }
+    return await concluir(h,minha,r);
   } catch (e) {
+    const atual=ehPromo(minha)?await lerAcao(h,a.id):null;
+    if(atual?.resultado?.confirmacao_pendente) return {ok:false,pendente:true,erro:'Aguardando confirmação do marketplace; não reenviar.'};
     await h.mudar(TABELA, `id=eq.${a.id}`, { status: 'erro', erro: limpo(e) });
     return { ok: false, erro: limpo(e) };
   }
@@ -140,6 +240,8 @@ async function executar(h, a, { de = 'pendente', quem = 'agente' } = {}) {
 
 async function desfazer(h, a, quem) {
   if (a.status !== 'executada' || !a.rollback || a.desfeito_em) return { ok: false, erro: 'Esta ação não tem desfazer.' };
+  const [p] = await P.ler(h.sbSelect, a.cliente_id);
+  if (!p?.ativo || p.dry_run !== false || p.kill_switch || await emergencia(h)) return {ok:false,erro:'Cliente em simulação ou parado: nenhuma alteração será enviada.'};
   if (!(await contaDoCliente(h, a))) return { ok: false, erro: 'A loja não está mais vinculada a este cliente.' };
   const em = new Date(h.agora()).toISOString();
   const [minha] = await h.mudar(TABELA, `id=eq.${a.id}&status=eq.executada&desfeito_em=is.null`, { desfeito_em: em });
@@ -158,4 +260,4 @@ const TIPO = { subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desco
 const registrar = (h, a, resultado, explicacao, pre = '') => h.sbInsert('glr_agente_log', { conta_id: a.conta_id, cliente_nome: a.cliente_nome, tipo: 'decisao', titulo: `${pre}${TIPO[a.tipo] || a.tipo} — ${a.rotulo || ''}`.slice(0, 200), explicacao, resultado, origem: 'executor',
   dados: { acao_id: a.id, cliente_id: a.cliente_id, agente: a.agente, tipo: a.tipo, marketplace: a.marketplace, item_id: a.item_id, antes: a.antes, depois: a.depois, ...(a.decidido_por ? { aprovado_por: a.decidido_por } : {}) } }).catch(e => console.warn('[executor] histórico:', e.message));
 
-module.exports = { enviar, executar, desfazer, lerAcao, emergencia, TIPO };
+module.exports = { enviar, executar, desfazer, lerAcao, emergencia, reconciliar, TIPO };

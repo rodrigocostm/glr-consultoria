@@ -7,8 +7,10 @@ const DEZ = Date.parse('2026-12-22T13:00:00Z'), JAN = Date.parse('2027-01-05T13:
 const pol = (x = {}) => ({ cliente_id: '11', cliente_nome: 'Zion', ativo: true, dry_run: true, kill_switch: false, ads_atual: 'simulacao', margem_ideal_pct: null, margem_minima_pct: 8, verba_ads_mes_max: null, tacos_max_pct: null, variacao_preco_max_pct: 8, desconto_max_pct: 15, variacao_ads_max_pct: 20, acoes_dia_max: 25, agentes: P.IDS, piloto_inicio: '2026-12-22', ...x });
 const sinal = x => ({ n: 'Armário', p: 100, c: 60, rz: 0.75, m: 11, u30: 30, u14: 14, e: 50, d: 50, ne: 'ok', st: 'NORMAL', vt: 0, ...x });
 
-test('automático não liga antes de 2027 nem sem margem ideal', () => {
-  assert.match(P.validar({ dry_run: false }, pol({ margem_ideal_pct: 15 }), DEZ).erro, /1º de janeiro/);
+test('automático liga manualmente antes de 2027, só com margem ideal em cliente ativo', () => {
+  assert.deepEqual(P.validar({ dry_run: false }, pol({ margem_ideal_pct: 15 }), DEZ).patch, { dry_run: false });
+  assert.match(P.validar({ dry_run: false, ativo:true }, pol({ativo:false,margem_ideal_pct:15}),DEZ).erro,/simulação/);
+  assert.equal(P.validar({ativo:true},pol({ativo:false,dry_run:false,margem_ideal_pct:15}),DEZ).patch.dry_run,true);
   assert.match(P.validar({ dry_run: false }, pol(), JAN).erro, /margem ideal/);
   assert.deepEqual(P.validar({ dry_run: false }, pol({ margem_ideal_pct: 15 }), JAN).patch, { dry_run: false });
   assert.match(P.validar({ margem_ideal_pct: 5 }, pol(), DEZ).erro, /menor que a mínima/);
@@ -147,12 +149,11 @@ test('botão de emergência e limite de ações do dia', async () => {
   b = banco({ tab: tab({ acoes_dia_max: 2 }) }); await R.rodar(b.h); assert.equal(b.tab.glr_acao_fila.length, 2); assert.match(b.tab.glr_executor_rodada[0].agentes.preco.nota, /limite de 2/);
 });
 
-test('no automático: executa, registra no histórico e desfaz; em 2026 nem com a tabela alterada', async () => {
+test('no automático: executa, registra no histórico e desfaz; simulação continua isolada', async () => {
   const tab = () => ({ glr_sync_estado: [estado('sinais', { itens: { 1: sinal({ ne: 'critico', d: 3, e: 9 }) } })], glr_cliente_politica: [pol({ agentes: ['estoque'], dry_run: false, margem_ideal_pct: 15 })] });
-  let b = banco({ t: tShopee, tab: tab() }); await R.rodar(b.h);
-  assert.equal(b.tab.glr_acao_fila[0].status, 'pendente'); assert.equal(b.chamadas.some(([a]) => ESCREVE.test(a)), false);
-  const jan = tab(); jan.glr_sync_estado[0].ultimo_sucesso = '2027-01-05T12:00:00Z';
-  b = banco({ t: tShopee, tab: jan, agora: JAN }); await R.rodar(b.h);
+  let b = banco({ t: tShopee, tab: {...tab(),glr_cliente_politica:[pol({agentes:['estoque'],dry_run:true,margem_ideal_pct:15})]} }); await R.rodar(b.h);
+  assert.equal(b.tab.glr_acao_fila[0].status, 'dry_run'); assert.equal(b.chamadas.some(([a]) => ESCREVE.test(a)), false);
+  b = banco({ t: tShopee, tab: tab(), agora: DEZ }); await R.rodar(b.h);
   const a = b.tab.glr_acao_fila[0]; assert.equal(a.status, 'executada', a.erro);
   assert.equal(b.chamadas.filter(([x]) => x === 'shopee_ads_edit_campaign')[0][1].budget, 80);
   assert.equal(b.tab.glr_agente_log[0].dados.acao_id, a.id);
@@ -186,16 +187,19 @@ test('portão: política ilegível bloqueia, ADS atual segue o campo próprio', 
   assert.equal((await criar([])(roas)).ok, true);
 });
 
-test('API: equipe obrigatória, trava da data, exceção humana vira ciente e aprovação em simulação não envia', async () => {
+test('API: equipe obrigatória, ativação manual, exceção humana vira ciente e aprovação em simulação não envia', async () => {
   const chamar = async (b, body, staff = true) => { const res = { status(s) { this.s = s; return this; }, json(j) { this.j = j; return this; } };
     await criarHandler({ ambiente: () => b.h, auth: { requireStaff: async (_, r) => staff ? { email: 'ana@x' } : (r.status(403).json({ error: 'não' }), null) } })({ method: 'POST', body }, res); return res; };
   const b = banco({ tab: { glr_acao_fila: [{ id: 1, status: 'escalada', cliente_id: '11', payload: null }, { id: 2, status: 'escalada', cliente_id: '11', conta_id: '900', marketplace: 'shopee', agente: 'preco', payload: { k: 'preco', pct: 5 } }, { id: 3, status: 'dry_run', cliente_id: '11' }] } });
   assert.equal((await chamar(b, { acao: 'emergencia', ligar: true }, false)).s, 403); assert.equal(b.docs.glr_executor.global.kill, false);
-  assert.match((await chamar(b, { acao: 'politica', cliente_id: 11, patch: { dry_run: false, margem_ideal_pct: 15 } })).j.error, /2027/);
+  assert.match((await chamar(b, { acao: 'politica', cliente_id: 11, patch: { dry_run: false } })).j.error, /margem ideal/);
   const r = await chamar(b, { acao: 'aprovar', ids: [1, 2] }); assert.deepEqual(r.j.resultados.map(x => x.ok), [true, false]);
   assert.equal(b.tab.glr_acao_fila[0].status, 'ciente'); assert.equal(b.tab.glr_acao_fila[1].status, 'escalada'); assert.equal(b.chamadas.length, 0);
   await chamar(b, { acao: 'parecer', id: 3, valor: 'errado' }); assert.equal(b.tab.glr_acao_fila[2].parecer, 'errado');
-  const n = await chamar(b, { acao: 'politica', cliente_id: 12, patch: { ativo: true, agentes: ['preco'] } }); assert.equal(n.s, 200, n.j.error); assert.equal(b.tab.glr_cliente_politica[1].piloto_inicio, '2026-12-22'); assert.equal(b.tab.glr_cliente_politica[1].dry_run, undefined);
+  const n = await chamar(b, { acao: 'politica', cliente_id: 12, patch: { ativo: true, agentes: ['preco'] } }); assert.equal(n.s, 200, n.j.error); assert.equal(b.tab.glr_cliente_politica[1].piloto_inicio, '2026-12-22'); assert.equal(b.tab.glr_cliente_politica[1].dry_run, true);
+  assert.equal((await chamar(b,{acao:'politica',cliente_id:11,patch:{dry_run:false,margem_ideal_pct:15}})).s,200);
+  assert.equal(b.tab.glr_cliente_politica[0].dry_run,false); assert.equal(b.tab.glr_cliente_politica[1].dry_run,true);
+  assert.equal(b.chamadas.length,0);
   await chamar(b, { acao: 'emergencia', ligar: true }); assert.equal(b.docs.glr_executor.global.kill, true);
 });
 

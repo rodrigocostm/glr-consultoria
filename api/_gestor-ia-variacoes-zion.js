@@ -24,8 +24,8 @@ function conta({preco,custo,taxa,frete,aliquota,extras}){
   const lucro=p-c-t-f-imp-adicionais;
   return {estado:lucro*100>=PISO*p?'atinge_piso':'abaixo_do_piso',preco:p/100,custo:c/100,taxa:t/100,frete:f/100,impostos:imp/100,adicionais:adicionais/100,lucro:lucro/100,margem:lucro*100/p};
 }
-function validarItem(it,anuncio){
-  if(String(it?.seller_id)!==CONTAS.ml||it.id!==anuncio||!Array.isArray(it.variations)||it.variations.length>60)return null;
+function validarItem(it,anuncio,conta=CONTAS.ml){
+  if(String(it?.seller_id)!==conta||it.id!==anuncio||!Array.isArray(it.variations)||it.variations.length>60)return null;
   const ids=it.variations.map(v=>String(v?.id??''));
   if(ids.some(id=>!/^[1-9]\d{0,18}$/.test(id))||new Set(ids).size!==ids.length)return null;
   return ids.length?ids:[null];
@@ -37,12 +37,12 @@ function tarifaNoPreco(res,preco){
   const t=d?.sale_fee_details, pct=valor(t?.percentage_fee),fixo=valor(t?.fixed_fee);
   return pct==null||fixo==null?null:preco*pct/100+fixo;
 }
-async function cotar({read,docs,anuncio,preco}){
+async function cotar({read,docs,anuncio,preco,conta:contaId=CONTAS.ml}){
   if(typeof anuncio!=='string'||!/^MLB[1-9]\d{5,17}$/.test(anuncio)||typeof preco!=='number'||!(dinheiro(preco)>0)||Math.abs(Math.round(preco*100)-preco*100)>1e-6)return {status:400,error:'Informe um anúncio MLB e o preço em reais, com até duas casas.'};
-  const meliUserId=CONTAS.ml;
+  const meliUserId=String(contaId);
   const r=await read('raw',{method:'GET',path:'/items/'+anuncio,meliUserId});
-  const it=r?.data??r, ids=validarItem(it,anuncio);
-  if(!ids)return {status:422,error:'Não confirmei que o anúncio e todas as variações pertencem à Zion.'};
+  const it=r?.data??r, ids=validarItem(it,anuncio,meliUserId);
+  if(!ids)return {status:422,error:'Não confirmei que o anúncio e todas as variações pertencem à conta selecionada.'};
   const dados=await docs();
   const cat=it.category_id, tipo=it.listing_type_id, condicao=it.condition, log=it.shipping?.logistic_type, modo=it.shipping?.mode;
   const valida=/^MLB\d+$/.test(cat||'')&&/^[a-z_][a-z_0-9]{1,35}$/.test(tipo||'')&&/^[a-z_][a-z_0-9]{1,35}$/.test(log||'')&&/^(new|used)$/.test(condicao||'')&&modo==='me2'&&it.currency_id==='BRL';
