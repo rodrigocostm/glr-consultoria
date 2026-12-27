@@ -917,7 +917,7 @@ async function handler(req, res) {
       const linhas = await sbSelect('glr_ads_autonomo', `ligado=eq.true${req.query?.conta_id ? `&conta_id=eq.${encodeURIComponent(req.query.conta_id)}` : ''}`);
       const metas = linhas.length ? await sbSelect('glr_agente_config', `marketplace=eq.ml&conta_id=in.(${linhas.map(l => encodeURIComponent(l.conta_id)).join(',')})&select=conta_id,meta_acos`).catch(() => []) : [];
       const agenteAdman = require('./_agente-ml-adman');
-      const h = { sbSelect, sbInsert, adman: adman.criarCliente(), hoje: agoraBRT().dia, decidirGestorIA: fiscalZion() };
+      const h = { sbSelect, sbInsert, adman: adman.criarCliente(), hoje: agoraBRT().dia, decidirGestorIA: fiscalZion(), iaAds: input=>autorizarAdsIA(input,anthropicKey) };
       const rodar = async () => {
         const resultados = [];
         for (const l of linhas) {
@@ -1475,6 +1475,15 @@ async function avaliarAutonomia() {
   return { clientes: Object.keys(novo).length, mudancas: mudancas.length };
 }
 
+// Decisão de IA no escritor ADS legado quando o cliente ativou o painel.
+// Fora do painel mantém o comportamento existente; nunca liga uma conta.
+async function autorizarAdsIA(input,anthropicKey=process.env.ANTHROPIC_API_KEY) {
+  try {
+    const r=await require('./_executor-ia').autorizarAdsLegado({sbSelect,lerStorage,anthropicKey},input);
+    if(!r.legado)await sbInsert('glr_agente_log',{conta_id:String(input.conta),tipo:'sistema',titulo:r.ok?'Claude priorizou ajuste de Ads':'Claude segurou ajuste de Ads',explicacao:r.motivo||'Decisão antes do envio.',resultado:r.ok?'so_alerta':'bloqueado',origem:'executor_ia',dados:{frente:input.mkt==='ml'?'ads_ml':'ads_shopee',modelo:r.modelo||null,acao:input.acao,alvo:input.alvo||null,antes:input.antes,para:input.depois,autorizacao_ia:!!r.ok}}).catch(()=>{});
+    return r;
+  }catch(e){return {ok:false,motivo:'Não foi possível confirmar escopo da IA para Ads.'}}
+}
 function processarConta(cfg, mcApiKey, anthropicKey, ontem, inicioJanela, opc = {}) {
   if(String(cfg.conta_id)===rodadaGestor.CONTA && cfg.ativo!==true)
     return Promise.resolve({conta_id:cfg.conta_id,erro:'Ads da Zion está desligado.'});
@@ -1502,7 +1511,9 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
     const r = await decidirGestorIA({ mkt:'shopee', conta:shopId, acao, alvo:id, de, para, nome:extra.nome, motivo:extra.motivo, cliente_nome:cfg.cliente_nome || null,
       itens:settingsGestor[id]?.item_id_list, tacos:tacosGestor, teto:contrato.tetoTacos || cfg.meta_acos, simular:opc.simular });
     if(zion && r.ok) decisoesGestorNaRodada.add(chave);
-    return r.ok;
+    if(!r.ok||opc.simular)return r.ok;
+    const ia=await autorizarAdsIA({mkt:'shopee',conta:shopId,acao,alvo:id,antes:de,depois:para,tacos:tacosGestor,meta:contrato.tetoTacos||cfg.meta_acos,metricas:extra.metricas},anthropicKey);
+    return ia.ok;
   };
   if (metaSit?.abaixo) { contrato.P = { ...contrato.P, acelera: Math.max(contrato.P.acelera, 0.85), contem: Math.max(contrato.P.contem, 1.1), freio: Math.min(contrato.P.freio, 15) }; pelaMeta.push(`o cliente está em ${String(metaSit.pct).replace('.', ',')}% da meta (precisa de ${R$(metaSit.faltaDia || 0)}/dia, faz ${R$(metaSit.ritmoDia || 0)}/dia): acelero com ACOS até 15% abaixo da meta, só contenho 10% acima e o freio age com queda de 15%`); }
   else if (metaSit?.acima) { contrato.P = { ...contrato.P, acelera: Math.min(contrato.P.acelera, 0.6) }; pelaMeta.push(`o cliente está em ${String(metaSit.pct).replace('.', ',')}% da meta: protejo a margem e só acelero com ACOS 40% abaixo da meta`); }
@@ -2208,6 +2219,7 @@ async function processarContaShopee(cfg, mcApiKey, anthropicKey, ontem, inicioJa
       const h24=new Date(Date.now()-864e5).toISOString(),h72=new Date(Date.now()-Math.max(limiteZion.JANELA,(Number(piloto.cfg?.carencia_dias)||0)*864e5)).toISOString();
       const conf=(c,campo,valor)=>resultadoZion.conferir(mcpCall,mcApiKey,shopId,{campo,valor,campanha:c.alvo});
       for(const c of candidatosZion.sort((a,b)=>(b.acos-b.limite)-(a.acos-a.limite)||a.alvo.localeCompare(b.alvo))){
+        if(!opc.simular&&!(await autorizarAdsIA({mkt:'shopee',conta:shopId,acao:'baixar_orcamento',alvo:c.alvo,antes:c.de, depois:c.para,tacos:tacosGestor,meta:cfg.meta_acos,metricas:{acos:c.acos}},anthropicKey)).ok)continue;
         let ref;
         const r=await limiteZion.tentar(c,{
           temCarencia:async alvo=>{
@@ -2548,6 +2560,7 @@ async function processarAcompanhamentoShopee(cfg, mcApiKey) {
             const gate = await decidirGestorIA({ mkt:'shopee',conta:shopId,acao:'orcamento',alvo:id,
               de:budget,para:novo,nome,motivo:explicacao,cliente_nome:cfg.cliente_nome||null,itens:st.item_id_list,tacos:sMes ? tacos7 : null,teto:tetoA||cfg.meta_acos });
             if(!gate.ok) continue;
+            if(!(await autorizarAdsIA({mkt:'shopee',conta:shopId,acao:'subir_orcamento',alvo:id,antes:budget,depois:novo,tacos:tacos7,meta:cfg.meta_acos,metricas:{gasto:h.gasto,gmv:h.gmv,acos:acosHoje,gastoMes:sMes?.ads}})).ok)continue;
             try {
               await mcpCall(mcApiKey, 'shopee_ads_edit_campaign', { /* Tiops valida também no nível de cima (24/11/2026) */ edit_action: 'change_budget', budget: novo, reference_id: `glr-agente-${Date.now()}-${id}`, shopId, campaign_id: Number(id), params: { campaign_id: Number(id), budget: novo, edit_action: 'change_budget', reference_id: `glr-agente-${Date.now()}-${id}` } });
               await logar('decisao', `Orçamento ajustado — ${nome}`, explicacao, await anexarConfirmacaoZion(mcApiKey, shopId, { campaign_id: Number(id), budget_de: budget, budget_para: novo, gasto_hoje: h.gasto, acos_hoje: acosHoje, rodada: `${hora}h` }, 'orcamento', novo), 'executado');

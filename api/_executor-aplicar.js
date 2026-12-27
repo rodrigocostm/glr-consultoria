@@ -119,6 +119,8 @@ async function enviar(h, a, p) {
   }
   if (p.k === 'responder') { await t('ml_answer_question', { meliUserId: conta, question_id: p.question_id, text: p.texto }); return { resultado: { enviada: true } }; }
   if (p.k === 'fabrica') {
+    if(!(await contaDoCliente(h,{...a,marketplace:p.fonte?.mkt,conta_id:p.fonte?.conta})))throw Error('A origem do anúncio não pertence a este cliente.');
+    if(String(p.destino)!==a.marketplace+':'+a.conta_id)throw Error('Destino diferente da conta autorizada.');
     const fotos = await fotosDe(t, p.fonte); if (!fotos.length) throw new Error('Não consegui ler as fotos do anúncio original.');
     const [linha] = await h.inserirNovas('glr_fabrica_itens', [{ cliente_id: String(a.cliente_id), origem: 'equipe', lote: 'Agente de expansão', entrada: { ...p.entrada, obs: `Copiado do anúncio ${p.fonte.item_id}.` }, fotos, destinos: [p.destino] }], 'id');
     return { resultado: { fabrica_id: linha.id }, rollback: { k: 'fabrica_descartar', id: linha.id } };
@@ -205,7 +207,7 @@ async function confirmarShopee(h,a,e) {
 async function concluir(h,a,r) {
   const [linha]=await h.mudar(TABELA,`id=eq.${a.id}&status=eq.executando`,{status:'executada',resultado:r.resultado||null,erro:null,...(r.rollback?{rollback:r.rollback}:{})});
   if(linha) await registrar(h,a,'executado',a.motivo);
-  return {ok:!!linha};
+  return {ok:!!linha,confirmado:!!linha&&['preco','titulo','ficha','descricao','promo_ml','promo_shopee'].includes(a.payload?.k)};
 }
 async function reconciliar(h,a) {
   if(!ehPromo(a)||!a.resultado?.confirmacao_pendente||!(await contaDoCliente(h,a)))return false;
@@ -220,6 +222,16 @@ async function executar(h, a, { de = 'pendente', quem = 'agente' } = {}) {
     : p.dry_run !== false || P.num(p.margem_ideal_pct)==null ? 'O cliente está em simulação: nada é enviado ao marketplace.'
       : !pessoa && !(p.agentes || []).includes(a.agente) ? 'O agente está desligado neste cliente.' : !(await contaDoCliente(h, a)) ? 'A loja não está mais vinculada a este cliente.' : null;
   if (nao) return { ok: false, erro: nao };
+  if(!pessoa&&['ads_ml','estoque'].includes(a.agente)){
+    let ctx={};
+    if(/subir_orcamento|baixar_roas|voltar_verba|reativar_ads/.test(a.tipo)){
+      const [row]=await h.sbSelect('glr_sync_estado','marketplace=eq.sistema&conta_id=eq.central&recurso=eq.carteira&select=cursor');
+      const c=row?.cursor?.clientes?.find(x=>String(x.id)===String(a.cliente_id));
+      ctx={gastoMes:c?.ads,tacos:c?.adsPct};
+      if(p.verba_ads_mes_max!=null&&P.num(ctx.gastoMes)==null||p.tacos_max_pct!=null&&P.num(ctx.tacos)==null)return {ok:false,erro:'Gasto/TACOS atual indisponível para liberar aumento.'};
+    }
+    const limite=P.trava(p,a,ctx);if(limite)return {ok:false,erro:limite};
+  }
   const agora = () => new Date(h.agora()).toISOString();
   const [minha] = await h.mudar(TABELA, `id=eq.${a.id}&status=eq.${de}`, { status: 'executando', executado_em: agora(), ...(pessoa ? { decidido_por: quem, decidido_em: agora() } : {}) });
   if (!minha) return { ok: false, erro: 'Esta ação já foi resolvida por outra pessoa ou pela rodada.' };

@@ -12,6 +12,7 @@ const P = require('./_executor-politica');
 const A = require('./_executor-agentes');
 const X = require('./_executor-aplicar');
 const PT = require('./_agente-preco-titulo');
+const IA = require('./_executor-ia');
 const placar = require('./_executor-placar');
 const { contasAtivas } = require('./_central-rentabilidade');
 
@@ -182,7 +183,7 @@ async function medirTitulos(c) {
     const s = { c: a.antes?.custo, rz: a.antes?.rz }, al = Number(c.aliquotas?.[a.conta_id]) || 0;
     const antes = PT.lucroDiaItem(peds, a.item_id, s, m(d0, -n), m(d0, -1), al), depois = PT.lucroDiaItem(peds, a.item_id, s, m(d0, 1), m(d0, n), al), lucro = Math.round((depois.lucroDia - antes.lucroDia) * n * 100) / 100;
     await c.h.mudar('glr_acao_fila', `id=eq.${a.id}`, { resultado: { ...a.resultado, medicao: { antes, depois, lucro } } });
-    if (lucro < 0 && !c.p.dry_run && !c.killGlobal) await X.desfazer(c.h, a, 'agente (o lucro do anúncio caiu)');
+    if (lucro < 0 && !c.p.dry_run && !c.killGlobal) await X.desfazer(c.h, {...a,cliente_id:String(c.cli.id)}, 'agente (o lucro do anúncio caiu)');
   }
 }
 
@@ -204,24 +205,84 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
   const saida = [], conta = x => !x.log_id && ['dry_run', 'executada', 'pendente', 'executando', 'erro'].includes(x.status);
   let usadas = passadas.filter(x => conta(x) && diaDe(Date.parse(x.criado_em)) === dia).length;
   const parado = killGlobal || p.kill_switch;
-  if (!parado) for (const id of p.agentes || []) {
-    if (c.acabou()) break;
-    if (!forcar && !deveRodar(id, agora, feitos[id])) continue;
-    const reg = { em: new Date(h.agora()).toISOString(), ok: true, propostas: 0 };
-    try {
-      const props = (await LER[id](c)).filter(a => !emEspera(a, passadas, agora)), linhas = [];
-      for (const a of props) {
-        if (a.espelho) { linhas.push(linhaDe(c, a, a.espelho)); continue; }
-        const r = P.classificar(p, a, ctx); if (!r) continue;
-        if (r.status !== 'escalada') { if (usadas >= p.acoes_dia_max) { c.avisos[id] = `Parou no limite de ${p.acoes_dia_max} ações por dia.`; continue; } if (!passadas.some(x => x.chave === a.chave)) usadas++; }
-        linhas.push(linhaDe(c, a, r.status, r.trava));
+  const escolhas=[],diagnosticos=[],porFrente=new Map(),consultas=new Set();
+  const erroIA=(id,reg,e)=>{reg.ok=false;reg.n=(feitos[id]?.ok===false?feitos[id].n||1:0)+1;reg.nota=limpo(e);reg.ia={estado:'indisponivel',diagnostico:'Não foi possível concluir a análise deste especialista. Nenhuma nova ação automática foi autorizada.'};console.warn('[executor] '+cli.nome+' '+id+':',e.message);};
+  const pendentesPrioridade=[];
+  const gravar=async (id,linhas)=>{
+    if(!linhas.length)return [];
+    const novas=simular?linhas:await h.inserirNovas('glr_acao_fila',linhas,'chave');
+    saida.push(...novas);
+    if(porFrente.has(id))porFrente.get(id).propostas+=novas.length;
+    return novas;
+  };
+  // Fase 1: cada especialista coleta evidências, calcula opções com as
+  // ferramentas atuais e usa Claude para decidir quais realmente valem a pena.
+  // Nenhuma escrita de marketplace acontece nesta fase.
+  if(!parado)for(const id of p.agentes||[]){
+    if(c.acabou())break;
+    if(!forcar&&!deveRodar(id,agora,feitos[id]))continue;
+    const reg={em:new Date(h.agora()).toISOString(),ok:true,propostas:0};
+    porFrente.set(id,reg);
+    try{
+      const props=(await LER[id](c)).filter(a=>!emEspera(a,passadas,agora));
+      const obrigatorias=[],avaliaveis=[];
+      for(const a of props){
+        if(a.espelho){obrigatorias.push(linhaDe(c,a,a.espelho));avaliaveis.push(a);continue}
+        const r=P.classificar(p,a,ctx);if(!r)continue;
+        // Exceções humanas nunca somem por uma decisão do modelo.
+        if(r.status==='escalada'||r.trava){obrigatorias.push(linhaDe(c,a,r.status,r.trava));avaliaveis.push({...a,bloqueio:r.trava||a.bloqueio,escalar:true});continue}
+        avaliaveis.push(a);
       }
-      const novas = simular || !linhas.length ? linhas : await h.inserirNovas('glr_acao_fila', linhas, 'chave');
-      reg.propostas = novas.length; saida.push(...novas);
-      if (!simular) for (const a of novas.filter(x => x.status === 'pendente')) { if (c.acabou()) break; await X.executar(h, a); }
-    } catch (e) { reg.ok = false; reg.n = (feitos[id]?.ok === false ? feitos[id].n || 1 : 0) + 1; reg.nota = limpo(e); console.warn(`[executor] ${cli.nome} ${id}:`, e.message); }
-    if (c.avisos[id]) reg.nota = c.avisos[id];
-    reg.hoje = (feitos[id]?.hoje || 0) + reg.propostas; feitos[id] = reg;
+      await gravar(id,obrigatorias);
+      // Sobrepõe a leitura do próximo setor às chamadas ao Claude, até
+      // duas análises simultâneas por cliente (seis por rodada de três lojas).
+      if(consultas.size>=2)await Promise.race(consultas);
+      const consulta=IA.especialista(h,c,id,avaliaveis,mercado,feitos[id]?.ia).then(ia=>{
+        const {selecionadas,...resumo}=ia;reg.ia=resumo;
+        diagnosticos.push({frente:id,diagnostico:ia.diagnostico});
+        escolhas.push(...selecionadas.filter(x=>!x.a.espelho&&!x.a.escalar&&!x.a.bloqueio));
+      }).catch(e=>erroIA(id,reg,e)).finally(()=>consultas.delete(consulta));
+      consultas.add(consulta);
+    }catch(e){erroIA(id,reg,e)}
+  }
+  await Promise.all([...consultas]);
+  for(const [id,reg] of porFrente)if(c.avisos[id])reg.nota=[reg.nota,c.avisos[id]].filter(Boolean).join(' ');
+  // Fase 2: Tim escolhe e ordena ações dos especialistas em conjunto.
+  // A política determinística prevalece e conflitos conhecidos são suprimidos.
+  if(!parado&&porFrente.size){
+    try{
+      if(!diagnosticos.length)throw Error('Nenhum especialista concluiu a análise.');
+      if(c.acabou()&&escolhas.length)throw Error('Tempo insuficiente para Tim coordenar novas ações.');
+      const t=await IA.coordenar(h,c,escolhas,diagnosticos,mercado);
+      feitos._tim={em:new Date(h.agora()).toISOString(),ok:true,modelo:t.modelo,diagnostico:t.diagnostico,selecionadas:t.escolhas.length,conflitos:t.bloqueadas.length};
+      // Limite diário e classificação são aplicados novamente após a escolha.
+      for(const x of t.escolhas){
+        if(c.acabou())break;
+        const a=x.a,r=P.classificar(p,a,ctx);if(!r)continue;
+        const reg=porFrente.get(a.agente);
+        if(r.status!=='escalada'){
+          if(usadas>=p.acoes_dia_max){reg.nota=`Parou no limite de ${p.acoes_dia_max} ações por dia.`;continue}
+          if(!passadas.some(v=>v.chave===a.chave))usadas++;
+        }
+        const anotada={...a,motivo:`${a.motivo||''} · Claude (${a.agente}): ${x.motivo} · Tim: ${x.tim}`.slice(0,1500)};
+        if(r.status==='pendente'&&!simular){
+          const [nova]=await gravar(a.agente,[linhaDe(c,anotada,r.status,r.trava)]);
+          if(nova)pendentesPrioridade.push(nova);
+        }else await gravar(a.agente,[linhaDe(c,anotada,r.status,r.trava)]);
+      }
+      // Fase 3: executor único; reread de política e trava do marketplace antes
+      // de cada ação. Sem promessa de resultado até o canal confirmar.
+      if(!simular)for(const a of pendentesPrioridade){
+        if(c.acabou())break;
+        const r=await X.executar(h,a),reg=porFrente.get(a.agente);
+        if(reg)reg.execucoes={registradas:(reg.execucoes?.registradas||0)+(r.ok?1:0),confirmadas:(reg.execucoes?.confirmadas||0)+(r.confirmado?1:0),pendentes:(reg.execucoes?.pendentes||0)+(r.pendente?1:0),bloqueadas:(reg.execucoes?.bloqueadas||0)+(!r.ok&&!r.pendente?1:0)};
+      }
+    }catch(e){
+      feitos._tim={em:new Date(h.agora()).toISOString(),ok:false,diagnostico:'Tim não concluiu a coordenação. Nenhuma nova ação sem coordenação será enviada.',nota:limpo(e)};
+      // Permite tentar outra vez na janela da agenda, não marcar como sucesso.
+      for(const reg of porFrente.values())if(reg.ok){reg.ok=false;reg.nota=[reg.nota,'Coordenação IA indisponível.'].filter(Boolean).join(' ');reg.n=Math.max(1,reg.n||1)}
+    }
+    for(const [id,reg] of porFrente){reg.hoje=(feitos[id]?.hoje||0)+reg.propostas;feitos[id]=reg}
   }
   if (simular) return { cliente: cli.nome, agentes: feitos, acoes: saida };
   let erro = null, pl = hojeLinha[0]?.placar || null;
@@ -251,6 +312,22 @@ async function limpar(h) {
   await h.mudar('glr_acao_fila', `status=eq.escalada&criado_em=lt.${antes(14 * DIA)}`, { status: 'expirada' });
 }
 
+// Um coordenador por cliente por vez, inclusive clique em Rodar agora e cron.
+// Lease no estado já existente, sem tabela nova; reserva atomizada pelo PK.
+async function reservarCliente(h,cid){
+  const filtro=`marketplace=eq.sistema&conta_id=eq.${enc('cliente:'+cid)}&recurso=eq.executor_ia_lock`;
+  const fim=new Date(h.agora()+310000).toISOString();
+  const nova={marketplace:'sistema',conta_id:'cliente:'+cid,recurso:'executor_ia_lock',ultima_tentativa:fim};
+  const inseridas=await h.inserirNovas('glr_sync_estado',[nova],'marketplace,conta_id,recurso');
+  if(inseridas.length)return {filtro,fim};
+  const [atual]=await h.sbSelect('glr_sync_estado',`${filtro}&select=ultima_tentativa`);
+  if(!atual||Date.parse(atual.ultima_tentativa)>h.agora())return null;
+  const [res]=await h.mudar('glr_sync_estado',`${filtro}&ultima_tentativa=eq.${enc(atual.ultima_tentativa)}`,{ultima_tentativa:fim});
+  return res?{filtro,fim}:null;
+}
+async function liberarCliente(h,reserva){
+  if(reserva)await h.mudar('glr_sync_estado',`${reserva.filtro}&ultima_tentativa=eq.${enc(reserva.fim)}`,{ultima_tentativa:new Date(h.agora()-1).toISOString()});
+}
 async function rodar(h, { clienteId = null, simular = false, forcar = false, limiteMs = 270000 } = {}) {
   const prazo = h.agora() + limiteMs; if (!simular) await limpar(h);
   const [pols, base, ultimas] = await Promise.all([P.ler(h.sbSelect, clienteId), preparar(h), h.sbSelect('glr_executor_rodada', `dia=eq.${diaDe(h.agora())}&select=cliente_id,ultima_em`)]);
@@ -258,10 +335,15 @@ async function rodar(h, { clienteId = null, simular = false, forcar = false, lim
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (fila.length && h.agora() < prazo - 40000) {
       const p = fila.shift(), alvo = base.de(p.cliente_id); if (!alvo) continue;
-      feitos.push(await rodarCliente(h, { ...base, ...alvo, p }, { simular, forcar, prazo }).catch(e => ({ cliente: p.cliente_nome, erro: limpo(e) })));
+      let lease;
+      try {
+        if(!simular){lease=await reservarCliente(h,String(p.cliente_id));if(!lease){feitos.push({cliente:p.cliente_nome,skip:'Tim já está coordenando este cliente.'});continue}}
+        feitos.push(await rodarCliente(h,{...base,...alvo,p},{simular,forcar,prazo}));
+      } catch(e){feitos.push({cliente:p.cliente_nome,erro:limpo(e)});}
+      finally{if(lease)await liberarCliente(h,lease).catch(()=>{})}
     }
   }));
   return { clientes: total, feitos, ficaram: fila.length };
 }
 
-module.exports = { rodar, rodarCliente, preparar, deveRodar, emEspera, AGENDA, campanhasShopee };
+module.exports = { rodar, rodarCliente, preparar, deveRodar, emEspera, AGENDA, campanhasShopee, reservarCliente, liberarCliente };

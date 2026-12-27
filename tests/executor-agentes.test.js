@@ -119,11 +119,11 @@ function banco(o = {}) {
     if (op === 'eq') return String(c) === x; if (op === 'in') return x.slice(1, -1).split(',').map(s => s.replace(/"/g, '')).includes(String(c)); if (op === 'is') return c == null;
     if (op === 'gte') return String(c) >= x; if (op === 'lt') return String(c) < x; if (op === 'not') return c != null; throw new Error('filtro ' + p);
   });
-  const h = { agora: () => o.agora ?? DEZ, lerStorage: async k => docs[k] ?? null, anthropicKey: 'x', adman: async () => o.adman || null,
+  const h = { agora: () => o.agora ?? DEZ, decidirIA: o.decidirIA || (async ({opcoes})=>({diagnostico:'Análise fictícia do especialista.',prioridades:opcoes.filter(x=>!x.historico&&!x.humano&&!x.bloqueio).map(x=>({id:x.id,motivo:'Opção fictícia selecionada.'}))})), lerStorage: async k => docs[k] ?? null, anthropicKey: 'x', adman: async () => o.adman || null,
     t: async (a, p) => { chamadas.push([a, p]); if (o.t) return o.t(a, p); return {}; },
     sbSelect: async (t, qs) => { if (o.falha?.(t, qs)) throw new Error('banco fora'); return (tab[t] || []).filter(l => passa(l, qs)).map(x => structuredClone(x)); }, paginar: async (t, qs) => h.sbSelect(t, qs),
     sbInsert: async (t, l) => { tab[t].push(...[].concat(l)); }, sbUpsert: async (t, ls, c) => { for (const l of ls) { const ks = c.split(','), x = tab[t].find(y => ks.every(k => String(y[k]) === String(l[k]))); if (x) Object.assign(x, l); else tab[t].push({ ...l }); if (t === 'glr_storage') docs[l.chave] = l.dados; } },
-    inserirNovas: async (t, ls, c) => { const out = []; for (const l of ls) if (!tab[t].some(y => y[c] != null && y[c] === l[c])) { const n = { id: ++id, desfeito_em: null, ...l }; tab[t].push(n); out.push(structuredClone(n)); } return out; },
+    inserirNovas: async (t, ls, c) => { const out = []; for (const l of ls) if (!tab[t].some(y => c.split(',').every(k=>y[k]!=null && String(y[k])===String(l[k])))) { const n = { id: ++id, desfeito_em: null, ...l }; tab[t].push(n); out.push(structuredClone(n)); } return out; },
     mudar: async (t, qs, patch) => { const ls = tab[t].filter(l => passa(l, qs)); ls.forEach(l => Object.assign(l, patch)); return ls.map(x => structuredClone(x)); } };
   return { h, tab, docs, chamadas };
 }
@@ -241,4 +241,32 @@ test('banco: gravação sem retorno responde vazio e não pode virar erro', asyn
     assert.equal(await F.sbUpsert('glr_storage', [{}], 'chave'), null); assert.equal(await F.sbInsert('glr_agente_log', {}), null);
     assert.deepEqual(await F.mudar('glr_acao_fila', 'id=eq.1', {}), [{ id: 1 }]); assert.deepEqual(await F.inserirNovas('glr_acao_fila', [{}], 'chave'), [{ id: 1 }]);
   } finally { global.fetch = original; }
+});
+
+test('Claude decide por frente e Tim coordena antes da única escrita; veto do Tim não envia',async()=>{
+  const tab=()=>({glr_sync_estado:[estado('sinais',{itens:{1:sinal({ne:'critico',d:3,e:9})}})],glr_cliente_politica:[pol({agentes:['estoque'],dry_run:false,margem_ideal_pct:15})]});
+  for(const veto of [true,false]){
+    const chamadas=[];
+    const b=banco({t:tShopee,tab:tab(),decidirIA:async x=>{
+      chamadas.push(x.frente);assert.equal(x.modelo,'claude-haiku-5-5');
+      return {diagnostico:'Dados verificados no cenário de teste.',prioridades:x.frente==='tim'&&veto?[]:x.opcoes.filter(v=>!v.historico&&!v.humano&&!v.bloqueio).map(v=>({id:v.id,motivo:'Preservar margem.'}))};
+    }});
+    await R.rodar(b.h);
+    assert.deepEqual(chamadas,['estoque','tim']);
+    assert.equal(b.chamadas.filter(([a])=>a==='shopee_ads_edit_campaign').length,veto?0:1);
+    if(!veto){assert.equal(b.tab.glr_acao_fila[0].status,'executada');assert.match(b.tab.glr_acao_fila[0].motivo,/Claude.*Tim/)}
+  }
+});
+test('Claude falhando ou inventando ID nunca aciona marketplace; diagnóstico fica na rodada',async()=>{
+  for(const erro of [true,false]){
+    const b=banco({t:tShopee,tab:{glr_sync_estado:[estado('sinais',{itens:{1:sinal({ne:'critico',d:3,e:9})}})],glr_cliente_politica:[pol({agentes:['estoque'],dry_run:false,margem_ideal_pct:15})]},decidirIA:async()=>{if(erro)throw Error('timeout');return {diagnostico:'x',prioridades:[{id:'forjado',motivo:'x'}]}}});
+    await R.rodar(b.h);assert.equal(b.chamadas.some(([a])=>ESCREVE.test(a)),false);assert.equal(b.tab.glr_acao_fila.length,0);assert.equal(b.tab.glr_executor_rodada[0].agentes.estoque.ok,false);
+  }
+});
+test('lease impede dois coordenadores no mesmo cliente e permite outro cliente',async()=>{
+  const b=banco();
+  const a=await R.reservarCliente(b.h,'11');assert.ok(a);
+  assert.equal(await R.reservarCliente(b.h,'11'),null);
+  assert.ok(await R.reservarCliente(b.h,'12'));
+  await R.liberarCliente(b.h,a);assert.ok(await R.reservarCliente(b.h,'11'));
 });
