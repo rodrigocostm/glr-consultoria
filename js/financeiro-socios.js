@@ -152,9 +152,12 @@
         <div class="card fs-lista"><div class="fs-head"><h2>Lançamentos</h2><div class="fs-filtros"><label>Movimentação <select data-fs-filtro><option value="">Todas</option><option value="entrada"${filtro==='entrada'?' selected':''}>Entradas</option><option value="saida"${filtro==='saida'?' selected':''}>Saídas</option></select></label>
         <label>Situação <select data-fs-situacao>${SITUACOES.map(([v,r])=>`<option value="${v}"${filtroSit===v?' selected':''}>${r}</option>`).join('')}</select></label></div></div>${resumo}
         <div class="fs-scroll"><table><thead><tr><th>Data</th><th>Movimentação</th><th>Plano de contas</th><th>Descrição</th><th>Valor</th><th>Situação</th><th></th></tr></thead><tbody>
-        ${vis.length?vis.map((x,i)=>`<tr data-fs-id="${esc(x.id)}"${edit?.id===x.id?' class="fs-editando"':''}><td>${isoBr(x.data)}</td><td><span class="fs-selo ${tomMov(x)}">${x.tipo==='entrada'?'Entrada':'Saída'}</span></td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td class="fs-valor ${tomMov(x)}">${moeda(x.valor_centavos)}</td><td><span class="fs-selo ${tomStatus(x)}">${status(x)}</span>${atrasado(x,diaHoje)?' <span class="fs-selo fs-vermelho fs-atrasado">Atrasado</span>':''}</td><td><button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>${edit?.id===x.id?'<tr class="fs-linha-form"><td colspan="7"><section data-fs-form></section></td></tr>':''}`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
+        ${vis.length?vis.map((x,i)=>`<tr data-fs-id="${esc(x.id)}"${edit?.id===x.id?' class="fs-editando"':''}><td>${isoBr(x.data)}</td><td><span class="fs-selo ${tomMov(x)}">${x.tipo==='entrada'?'Entrada':'Saída'}</span></td><td>${esc(x.categoria)}</td><td>${esc(x.descricao)}</td><td class="fs-valor ${tomMov(x)}">${moeda(x.valor_centavos)}</td><td><span class="fs-selo ${tomStatus(x)}">${status(x)}</span>${atrasado(x,diaHoje)?' <span class="fs-selo fs-vermelho fs-atrasado">Atrasado</span>':''}</td><td class="fs-opcoes"><button type="button" class="btn btn-ghost btn-sm fs-excluir" data-fs-excluir="${i}" title="Excluir lançamento" aria-label="Excluir ${esc(x.categoria)} de ${moeda(x.valor_centavos)}">×</button> <button type="button" class="btn btn-ghost btn-sm" data-fs-editar="${i}">Editar</button></td></tr>${edit?.id===x.id?'<tr class="fs-linha-form"><td colspan="7"><section data-fs-form></section></td></tr>':''}`).join(''):'<tr><td colspan="7">Sem lançamentos neste recorte.</td></tr>'}</tbody></table></div></div>
         <style>
         .fs h1{margin:0;font-size:22px}.fs h2{margin:0;font-size:16px}.fs p{font-size:13px;color:var(--text-muted)}
+        .fs .fs-opcoes{white-space:nowrap}
+        .fs .fs-excluir{color:var(--red,#dc2626);font-size:22px;line-height:1;min-width:36px;min-height:36px;padding:4px;vertical-align:middle}
+        .fs .fs-excluir:hover,.fs .fs-excluir:focus-visible{background:rgba(220,38,38,.1)}
         .fs-head,.fs-acoes{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
         .fs-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-top:14px}
         .fs-kpi{padding:12px;display:grid;gap:4px}.fs-kpi span{font-size:12px;color:var(--text-muted)}.fs-kpi strong{font-size:17px}
@@ -195,6 +198,25 @@
       const limparF=el.querySelector('[data-fs-limpar]');
       if(limparF) limparF.onclick=()=>{if(!gravando){filtro='';filtroSit='';render();}};
       el.querySelector('[data-fs-novo]').onclick=()=>{if(!gravando){edit={data:hoje().slice(0,7)===m?hoje():m+'-01',tipo:'entrada',situacao:'pendente'};chaveNovo=crypto.randomUUID();render();el.querySelector('[data-fs-form]')?.scrollIntoView?.({behavior:'smooth',block:'nearest'});}};
+      el.querySelectorAll('[data-fs-excluir]').forEach(b=>b.onclick=async()=>{
+        if(gravando||!atual())return;
+        const x=vis[Number(b.dataset.fsExcluir)];
+        if(edit && edit.id!==x.id){root.alert('Salve ou feche o lançamento aberto antes de excluir outro.');return;}
+        if(!root.confirm(`Excluir este lançamento de ${m.slice(5)}/${m.slice(0,4)}?\n\n${x.categoria} · ${moeda(x.valor_centavos)}\n${isoBr(x.data)} · ${status(x)}\n${x.descricao||''}\n\nEsta ação não pode ser desfeita.`))return;
+        gravando=true;b.disabled=true;
+        try{
+          if(!socioAtivo||await permitido()!==socioAtivo||!atual()){limpar();esconderLink();return;}
+          if(!await desbloqueado()){pedirPin();return;}
+          if(!atual()||!b.isConnected)return;
+          const {data,error}=await cofre.rpc('glr_fin_socios_excluir',{p_id:x.id,p_atualizado_em:x.atualizado_em});
+          if(!atual())return;
+          if(error)throw error;
+          if(data!==true)root.alert('O lançamento foi alterado ou removido. Confira a lista atualizada.');
+          await carregar(true);
+        }catch{
+          if(atual()){root.alert('Não foi possível confirmar a exclusão. Confira a lista atualizada.');await carregar(true);}
+        }finally{gravando=false;b.disabled=false;}
+      });
       el.querySelectorAll('[data-fs-editar]').forEach(b=>b.onclick=()=>{if(!gravando){edit=vis[Number(b.dataset.fsEditar)];chaveNovo=null;render();el.querySelector('.fs-linha-form')?.scrollIntoView?.({behavior:'smooth',block:'nearest'});}});
       form();
     }
