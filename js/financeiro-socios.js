@@ -22,6 +22,11 @@
     }
     return {recebidas,pagas,receber,pagar,resultado:recebidas-pagas,margem:recebidas>0?(recebidas-pagas)/recebidas:null};
   }
+  function projetar(t){
+    const receita=t.recebidas+t.receber;
+    const resultado=receita-t.pagas-t.pagar;
+    return {resultado,margem:receita>0?resultado/receita:null};
+  }
   const SITUACOES=[['','Todas'],['receber','A receber'],['pagar','A pagar'],['recebido','Recebido'],['pago','Pago'],['cancelado','Cancelado']];
   const TIPO_DA_SITUACAO={receber:'entrada',recebido:'entrada',pagar:'saida',pago:'saida'};
   function chaveSituacao(x){
@@ -33,13 +38,13 @@
     return linhas.filter(x=>(!movimentacao||x.tipo===movimentacao)&&(!situacao||chaveSituacao(x)===situacao));
   }
   const atrasado=(x,dia=hoje())=>x.tipo==='entrada'&&x.situacao==='pendente'&&!!x.data&&x.data<dia;
-  const utils={moeda,hoje,valor,mes,totais,chaveSituacao,filtrar,atrasado,SITUACOES,TIPO_DA_SITUACAO};
+  const utils={moeda,hoje,valor,mes,totais,projetar,chaveSituacao,filtrar,atrasado,SITUACOES,TIPO_DA_SITUACAO};
   if(typeof module!=='undefined'&&module.exports){module.exports=utils;return;}
 
   const db = () => typeof _sb==='undefined' ? null : _sb;
   const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const COLS='id,data,competencia,tipo,categoria,descricao,valor_centavos,situacao,atualizado_em';
-  const SALDO='O resultado considera só valores recebidos e pagos no mês.';
+  const SALDO='A projeção soma os valores realizados e pendentes do mês, sem os cancelados. A margem é o resultado dividido pelas entradas.';
   const estados=['pendente','realizado','cancelado'];
   const tomMov=x=>x.tipo==='entrada'?'fs-verde':'fs-vermelho';
   const tomStatus=x=>x.situacao==='realizado'?tomMov(x):x.situacao==='pendente'?'fs-pendente':'fs-neutro';
@@ -137,6 +142,9 @@
     }
     function render(){
       const t=totais(itens), vis=filtrar(itens,filtro,filtroSit), diaHoje=hoje();
+      const proj=projetar(t);
+      const tom=proj.resultado>0?'fs-verde':proj.resultado<0?'fs-vermelho':'';
+      const pct=n=>n==null?'—':n.toLocaleString('pt-BR',{style:'percent',minimumFractionDigits:2,maximumFractionDigits:2});
       const kpi=(rot,num,tom="")=>`<div class="card fs-kpi ${tom}"><span>${rot}</span><strong>${num}</strong></div>`;
       const kpiFiltro=(sit,rot,num)=>`<button type="button" class="card fs-kpi fs-pendente fs-kpi-filtro" data-fs-kpi="${sit}" aria-pressed="${filtroSit===sit}" title="Mostrar só ${rot}"><span>${rot}</span><strong>${num}</strong></button>`;
       const somaVis=vis.reduce((a,x)=>a+x.valor_centavos,0);
@@ -144,9 +152,10 @@
       el.innerHTML=`<div class="page fs">
         <div class="fs-head"><div><h1>Contas a Pagar e Receber</h1><p>Caixa da GLR · acesso restrito</p></div>
         <div class="fs-acoes"><label>Mês <input type="month" value="${esc(m)}" data-fs-mes></label><button type="button" class="btn btn-primary" data-fs-novo>Novo lançamento</button></div></div>
-        <div class="fs-kpis">${kpi('Recebido',moeda(t.recebidas),'fs-verde')}${kpi('Pago',moeda(t.pagas),'fs-vermelho')}${kpi('Resultado do mês',moeda(t.resultado))}
-          ${kpi('Margem',t.margem==null?'—':new Intl.NumberFormat('pt-BR',{style:'percent',maximumFractionDigits:1}).format(t.margem))}
-          ${kpiFiltro('receber','A receber',moeda(t.receber))}${kpiFiltro('pagar','A pagar',moeda(t.pagar))}</div>
+        <div class="fs-kpis">${kpi('Recebido',moeda(t.recebidas),'fs-verde')}${kpi('Pago',moeda(t.pagas),'fs-vermelho')}${kpi('Resultado realizado',moeda(t.resultado))}
+          ${kpi('Margem realizada',pct(t.margem))}
+          ${kpiFiltro('receber','A receber',moeda(t.receber))}${kpiFiltro('pagar','A pagar',moeda(t.pagar))}
+          ${kpi('Resultado projetado',moeda(proj.resultado),tom)}${kpi('Margem projetada',pct(proj.margem),tom)}</div>
         <p>${SALDO}</p>
         ${edit?.id?'':'<section data-fs-form></section>'}
         <div class="card fs-lista"><div class="fs-head"><h2>Lançamentos</h2><div class="fs-filtros"><label>Movimentação <select data-fs-filtro><option value="">Todas</option><option value="entrada"${filtro==='entrada'?' selected':''}>Entradas</option><option value="saida"${filtro==='saida'?' selected':''}>Saídas</option></select></label>
@@ -159,7 +168,8 @@
         .fs .fs-excluir{color:var(--red,#dc2626);font-size:22px;line-height:1;min-width:36px;min-height:36px;padding:4px;vertical-align:middle}
         .fs .fs-excluir:hover,.fs .fs-excluir:focus-visible{background:rgba(220,38,38,.1)}
         .fs-head,.fs-acoes{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-        .fs-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px;margin-top:14px}
+        .fs-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px;container-type:inline-size}
+        @container (max-width:640px){.fs-kpis .fs-kpi{grid-column:span 2;padding:9px}.fs-kpis .fs-kpi strong{font-size:clamp(13px,4.6cqw,17px);overflow-wrap:anywhere}}
         .fs-kpi{padding:12px;display:grid;gap:4px}.fs-kpi span{font-size:12px;color:var(--text-muted)}.fs-kpi strong{font-size:17px}
         .fs-verde{--fs-tom:var(--green,#16a34a)}.fs-vermelho{--fs-tom:var(--red,#dc2626)}.fs-pendente{--fs-tom:var(--yellow,#b45309)}.fs-neutro{--fs-tom:var(--text-muted,#64748b)}
         .fs-selo,.fs-valor,.fs-kpi strong{color:color-mix(in srgb,var(--fs-tom,var(--text-primary)) 65%,var(--text-primary))}
