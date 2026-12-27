@@ -133,7 +133,7 @@ function espelho({ agente, mkt, conta, logs }) {
 
 // ── ADS do Mercado Livre pela Adman ──
 const desfazerAdman = a => a.acao ? { k: 'adman', acao: { acao: ({ subir_roas: 'baixar_roas', baixar_roas: 'subir_roas', subir_orcamento: 'baixar_orcamento', baixar_orcamento: 'subir_orcamento' })[a.acao] || a.acao, campaign_id: a.campaign_id, adgroup_id: a.adgroup_id || null, antes: a.depois, depois: a.antes, desfazer: true } } : null;
-const deAdman = (conta, dia, a) => ({ agente: 'ads_ml', tipo: a.acao, marketplace: 'ml', conta_id: conta, item_id: null, rotulo: nome(a.nome || a.campanha), chave: `ads-ml:${conta}:${a.entidade}:${dia}`, motivo: a.motivo,
+const deAdman = (conta, dia, a) => ({ agente: 'ads_ml', tipo: a.acao, marketplace: 'ml', conta_id: conta, item_id: null, rotulo: nome(a.nome || a.campanha), chave: `ads-ml:${conta}:${a.entidade}:${dia}`, motivo: a.motivo, metricas:a.metricas,
   antes: { valor: num(a.antes), entidade: a.entidade, campanha: a.campaign_id, situacao: num(a.antes) == null ? a.antes : undefined }, depois: { valor: num(a.depois), situacao: num(a.depois) == null ? a.depois : undefined },
   payload: { k: 'adman', acao: { acao: a.acao, campaign_id: a.campaign_id, adgroup_id: a.adgroup_id || null, antes: a.antes, depois: a.depois } }, rollback: desfazerAdman(a) });
 
