@@ -109,13 +109,14 @@
     const indicadores=()=>document.getElementById('dash-indicadores');
     const abas=[['conversa','Conversa'],['execucao','Execução'],['resultados','Resultados']];
     if(indicadores())abas.push(['indicadores','Indicadores']);
+    if(window.GLREscritorio)abas.push(['escritorio','Escritório']);
     const trilho=E('div','tim-tabs');trilho.setAttribute('role','tablist');trilho.setAttribute('aria-label','Áreas do Tim');
     const paineis={},botoes={},foco=String(ctx.foco||'');
     const zionVisivel=()=>!window._portalConfig&&window._glrAcessoPronto===true&&
       String(GLR.ctx?.cliente?.()||'')===foco&&(!foco||foco==='11')&&
       (!g||(GLR.clientes||[]).some(c=>String(c.id)==='11'&&String(c.gestorId)===String(g.id)&&GLR.clienteInativo?.(c)!==true));
     const vivo=()=>ativo===root&&root.isConnected&&Router.currentPage==='dashboard'&&zionVisivel();
-    let carregado=false;
+    let carregado=false, escritorio=null;
     for(const [id,rotulo] of abas){
       const b=btn(rotulo,()=>abrir(id,true));b.id='tim-tab-'+id;b.dataset.timPorta=id;b.setAttribute('role','tab');
       b.setAttribute('aria-controls',id==='indicadores'?'dash-indicadores':'tim-painel-'+id);trilho.append(b);botoes[id]=b;
@@ -150,6 +151,16 @@
         if(id==='conversa')params.delete('tim');else params.set('tim',id);
         const q=params.toString();window.history.replaceState(window.history.state,'','#dashboard'+(q?'?'+q:''));
       }
+      if(id==='escritorio'&&paineis.escritorio){
+        if(!escritorio){
+          const clientes=window.GLREscritorio.autorizado(GLR.clientes||[],g,foco,c=>GLR.clienteInativo?.(c));
+          escritorio=window.GLREscritorio.montar(paineis.escritorio,{clientes,foco,vivo:()=>ativo===root&&root.isConnected&&Router.currentPage==='dashboard'&&!window._portalConfig&&window._glrAcessoPronto===true&&String(window._glrEmailEquipe||'')===chave.split('|')[0]&&String(GLR.ctx?.cliente?.()||'')===foco,conversar:(cid)=>{
+            if(cid&&String(GLR.ctx?.cliente?.()||'')!==cid)GLR.ctx?.definir?.(cid);
+            window.GLRPainelIA?.abrir('chat');
+          }});
+        }
+        if(escritorio)escritorio.ativar();else paineis.escritorio.textContent='Escritório disponível apenas após o login da equipe.';
+      }else escritorio?.suspender();
       if((id==='execucao'||id==='resultados')&&!carregado){
         if(!vivo()) for(const p of [paineis.execucao,paineis.resultados])p.replaceChildren(indisponivel());
         else if(window.GLRTimOperacao){
@@ -173,6 +184,7 @@
     paineis.conversa.classList.add('glr-central');
     root.append(trilho);
     root.append(paineis.conversa,paineis.execucao,paineis.resultados);
+    if(paineis.escritorio)root.append(paineis.escritorio);
     style.textContent+=`
 #dash-oraculo .tr-ia{--paper:#10192b;--ink:#f4f6ff;--soft:#c4cbe1;--violet:#b09aff;position:relative;gap:0;min-width:0;max-width:none}
 body.light #dash-oraculo .tr-ia{--paper:white;--ink:#0c182b;--soft:#46556a;--violet:#6734e4}
@@ -200,7 +212,7 @@ body.light :is(.page.dash-oraculo-theme,#dash-aba-conteudo,#dash-oraculo):has(.t
 #dash-oraculo .glr-history{position:absolute;right:16px;top:9px}
 #dash-oraculo .glr-central .tr-msg{color:var(--ink);background:#755aff12;overflow-wrap:anywhere;white-space:pre-wrap}
 #dash-oraculo .glr-recursos[open]{width:100%}
-@media(max-width:880px){#dash-oraculo .glr-history{position:static;justify-self:end;padding:4px;font-size:13px}#dash-oraculo .tim-tabs.tim-dock{gap:0;justify-content:space-evenly}#dash-oraculo .glr-input{padding:6px 9px}#dash-oraculo .glr-foot select{font-size:16px}#dash-oraculo .glr-input textarea{height:68px}}
+@media(max-width:880px){#dash-oraculo .glr-history{position:static;justify-self:end;padding:4px;font-size:13px}#dash-oraculo .tim-tabs.tim-dock{gap:0;justify-content:space-evenly;flex-wrap:wrap}#dash-oraculo .tim-tabs.tim-dock button[data-tim-porta]{padding:0 4px}#dash-oraculo .glr-input{padding:6px 9px}#dash-oraculo .glr-foot select{font-size:16px}#dash-oraculo .glr-input textarea{height:68px}}
 `;
     atualizarAbaAtiva=()=>abrir(abaURL());
     atualizarAbaAtiva();

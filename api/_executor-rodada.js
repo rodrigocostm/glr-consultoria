@@ -192,7 +192,7 @@ const COLUNAS = ['cliente_id', 'cliente_nome', 'marketplace', 'conta_id', 'agent
 const linhaDe = (c, a, status, trava) => { const x = { ...a, cliente_id: String(c.cli.id), cliente_nome: c.cli.nome, status, trava: trava || null, criado_em: a.criado_em || new Date(c.agora).toISOString(), executado_em: a.espelho === 'executada' ? a.criado_em : null, antes: a.antes || {}, depois: a.depois || {} }; return Object.fromEntries(COLUNAS.map(k => [k, x[k] ?? null])); };
 
 // Uma passada em um cliente. simular = devolve o que faria, sem gravar nada.
-async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killGlobal, aliquotas, memo }, { simular = false, forcar = false, prazo = Infinity } = {}) {
+async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killGlobal, aliquotas, memo }, { simular = false, forcar = false, prazo = Infinity, andamento = () => {} } = {}) {
   const agora = h.agora(), dia = diaDe(agora), cid = String(cli.id);
   const [linhasEst, passadas, hojeLinha] = await Promise.all([
     contas.length ? h.sbSelect('glr_sync_estado', `conta_id=in.(${enc(contas.map(x => `"${x.id}"`).join(','))})&recurso=in.(sinais,promocoes,qualidade,funil)&select=marketplace,conta_id,recurso,ultimo_sucesso,cursor`) : [],
@@ -205,6 +205,7 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
   const saida = [], conta = x => !x.log_id && ['dry_run', 'executada', 'pendente', 'executando', 'erro'].includes(x.status);
   let usadas = passadas.filter(x => conta(x) && diaDe(Date.parse(x.criado_em)) === dia).length;
   const parado = killGlobal || p.kill_switch;
+  andamento(parado?'parado':'analisando');
   const escolhas=[],diagnosticos=[],porFrente=new Map(),consultas=new Set();
   const erroIA=(id,reg,e)=>{reg.ok=false;reg.n=(feitos[id]?.ok===false?feitos[id].n||1:0)+1;reg.nota=limpo(e);reg.ia={estado:'indisponivel',diagnostico:'Não foi possível concluir a análise deste especialista. Nenhuma nova ação automática foi autorizada.'};console.warn('[executor] '+cli.nome+' '+id+':',e.message);};
   const pendentesPrioridade=[];
@@ -223,6 +224,7 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
     if(!forcar&&!deveRodar(id,agora,feitos[id]))continue;
     const reg={em:new Date(h.agora()).toISOString(),ok:true,propostas:0};
     porFrente.set(id,reg);
+    andamento('analisando',id,'analisando');
     try{
       const props=(await LER[id](c)).filter(a=>!emEspera(a,passadas,agora));
       const obrigatorias=[],avaliaveis=[];
@@ -241,15 +243,16 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
         const {selecionadas,...resumo}=ia;reg.ia=resumo;
         diagnosticos.push({frente:id,diagnostico:ia.diagnostico});
         escolhas.push(...selecionadas.filter(x=>!x.a.espelho&&!x.a.escalar&&!x.a.bloqueio));
-      }).catch(e=>erroIA(id,reg,e)).finally(()=>consultas.delete(consulta));
+      }).catch(e=>erroIA(id,reg,e)).finally(()=>{consultas.delete(consulta);andamento('analisando',id,reg.ok?'concluida':'falha')});
       consultas.add(consulta);
-    }catch(e){erroIA(id,reg,e)}
+    }catch(e){erroIA(id,reg,e);andamento('analisando',id,'falha')}
   }
   await Promise.all([...consultas]);
   for(const [id,reg] of porFrente)if(c.avisos[id])reg.nota=[reg.nota,c.avisos[id]].filter(Boolean).join(' ');
   // Fase 2: Tim escolhe e ordena ações dos especialistas em conjunto.
   // A política determinística prevalece e conflitos conhecidos são suprimidos.
   if(!parado&&porFrente.size){
+    andamento('coordenando');
     try{
       if(!diagnosticos.length)throw Error('Nenhum especialista concluiu a análise.');
       if(c.acabou()&&escolhas.length)throw Error('Tempo insuficiente para Tim coordenar novas ações.');
@@ -274,7 +277,9 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
       // de cada ação. Sem promessa de resultado até o canal confirmar.
       if(!simular)for(const a of pendentesPrioridade){
         if(c.acabou())break;
+        andamento('executando',a.agente,'executando');
         const r=await X.executar(h,a),reg=porFrente.get(a.agente);
+        andamento('executando',a.agente,r.ok?'concluida':r.pendente?'aguardando':'bloqueada');
         if(reg)reg.execucoes={registradas:(reg.execucoes?.registradas||0)+(r.ok?1:0),confirmadas:(reg.execucoes?.confirmadas||0)+(r.confirmado?1:0),pendentes:(reg.execucoes?.pendentes||0)+(r.pendente?1:0),bloqueadas:(reg.execucoes?.bloqueadas||0)+(!r.ok&&!r.pendente?1:0)};
       }
     }catch(e){
@@ -285,6 +290,7 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
     for(const [id,reg] of porFrente){reg.hoje=(feitos[id]?.hoje||0)+reg.propostas;feitos[id]=reg}
   }
   if (simular) return { cliente: cli.nome, agentes: feitos, acoes: saida };
+  andamento(parado?'parado':'finalizando');
   let erro = null, pl = hojeLinha[0]?.placar || null;
   if (!parado) await medirTitulos(c).catch(e => { erro = `Medição: ${limpo(e)}`; });
   if (!pl && brt(agora).getUTCHours() >= 6 && !c.acabou()) pl = await placar.calcular(h, { cli, p, contas, clientes, vinc, memo }).catch(e => { erro = `Placar: ${limpo(e)}`; return null; });
@@ -317,13 +323,32 @@ async function limpar(h) {
 async function reservarCliente(h,cid){
   const filtro=`marketplace=eq.sistema&conta_id=eq.${enc('cliente:'+cid)}&recurso=eq.executor_ia_lock`;
   const fim=new Date(h.agora()+310000).toISOString();
-  const nova={marketplace:'sistema',conta_id:'cliente:'+cid,recurso:'executor_ia_lock',ultima_tentativa:fim};
+  const cursor={versao:1,fase:'preparando',agentes:{},em:new Date(h.agora()).toISOString()};
+  const nova={marketplace:'sistema',conta_id:'cliente:'+cid,recurso:'executor_ia_lock',ultima_tentativa:fim,cursor};
   const inseridas=await h.inserirNovas('glr_sync_estado',[nova],'marketplace,conta_id,recurso');
   if(inseridas.length)return {filtro,fim};
   const [atual]=await h.sbSelect('glr_sync_estado',`${filtro}&select=ultima_tentativa`);
   if(!atual||Date.parse(atual.ultima_tentativa)>h.agora())return null;
-  const [res]=await h.mudar('glr_sync_estado',`${filtro}&ultima_tentativa=eq.${enc(atual.ultima_tentativa)}`,{ultima_tentativa:fim});
+  const [res]=await h.mudar('glr_sync_estado',`${filtro}&ultima_tentativa=eq.${enc(atual.ultima_tentativa)}`,{ultima_tentativa:fim,cursor});
   return res?{filtro,fim}:null;
+}
+// O escritório observa; nunca participa da autorização ou da execução.
+// Um envio por vez, coalescendo fases e com a mesma reserva como cerca.
+function criarAndamento(h,reserva,p){
+  let atual={versao:1,fase:'preparando',agentes:{},modo:p.dry_run?'simulacao':'automatico'}, pendente=null, voo=null;
+  const filtro=reserva&&reserva.filtro+'&ultima_tentativa=eq.'+enc(reserva.fim);
+  function enviar(){
+    if(voo||!pendente||!filtro||!h.andamentoEscritorio)return;
+    const snapshot=pendente;pendente=null;
+    voo=Promise.resolve().then(()=>h.andamentoEscritorio(filtro,snapshot)).catch(()=>{}).finally(()=>{voo=null;enviar()});
+  }
+  function marcar(fase,id,estado){
+    if(!filtro||!h.andamentoEscritorio)return;
+    atual={...atual,fase,agentes:{...atual.agentes,...(id?{[id]:estado}:{})},em:new Date(h.agora()).toISOString()};
+    pendente=atual;enviar();
+  }
+  async function flush(){while(voo||pendente){if(!voo){enviar();if(!voo)break}await voo}}
+  return {marcar,flush};
 }
 async function liberarCliente(h,reserva){
   if(reserva)await h.mudar('glr_sync_estado',`${reserva.filtro}&ultima_tentativa=eq.${enc(reserva.fim)}`,{ultima_tentativa:new Date(h.agora()-1).toISOString()});
@@ -335,15 +360,16 @@ async function rodar(h, { clienteId = null, simular = false, forcar = false, lim
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (fila.length && h.agora() < prazo - 40000) {
       const p = fila.shift(), alvo = base.de(p.cliente_id); if (!alvo) continue;
-      let lease;
+      let lease, observador;
       try {
         if(!simular){lease=await reservarCliente(h,String(p.cliente_id));if(!lease){feitos.push({cliente:p.cliente_nome,skip:'Tim já está coordenando este cliente.'});continue}}
-        feitos.push(await rodarCliente(h,{...base,...alvo,p},{simular,forcar,prazo}));
+        observador=criarAndamento(h,lease,p);
+        feitos.push(await rodarCliente(h,{...base,...alvo,p},{simular,forcar,prazo,andamento:observador.marcar}));
       } catch(e){feitos.push({cliente:p.cliente_nome,erro:limpo(e)});}
-      finally{if(lease)await liberarCliente(h,lease).catch(()=>{})}
+      finally{if(observador)await observador.flush().catch(()=>{});if(lease)await liberarCliente(h,lease).catch(()=>{})}
     }
   }));
   return { clientes: total, feitos, ficaram: fila.length };
 }
 
-module.exports = { rodar, rodarCliente, preparar, deveRodar, emEspera, AGENDA, campanhasShopee, reservarCliente, liberarCliente };
+module.exports = { rodar, rodarCliente, preparar, deveRodar, emEspera, AGENDA, campanhasShopee, reservarCliente, liberarCliente, criarAndamento };
