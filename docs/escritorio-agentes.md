@@ -1,5 +1,5 @@
 # Escritório dos agentes
-Aba interna **Hoje → Escritório**, ou `#dashboard?tim=escritorio`. O endereço antigo `#escritorio` redireciona. O menu global e as abas anteriores preservam a ordem; o portal não abre o recurso.
+Entrada padrão interna **Hoje → Escritório** (`#dashboard`), substituindo a aba Conversa. Os links `#dashboard?tim=conversa`, `#dashboard?tim=escritorio` e `#escritorio` continuam funcionando. O botão de chat fica no topo do escritório. Execução, Resultados e Indicadores preservam a ordem; o menu global e o portal não mudam.
 
 - A imagem do ambiente é ilustrativa; as pessoas em movimento e os estados das estações dependem dos dados reais do executor. Uma reserva válida de `executor_ia_lock` é necessária, e a fase precisa indicar análise ou execução daquele especialista. Não há seleção aleatória, contadores fictícios ou chamada de IA para animar.
 - A reserva existente recebe um cursor pequeno, sem nomes, credenciais, dados de compradores ou payloads. A atualização visual é opcional, coalescida, limitada a 1,8 s por envio, condicionada à reserva exata; erro não altera a lógica de decisões. O expediente visual não altera cron, políticas, estoque ou modo dos clientes.

@@ -9,15 +9,15 @@ HTML='''<!doctype html><meta charset="utf-8"><meta name="viewport" content="widt
 <link rel="stylesheet" href="/css/tim-central.css"><link rel="stylesheet" href="/css/tim-palco.css"><link rel="stylesheet" href="/css/escritorio-agentes.css">
 <style>body{font:14px Arial;margin:0;background:#f5f7fa}#page-content{max-width:1800px;margin:16px auto;padding:12px;box-sizing:border-box}.btn{font:inherit;padding:8px 13px}.page{min-width:0}</style>
 <body class="light"><div id="page-title"></div><main id="page-content"></main>
-<script src="/js/router.js"></script><script src="/js/pages-escritorio.js"></script><script src="/js/pages-oraculo.js"></script>
+<script src="/js/router.js"></script><script src="/js/tim-revisao.js"></script><script src="/js/pages-escritorio.js"></script><script src="/js/pages-oraculo.js"></script>
 <script>
 const modo=new URLSearchParams(location.search).get('modo');
 window._glrAcessoPronto=true;window._glrEmailEquipe=modo==='gestor'?'gestor@example.test':'admin@example.test';
 window._portalConfig=modo==='portal'?{clienteId:1}:null;window.PORTAL_ROTAS=['meus-pedidos'];
-window.foco='';window.calls=[];window.fail=false;window.locked=true;window.emergencia=false;
+window.foco=modo==='zion'?'11':'';window.calls=[];window.fail=false;window.locked=true;window.emergencia=false;
 const now=()=>Date.now(),dia=()=>new Date(now()-10800000).toISOString().slice(0,10);
-window.GLR={ctx:{cliente:()=>foco,definir:id=>{foco=id;Router.resolve()}},clientes:[{id:1,gestorId:1,nome:'Cliente Alfa'},{id:2,gestorId:2,nome:'Cliente Beta'},{id:3,gestorId:1,nome:'Inativo',status:'inativo'}],gestores:[{id:1,email:'gestor@example.test',nome:'Gestor'}],tarefas:[],clienteInativo:c=>c.status==='inativo'};
-window.glrApiFetch=async(url,o)=>{let b=JSON.parse(o.body);calls.push(['api',b.acao]);if(b.acao!=='painel')throw Error('Escrita proibida');return {ok:true,json:async()=>({emergencia})}};
+window.GLR={ctx:{cliente:()=>foco,definir:id=>{foco=id;Router.resolve()}},clientes:[{id:1,gestorId:1,nome:'Cliente Alfa'},{id:2,gestorId:2,nome:'Cliente Beta'},{id:3,gestorId:1,nome:'Inativo',status:'inativo'},{id:11,gestorId:2,nome:'Zion'}],gestores:[{id:1,email:'gestor@example.test',nome:'Gestor'}],tarefas:[],clienteInativo:c=>c.status==='inativo'};
+window.glrApiFetch=async(url,o)=>{if(url.includes('gestor-ia-comando')&&o.method==='GET'){calls.push(['revisao','GET']);return {ok:true,json:async()=>({ok:true,modo:'corte_limitado'})}};let b=JSON.parse(o.body);calls.push(['api',b.acao]);if(b.acao!=='painel')throw Error('Escrita proibida');return {ok:true,json:async()=>({emergencia})}};
 window.GLRPainelIA={abrir:()=>calls.push(['chat',foco])};
 const agentes=['ads_shopee','ads_ml','preco','promocao','anuncio','estoque','financeiro','prevenda','expansao'];
 const rows=table=>({
@@ -39,13 +39,17 @@ def serve(route):
     if parsed.path=='/':return route.fulfill(body=HTML,content_type='text/html')
     f=ROOT/parsed.path.lstrip('/')
     return route.fulfill(path=str(f)) if f.is_file() else route.abort()
-def page(browser,width,suffix='#dashboard?tim=escritorio'):
+def page(browser,width,suffix='#dashboard'):
     p=browser.new_page(viewport={'width':width,'height':920});p.route('**/*',serve);p.goto('http://office.test/'+suffix);return p
 with sync_playwright() as p:
     b=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN','/usr/bin/chromium'),args=['--no-sandbox'])
     for w in (1440,390,320):
         pg=page(b,w);err=[];pg.on('pageerror',lambda e:err.append(str(e)))
         expect(pg.get_by_role('tab',name='Escritório')).to_have_attribute('aria-selected','true')
+        assert pg.get_by_role('tab').all_text_contents()==['Escritório','Execução','Resultados','Indicadores']
+        expect(pg.get_by_role('tab',name='Conversa',exact=True)).to_have_count(0)
+        expect(pg.get_by_role('button',name='Conversar com Tim',exact=True)).to_have_count(1)
+        expect(pg.get_by_role('button',name='Conversar com Tim',exact=True)).to_be_in_viewport()
         expect(pg.locator('[data-of="automaticos"]')).to_have_text('1')
         expect(pg.locator('[data-of="sim"]')).to_have_text('1')
         expect(pg.get_by_role('button',name='Ads Shopee — ver detalhes')).to_have_attribute('data-state','working')
@@ -66,7 +70,7 @@ with sync_playwright() as p:
         pg.get_by_role('button',name='Conversar com Tim',exact=True).last.click()
         assert pg.evaluate("calls.some(x=>x[0]==='chat'&&x[1]==='2')")
         pg.get_by_role('tab',name='Indicadores').click();expect(pg.get_by_text('Indicadores preservados')).to_be_visible()
-        pg.get_by_role('tab',name='Escritório').click();expect(pg.locator('[data-of="sim"]')).to_have_text('1')
+        pg.get_by_role('tab',name='Indicadores').press('Home');expect(pg.get_by_role('tab',name='Escritório')).to_be_focused();expect(pg.locator('[data-of="sim"]')).to_have_text('1');assert pg.url.endswith('#dashboard')
         pg.evaluate('fail=true');pg.get_by_role('button',name='Atualizar agora').click()
         expect(pg.locator('[data-of="status"]')).to_contain_text('Não foi possível')
         expect(pg.locator('[data-of="automaticos"]')).to_have_text('—');expect(pg.locator('.of-walker')).to_have_count(0)
@@ -79,6 +83,17 @@ with sync_playwright() as p:
     assert pg.evaluate("calls.filter(x=>x[0]==='in').every(x=>x[3].every(id=>id==='1'||id==='cliente:1'))")
     pg.evaluate('locked=false');pg.get_by_role('button',name='Atualizar agora').click();expect(pg.locator('.of-walker')).to_have_count(0)
     expect(pg.get_by_role('button',name='Ads Shopee — ver detalhes')).to_have_attribute('data-state','idle')
+    pg.close()
+    for link in ('#dashboard?tim=conversa','#dashboard?tim=escritorio'):
+        pg=page(b,390,link)
+        expect(pg.get_by_role('tab',name='Escritório')).to_have_attribute('aria-selected','true')
+        expect(pg.get_by_role('tab',name='Conversa',exact=True)).to_have_count(0)
+        expect(pg.get_by_role('button',name='Conversar com Tim',exact=True)).to_have_count(1)
+        pg.close()
+    pg=page(b,390,'?modo=zion#dashboard')
+    expect(pg.get_by_role('tab',name='Escritório')).to_have_attribute('aria-selected','true')
+    expect(pg.get_by_role('button',name='Revisar Ads da Zion')).to_be_visible()
+    assert pg.evaluate("calls.filter(x=>x[0]==='api').every(x=>x[1]==='painel')")
     pg.close()
     pg=page(b,390,'?modo=portal#dashboard?tim=escritorio')
     expect(pg.get_by_text('Pedidos do portal')).to_be_visible()
