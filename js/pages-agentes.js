@@ -155,6 +155,6 @@ window.GLRAgentes = (function () {
   };
 })();
 if (typeof Router !== 'undefined') Router.register('painel-agentes', (params, el) => GLRAgentes.abrir(params, el));
-// o antigo Escritório dos agentes (só visual) deu lugar a este painel; o endereço salvo continua valendo
-if (typeof Router !== 'undefined') Router.register('escritorio', () => Router.navigate('painel-agentes'));
+// O endereço salvo abre o escritório no dashboard, sem duplicar o menu.
+if (typeof Router !== 'undefined') Router.register('escritorio', () => Router.navigate('dashboard',{tim:'escritorio'}));
 if (typeof module !== 'undefined') module.exports = window.GLRAgentes;
