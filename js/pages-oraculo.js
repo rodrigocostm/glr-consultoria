@@ -107,9 +107,11 @@
   }
   function instalarAbas(){
     const indicadores=()=>document.getElementById('dash-indicadores');
-    const abas=[['conversa','Conversa'],['execucao','Execução'],['resultados','Resultados']];
+    // Escritório é a entrada única do Tim; o chat continua acessível dentro dele.
+    // Fallback somente se o asset novo não carregou (ex.: cache de uma versão antiga).
+    const entrada=window.GLREscritorio?'escritorio':'conversa';
+    const abas=[[entrada,entrada==='escritorio'?'Escritório':'Conversa'],['execucao','Execução'],['resultados','Resultados']];
     if(indicadores())abas.push(['indicadores','Indicadores']);
-    if(window.GLREscritorio)abas.push(['escritorio','Escritório']);
     const trilho=E('div','tim-tabs');trilho.setAttribute('role','tablist');trilho.setAttribute('aria-label','Áreas do Tim');
     const paineis={},botoes={},foco=String(ctx.foco||'');
     const zionVisivel=()=>!window._portalConfig&&window._glrAcessoPronto===true&&
@@ -124,11 +126,14 @@
       const p=E('div','tim-pane');p.id='tim-painel-'+id;p.setAttribute('role','tabpanel');
       p.setAttribute('aria-labelledby',b.id);p.tabIndex=0;paineis[id]=p;
     }
+    const escritorioHost=paineis.escritorio?E('div','tim-escritorio-host'):null;
+    if(escritorioHost)paineis.escritorio.append(escritorioHost);
     const indisponivel=()=>E('p','tr-note tr-box',foco&&foco!=='11'
       ?'A execução integrada ao Tim ainda está disponível apenas para a Zion. Este cliente não será alterado.'
       :'A execução integrada à Zion não está disponível nesta carteira.');
     function abrir(id,gravar=false){
-      if(!Object.hasOwn(botoes,id))id='conversa';
+      // Links antigos de Conversa e o hash padrão abrem o mesmo Escritório.
+      if(id==='conversa'||!Object.hasOwn(botoes,id))id=entrada;
       const numeros=indicadores();
       if(numeros){
         numeros.hidden=id!=='indicadores';
@@ -148,18 +153,18 @@
       }
       if(gravar){
         const params=new URLSearchParams(window.location.hash.split('?')[1]||'');
-        if(id==='conversa')params.delete('tim');else params.set('tim',id);
+        if(id===entrada)params.delete('tim');else params.set('tim',id);
         const q=params.toString();window.history.replaceState(window.history.state,'','#dashboard'+(q?'?'+q:''));
       }
       if(id==='escritorio'&&paineis.escritorio){
         if(!escritorio){
           const clientes=window.GLREscritorio.autorizado(GLR.clientes||[],g,foco,c=>GLR.clienteInativo?.(c));
-          escritorio=window.GLREscritorio.montar(paineis.escritorio,{clientes,foco,vivo:()=>ativo===root&&root.isConnected&&Router.currentPage==='dashboard'&&!window._portalConfig&&window._glrAcessoPronto===true&&String(window._glrEmailEquipe||'')===chave.split('|')[0]&&String(GLR.ctx?.cliente?.()||'')===foco,conversar:(cid)=>{
+          escritorio=window.GLREscritorio.montar(escritorioHost,{clientes,foco,vivo:()=>ativo===root&&root.isConnected&&Router.currentPage==='dashboard'&&!window._portalConfig&&window._glrAcessoPronto===true&&String(window._glrEmailEquipe||'')===chave.split('|')[0]&&String(GLR.ctx?.cliente?.()||'')===foco,conversar:(cid)=>{
             if(cid&&String(GLR.ctx?.cliente?.()||'')!==cid)GLR.ctx?.definir?.(cid);
             window.GLRPainelIA?.abrir('chat');
           }});
         }
-        if(escritorio)escritorio.ativar();else paineis.escritorio.textContent='Escritório disponível apenas após o login da equipe.';
+        if(escritorio)escritorio.ativar();else escritorioHost.textContent='Escritório disponível apenas após o login da equipe.';
       }else escritorio?.suspender();
       if((id==='execucao'||id==='resultados')&&!carregado){
         if(!vivo()) for(const p of [paineis.execucao,paineis.resultados])p.replaceChildren(indisponivel());
@@ -181,10 +186,8 @@
     trilho.classList.add('tim-dock');
     const recursos=E('details','glr-recursos');
     recursos.append(E('summary',null,'Ferramentas e exemplos'),palco);
-    paineis.conversa.classList.add('glr-central');
-    root.append(trilho);
-    root.append(paineis.conversa,paineis.execucao,paineis.resultados);
-    if(paineis.escritorio)root.append(paineis.escritorio);
+    paineis.conversa?.classList.add('glr-central');
+    root.append(trilho,paineis[entrada],paineis.execucao,paineis.resultados);
     style.textContent+=`
 #dash-oraculo .tr-ia{--paper:#10192b;--ink:#f4f6ff;--soft:#c4cbe1;--violet:#b09aff;position:relative;gap:0;min-width:0;max-width:none}
 body.light #dash-oraculo .tr-ia{--paper:white;--ink:#0c182b;--soft:#46556a;--violet:#6734e4}
@@ -216,7 +219,7 @@ body.light :is(.page.dash-oraculo-theme,#dash-aba-conteudo,#dash-oraculo):has(.t
 `;
     atualizarAbaAtiva=()=>abrir(abaURL());
     atualizarAbaAtiva();
-    return {recursos,conversa:paineis.conversa,vivo,irPara:id=>{abrir(id,true);botoes[id].focus();}};
+    return {recursos,conversa:paineis.conversa,escritorio:paineis.escritorio,vivo,irPara:id=>{abrir(id,true);botoes[root.dataset.timAba]?.focus();}};
   }
   const addRevisao=(el,tabs)=>{
     if(String(ctx.foco||'')!=='11'||!tabs.vivo()||!window.GLRTimRevisao)return;
@@ -235,6 +238,13 @@ body.light :is(.page.dash-oraculo-theme,#dash-aba-conteudo,#dash-oraculo):has(.t
   root.append(bloco('GLR / TURNO DO GESTOR','Tim','Escolha uma conta e diga qual resultado você quer.'));
   montarEntrada(instalarAbas());
   function montarEntrada(tabs){
+    if(tabs.escritorio){
+      // Mantém ferramentas e a revisão da Zion, sem recriar o chat duplicado.
+      const extras=E('div','tim-escritorio-extras');
+      extras.append(tabs.recursos);tabs.escritorio.append(extras);
+      addRevisao(extras,tabs);
+      return;
+    }
     const chat=E('section','ora-chatbox tim-comando'),intro=E('div','glr-intro');
     const hora=new Date().getHours();
     const nome=String(g?.nome||document.querySelector('.user-info strong')?.textContent||'').trim().split(/\s+/)[0];

@@ -92,3 +92,10 @@ body:not(.light) .glr-office .of-heading :is(p,.of-eyebrow),body:not(.light) .gl
 @media(max-width:640px){.glr-office{padding-top:12px}.glr-office .of-heading{flex-direction:column;gap:8px}.glr-office .of-scope{width:100%;justify-content:space-between}.glr-office .of-scope label{display:flex;align-items:center;gap:6px}.glr-office select{min-width:0;max-width:145px;font-size:12px;padding:8px 5px}.glr-office .of-badge{padding:6px 8px;font-size:10px}.glr-office .of-metrics{grid-template-columns:1fr 1fr;gap:7px}.glr-office .of-metrics article{padding:10px}.glr-office .of-head{padding:9px}.glr-office .of-head b{font-size:13px}.glr-office .of-head small{font-size:10px}.glr-office .of-tools{gap:2px}.glr-office .of-tools button{min-width:27px;height:29px}.glr-office .of-tools span{min-width:34px;font-size:11px}.glr-office .of-legend{font-size:10px;gap:7px;padding:9px}.glr-office .of-legend small{margin:0;width:100%}.glr-office .of-office.expanded{inset:0;border-radius:0}.glr-office .of-bottom span{flex-basis:100%}.glr-office .of-bottom button{margin-left:auto}}
 @media(prefers-reduced-motion:reduce){.glr-office .of-floor *{animation:none!important}.glr-office .of-walker{display:none}}
 #dash-oraculo #tim-painel-escritorio{width:100%;max-width:none}
+
+/* Um único acesso ao chat, visível antes do mapa inclusive no celular. */
+.glr-office .of-chat-launch{border:0;border-radius:9px;background:#1664db;color:#fff;min-height:40px;padding:10px 15px;font-size:13px;font-weight:700;white-space:nowrap}
+.glr-office .of-chat-launch:hover{background:#0c54c4}
+#tim-painel-escritorio .tim-escritorio-host{min-width:0}
+#tim-painel-escritorio .tim-escritorio-extras{display:grid;gap:8px;min-width:0}
+@media(max-width:640px){.glr-office .of-chat-launch{flex:1 0 100%;min-height:44px}}
