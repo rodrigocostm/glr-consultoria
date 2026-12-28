@@ -207,10 +207,18 @@ GLR.ctx = (() => {
   const K = 'glr_ctx_cliente';
   const ler = () => { try { return localStorage.getItem(K) || ''; } catch (e) { return ''; } };
   const mktN = m => { m = String(m || '').toLowerCase(); return ['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : m; };
+  // Chamada para cada pedido: os vínculos só são decodificados de novo quando mudam
+  let _vincRaw = null, _vinc = {}, _donos = new Map();
   function clienteDaConta(mkt, id) {
-    let vinc = {}; try { vinc = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
+    let raw = null; try { raw = localStorage.getItem('glr_mc_vinculos'); } catch (e) {}
+    if (raw !== _vincRaw) { _vincRaw = raw; _donos = new Map(); try { _vinc = JSON.parse(raw || '{}') || {}; } catch (e) { _vinc = {}; } }
     id = String(id || ''); const m = mktN(mkt);
     if (!id) return '';
+    const k = m + ':' + id;
+    if (!_donos.has(k)) _donos.set(k, _acharDono(_vinc, m, id));
+    return _donos.get(k);
+  }
+  function _acharDono(vinc, m, id) {
     for (const [cid, arr] of Object.entries(vinc)) for (const c of (arr || [])) {
       const ids = [c.external_id, c.param_to_use?.shopId, c.param_to_use?.meliUserId, c.param_to_use?.amazon_account_id, c.param_to_use?.magalu_account_id, c.param_to_use?.shein_supplier_id].filter(Boolean).map(String);
       if (ids.includes(id) && (!m || !c.marketplace || mktN(c.marketplace) === m)) return String(cid);

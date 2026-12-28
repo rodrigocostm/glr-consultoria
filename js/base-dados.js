@@ -135,10 +135,18 @@ const BaseDados = (() => {
   // O catálogo de custos (glr_vendas_custo_catalogo) é um objeto só, sincronizado inteiro; quando uma
   // cópia antiga é salva por cima, perde chaves (Compra Comprador 30/11/2026: produto cadastrado com
   // custo e 230 vendas contadas com custo zero). O cadastro vira a segunda fonte.
+  // Leitura do navegador guardada só durante o cálculo em andamento (solta na microtarefa seguinte): o
+  // cadastro tem ~3,5 MB e era copiado e comparado inteiro a cada pedido do mês.
+  let _lidos = null;
+  function lerUmaVez(k) {
+    if (!_lidos) { _lidos = new Map(); Promise.resolve().then(() => { _lidos = null; }); }
+    if (!_lidos.has(k)) { let v = null; try { v = localStorage.getItem(k); } catch (e) {} _lidos.set(k, v); }
+    return _lidos.get(k);
+  }
   let _pmRaw = null, _pm = {};
   function mapaCustoProdutos() {
     // portal: o cadastro vem do servidor (só os produtos e anúncios do cliente), na memória da aba
-    let raw = null; try { raw = localStorage.getItem(window._portalConfig ? 'glr_portal_produtos_cad' : 'glr_produtos'); } catch (e) {}
+    const raw = lerUmaVez(window._portalConfig ? 'glr_portal_produtos_cad' : 'glr_produtos');
     if (!raw) return {};
     if (raw === _pmRaw) return _pm;
     const m = {};
@@ -161,7 +169,7 @@ const BaseDados = (() => {
   function custoAproximado(cat, nome) {
     let idx = _idxAprox.get(cat);
     if (!idx) {
-      idx = { exato: new Map(), lista: [] };
+      idx = { exato: new Map(), lista: [], achados: new Map() };
       for (const [k, v] of Object.entries(cat)) {
         const c = parseFloat(v) || 0; if (!(c > 0) || /^\d|#/.test(k)) continue; // só chaves de nome
         const n = normNome(k); if (!n) continue;
@@ -170,6 +178,14 @@ const BaseDados = (() => {
       }
       _idxAprox.set(cat, idx);
     }
+    // A varredura do catálogo (~25 mil chaves) é feita uma vez por nome, não uma vez por pedido
+    const guardado = idx.achados.get(nome);
+    if (guardado !== undefined) return guardado;
+    const custo = buscarAproximado(idx, nome);
+    idx.achados.set(nome, custo);
+    return custo;
+  }
+  function buscarAproximado(idx, nome) {
     const n = normNome(nome); if (!n) return 0;
     if (idx.exato.has(n)) return idx.exato.get(n);
     const t = n.split(' ');
@@ -212,17 +228,33 @@ const BaseDados = (() => {
 
   // Produto com custo só por variação (sem custo no anúncio) e pedido que não diz qual variação vendeu:
   // usa a média do custo das variações daquele anúncio (em vez de custo zero).
+  const _idxVariacoes = new WeakMap(); // fonte → Map(idAnúncio → custos das variações)
+  function custosVariacoes(fonte, itemId) {
+    if (!fonte) return [];
+    let idx = _idxVariacoes.get(fonte);
+    if (!idx) {
+      idx = new Map();
+      for (const [k, v] of Object.entries(fonte)) {
+        const i = k.indexOf('#'), c = parseFloat(v) || 0;
+        if (i < 1 || !(c > 0)) continue;
+        const id = k.slice(0, i);
+        if (!idx.has(id)) idx.set(id, []);
+        idx.get(id).push(c);
+      }
+      _idxVariacoes.set(fonte, idx);
+    }
+    return idx.get(String(itemId)) || [];
+  }
   function mediaVariacoes(cat, prodMap, itemId) {
     if (!itemId) return 0;
-    const pre = `${itemId}#`, vs = [];
-    for (const fonte of [cat, prodMap]) { for (const [k, v] of Object.entries(fonte || {})) if (k.startsWith(pre) && (parseFloat(v) || 0) > 0) vs.push(parseFloat(v)); if (vs.length) break; }
+    const doCatalogo = custosVariacoes(cat, itemId), vs = doCatalogo.length ? doCatalogo : custosVariacoes(prodMap, itemId);
     return vs.length ? vs.reduce((a, b) => a + b, 0) / vs.length : 0;
   }
 
   // Histórico de custo (custo a partir de uma data — js/custo-historico.js)
   let _hRaw = null, _h = null;
   function historicoCusto() {
-    let raw = null; try { raw = localStorage.getItem('glr_vendas_custo_historico'); } catch (e) {}
+    const raw = lerUmaVez('glr_vendas_custo_historico');
     if (!raw) return null;
     if (raw === _hRaw) return _h;
     try { const h = JSON.parse(raw); _h = h && typeof h === 'object' && !Array.isArray(h) ? h : null; } catch (e) { _h = null; }

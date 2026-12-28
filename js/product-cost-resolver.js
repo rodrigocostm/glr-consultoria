@@ -6,6 +6,20 @@
  // variação sem custo próprio usa o custo do produto.
  // dataTs + historico (opcionais): custo a partir de uma data (js/custo-historico.js) — a chave com histórico
  // decide pelo dia da venda; a variação com custo próprio sem histórico continua valendo antes dela.
+ // Cadastro indexado por cliente, anúncio e SKU, uma vez por lista: varrer os ~4 mil produtos a cada item de
+ // cada pedido travava a tela no mês inteiro.
+ const _indices=new WeakMap();
+ const chaveAnuncio=(cli,mkt,conta,id)=>JSON.stringify([String(cli),mkt,String(conta),String(id)]);
+ function indexar(produtos){
+  const pronto=_indices.get(produtos);if(pronto&&pronto.n===produtos.length)return pronto;
+  const idx={n:produtos.length,anuncio:new Map(),sku:new Map()};
+  const por=(m,k,p)=>{const l=m.get(k);if(!l)m.set(k,[p]);else if(!l.includes(p))l.push(p);};
+  for(const p of produtos){
+   for(const a of p.anuncios||[])por(idx.anuncio,chaveAnuncio(p.clienteId,a.mkt,a.conta,a.id),p);
+   const sku=String(p.sku||'').trim().toUpperCase();if(sku)por(idx.sku,JSON.stringify([String(p.clienteId),sku]),p);
+  }
+  _indices.set(produtos,idx);return idx;
+ }
  function resolve({itens=[],catalogo={},produtos=[],clienteId,mkt,contaId,dataTs,historico,porConta=false}){
  const H=historico&&dataTs!=null?(root.GLRCustoHist||(typeof require!=='undefined'?require('./custo-historico.js'):null)):null;
  const qtd=i=>Math.max(1,parseInt(i.qtd)||1);
@@ -30,7 +44,9 @@
   if(ks.some(k=>Array.isArray(historico[k])))for(const k of ks){const h=H.valorNaData(historico,k,dataTs);if(h!==undefined){hv=h;break;}
    if(k===varKey&&(value(catalogo[k])||produtos.some(p=>String(p.clienteId)===String(clienteId)&&value(p.custosVariacao?.[k]))))break;}}
  if(hv!==undefined)unit=value(hv);
- else if(clienteId){const daEmpresa=produtos.filter(p=>String(p.clienteId)===String(clienteId)&&(!(porConta||p.porConta)||(p.anuncios||[]).some(a=>a.mkt===mkt&&String(a.conta)===String(contaId))));const associados=daEmpresa.filter(p=>(p.anuncios||[]).some(a=>(String(a.id)===id||(mkt==='magalu'&&nome&&String(a.id)===nome))&&a.mkt===mkt&&String(a.conta)===String(contaId)));const candidatos=associados.length?associados:sku?daEmpresa.filter(p=>String(p.sku||'').trim().toUpperCase()===sku):[];
+ else if(clienteId){const idx=indexar(produtos),doAnuncio=x=>idx.anuncio.get(chaveAnuncio(clienteId,mkt,contaId,x))||[];
+ const associados=mkt==='magalu'&&nome&&nome!==id?[...doAnuncio(id),...doAnuncio(nome)]:doAnuncio(id);
+ const candidatos=associados.length?associados:sku?(idx.sku.get(JSON.stringify([String(clienteId),sku]))||[]).filter(p=>!(porConta||p.porConta)||(p.anuncios||[]).some(a=>a.mkt===mkt&&String(a.conta)===String(contaId))):[];
  // Variação sem custo no cadastro, mas com custo lançado no catálogo (portal do cliente): vale o da variação, não o do produto
  const varCat=varKey?(value(catalogo[varKey])||(prefixo?value(catalogo[prefixo+encodeURIComponent(base)+'#'+variante]):0)):0;
  const custoDe=p=>{const cv=varKey?value(p.custosVariacao?.[varKey]):0;return cv?value(cv+Number(p.custoExtra||0)):varCat||value(Number(p.custo||0)+Number(p.custoExtra||0));};
