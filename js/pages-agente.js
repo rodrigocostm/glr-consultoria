@@ -936,7 +936,13 @@
         } catch (e) {}
         if (sugestoes.length) await carregarTudo();
       } catch (e) {
-        state.chatMessages.push({ role: 'assistant', content: '⚠️ Erro ao falar com o agente: ' + (e.message || e) });
+        // "Failed to fetch" = o pedido nem chegou ao servidor (conexão, VPN,
+        // bloqueador do navegador). Não é erro do agente: diz isso em português.
+        const semConexao = e instanceof TypeError && /fetch|network|load failed/i.test(String(e.message || ''));
+        const msg = semConexao
+          ? 'Não consegui me conectar ao servidor do sistema (o pedido não chegou). Confira a internet, desligue VPN ou bloqueador de anúncios para este site e tente de novo. Se continuar, teste em outro navegador.'
+          : 'Erro ao falar com o agente: ' + (e.message || e);
+        state.chatMessages.push({ role: 'assistant', content: '⚠️ ' + msg });
       } finally {
         state.chatEnviando = false;
         renderChatDrawer(true);
