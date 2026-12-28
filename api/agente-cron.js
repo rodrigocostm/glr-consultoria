@@ -1230,8 +1230,9 @@ async function contratoDaConta(contaId) {
   for (const [cid, arr] of Object.entries(vinc)) if ((arr || []).some(c => [c.external_id, c.param_to_use?.shopId, c.param_to_use?.meliUserId].filter(Boolean).map(String).includes(String(contaId)))) { cli = cid; break; }
   const c = (cli && ctr[cli]) || {};
   const perfil = PERFIS[c.perfil] ? c.perfil : 'equilibrio';
-  // nível de cada ação: o do contrato quando "fixo"; senão o que o resultado medido decidiu (avaliarAutonomia)
-  const nivel = k => (!c.fixo && aut?.[cli]?.[k]?.nivel) || (c.autonomia?.[k] === 'sugerir' ? 'sugerir' : 'executar');
+  // nível de cada ação: o do contrato quando "fixo" (ou quando só essa ação foi travada à mão em "travar");
+  // senão o que o resultado medido decidiu (avaliarAutonomia)
+  const nivel = k => (!(c.fixo || c.travar?.[k]) && aut?.[cli]?.[k]?.nivel) || (c.autonomia?.[k] === 'sugerir' ? 'sugerir' : 'executar');
   // teto de ADS do cliente (Plano de ação → meta): TACOS acima dele trava qualquer aceleração, sem a folga de 10% da meta da conta
   const tetoTacos = (cli && parseFloat(tetos[cli])) || null;
   return { cliente: cli, perfil, P: PERFIS[perfil], ajusteContratual: contratoLido && c.autonomia?.ajuste !== 'sugerir', ajuste: nivel('ajuste'), pausar: nivel('pausar'), desfazer: nivel('desfazer'), tetoTacos }; // promoção: sempre aprovação manual (não tem nível)
@@ -1458,8 +1459,9 @@ async function avaliarAutonomia() {
     const sb = ult.filter(x => x.sombra), sombra = sb.length ? { n: sb.length, certo: sb.filter(x => x.v === 'melhorou').length, custo: Math.round(sb.reduce((s2, x) => s2 + (x.custo || 0), 0)) } : null;
     const ctr = (contratos || {})[cli] || {}, base = ctr.autonomia?.[k] === 'sugerir' ? 'sugerir' : 'executar';
     const prev = antes?.[cli]?.[k];
-    let nivel = ctr.fixo ? base : (prev?.nivel || base), motivo = prev?.motivo || null, mudouEm = prev?.mudou_em || null;
-    if (!ctr.fixo) {
+    const travado = !!(ctr.fixo || ctr.travar?.[k]); // "travar": { ajuste: true } fixa só essa ação no nível do contrato
+    let nivel = travado ? base : (prev?.nivel || base), motivo = prev?.motivo || null, mudouEm = prev?.mudou_em || null;
+    if (!travado) {
       if (nivel === 'executar' && n >= 10 && pio / n >= 0.5) { nivel = 'sugerir'; motivo = `${pio} de ${n} casos medidos pioraram`; mudouEm = new Date().toISOString(); mudancas.push({ cli, k, nivel, motivo }); }
       else if (nivel === 'sugerir' && n >= 30 && mel / n >= 0.7 && pio / n <= 0.15) { nivel = 'executar'; motivo = `${mel} de ${n} casos medidos melhoraram`; mudouEm = new Date().toISOString(); mudancas.push({ cli, k, nivel, motivo }); }
     }

@@ -206,13 +206,13 @@ Router.register('plano-acao', (params, el) => {
     ['equilibrio', 'Equilíbrio', 'o comportamento padrão: contém acima da meta, acelera com ACOS 30% abaixo dela; freio com queda de 25%'],
     ['lucrar', 'Lucrar', 'protege a margem: acelera só com ACOS 40% abaixo da meta; freio só com queda de 35%']];
   const AUTON = [['ajuste', 'Ajustar ROAS e orçamento (ADS Shopee)'], ['pausar', 'Pausar campanha (ADS Shopee)'], ['desfazer', 'Desfazer sozinho um aperto que derrubou a venda']];
-  const contratoDe = cid => { const c = lerJSON('glr_contratos', {})[cid] || {}; return { perfil: c.perfil || 'equilibrio', fixo: !!c.fixo, autonomia: { ajuste: 'executar', pausar: 'executar', desfazer: 'executar', ...(c.autonomia || {}) }, em: c.em }; };
+  const contratoDe = cid => { const c = lerJSON('glr_contratos', {})[cid] || {}; return { perfil: c.perfil || 'equilibrio', fixo: !!c.fixo, travar: c.travar || {}, autonomia: { ajuste: 'executar', pausar: 'executar', desfazer: 'executar', ...(c.autonomia || {}) }, em: c.em }; };
   // nível que o resultado medido decidiu (servidor grava glr_autonomia_auto; a sincronização traz)
   const autoDe = cid => lerJSON('glr_autonomia_auto', {})[cid] || {};
-  const efetivo = (c, a, k) => (!c.fixo && a[k]?.nivel) || c.autonomia[k];
+  const efetivo = (c, a, k) => (!(c.fixo || c.travar[k]) && a[k]?.nivel) || c.autonomia[k];
   function resumoContrato(cid) {
     const c = contratoDe(cid), a = autoDe(cid);
-    return `${PERFIS.find(x => x[0] === c.perfil)[1]} · ${AUTON.filter(([k]) => efetivo(c, a, k) === 'executar').length} de ${AUTON.length} ações no automático${AUTON.some(([k]) => !c.fixo && a[k]?.nivel && a[k].nivel !== c.autonomia[k]) ? ' · ajustado pelo resultado' : ''}`;
+    return `${PERFIS.find(x => x[0] === c.perfil)[1]} · ${AUTON.filter(([k]) => efetivo(c, a, k) === 'executar').length} de ${AUTON.length} ações no automático${AUTON.some(([k]) => !(c.fixo || c.travar[k]) && a[k]?.nivel && a[k].nivel !== c.autonomia[k]) ? ' · ajustado pelo resultado' : ''}`;
   }
   function renderContrato(p) {
     const cid = String(p.cliente.id), c = contratoDe(cid), a = autoDe(cid), r = p.resultados || {};
@@ -221,8 +221,8 @@ Router.register('plano-acao', (params, el) => {
         <div><div class="pl-ctr-t">Perfil do cliente</div>
           ${PERFIS.map(([k, t, d]) => `<label class="pl-ctr-op"><input type="radio" name="pl-perfil" value="${k}" ${c.perfil === k ? 'checked' : ''}><span><b>${t}</b><small>${d}</small></span></label>`).join('')}</div>
         <div><div class="pl-ctr-t">O que o agente faz sozinho</div>
-          ${AUTON.map(([k, t]) => { const x = a[k], mudou = !c.fixo && x?.nivel && x.nivel !== c.autonomia[k];
-            return `<div class="pl-ctr-a"><span>${t}${x?.n ? `<small class="pl-ctr-res">${x.n} medido(s): <b style="color:var(--green)">${x.melhorou} certo(s)</b> · <b style="color:var(--red)">${x.piorou} errado(s)</b></small>` : '<small class="pl-ctr-res">ainda sem casos medidos</small>'}${x?.sombra ? `<small class="pl-ctr-res" title="Sugestões que não foram aplicadas, medidas 7 dias depois">modo sombra: ${x.sombra.certo} de ${x.sombra.n} sugestões não aplicadas estavam certas${x.sombra.custo ? ` · não aplicar custou ~R$ ${Number(x.sombra.custo).toLocaleString('pt-BR')}` : ''}</small>` : ''}${mudou ? `<small class="pl-ctr-mud">agora em <b>${x.nivel === 'executar' ? 'Executar' : 'Só sugerir'}</b> pelo resultado (${h(x.motivo || '')})</small>` : ''}</span><select id="pl-aut-${k}" class="form-control"><option value="executar" ${c.autonomia[k] === 'executar' ? 'selected' : ''}>Executar</option><option value="sugerir" ${c.autonomia[k] === 'sugerir' ? 'selected' : ''}>Só sugerir</option></select></div>`; }).join('')}
+          ${AUTON.map(([k, t]) => { const x = a[k], mudou = !(c.fixo || c.travar[k]) && x?.nivel && x.nivel !== c.autonomia[k];
+            return `<div class="pl-ctr-a"><span>${t}${x?.n ? `<small class="pl-ctr-res">${x.n} medido(s): <b style="color:var(--green)">${x.melhorou} certo(s)</b> · <b style="color:var(--red)">${x.piorou} errado(s)</b></small>` : '<small class="pl-ctr-res">ainda sem casos medidos</small>'}${c.travar[k] && !c.fixo ? '<small class="pl-ctr-mud">travado à mão: não muda sozinho pelo resultado</small>' : ''}${x?.sombra ? `<small class="pl-ctr-res" title="Sugestões que não foram aplicadas, medidas 7 dias depois">modo sombra: ${x.sombra.certo} de ${x.sombra.n} sugestões não aplicadas estavam certas${x.sombra.custo ? ` · não aplicar custou ~R$ ${Number(x.sombra.custo).toLocaleString('pt-BR')}` : ''}</small>` : ''}${mudou ? `<small class="pl-ctr-mud">agora em <b>${x.nivel === 'executar' ? 'Executar' : 'Só sugerir'}</b> pelo resultado (${h(x.motivo || '')})</small>` : ''}</span><select id="pl-aut-${k}" class="form-control"><option value="executar" ${c.autonomia[k] === 'executar' ? 'selected' : ''}>Executar</option><option value="sugerir" ${c.autonomia[k] === 'sugerir' ? 'selected' : ''}>Só sugerir</option></select></div>`; }).join('')}
           <label class="pl-ctr-fixo"><input type="checkbox" id="pl-aut-fixo" ${c.fixo ? 'checked' : ''}> Fixo — não mudar o nível sozinho pelo resultado</label>
           <div class="pl-sub pl-ctr-reg">Promoção nunca é automática: o agente prepara (com custo e lucro por venda) e espera a sua aprovação na Caixa de decisões.</div>
           <div class="ajuda pl-sub">Contam as ações aplicadas e, no modo sombra, as sugestões não aplicadas (medidas 7 dias depois: o agente estava certo?). Sem "Fixo", o nível sobe ou desce sozinho: rebaixa para "Só sugerir" se metade ou mais de 10+ casos medidos piorou; promove para "Executar" com 30+ casos, 70% melhorando e até 15% piorando. "Só sugerir" manda a ação para a Caixa de decisões. Os limites de cada conta continuam valendo.</div>
@@ -503,7 +503,7 @@ Router.register('plano-acao', (params, el) => {
     const perfil = document.querySelector('input[name="pl-perfil"]:checked')?.value || 'equilibrio';
     const autonomia = Object.fromEntries(AUTON.map(([k]) => [k, document.getElementById(`pl-aut-${k}`)?.value === 'sugerir' ? 'sugerir' : 'executar']));
     const fixo = !!document.getElementById('pl-aut-fixo')?.checked;
-    const todos = lerJSON('glr_contratos', {}); todos[cid] = { perfil, autonomia, fixo, em: Date.now() };
+    const todos = lerJSON('glr_contratos', {}); todos[cid] = { ...(todos[cid] || {}), perfil, autonomia, fixo, em: Date.now() }; // mantém "travar" (trava manual de uma ação)
     localStorage.setItem('glr_contratos', JSON.stringify(todos)); // sincroniza (supabase-init) — o agente lê no servidor
     st.ctrSalvo = cid; render();
   };
