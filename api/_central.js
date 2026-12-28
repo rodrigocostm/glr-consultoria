@@ -40,7 +40,7 @@ function clienteDaTarefa(t, clientes) {
 // Modo do agente de Ads Shopee do cliente: o contrato fixo vale; senão o nível
 // que a autonomia automática decidiu; sem nada, executa (o mesmo de contratoDaConta).
 function modoAdsShopee(contrato, autoCli) {
-  const nivel = k => (!contrato?.fixo && autoCli?.[k]?.nivel) || (contrato?.autonomia?.[k] === 'sugerir' ? 'sugerir' : 'executar');
+  const nivel = k => (!(contrato?.fixo || contrato?.travar?.[k]) && autoCli?.[k]?.nivel) || (contrato?.autonomia?.[k] === 'sugerir' ? 'sugerir' : 'executar');
   const ks = ['ajuste', 'pausar', 'desfazer'].map(nivel);
   return { modo: ks.every(x => x === 'sugerir') ? 'avisa' : ks.every(x => x === 'executar') ? 'executa' : 'misto', fixo: !!contrato?.fixo };
 }
