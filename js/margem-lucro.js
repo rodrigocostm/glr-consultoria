@@ -57,12 +57,13 @@ function criarApuracaoGLR(ambiente = {}) {
       .map(i => ({ item_id: i.itemId || i.shopeeItemId || i.item_id || '', variacao_id: i.variacaoId || i.variacao_id || '', nome: i.nome, qtd: i.qtd, sku: i.sku || '' }));
     // Regra antiga (catálogo pelo nome, chave do portal, nome parecido): vale quando o resolvedor não acha
     // nada. Desligá-la em 17/12/2026 deixou vendas com custo lançado como "sem custo" (Zion e outros).
-    const custoLegado = BaseDados?.custoProdutosPedido
+    const calcularLegado = () => BaseDados?.custoProdutosPedido
       ? BaseDados.custoProdutosPedido(p.plataforma === 'Mercado Livre' ? 'ml' : 'outro', itensCusto, custoPedido, catalogoCusto, p.id, p.dataTs)
       : (custoPedido || custoCatalogo) * (parseInt(p.qtd) || 1);
     const mkt = ({'Mercado Livre':'ml','Shopee':'shopee','Amazon':'amazon','TikTok Shop':'tiktok','Magalu':'magalu','Shein':'shein'})[p.plataforma] || p.plataforma;
     const clienteId = contexto?.clienteId || (typeof GLR !== 'undefined' ? GLR.ctx?.clienteDaConta?.(mkt,String(p.contaId)) : null);
     const resolvido = GLRProductCost?.resolve({itens:itensCusto,catalogo:catalogoCusto,produtos:contexto?.produtos||[],porConta:!!contexto?.cfgProdutos?.[clienteId]?.porConta,clienteId,mkt,contaId:p.contaId,manual:custoPedido,dataTs:p.dataTs,historico:BaseDados?.historicoCusto?.()});
+    const custoLegado = resolvido?.total>0 ? 0 : calcularLegado(); // só quando o resolvedor não achou nada
     const custo = resolvido?.total>0 ? resolvido.total : custoLegado;
     const custoCompleto = resolvido ? resolvido.completo || (resolvido.total===0 && custoLegado>0) : custo>0;
     const outros = parseFloat(c.outros) || 0;

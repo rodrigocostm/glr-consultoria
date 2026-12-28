@@ -1543,13 +1543,13 @@ Router.register('vendas', async (params, el) => {
     });
 
     // ── Top 15 produtos ── o custo vem do cadastro (tela Produtos), só exibido aqui
-    const prodMap = {};
+    const prodMap = {}, agora = Date.now();
     for (const p of lista) {
       const key = produtoKey(p);
       if (!prodMap[key]) prodMap[key] = {
         nome: p.produto, imagem: p.imagem,
         sku: p.itens?.[0]?.sku || '', key,
-        fat:0, liq:0, lucro:0, custo:0, qtd:0, n:0, ids:[]
+        fat:0, liq:0, lucro:0, custo:0, qtd:0, n:0, ids:[], dias:{ 30:0, 60:0, 90:0, 120:0 }
       };
       const l = calcLucro(p);
       prodMap[key].fat   += l.receita;
@@ -1559,6 +1559,8 @@ Router.register('vendas', async (params, el) => {
       prodMap[key].qtd   += p.qtd;
       prodMap[key].n     += 1;
       prodMap[key].ids.push(p.id);
+      const idade = Math.floor((agora - p.dataTs) / 86400000);
+      for (const d of [30, 60, 90, 120]) if (idade <= d) prodMap[key].dias[d]++;
     }
     const top15 = Object.values(prodMap).sort((a,b)=>b.fat-a.fat).slice(0,15);
 
@@ -1702,10 +1704,10 @@ Router.register('vendas', async (params, el) => {
                 <td style="padding:10px 12px;text-align:right;">
                   <span style="background:rgba(99,102,241,0.15);color:var(--accent-light);padding:2px 7px;border-radius:10px;font-size:var(--fs-1);">${pct(represent)}</span>
                 </td>
-                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);border-left:1px solid var(--border);">${(() => pedidos.filter(ped => p.ids.includes(ped.id) && Math.floor((new Date() - new Date(ped.dataTs)) / (1000*60*60*24)) <= 30).length)()}</td>
-                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${(() => pedidos.filter(ped => p.ids.includes(ped.id) && Math.floor((new Date() - new Date(ped.dataTs)) / (1000*60*60*24)) <= 60).length)()}</td>
-                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${(() => pedidos.filter(ped => p.ids.includes(ped.id) && Math.floor((new Date() - new Date(ped.dataTs)) / (1000*60*60*24)) <= 90).length)()}</td>
-                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${(() => pedidos.filter(ped => p.ids.includes(ped.id) && Math.floor((new Date() - new Date(ped.dataTs)) / (1000*60*60*24)) <= 120).length)()}</td>
+                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);border-left:1px solid var(--border);">${p.dias[30]}</td>
+                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${p.dias[60]}</td>
+                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${p.dias[90]}</td>
+                <td style="padding:10px 12px;text-align:right;color:var(--text-secondary);">${p.dias[120]}</td>
                 <td style="padding:var(--space-2) var(--space-3);text-align:right;border-left:1px solid var(--border);">
                   ${custoUnit > 0 ? linkCusto({ id: p.ids[0] }, R$(custoUnit), 'color:var(--text-secondary);text-decoration:underline dotted;text-underline-offset:3px;')
                     : linkCusto({ id: p.ids[0] }, 'cadastrar', 'font-size:var(--fs-1);color:var(--yellow);text-decoration:none;')}
@@ -2001,6 +2003,11 @@ Router.register('vendas', async (params, el) => {
     el.querySelectorAll('button[data-st]').forEach(b => b.addEventListener('click', () => { filtroStatus = b.dataset.st; renderPedidos(); }));
   }
 
+  // Desenhar milhares de pedidos de uma vez travava o navegador: saem os primeiros LINHAS_LISTA e o resto
+  // de cada dia abre no botão. O resumo do dia sempre soma todos os pedidos.
+  const LINHAS_LISTA = 200;
+  let _diasAbertos = new Set();
+  window._vdAbrirDia = dia => { _diasAbertos.add(dia); renderPedidos(); };
   function renderPedidos() {
     if (!vigente() || !custosDisponiveis()) return;
     renderKPIs();
@@ -2031,7 +2038,11 @@ Router.register('vendas', async (params, el) => {
     const grupos = {};
     for (const p of lista) { const k=p.data||'—'; if(!grupos[k])grupos[k]=[]; grupos[k].push(p); }
 
+    let restantes = LINHAS_LISTA;
     cont.innerHTML = Object.entries(grupos).map(([data,peds]) => {
+      const visiveis = buscaPedido || _diasAbertos.has(data) ? peds : peds.slice(0, restantes);
+      restantes -= Math.min(restantes, visiveis.length);
+      const ocultos = peds.length - visiveis.length;
       const validos = peds.filter(p => !isCanceladoVendas(p));
       const t = calcTotais(validos, true); // total do dia: só pedidos válidos
       return `
@@ -2047,7 +2058,8 @@ Router.register('vendas', async (params, el) => {
           ${['ITEM','QTD','TOTAL','LÍQ. MP','CUSTO PROD.','IMPOSTO','OUTROS',portal ? 'LUCRO' : 'LUCRO APÓS GLR',portal ? 'MARGEM' : 'MARGEM PÓS GLR'].map((h,i)=>
             `<div style="font-size:var(--fs-1);color:var(--text-muted);font-weight:600;text-align:${i<=1?'left':'right'};white-space:${!portal && i>=7 ? "normal" : "nowrap"};">${h}</div>`).join('')}
         </div>
-        ${peds.map(p => renderRow(p)).join('')}
+        ${visiveis.map(p => renderRow(p)).join('')}
+        ${ocultos ? `<div style="padding:10px 16px;text-align:center;"><button type="button" class="btn btn-sm btn-secondary" onclick="window._vdAbrirDia('${data}')">Mostrar ${visiveis.length ? `mais ${ocultos}` : `os ${ocultos}`} pedidos de ${data}</button></div>` : ''}
       </div>`;
     }).join('');
 
@@ -2534,7 +2546,30 @@ Router.register('vendas', async (params, el) => {
   const BASE_TTL_MS = 10 * 60 * 1000;
   const _baseCache = window._vdBaseCache = window._vdBaseCache || new Map(); // mkt:conta|de|até → { em, pedidos }
   const _baseEmVoo = new Map(); // mesma chave → Promise (duas buscas seguidas reaproveitam a mesma leitura)
-  async function _lerContaDaBase(mkt, idBase, externalId, ini, fim) {
+  // Conta com muitos pedidos no período é lida em trechos de dias ao mesmo tempo (cada trecho com até
+  // ~900 pedidos, pelo resumo diário da base). Antes eram páginas em fila, e cada uma relia as anteriores.
+  function _trechosDaConta(info, ini, fim) {
+    const cortes = [ini];
+    let soma = 0;
+    for (let t = Date.parse(ini); t < Date.parse(fim); t += 86400000) {
+      const v = info?.dias?.[new Date(t - 3 * 3600000).toISOString().slice(0, 10)] || {};
+      const n = (parseFloat(v.pedidos) || 0) + (parseFloat(v.cancelados) || 0) + (parseFloat(v.devolvidos) || 0);
+      if (soma && soma + n > 900) { cortes.push(new Date(t).toISOString()); soma = 0; }
+      soma += n;
+    }
+    return cortes.map((de, i) => [de, cortes[i + 1] || fim]);
+  }
+  let _lendoBase = 0; const _filaBase = [];
+  async function _comVaga(fn) { // no máximo 6 leituras no banco ao mesmo tempo, somando todas as contas
+    if (_lendoBase >= 6) await new Promise(r => _filaBase.push(r)); else _lendoBase++;
+    try { return await fn(); }
+    finally { const prox = _filaBase.shift(); if (prox) prox(); else _lendoBase--; }
+  }
+  async function _lerContaDaBase(mkt, idBase, externalId, ini, fim, info) {
+    const partes = await Promise.all(_trechosDaConta(info, ini, fim).map(([de, ate]) => _comVaga(() => _lerTrechoDaBase(mkt, idBase, externalId, de, ate))));
+    return partes.flat();
+  }
+  async function _lerTrechoDaBase(mkt, idBase, externalId, ini, fim) {
     const lista = [];
     for (let off = 0; off < 200000; off += 1000) {
       if (!vigente()) throw new Error('Escopo de Vendas alterado');
@@ -2580,7 +2615,7 @@ Router.register('vendas', async (params, el) => {
         try {
           let voo = !forcar && _baseEmVoo.get(k);
           if (!voo) {
-            voo = _lerContaDaBase(mkt, idBase, c.external_id, ini, fim)
+            voo = _lerContaDaBase(mkt, idBase, c.external_id, ini, fim, infoDe(c))
               .then(lista => { _baseCache.set(k, { em: Date.now(), pedidos: lista }); return lista; })
               .finally(() => { if (_baseEmVoo.get(k) === voo) _baseEmVoo.delete(k); });
             _baseEmVoo.set(k, voo);
@@ -3466,6 +3501,7 @@ Router.register('vendas', async (params, el) => {
   });
   document.getElementById('sel-periodo').addEventListener('change', e => {
     filtroPeriodo=e.target.value;
+    _diasAbertos = new Set();
     cancelarBuscaPedido();
     document.getElementById('custom-range').style.display=filtroPeriodo==='custom'?'flex':'none';
     // Presets têm data pronta na hora — busca já dispara, sem precisar clicar em "Atualizar".
@@ -3474,7 +3510,7 @@ Router.register('vendas', async (params, el) => {
   });
   document.getElementById('sel-plat').addEventListener('change', e => { filtroPlat=e.target.value; cancelarBuscaPedido(); renderLista(); });
   // Portal (sem botão Atualizar): mudar as datas já carrega
-  const _datasMudaram = () => { cancelarBuscaPedido(); if (window._portalConfig && customFrom && customTo && customFrom <= customTo) buscarPedidos({ soBase: true }); };
+  const _datasMudaram = () => { _diasAbertos = new Set(); cancelarBuscaPedido(); if (window._portalConfig && customFrom && customTo && customFrom <= customTo) buscarPedidos({ soBase: true }); };
   document.getElementById('inp-date-from').addEventListener('change', e => { customFrom=e.target.value; _datasMudaram(); });
   document.getElementById('inp-date-to').addEventListener('change',   e => { customTo=e.target.value; _datasMudaram(); });
   document.getElementById('btn-buscar').addEventListener('click', () => buscarPedidos({ forcar: true })); // Atualizar = relê a base de verdade

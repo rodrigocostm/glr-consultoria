@@ -87,8 +87,14 @@ function _portalCustos() {
 }
 
 // Catálogo de custo por produto (lançado na página Vendas) — vale para todos os pedidos do mesmo produto
+// Chamada para cada pedido: só decodifica de novo quando o catálogo muda (e mantém os índices de BaseDados)
+let _portalCatRaw = null, _portalCat = {};
 function _portalCatalogoCusto() {
-  try { return JSON.parse(localStorage.getItem('glr_vendas_custo_catalogo')||'{}'); } catch(e) { return {}; }
+  try {
+    const raw = localStorage.getItem('glr_vendas_custo_catalogo') || '{}';
+    if (raw !== _portalCatRaw) { _portalCat = JSON.parse(raw); _portalCatRaw = raw; }
+    return _portalCat;
+  } catch(e) { return {}; }
 }
 // Custo dos produtos do pedido = custo unitário (lançado no pedido ou do catálogo) × quantidade, item a item
 function _portalCustoProdutos(p, custoManual) {
