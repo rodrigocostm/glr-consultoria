@@ -12,7 +12,7 @@
 //     api/chat-central.js), pelos mesmos fluxos conferidos da tela de
 //     Promoções: ML com js/promocoes-ml-aplicar.js (relê o anúncio depois)
 //     e Shopee com api/_shopee-discount-create.js (relê a campanha).
-// Margem: piso de 8% depois do desconto quando há custo cadastrado
+// Margem: piso = margem mínima das Regras do cliente (8% se o cliente não tem regras) depois do desconto quando há custo cadastrado
 // (mesma regra da Zion para preço e promoção). Sem custo, avisa e deixa a
 // decisão com quem confirma. Cada execução vai para glr_agente_log.
 // Planos em glr_sync_estado (marketplace 'sistema', recurso 'tim_exec',
@@ -22,6 +22,7 @@ const PromoML = require('../js/promocoes-ml-aplicar');
 const shopeeDesc = require('./_shopee-discount-create');
 const Prazo = require('./_prazo-despacho');
 const estoqueMargem = require('./_estoque-margem');
+const margemPolitica = require('./_margem-politica');
 
 const PISO_MARGEM = 8;
 const VALIDADE_MS = 30 * 60e3;
@@ -41,7 +42,7 @@ const dataBRT = seg => new Date(seg * 1000 - 3 * 3600e3).toISOString().slice(0, 
 
 const TOOLS = [
   { name: 'promocoes_disponiveis', description: 'LÊ (ao vivo) um anúncio de uma loja do cliente e as promoções que dá para aplicar nele: no Mercado Livre, campanhas candidatas com faixa de preço aceita, mais o Desconto próprio (PRICE_DISCOUNT); na Shopee, preço cheio de cada variação e os descontos da loja em andamento ou programados. Traz a margem atual quando há custo. Use antes de preparar_promocao. Para achar o item_id pelo nome, use estoque_margem ou produtos.', input_schema: { type: 'object', properties: { conta_id: { type: 'string', description: 'conta da loja (meliUserId ou shopId) da carteira' }, item_id: { type: 'string', description: 'MLB… no ML; número do item na Shopee' } }, required: ['conta_id', 'item_id'] } },
-  { name: 'preparar_promocao', description: 'PREPARA uma promoção para executar (nada muda agora). O servidor relê o anúncio, confere a faixa de preço e a margem (piso de 8% depois do desconto quando há custo) e guarda o plano. A pessoa vê um cartão "Confirmar e executar" abaixo da sua resposta: só esse clique aplica no marketplace. Use quando pedirem para aplicar/colocar/fazer promoção ou desconto. Mercado Livre: promotion_type (e promotion_id quando não for PRICE_DISCOUNT) + preco OU desconto_pct (cupom, Pix e preço fixo não pedem preço). Shopee: desconto_pct (aplica em todas as variações) ou preco (anúncio sem variação) + discount_id de um desconto existente OU nova_campanha. Até 10 por resposta. Depois diga o que foi preparado e que falta confirmar no cartão; nunca diga que já aplicou.', input_schema: { type: 'object', properties: {
+  { name: 'preparar_promocao', description: 'PREPARA uma promoção para executar (nada muda agora). O servidor relê o anúncio, confere a faixa de preço e a margem (piso = margem mínima das Regras do cliente, 8% sem regras, depois do desconto quando há custo) e guarda o plano. A pessoa vê um cartão "Confirmar e executar" abaixo da sua resposta: só esse clique aplica no marketplace. Use quando pedirem para aplicar/colocar/fazer promoção ou desconto. Mercado Livre: promotion_type (e promotion_id quando não for PRICE_DISCOUNT) + preco OU desconto_pct (cupom, Pix e preço fixo não pedem preço). Shopee: desconto_pct (aplica em todas as variações) ou preco (anúncio sem variação) + discount_id de um desconto existente OU nova_campanha. Até 10 por resposta. Depois diga o que foi preparado e que falta confirmar no cartão; nunca diga que já aplicou.', input_schema: { type: 'object', properties: {
     conta_id: { type: 'string' }, item_id: { type: 'string' },
     promotion_type: { type: 'string', description: 'ML: tipo da promoção (ex.: PRICE_DISCOUNT, DEAL, LIGHTNING, SMART, BANK)' },
     promotion_id: { type: 'string', description: 'ML: id da campanha candidata' },
@@ -94,8 +95,15 @@ function margemApos(sinal, precoAtual, novo, partePix = 0) {
   const lucro = sinal.margem / 100 * base - Math.max(0, base - novo) - partePix;
   return r1(lucro / novo * 100);
 }
-function checarMargem(m) {
-  if (m != null && m < PISO_MARGEM) throw new Error(`Margem estimada depois do desconto: ${String(m).replace('.', ',')}%, abaixo do piso de ${PISO_MARGEM}%. Nada foi preparado. Proponha um desconto menor.`);
+// Piso da loja: margem mínima das Regras do cliente; sem regras, PISO_MARGEM
+async function pisoDe(S, loja, cliente) {
+  if (!cliente?.id || typeof S.sbSelect !== 'function') return PISO_MARGEM;
+  const rows = await S.sbSelect('glr_cliente_politica', `cliente_id=eq.${encodeURIComponent(cliente.id)}&ativo=eq.true&select=margem_minima_pct`).catch(() => []);
+  return margemPolitica.pisoDaPolitica(loja.marketplace, loja.conta_id, cliente.id, rows?.[0]?.margem_minima_pct) ?? PISO_MARGEM;
+}
+const pctTxt = v => String(v).replace('.', ',') + '%';
+function checarMargem(m, piso = PISO_MARGEM) {
+  if (m != null && m < piso) throw new Error(`Margem estimada depois do desconto: ${pctTxt(m)}, abaixo do piso de ${pctTxt(piso)}. Nada foi preparado. Proponha um desconto menor.`);
   return m == null ? 'Sem custo cadastrado: margem desconhecida. Confira antes de confirmar.' : null;
 }
 
@@ -131,13 +139,13 @@ async function descontosShopee(t, shopId) {
 
 // ── Ferramenta 1: ler ──
 async function promocoesDisponiveis(S, i) {
-  const { loja } = lojaDe(S, i.conta_id), t = S.tiops;
+  const { loja, cliente } = lojaDe(S, i.conta_id), t = S.tiops;
   if (loja.marketplace === 'ml') {
     const item_id = idItemML(i.item_id); if (!item_id) throw new Error('item_id do ML inválido (ex.: MLB1234567890).');
-    const [{ item, promos }, sinal] = await Promise.all([lerML(t, loja.conta_id, item_id), sinalDe(S, loja, item_id)]);
+    const [{ item, promos }, sinal, piso] = await Promise.all([lerML(t, loja.conta_id, item_id), sinalDe(S, loja, item_id), pisoDe(S, loja, cliente)]);
     const preco = Number(item.price);
     return { loja: loja.nome, marketplace: 'Mercado Livre', item: { id: item_id, titulo: limpa(item.title, 90), preco, estoque: item.available_quantity ?? null, status: item.status },
-      margem_atual_pct: sinal?.margem ?? null, custo_cadastrado: sinal?.custo > 0, piso_margem_pct: PISO_MARGEM,
+      margem_atual_pct: sinal?.margem ?? null, custo_cadastrado: sinal?.custo > 0, piso_margem_pct: piso,
       em_vigor: promos.filter(p => p.status === 'started').map(p => ({ tipo: p.type, nome: TIPOS_ML[p.type] || p.type, preco: Number(p.price) || null })),
       disponiveis: [{ promotion_type: 'PRICE_DISCOUNT', nome: 'Desconto próprio (13 dias)', faixa: { min: null, max: r2(preco - 0.01) } },
         ...promos.filter(p => p.status === 'candidate').map(p => {
@@ -148,10 +156,10 @@ async function promocoesDisponiveis(S, i) {
         })] };
   }
   const item_id = idNum(i.item_id); if (!item_id) throw new Error('item_id da Shopee inválido.');
-  const [prod, descontos, sinal] = await Promise.all([lerShopee(t, loja.conta_id, item_id), descontosShopee(t, loja.conta_id), sinalDe(S, loja, item_id)]);
+  const [prod, descontos, sinal, piso] = await Promise.all([lerShopee(t, loja.conta_id, item_id), descontosShopee(t, loja.conta_id), sinalDe(S, loja, item_id), pisoDe(S, loja, cliente)]);
   return { loja: loja.nome, marketplace: 'Shopee', item: { id: item_id, titulo: prod.nome, preco_cheio: prod.item.cheio / 100 || null, preco_atual: prod.item.atual / 100 || null,
     variacoes: prod.modelos.slice(0, 30).map(m => ({ nome: m.nome, preco_cheio: m.cheio / 100, preco_atual: m.atual / 100 })) },
-    margem_atual_pct: sinal?.margem ?? null, custo_cadastrado: sinal?.custo > 0, piso_margem_pct: PISO_MARGEM,
+    margem_atual_pct: sinal?.margem ?? null, custo_cadastrado: sinal?.custo > 0, piso_margem_pct: piso,
     descontos_da_loja: descontos.map(d => ({ ...d, inicio: dataBRT(d.inicio), fim: dataBRT(d.fim) })),
     regra: 'Para incluir num desconto existente use discount_id; para um novo, nova_campanha (começa em 1 h). desconto_pct vale para todas as variações.' };
 }
@@ -169,7 +177,7 @@ async function prepararPromocao(S, i) {
   let plano;
   if (loja.marketplace === 'ml') {
     const item_id = idItemML(i.item_id); if (!item_id) throw new Error('item_id do ML inválido.');
-    const [{ item, promos }, sinal] = await Promise.all([lerML(t, loja.conta_id, item_id), sinalDe(S, loja, item_id)]);
+    const [{ item, promos }, sinal, piso] = await Promise.all([lerML(t, loja.conta_id, item_id), sinalDe(S, loja, item_id), pisoDe(S, loja, cliente)]);
     if (item.status && item.status !== 'active') throw new Error('O anúncio não está ativo no Mercado Livre.');
     const tipo = String(i.promotion_type || 'PRICE_DISCOUNT').toUpperCase(), atual = Number(item.price);
     let promo, preco = null, partePix = 0;
@@ -191,14 +199,14 @@ async function prepararPromocao(S, i) {
       if (PromoML.ehRelampago(tipo) && PromoML.estoqueRelampago(promo, item.available_quantity) == null) throw new Error(`O anúncio tem ${item.available_quantity || 0} unidade(s), abaixo do mínimo da oferta relâmpago.`);
     }
     const efetivo = preco || (PromoML.ehCupom(tipo) && promo.fixed_percentage ? atual * (1 - Number(promo.fixed_percentage) / 100) : atual);
-    const margem = margemApos(sinal, atual, efetivo, partePix), aviso = checarMargem(margem);
+    const margem = margemApos(sinal, atual, efetivo, partePix), aviso = checarMargem(margem, piso);
     const nome = TIPOS_ML[tipo] || tipo;
     plano = { tipo: 'ml_promocao', titulo: `${nome} em ${limpa(item.title, 60)}`,
       linhas: [`Loja: ${loja.nome} (Mercado Livre)`, `Anúncio: ${item_id}`, preco ? `Preço: ${R(atual)} → ${R(preco)} (${r1((1 - preco / atual) * 100)}% off)` : partePix ? `Pix: a loja banca ${R(partePix)} por venda no Pix` : `Cupom de ${promo.fixed_percentage ?? '?'}% no carrinho`, margem != null ? `Margem estimada depois: ${String(margem).replace('.', ',')}%` : null].filter(Boolean),
       margem, aviso, exec: { meli: loja.conta_id, item_id, preco, estoque: item.available_quantity ?? null, promo: { id: promo.id, type: promo.type, ref_id: promo.ref_id, price: promo.price, stock: promo.stock, fixed_percentage: promo.fixed_percentage, meli_percentage: promo.meli_percentage, seller_percentage: promo.seller_percentage } } };
   } else {
     const item_id = idNum(i.item_id); if (!item_id) throw new Error('item_id da Shopee inválido.');
-    const [prod, sinal] = await Promise.all([lerShopee(t, loja.conta_id, item_id), sinalDe(S, loja, item_id)]);
+    const [prod, sinal, piso] = await Promise.all([lerShopee(t, loja.conta_id, item_id), sinalDe(S, loja, item_id), pisoDe(S, loja, cliente)]);
     let modelos;
     if (prod.modelos.length) {
       if (i.desconto_pct == null) throw new Error('Anúncio com variações: informe desconto_pct (vale para todas).');
@@ -211,7 +219,7 @@ async function prepararPromocao(S, i) {
     if (modelos.some(m => !m.preco_cheio_centavos || !(m.preco_centavos > 0) || m.preco_centavos >= m.preco_cheio_centavos)) throw new Error('O preço promocional precisa ficar abaixo do preço cheio em todas as variações.');
     const pior = modelos.reduce((a, m) => Math.max(a, 1 - m.preco_centavos / m.preco_cheio_centavos), 0);
     const atual = sinal?.preco || modelos[0].preco_cheio_centavos / 100;
-    const margem = margemApos(sinal, atual, atual * (1 - pior)), aviso = checarMargem(margem);
+    const margem = margemApos(sinal, atual, atual * (1 - pior)), aviso = checarMargem(margem, piso);
     const base = { shopId: loja.conta_id, item_id: Number(item_id), confirmado: true, limite: 0, ...(prod.modelos.length ? { modelos } : modelos[0]) };
     let campanha;
     if (i.discount_id) {

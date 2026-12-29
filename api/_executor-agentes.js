@@ -12,6 +12,7 @@
 // ============================================================
 const PT = require('./_agente-preco-titulo');
 const { num } = require('./_executor-politica');
+const PN = require('./_produto-novo');
 
 const SENSIVEL = /reembols|estorn|devol|troca\b|trocar|defeit|quebr|avaria|falt(ou|ando)|reclam|procon|processo|advogad|jur[ií]dic|golpe|fraude|chargeback|cancel|n[aã]o chegou|n[aã]o recebi|atras|meu dinheiro|produto errado|veio errad/i;
 const r1 = v => Math.round(v * 10) / 10, r2 = v => Math.round(v * 100) / 100;
@@ -38,15 +39,27 @@ function preco({ mkt, conta, dia, itens, promos = {}, p }) {
 }
 
 // ── Promoções ──
-function promocao({ mkt, conta, dia, itens, promos = {}, p }) {
+// novosHoje: descontos de entrada já criados hoje nesta loja (até PN.NOVO.porLojaDia)
+function promocao({ mkt, conta, dia, itens, promos = {}, p, novosHoje = 0 }) {
   const min = num(p.margem_minima_pct), maxD = num(p.desconto_max_pct), out = [], ruins = [];
+  const vagasNovo = Math.max(0, PN.NOVO.porLojaDia - novosHoje), novos = [];
   for (const [id, x] of Object.entries(promos)) {
-    const s = itens?.[id] || {}, op = x.melhor;
+    const s = itens?.[id] || {}, op = x.melhor, novo = !!(x.novo && op?.novo);
     if (x.emPromo?.m != null && x.emPromo.m < min && (s.u30 || 0) > 0) ruins.push({ id, x, s });
     // sem custo não há margem para conferir; variação sem custo próprio (vt) também não
-    if (!op || !(s.c > 0) || op.m == null || op.m < min || op.desconto == null || op.desconto > maxD) continue;
+    const custo = s.c > 0 ? s.c : novo ? x.c : null;
+    if (!op || !(custo > 0) || op.m == null || op.m < min || op.desconto == null || op.desconto > maxD) continue;
     const propria = op.tipo === 'PRICE_DISCOUNT' || op.tipo === 'SHOPEE_DISCOUNT';
     if (mkt === 'shopee' && ((s.vt || 0) > 0 || !propria)) continue;
+    if (novo) {
+      if (mkt !== 'shopee' || op.m < min + PN.NOVO.folgaAds) continue;
+      const dias = x.criado > 0 ? Math.max(0, Math.floor((Date.now() - x.criado) / 864e5)) : null;
+      novos.push({ agente: 'promocao', tipo: 'desconto_entrada', marketplace: mkt, conta_id: conta, item_id: id, rotulo: nome(x), chave: `promo-novo:${conta}:${id}:${dia}`,
+        motivo: `Produto novo (${dias == null ? 'recém-publicado' : `${dias} dia${dias === 1 ? '' : 's'} no ar`}, ${x.u30 || 0} venda${x.u30 === 1 ? '' : 's'} em 30 dias). Desconto de entrada de ${pct(op.desconto)} por ${PN.NOVO.duracaoDias} dias: ${brl(x.p)} → ${brl(op.preco)}, margem estimada de ${pct(op.m)} pela tabela de taxas da Shopee, acima da mínima de ${pct(min)} + ${PN.NOVO.folgaAds} pontos para o Ads.`,
+        antes: { valor: x.p, margem: x.m ?? null }, depois: { valor: op.preco, margem: op.m, desconto: op.desconto },
+        payload: { k: 'promo_shopee', desconto: op.desconto, novo: true, dias: PN.NOVO.duracaoDias }, rollback: null, parado: false });
+      continue;
+    }
     out.push({ agente: 'promocao', tipo: propria ? 'desconto_proprio' : 'campanha_oficial', marketplace: mkt, conta_id: conta, item_id: id, rotulo: nome(x), chave: `promo:${conta}:${id}:${dia}`,
       motivo: `${x.parado ? 'O estoque está parado. ' : ''}${op.rot || op.tipo} a ${brl(op.preco)} (${pct(op.desconto)} de desconto) deixa margem de ${pct(op.m)}, acima da mínima de ${pct(min)}.`,
       antes: { valor: x.p, margem: s.m ?? null }, depois: { valor: op.preco, margem: op.m, desconto: op.desconto },
@@ -54,7 +67,9 @@ function promocao({ mkt, conta, dia, itens, promos = {}, p }) {
       rollback: null, parado: !!x.parado }); // o desfazer só existe depois que o canal devolve o número da promoção
   }
   out.sort((a, b) => b.parado - a.parado || b.depois.margem - a.depois.margem);
-  const acoes = out.slice(0, 5).map(({ parado, ...a }) => a);
+  // produtos novos: os de mais margem depois do desconto primeiro, até as vagas do dia
+  novos.sort((a, b) => b.depois.margem - a.depois.margem);
+  const acoes = [...out.slice(0, 5), ...novos.slice(0, vagasNovo)].map(({ parado, ...a }) => a);
   if (ruins.length) {
     ruins.sort((a, b) => (b.s.u30 * (min - b.x.emPromo.m) * b.x.emPromo.preco) - (a.s.u30 * (min - a.x.emPromo.m) * a.x.emPromo.preco));
     acoes.push({ agente: 'promocao', tipo: 'promocao_abaixo_da_margem', escalar: true, marketplace: mkt, conta_id: conta, item_id: null, rotulo: `${ruins.length} ${ruins.length === 1 ? 'promoção' : 'promoções'} abaixo da margem mínima`, chave: `promo-ruim:${conta}:${dia.slice(0, 7)}:${Math.ceil(Number(dia.slice(8)) / 7)}`,
@@ -62,6 +77,29 @@ function promocao({ mkt, conta, dia, itens, promos = {}, p }) {
       impacto: r2(ruins.reduce((t, r) => t + r.s.u30 * r.x.emPromo.preco * (min - r.x.emPromo.m) / 100, 0)), antes: { itens: ruins.slice(0, 20).map(r => r.id) }, depois: {} });
   }
   return acoes;
+}
+
+// ── Produto novo depois do desconto de entrada (14 dias) ──
+// entradas = descontos de entrada executados nesta loja; itens = mural de sinais (só lista quem vendeu)
+function novosSemVenda({ mkt, conta, itens, entradas = [], agora = Date.now() }) {
+  const out = [];
+  for (const a of entradas) {
+    const desde = Date.parse(a.executado_em || a.criado_em);
+    if (!(desde > 0) || agora - desde < PN.NOVO.duracaoDias * 864e5 || agora - desde > 30 * 864e5) continue;
+    if ((itens?.[a.item_id]?.u30 || 0) > 0) continue; // vendeu: 3+ sai da regra; 1-2 segue sem aviso
+    out.push({ agente: 'promocao', tipo: 'produto_novo_sem_venda', escalar: true, marketplace: mkt, conta_id: conta, item_id: a.item_id, rotulo: String(a.rotulo || a.item_id).slice(0, 90), chave: `novo-sem-venda:${conta}:${a.item_id}:${a.id}`,
+      motivo: `Terminou o desconto de entrada de ${PN.NOVO.duracaoDias} dias sem nenhuma venda em 30 dias. Vale rever foto, título e preço com uma pessoa.`, antes: {}, depois: {} });
+  }
+  return out;
+}
+// Sugestão de Ads de validação (nunca executa): cliente com Ads zerado e produtos novos com desconto
+function adsValidacao({ cliente, mkt, conta, dia, novos = [] }) {
+  if (!novos.length) return [];
+  const semana = `${dia.slice(0, 7)}:${Math.ceil(Number(dia.slice(8)) / 7)}`;
+  return [{ agente: 'promocao', tipo: 'ads_validacao', escalar: true, marketplace: mkt, conta_id: conta, item_id: null, rotulo: `Ads de validação para ${novos.length} produto${novos.length === 1 ? '' : 's'} novo${novos.length === 1 ? '' : 's'}`,
+    chave: `ads-validacao:${cliente}:${conta}:${semana}`,
+    motivo: `Este cliente está sem Ads e ${novos.length === 1 ? 'há 1 produto novo' : `há ${novos.length} produtos novos`} com desconto de entrada (${novos.slice(0, 3).map(x => String(x.rotulo || x.item_id).slice(0, 50)).join('; ')}${novos.length > 3 ? '…' : ''}). Uma campanha pequena de validação ajuda a ter as primeiras visitas. Ligar Ads é decisão de uma pessoa.`,
+    antes: { itens: novos.slice(0, 20).map(x => x.item_id) }, depois: {} }];
 }
 
 // ── Estoque: só a verba de ADS. Comprar continua com uma pessoa ──
@@ -195,4 +233,4 @@ function validarDescricao(novo, fonte, atual) {
   return t;
 }
 
-module.exports = { preco, promocao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };
+module.exports = { preco, promocao, novosSemVenda, adsValidacao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };

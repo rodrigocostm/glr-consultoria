@@ -15,6 +15,10 @@ const PT = require('./_agente-preco-titulo');
 const IA = require('./_executor-ia');
 const placar = require('./_executor-placar');
 const { contasAtivas } = require('./_central-rentabilidade');
+const EM = require('./_estoque-margem');
+const PR = require('./_promocoes');
+const MP = require('./_margem-politica');
+const PN = require('./_produto-novo');
 
 const DIA = 864e5, HORA = 36e5, enc = encodeURIComponent;
 // de = primeira hora do dia (Brasília); cada = horas entre leituras (24 = uma vez por dia)
@@ -34,7 +38,7 @@ function deveRodar(agente, agora, feito) {
 }
 // mesmo anúncio, mesmo assunto, há poucos dias: não propõe de novo (vale também para o que foi só simulado)
 function emEspera(a, passadas, agora) {
-  const dias = ESPERA[a.agente]; if (!dias || !a.item_id) return false;
+  const dias = a.tipo === 'desconto_entrada' ? PN.NOVO.esperaDias : ESPERA[a.agente]; if (!dias || !a.item_id) return false;
   const familia = t => /preco/.test(t) ? 'preco' : /desconto|campanha/.test(t) ? 'promo' : t;
   return passadas.some(x => x.agente === a.agente && String(x.item_id) === String(a.item_id) && familia(x.tipo) === familia(a.tipo) && x.status !== 'expirada'
     && (x.resultado?.confirmacao_pendente || agora - Date.parse(x.criado_em) < (x.status === 'erro' ? 1 : x.parecer === 'errado' ? 30 : dias) * DIA));
@@ -48,6 +52,29 @@ async function campanhasShopee(t, conta) {
     out.push({ id: String(c.campaign_id), nome: ci.ad_name, status: String(ci.campaign_status || '').toLowerCase(), orcamento: Number(ci.campaign_budget) || 0, roas: Number(c.auto_bidding_info?.roas_target) || 0, itens: ci.item_id_list || [] });
   }
   return out;
+}
+
+// Rodar agora: refaz a lista de promoções das lojas do cliente antes de avaliar, com o custo
+// salvo em Produtos agora (leitura ao vivo) e a margem mínima das Regras. A rodada diária faz
+// a lista às 06:00; sem isto, o clique avaliava a lista da manhã. Mural de sinais: só em memória.
+async function refazerPromocoes(c) {
+  const custos = await EM.lerCustosAoVivo(c.h.sbSelect).catch(() => null), falhas = [];
+  for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'sinais', 12))) {
+    if (c.acabou()) break;
+    const k = `${ct.mkt}:${ct.id}`, linha = c.estado.get(`${k}:sinais`);
+    const sinais = custos ? EM.completarCustos(linha.cursor, custos, ct.mkt, ct.id) : linha.cursor;
+    if (sinais !== linha.cursor) c.estado.set(`${k}:sinais`, { ...linha, cursor: sinais });
+    try {
+      const folga = Math.max(0, c.prazoMs() - 60000);
+      const anuncios = ct.mkt === 'shopee' ? await PN.anunciosDaLoja(c.h, ct.mkt, ct.id).catch(() => null) : null;
+      const cur = await PR.calcularPromocoes({ mcpCall: (_chave, acao, q) => c.h.t(acao, q), apiKey: null, prazo: Date.now() + Math.min(40000, folga) }, ct.mkt, ct.id, sinais,
+        { margemMin: MP.pisoDaPolitica(ct.mkt, ct.id, c.cli.id, c.p.margem_minima_pct), novos: anuncios ? { anuncios, descontoMax: c.p.desconto_max_pct } : null });
+      const iso = new Date(c.h.agora()).toISOString();
+      await c.h.sbUpsert('glr_sync_estado', [{ marketplace: ct.mkt, conta_id: ct.id, recurso: 'promocoes', ultima_tentativa: iso, ultimo_sucesso: iso, ultimo_erro: null, registros: cur.resumo.sugeridas, cursor: cur }], 'marketplace,conta_id,recurso');
+      c.estado.set(`${k}:promocoes`, { marketplace: ct.mkt, conta_id: ct.id, recurso: 'promocoes', ultimo_sucesso: iso, cursor: cur });
+    } catch (e) { falhas.push(limpo(e)); }
+  }
+  if (falhas.length) c.avisos.promocao = `Não consegui refazer a lista de promoções agora: ${[...new Set(falhas)].join(' ')}`;
 }
 
 // ── Leitura e proposta de cada agente. c = { cli, p, contas, estado, passadas, agora, dia, h } ──
@@ -81,7 +108,18 @@ const LER = {
     return out;
   },
   async preco(c) { return lojas(c, 'ml', 'shopee').filter(ct => fresco(c, ct, 'sinais', 12)).flatMap(ct => A.preco({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p })); },
-  async promocao(c) { return lojas(c, 'ml', 'shopee').filter(ct => fresco(c, ct, 'promocoes', 36)).flatMap(ct => A.promocao({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p })); },
+  async promocao(c) {
+    const out = [];
+    for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'promocoes', 36))) {
+      const itens = est(c, ct, 'sinais').itens, minhas = c.passadas.filter(a => a.agente === 'promocao' && a.conta_id === ct.id && a.tipo === 'desconto_entrada');
+      const novosHoje = minhas.filter(a => diaDe(Date.parse(a.criado_em)) === c.dia && a.status !== 'expirada').length;
+      const acoes = A.promocao({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens, promos: est(c, ct, 'promocoes').itens, p: c.p, novosHoje });
+      out.push(...acoes, ...A.novosSemVenda({ mkt: ct.mkt, conta: ct.id, itens, entradas: minhas.filter(a => a.status === 'executada'), agora: c.agora }));
+      const novos = acoes.filter(a => a.tipo === 'desconto_entrada');
+      if (novos.length && !(Number(c.gastoAds) > 0)) out.push(...A.adsValidacao({ cliente: c.cli.id, mkt: ct.mkt, conta: ct.id, dia: c.dia, novos }));
+    }
+    return out;
+  },
   async estoque(c) {
     const out = [];
     for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'sinais', 12))) {
@@ -200,12 +238,13 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
     h.sbSelect('glr_executor_rodada', `cliente_id=eq.${enc(cid)}&dia=eq.${dia}&select=*`),
   ]);
   const feitos = { ...(hojeLinha[0]?.agentes || {}) }, mercado = carteira?.clientes?.find(x => String(x.id) === cid);
-  const c = { h, cli, p, contas, passadas, agora, dia, aliquotas, killGlobal, avisos: {}, acabou: () => h.agora() > prazo - 25000, estado: new Map(linhasEst.map(r => [`${r.marketplace}:${r.conta_id}:${r.recurso}`, r])) };
+  const c = { h, cli, p, contas, passadas, agora, dia, aliquotas, killGlobal, avisos: {}, acabou: () => h.agora() > prazo - 25000, prazoMs: () => prazo - h.agora(), gastoAds: mercado?.ads ?? null, estado: new Map(linhasEst.map(r => [`${r.marketplace}:${r.conta_id}:${r.recurso}`, r])) };
   const ctx = { killGlobal, gastoMes: mercado?.ads ?? null, tacos: mercado?.adsPct ?? null };
   const saida = [], conta = x => !x.log_id && ['dry_run', 'executada', 'pendente', 'executando', 'erro'].includes(x.status);
   let usadas = passadas.filter(x => conta(x) && diaDe(Date.parse(x.criado_em)) === dia).length;
   const parado = killGlobal || p.kill_switch;
   andamento(parado?'parado':'analisando');
+  if (forcar && !parado && (p.agentes || []).includes('promocao')) await refazerPromocoes(c);
   const escolhas=[],diagnosticos=[],porFrente=new Map(),consultas=new Set();
   const erroIA=(id,reg,e)=>{reg.ok=false;reg.n=(feitos[id]?.ok===false?feitos[id].n||1:0)+1;reg.nota=limpo(e);reg.ia={estado:'indisponivel',diagnostico:'Não foi possível concluir a análise deste especialista. Nenhuma nova ação automática foi autorizada.'};console.warn('[executor] '+cli.nome+' '+id+':',e.message);};
   const pendentesPrioridade=[];
@@ -372,4 +411,4 @@ async function rodar(h, { clienteId = null, simular = false, forcar = false, lim
   return { clientes: total, feitos, ficaram: fila.length };
 }
 
-module.exports = { rodar, rodarCliente, preparar, deveRodar, emEspera, AGENDA, campanhasShopee, reservarCliente, liberarCliente, criarAndamento };
+module.exports = { refazerPromocoes, rodar, rodarCliente, preparar, deveRodar, emEspera, AGENDA, campanhasShopee, reservarCliente, liberarCliente, criarAndamento };

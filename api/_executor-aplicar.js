@@ -81,17 +81,20 @@ async function enviar(h, a, p) {
       if(!it||it.item_status!=='NORMAL'||![false,0,'false'].includes(it.has_model)||it.shop_id!=null&&String(it.shop_id)!==String(conta)) throw new Error('Não consegui confirmar o anúncio Shopee sem variações nesta loja.');
       const x = await Tim.lerShopee(t,conta,a.item_id);
       if (x.modelos.length) throw new Error('Promoção automática Shopee ainda não confirma custo de todas as variações.');
-      const cheio=x.item.cheio, preco=Math.round(cheio*(1-Number(p.desconto)/100));
+      const cheio=x.item.cheio, preco=Math.ceil(cheio*(1-Number(p.desconto)/100)-1e-7) /* arredonda para cima: o desconto efetivo nunca passa do pedido */;
       if (!cheio||x.item.atual!==cheio||Math.abs(cheio/100-Number(a.antes?.valor))>0.01||!(preco>0&&preco<cheio)) throw new Error('O preço mudou ou já existe desconto no anúncio.');
-      return {de:cheio,preco,ids:[null],extra:0};
+      return {de:cheio,preco,ids:[null],extra:0,criado:Number(it.create_time)||null};
     };
-    const x=await ler(), margem=await Promo.conferirShopee(h,a,x);
-    const ini=Math.floor((h.agora()+65*60e3)/1000), fim=ini+7*86400, nome=`GLR ${a.id}`;
+    // produto novo (desconto de entrada): margem pela tabela da Shopee, sem repasse no preço novo
+    const conferir=x=>p.novo===true&&a.tipo==='desconto_entrada'?Promo.conferirShopeeNovo(h,a,x):Promo.conferirShopee(h,a,x);
+    const x=await ler(), margem=await conferir(x);
+    const dias=p.novo===true&&a.tipo==='desconto_entrada'?14:7;
+    const ini=Math.floor((h.agora()+65*60e3)/1000), fim=ini+dias*86400, nome=`GLR ${a.id}`;
     let escrevendo=false, esperado={preco:x.preco/100,margem,ini,fim,nome};
     const call=async (acao,q)=>{
       if (['shopee_add_discount','shopee_add_discount_item'].includes(acao)) {
         const nova=await ler(); if (nova.de!==x.de||nova.preco!==x.preco) throw new Error('O preço mudou antes do envio.');
-        esperado={...esperado,margem:await Promo.conferirShopee(h,a,nova),...(q.discount_id?{discount_id:String(q.discount_id)}:{})};
+        esperado={...esperado,margem:await conferir(nova),...(q.discount_id?{discount_id:String(q.discount_id)}:{})};
         await marcarEnvio(h,a,esperado); escrevendo=true;
       }
       return t(acao,q);
@@ -266,7 +269,7 @@ async function desfazer(h, a, quem) {
   return { ok: true };
 }
 
-const TIPO = { subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desconto_proprio: 'Desconto aplicado', campanha_oficial: 'Entrou em campanha', pausar_ads: 'ADS pausado', reativar_ads: 'ADS reativado', voltar_verba: 'Verba devolvida', baixar_orcamento: 'Verba reduzida', subir_orcamento: 'Verba aumentada',
+const TIPO = { subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desconto_proprio: 'Desconto aplicado', desconto_entrada: 'Desconto de entrada aplicado', campanha_oficial: 'Entrou em campanha', pausar_ads: 'ADS pausado', reativar_ads: 'ADS reativado', voltar_verba: 'Verba devolvida', baixar_orcamento: 'Verba reduzida', subir_orcamento: 'Verba aumentada',
   subir_roas: 'Meta de ROAS subiu', baixar_roas: 'Meta de ROAS baixou', pausar_anuncio: 'Anúncio pausado no ADS', pausar_campanha: 'Campanha pausada', titulo: 'Título melhorado', descricao: 'Descrição melhorada', ficha: 'Ficha completada', responder: 'Pergunta respondida', criar_anuncio: 'Enviado para a Fábrica' };
 // entra no histórico comum (Dossiê, relatório semanal); acao_id evita que volte como espelho
 const registrar = (h, a, resultado, explicacao, pre = '') => h.sbInsert('glr_agente_log', { conta_id: a.conta_id, cliente_nome: a.cliente_nome, tipo: 'decisao', titulo: `${pre}${TIPO[a.tipo] || a.tipo} — ${a.rotulo || ''}`.slice(0, 200), explicacao, resultado, origem: 'executor',

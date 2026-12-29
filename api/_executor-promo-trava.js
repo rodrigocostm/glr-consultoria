@@ -7,6 +7,7 @@ const Q = require('./_gestor-ia-variacoes-zion');
 const { noEscopo, PISO } = require('./_gestor-ia-margem-zion');
 const { contasAtivas } = require('./_central-rentabilidade');
 const M = require('../js/promocoes-ml-aplicar');
+const PN = require('./_produto-novo');
 const campos = ['glr_vendas_custo_catalogo','glr_produtos','glr_vendas_custo_historico','glr_aliquotas','glr_vendas_linhas','glr_comissao_contas','glr_vendas_custos'];
 const CASH = new Set(['PRICE_DISCOUNT','DEAL','SELLER_CAMPAIGN','MARKETPLACE_CAMPAIGN','DOD',...M.PRECO_FIXO]);
 const obj = x => x && typeof x === 'object' && !Array.isArray(x);
@@ -93,4 +94,25 @@ async function conferirShopee(h,a,x) {
   if (m<nova.piso) falha(`Margem individual de ${m.toFixed(2)}% abaixo do piso de ${nova.piso}%.`);
   return [{variacao:null,margem:m,preco:x.preco/100}];
 }
-module.exports={conferirML,conferirShopee,precosML,semSubsidio,CASH};
+// Produto novo (regra aprovada em 29/12, api/_produto-novo.js): não tem repasse no
+// preço proposto, então a margem é estimada pela tabela da Shopee 2026, com custo
+// exato, comissão GLR, imposto e despesas, e precisa ficar no piso + 3 pontos (Ads).
+// Só vale enquanto o anúncio é novo: criado há até 60 dias e menos de 3 vendas em 30.
+async function conferirShopeeNovo(h,a,x) {
+  const c=await contexto(h,a); checarDesconto(x,c);
+  const criado=n(x.criado)*1000;
+  if (!(criado>0)||h.agora()-criado>PN.NOVO.dias*864e5) falha('O anúncio não é mais produto novo (mais de 60 dias no ar).');
+  const desde=enc(new Date(h.agora()-30*864e5).toISOString()), id=String(a.item_id);
+  if (!/^\d+$/.test(id)) falha('Anúncio inválido.');
+  const cs=v=>enc(JSON.stringify([{item_id:v}]));
+  const pedidos=await h.sbSelect('glr_pedidos',`marketplace=eq.shopee&conta_id=eq.${enc(a.conta_id)}&situacao=eq.valido&criado_em=gte.${desde}&or=(itens.cs.${cs(id)},itens.cs.${cs(Number(id))})&limit=200&select=pedido_id,itens`);
+  if (!Array.isArray(pedidos)||pedidos.length>=200) falha('Histórico de vendas do anúncio incompleto.');
+  const vendas=pedidos.reduce((t,o)=>t+(Array.isArray(o.itens)?o.itens:[]).filter(i=>String(i?.item_id)===id).reduce((s,i)=>s+(n(i.qtd)>0?n(i.qtd):1),0),0);
+  if (vendas>=PN.NOVO.maxVendas30) falha('O anúncio já tem 3 vendas em 30 dias: segue a regra normal de promoção.');
+  const nova=await contexto(h,a); checarDesconto(x,nova);
+  const m=PN.margemExecucao(nova.d,{conta:String(a.conta_id),item:id,para:x.preco/100,cliente:nova.cliente,agora:h.agora()});
+  if (m==null) falha('Faltam custo, imposto ou despesas para estimar a margem do produto novo.');
+  if (m<nova.piso+PN.NOVO.folgaAds) falha(`Margem estimada de ${m.toFixed(1)}% abaixo do piso de ${nova.piso}% + ${PN.NOVO.folgaAds} pontos.`);
+  return [{variacao:null,margem:m,preco:x.preco/100,estimada:'tabela'}];
+}
+module.exports={conferirML,conferirShopee,conferirShopeeNovo,precosML,semSubsidio,CASH};
