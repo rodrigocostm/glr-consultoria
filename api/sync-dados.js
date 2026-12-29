@@ -24,6 +24,7 @@ const estoqueMargem = require('./_estoque-margem');
 const SINAIS_A_CADA_MS = 3 * 3600 * 1000;
 // Agente de Promoções (1x por dia por loja, em cima do mural de Estoque e Margem)
 const promocoesAg = require('./_promocoes');
+const margemPolitica = require('./_margem-politica');
 const funilAg = require('./_funil');
 // Agente de Reputação e Atendimento (a cada 30 min por loja; métricas da conta a cada 6 h)
 const reputacaoAg = require('./_reputacao');
@@ -1716,7 +1717,9 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
     try {
       const sinais = sinaisAgora || (await sbSelect('glr_sync_estado', `marketplace=eq.${mkt}&conta_id=eq.${shopId}&recurso=eq.sinais&select=cursor`).catch(() => []))[0]?.cursor;
       if (sinais && Date.now() - (sinais.em || 0) < 12 * 3600 * SEG) {
-        const cur = await promocoesAg.calcularPromocoes({ mcpCall, apiKey, prazo: Math.min(prazo - 10000, Date.now() + 40000) }, mkt, shopId, sinais);
+        const lerSt = async chave => (await sbSelect('glr_storage', `chave=eq.${chave}&select=dados`).catch(() => []))[0]?.dados;
+        const margemMin = (await margemPolitica.pisosPorLoja({ sbSelect, lerStorage: lerSt }).catch(() => null))?.get(`${mkt}:${shopId}`) ?? null;
+        const cur = await promocoesAg.calcularPromocoes({ mcpCall, apiKey, prazo: Math.min(prazo - 10000, Date.now() + 40000) }, mkt, shopId, sinais, { margemMin });
         await salvarEstado(mkt, shopId, 'promocoes', { ultimo_sucesso: new Date().toISOString(), ultimo_erro: null, registros: cur.resumo.sugeridas, cursor: cur });
         // registro do dia (Escritório e históricos)
         const r = cur.resumo;

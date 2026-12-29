@@ -132,8 +132,10 @@ async function promocoesShopee(ctx, conta, sinais) {
 }
 
 // ctx: { mcpCall, apiKey, prazo }; sinais: cursor do agente de Estoque/Margem
-async function calcularPromocoes(ctx, mkt, conta, sinais) {
-  sinais={...sinais,margem_minima_ads:sinais?.margem_minima??5,margem_minima:piso(mkt,conta,sinais?.margem_minima)};
+// opcoes.margemMin: margem mínima das Regras do cliente (_margem-politica); sem ela, o piso de antes
+async function calcularPromocoes(ctx, mkt, conta, sinais, opcoes = {}) {
+  const regra = opcoes.margemMin != null && Number.isFinite(Number(opcoes.margemMin)) ? Number(opcoes.margemMin) : null;
+  sinais={...sinais,margem_minima_ads:sinais?.margem_minima??5,margem_minima:regra??piso(mkt,conta,sinais?.margem_minima)};
   const { itens, colab } = mkt === 'ml' ? await promocoesML(ctx, conta, sinais) : await promocoesShopee(ctx, conta, sinais);
   const lista = Object.entries(itens).map(([id, x]) => ({ id, ...x }));
   const mMin = sinais.margem_minima ?? 5;
