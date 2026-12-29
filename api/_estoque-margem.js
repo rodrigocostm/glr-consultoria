@@ -21,6 +21,8 @@
 const MARGEM_MINIMA_PADRAO = 5; // % de lucro que o ADS deve preservar (ACOS alvo = margem − isto)
 const MAX_PRODUTOS = 200;       // os que mais vendem; o resto não muda decisão de ADS
 
+const { custoDoItem } = require('./_vendas-prejuizo'); // mesma regra de custo de Vendas e Produtos
+
 const r1 = v => Math.round(v * 10) / 10;
 const r2 = v => Math.round(v * 100) / 100;
 
@@ -95,6 +97,58 @@ function detalheTaxa(r) {
   return { n:r.n, estimada:r.estimada, partes };
 }
 
+// Custo de hoje do produto, pela mesma regra de Vendas (catálogo, custo a partir
+// de uma data e custo por variação lançado no portal). Produto com variações de
+// custo diferente: média pelo que vendeu de cada uma. Falta custo de alguma
+// variação vendida: null (margem desconhecida, nunca chutada).
+function custoDoProduto(ctx, mkt, conta, id, nome, vendidos, agora = Date.now()) {
+  const p = { marketplace: mkt, conta_id: conta, criado_em: new Date(agora).toISOString() };
+  const direto = custoDoItem(p, { item_id: id, nome }, ctx);
+  if (direto != null) return direto;
+  let soma = 0, qtd = 0;
+  for (const { i, q } of vendidos || []) {
+    const c = custoDoItem(p, { ...i, item_id: id, nome: i.nome || nome }, ctx);
+    if (c == null) return null;
+    soma += c * q; qtd += q;
+  }
+  return qtd > 0 ? r2(soma / qtd) : null;
+}
+function margemDe(preco, razao, custo, aliq, margemMin) {
+  if (!(custo > 0) || razao == null || !(preco > 0)) return { m: null, ac: null, aa: null, nm: null };
+  const m = r1(((preco * razao) - custo - preco * aliq / 100) / preco * 100);
+  const aa = Math.max(0, r1(m - margemMin));      // ACOS alvo (preserva a margem mínima)
+  return { m, ac: Math.max(0, m), aa, nm: m <= 0 ? 'negativa' : aa < 3 ? 'apertada' : 'ok' }; // ac: ACOS de equilíbrio
+}
+// Leitura ao vivo: o mural é refeito a cada 3 h, mas o custo salvo em Produtos
+// vale na hora. Item do mural sem custo que já tem custo no cadastro sai com
+// custo e margem recalculados (mesma conta do agente, com o repasse e o imposto
+// guardados no mural). Não grava nada; o próximo ciclo grava.
+function completarCustos(sinais, ctx, mkt, conta) {
+  const itens = sinais?.itens || {}, out = {};
+  let completados = 0;
+  for (const [id, x] of Object.entries(itens)) {
+    if (x.c > 0) { out[id] = x; continue; }
+    const c = custoDoProduto(ctx, mkt, conta, id, x.n, null);
+    if (!(c > 0)) { out[id] = x; continue; }
+    out[id] = { ...x, c, ...margemDe(x.p, x.rz, c, parseFloat(sinais.aliquota) || 0, parseFloat(sinais.margem_minima) || MARGEM_MINIMA_PADRAO), cAoVivo: true };
+    completados++;
+  }
+  return completados ? { ...sinais, itens: out, custos_ao_vivo: completados } : sinais;
+}
+
+// Cadastro de custos para a leitura ao vivo (guardado 60 s para várias
+// ferramentas da mesma conversa não lerem de novo). null = não leu.
+let _custos = null;
+async function lerCustosAoVivo(sbSelect, agora = Date.now()) {
+  if (_custos && agora - _custos.em < 60e3) return _custos.ctx;
+  const rows = await sbSelect('glr_storage', 'chave=in.(glr_vendas_custo_catalogo,glr_vendas_custo_historico)&select=chave,dados');
+  const d = Object.fromEntries((rows || []).map(r => [r.chave, r.dados]));
+  if (!d.glr_vendas_custo_catalogo || typeof d.glr_vendas_custo_catalogo !== 'object') return null;
+  const ctx = { catalogo: d.glr_vendas_custo_catalogo, historico: d.glr_vendas_custo_historico || null };
+  _custos = { em: agora, ctx };
+  return ctx;
+}
+
 // ctx: { sbSelect, mcpCall, apiKey, lerStorage, prazo }
 async function calcularSinais(ctx, mkt, conta) {
   const { sbSelect, mcpCall, apiKey, lerStorage, prazo } = ctx;
@@ -115,8 +169,9 @@ async function calcularSinais(ctx, mkt, conta) {
     if (temLiq) { brutoLiq += parseFloat(p.valor_bruto); liqConta += parseFloat(p.liquido); }
     for (const i of itens) {
       const id = String(i.item_id), q = parseInt(i.qtd) || 1, rec = (parseFloat(i.preco) || 0) * q;
-      const x = P.get(id) || { id, nome: i.nome || id, u30: 0, u14: 0, rec: 0, recLiq: 0, liq: 0, tarifa: 0, nPed: 0, nLiq: 0 };
+      const x = P.get(id) || { id, nome: i.nome || id, u30: 0, u14: 0, rec: 0, recLiq: 0, liq: 0, tarifa: 0, nPed: 0, nLiq: 0, vendidos: [] };
       x.u30 += q; x.rec += rec; x.nPed++;
+      x.vendidos.push({ i, q });
       if (p.criado_em >= d14) x.u14 += q;
       if (temLiq && recPed > 0) { x.recLiq += rec; x.liq += parseFloat(p.liquido) * (rec / recPed); x.nLiq++; }
       x.tarifa += (parseFloat(i.tarifa_venda) || 0) * q;
@@ -129,8 +184,9 @@ async function calcularSinais(ctx, mkt, conta) {
   const razaoConta = contaTaxa.ref ? contaTaxa.ref.liq/contaTaxa.ref.total : brutoLiq > 0 ? liqConta / brutoLiq : null;
   const produtos = [...P.values()].sort((a, b) => b.rec - a.rec).slice(0, MAX_PRODUTOS);
 
-  const [catalogo, aliquotas, margensMin] = await Promise.all([
+  const [catalogo, historico, aliquotas, margensMin] = await Promise.all([
     lerStorage('glr_vendas_custo_catalogo').catch(() => null),
+    lerStorage('glr_vendas_custo_historico').catch(() => null),
     lerStorage('glr_aliquotas').catch(() => null),
     lerStorage('glr_margem_minima').catch(() => null),
   ]);
@@ -156,13 +212,9 @@ async function calcularSinais(ctx, mkt, conta) {
     else if (x.nLiq >= 2 && x.recLiq >= x.rec * 0.3) { razao = x.liq / x.recLiq; fonte = 'produto'; }
     else if (razaoConta != null) { razao = razaoConta; fonte = 'conta'; }
     else if (mkt === 'ml' && x.tarifa > 0 && x.rec > 0) { razao = 1 - x.tarifa / x.rec; fonte = 'tarifa'; }
-    const custo = parseFloat((catalogo || {})[x.id]) || parseFloat((catalogo || {})[x.nome]) || 0;
-    let m = null, ac = null, aa = null, nm = null;
-    if (custo > 0 && razao != null && preco > 0) {
-      m = r1(((preco * razao) - custo - preco * aliq / 100) / preco * 100);
-      ac = Math.max(0, m);                      // ACOS de equilíbrio
-      aa = Math.max(0, r1(m - margemMin));      // ACOS alvo (preserva a margem mínima)
-      nm = m <= 0 ? 'negativa' : aa < 3 ? 'apertada' : 'ok';
+    const custo = custoDoProduto({ catalogo, historico }, mkt, conta, x.id, x.nome, x.vendidos, agora) || 0;
+    const { m, ac, aa, nm } = margemDe(preco, razao, custo, aliq, margemMin);
+    if (m != null) {
       resumo.comCusto++;
       if (nm === 'negativa') resumo.negativos++; else if (nm === 'apertada') resumo.apertados++;
     }
@@ -252,4 +304,4 @@ async function confirmarZeradosShopee(mcpCall, apiKey, shopId, itemIds) {
   return { ok: true, produtos: ids.length };
 }
 
-module.exports = { calcularSinais, avisosDe, confirmarZeradosShopee, alertasDe, MARGEM_MINIMA_PADRAO };
+module.exports = { calcularSinais, custoDoProduto, margemDe, completarCustos, lerCustosAoVivo, avisosDe, confirmarZeradosShopee, alertasDe, MARGEM_MINIMA_PADRAO };

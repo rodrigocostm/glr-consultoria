@@ -24,6 +24,7 @@ const { sbSelect, sbTodos, mcpCall, usuarioLogado, lerStorage, nomesDasLojas, ho
 const adviserChat = require('./_adviser-chat');
 const tiopsMarket = require('./_tiops-market');
 const timExec = require('./_tim-execucao');
+const estoqueMargemAg = require('./_estoque-margem');
 
 const SUPABASE_URL = 'https://rrodqlejqyaoomutriiw.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -123,6 +124,11 @@ async function ads(S, i) { return base.adsBase(ctxDo(acharCliente(S.carteira, i.
 async function estoqueMargem(S, { cliente, limite }) {
   const c = acharCliente(S.carteira, cliente);
   const est = await sbSelect('glr_sync_estado', `recurso=eq.sinais&conta_id=in.(${c.lojas.map(l => l.conta_id).join(',')})&select=marketplace,conta_id,cursor`).catch(() => []);
+  // Custo salvo em Produtos depois da última rodada do agente: vale já
+  if (est.some(e => Object.values(e.cursor?.itens || {}).some(x => !(x.c > 0)))) {
+    const custos = await estoqueMargemAg.lerCustosAoVivo(sbSelect).catch(() => null);
+    if (custos) for (const e of est) e.cursor = estoqueMargemAg.completarCustos(e.cursor, custos, e.marketplace, String(e.conta_id));
+  }
   const lim = Math.min(Math.max(parseInt(limite) || 25, 5), 60), out = [];
   for (const e of est) {
     const loja = c.lojas.find(l => l.conta_id === String(e.conta_id) && l.marketplace === e.marketplace); if (!loja) continue;
@@ -131,7 +137,7 @@ async function estoqueMargem(S, { cliente, limite }) {
   }
   out.sort((a, b) => (b.vendas_dia || 0) * (b.preco || 0) - (a.vendas_dia || 0) * (a.preco || 0));
   return { cliente: c.nome, produtos: out.slice(0, lim), sem_custo: out.filter(x => !(x.custo > 0)).length,
-    regra: 'Agente de Estoque e Margem (a cada 3 h). margem_pct já desconta tarifa, frete, custo e imposto; acos_limite_margem_pct = ACOS máximo que a margem aguenta. Sem custo cadastrado (em Produtos) não há margem.' };
+    regra: 'Agente de Estoque e Margem (vendas, estoque e repasse a cada 3 h; o custo é lido ao vivo do cadastro em Produtos). margem_pct já desconta tarifa, frete, custo e imposto; acos_limite_margem_pct = ACOS máximo que a margem aguenta. custo vazio = não há custo cadastrado em Produtos agora (nem por variação).' };
 }
 
 async function campanhasShopee(S, { conta_id, inicio, fim, filtro }) {

@@ -21,6 +21,7 @@
 const PromoML = require('../js/promocoes-ml-aplicar');
 const shopeeDesc = require('./_shopee-discount-create');
 const Prazo = require('./_prazo-despacho');
+const estoqueMargem = require('./_estoque-margem');
 
 const PISO_MARGEM = 8;
 const VALIDADE_MS = 30 * 60e3;
@@ -76,7 +77,12 @@ function lojaDe(S, conta_id) {
 }
 async function sinalDe(S, loja, item) {
   const rows = await S.sbSelect('glr_sync_estado', `recurso=eq.sinais&marketplace=eq.${loja.marketplace}&conta_id=eq.${encodeURIComponent(loja.conta_id)}&select=cursor`).catch(() => []);
-  const x = rows?.[0]?.cursor?.itens?.[item];
+  let cur = rows?.[0]?.cursor;
+  if (cur?.itens?.[item] && !(cur.itens[item].c > 0)) { // custo salvo depois da última rodada do agente
+    const custos = await estoqueMargem.lerCustosAoVivo(S.sbSelect).catch(() => null);
+    if (custos) cur = estoqueMargem.completarCustos({ ...cur, itens: { [item]: cur.itens[item] } }, custos, loja.marketplace, String(loja.conta_id));
+  }
+  const x = cur?.itens?.[item];
   return x ? { preco: x.p ?? null, custo: x.c ?? null, margem: x.m ?? null } : null;
 }
 // Margem depois do desconto: o lucro cai pelo que o preço caiu (conservador:
