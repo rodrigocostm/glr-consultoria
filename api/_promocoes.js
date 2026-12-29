@@ -20,6 +20,7 @@
 // ============================================================
 
 const {piso}=require('./_gestor-ia-margem-zion');
+const PN=require('./_produto-novo');
 const MAX_ITENS_ML = 60;
 const ESTOQUE_PARADO_DIAS = 60;
 const DESCONTO_MAX_SUGERIDO = 15; // Shopee: desconto sugerido para girar estoque parado
@@ -96,7 +97,7 @@ async function promocoesML(ctx, conta, sinais) {
   return { itens, colab };
 }
 
-async function promocoesShopee(ctx, conta, sinais) {
+async function promocoesShopee(ctx, conta, sinais, novos = null) {
   const { mcpCall, apiKey, prazo } = ctx;
   const aliq = sinais.aliquota || 0, mMin = sinais.margem_minima ?? 5;
   const base = Object.entries(sinais.itens || {}).map(([id, x]) => ({ id, ...x })).filter(x => x.rz != null).sort((a, b) => b.vd * b.p - a.vd * a.p).slice(0, 100);
@@ -128,20 +129,44 @@ async function promocoesShopee(ctx, conta, sinais) {
       itens[x.id] = { n: x.n, p: r2(atual || x.p), e: x.e, d: x.d, parado, emPromo, opcoes: melhor ? [melhor] : [], melhor, motivo: melhor ? 'estoque parado' : null };
     }
   }
+  if (novos?.anuncios?.size) await novosShopee(ctx, conta, sinais, novos, itens);
   return { itens, colab };
+}
+
+// Produto novo (api/_produto-novo.js): anúncios cadastrados em Produtos, com custo,
+// que o mural não lista ou que venderam menos de 3 em 30 dias. Desconto de entrada
+// estimado pela tabela da Shopee 2026. Só sem variação e sem desconto em vigor.
+async function novosShopee(ctx, conta, sinais, novos, itens) {
+  const { mcpCall, apiKey, prazo } = ctx, aliq = sinais.aliquota || 0, mMin = sinais.margem_minima ?? 5, agora = Date.now();
+  const ids = [...novos.anuncios.keys()].filter(id => !itens[id]?.melhor && !(itens[id]?.emPromo?.desconto > 0) && (sinais.itens?.[id]?.u30 || 0) < PN.NOVO.maxVendas30).slice(0, 100);
+  for (let i = 0; i < ids.length && Date.now() < prazo; i += 50) {
+    const r = await mcpCall(apiKey, 'shopee_get_items_batch', { shopId: conta, item_id_list: ids.slice(i, i + 50).map(Number) }).catch(() => null);
+    for (const d of (r?.data?.response?.item_list || r?.response?.item_list || [])) {
+      const id = String(d.item_id), a = novos.anuncios.get(id), s = sinais.itens?.[id], u30 = s?.u30 || 0;
+      if (!a || !PN.ehNovo(d, u30, agora)) continue;
+      const pi = d.price_info?.[0] || {}, atual = parseFloat(pi.current_price) || 0, orig = parseFloat(pi.original_price) || atual;
+      if (!(atual > 0) || atual < orig - 0.01) continue; // já com desconto de verdade
+      const op = PN.descontoEntrada({ preco: atual, custo: a.custo, aliq, margemMin: mMin, descontoMax: novos.descontoMax });
+      const melhor = op ? { tipo: 'SHOPEE_DISCOUNT', rot: 'Desconto de entrada', preco: op.preco, recebido: op.preco, desconto: op.desconto, m: op.m, novo: true, taxa: 'tabela', aa: Math.max(0, r1(op.m - (sinais.margem_minima_ads ?? mMin))) } : null;
+      itens[id] = { n: String(d.item_name || a.nome).slice(0, 90), p: r2(atual), e: Number(d.stock_info_v2?.summary_info?.total_available_stock) || 0, d: s?.d ?? null, parado: false,
+        novo: true, c: a.custo, u30, criado: Number(d.create_time) * 1000, m: PN.margemTabela(atual, a.custo, aliq), emPromo: null, opcoes: melhor ? [melhor] : [], melhor,
+        motivo: melhor ? 'produto novo' : 'produto novo sem folga de margem para desconto' };
+    }
+  }
 }
 
 // ctx: { mcpCall, apiKey, prazo }; sinais: cursor do agente de Estoque/Margem
 // opcoes.margemMin: margem mínima das Regras do cliente (_margem-politica); sem ela, o piso de antes
+// opcoes.novos: { anuncios: Map(id -> { custo, nome }), descontoMax } para a regra de produto novo (Shopee)
 async function calcularPromocoes(ctx, mkt, conta, sinais, opcoes = {}) {
   const regra = opcoes.margemMin != null && Number.isFinite(Number(opcoes.margemMin)) ? Number(opcoes.margemMin) : null;
   sinais={...sinais,margem_minima_ads:sinais?.margem_minima??5,margem_minima:regra??piso(mkt,conta,sinais?.margem_minima)};
-  const { itens, colab } = mkt === 'ml' ? await promocoesML(ctx, conta, sinais) : await promocoesShopee(ctx, conta, sinais);
+  const { itens, colab } = mkt === 'ml' ? await promocoesML(ctx, conta, sinais) : await promocoesShopee(ctx, conta, sinais, opcoes.novos || null);
   const lista = Object.entries(itens).map(([id, x]) => ({ id, ...x }));
   const mMin = sinais.margem_minima ?? 5;
   const sugeridas = lista.filter(x => x.melhor).sort((a, b) => (b.parado - a.parado) || (b.melhor.m - a.melhor.m));
   const resumo = {
-    analisados: lista.length, sugeridas: sugeridas.length, emPromo: lista.filter(x => x.emPromo).length,
+    analisados: lista.length, sugeridas: sugeridas.length, emPromo: lista.filter(x => x.emPromo).length, novos: lista.filter(x => x.novo).length,
     parados: sugeridas.filter(x => x.parado).length, promoApertada: lista.filter(x => x.emPromo && x.emPromo.m != null && x.emPromo.m < mMin).length,
   };
   const destaques = {

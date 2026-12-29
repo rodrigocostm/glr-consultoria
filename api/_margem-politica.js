@@ -23,23 +23,27 @@ function pisoDaPolitica(mkt, conta, clienteId, margemMinimaPct) {
 
 // "mkt:conta" -> piso, para as lojas de clientes com regras ativas. Guardado 10 min por instância.
 let _cache = null;
-async function pisosPorLoja(h, agora = Date.now()) { // h: { sbSelect, lerStorage }
+async function regrasPorLoja(h, agora = Date.now()) { // h: { sbSelect, lerStorage } -> "mkt:conta" -> { piso, descontoMax }
   if (_cache && agora - _cache.em < 10 * 60e3) return _cache.mapa;
   const [pols, clientes, vinc, inativas] = await Promise.all([
-    h.sbSelect('glr_cliente_politica', 'ativo=eq.true&select=cliente_id,margem_minima_pct'),
+    h.sbSelect('glr_cliente_politica', 'ativo=eq.true&select=cliente_id,margem_minima_pct,desconto_max_pct'),
     h.lerStorage('glr_clientes'), h.lerStorage('glr_mc_vinculos'), h.lerStorage('glr_contas_inativas'),
   ]);
   if (!Array.isArray(pols) || !Array.isArray(clientes) || !vinc) throw new Error('Regras dos clientes indisponíveis.');
-  const porCliente = new Map(pols.map(p => [String(p.cliente_id), p.margem_minima_pct]));
+  const porCliente = new Map(pols.map(p => [String(p.cliente_id), p]));
   const mapa = new Map();
   for (const x of contasAtivas(clientes, vinc, inativas || {}).values()) {
     const cid = String(x.cliente.id);
     if (!porCliente.has(cid)) continue;
-    const piso = pisoDaPolitica(x.mp, x.id, cid, porCliente.get(cid));
-    if (piso != null) mapa.set(`${x.mp}:${x.id}`, piso);
+    const pol = porCliente.get(cid), piso = pisoDaPolitica(x.mp, x.id, cid, pol.margem_minima_pct);
+    if (piso != null) mapa.set(`${x.mp}:${x.id}`, { piso, descontoMax: num(pol.desconto_max_pct) });
   }
   _cache = { em: agora, mapa };
   return mapa;
 }
+// "mkt:conta" -> piso
+async function pisosPorLoja(h, agora = Date.now()) {
+  return new Map([...(await regrasPorLoja(h, agora))].map(([k, v]) => [k, v.piso]));
+}
 
-module.exports = { pisoDaPolitica, pisosPorLoja };
+module.exports = { pisoDaPolitica, pisosPorLoja, regrasPorLoja };
