@@ -104,3 +104,11 @@ test('trava do produto novo: aceita pela tabela; recusa velho, com 3 vendas ou m
   const piso = fixture({ politica: { margem_minima_pct: 12 } });
   await assert.rejects(G.conferirShopeeNovo(piso.h, piso.a, piso.x), /abaixo do piso de 12%/);
 });
+
+test('anúncio em espera não ocupa vaga do dia: as 5 vagas vão para os livres', () => {
+  const promos = {};
+  for (let i = 1; i <= 8; i++) promos[i] = { n: `P${i}`, p: 100, novo: true, c: 50, u30: 0, criado: agora - 2 * DIA, melhor: { tipo: 'SHOPEE_DISCOUNT', preco: 90, desconto: 10, m: 20 - i, novo: true } };
+  const presos = new Set(['1', '2', '3', '4', '5']);
+  const acoes = A.promocao({ mkt: 'shopee', conta: '9', dia: '2026-12-30', itens: {}, promos, p: { margem_minima_pct: 3, desconto_max_pct: 15 }, emEspera: id => presos.has(String(id)) });
+  assert.deepEqual(acoes.map(a => a.item_id), ['6', '7', '8']);
+});

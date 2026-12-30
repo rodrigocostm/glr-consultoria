@@ -113,7 +113,8 @@ const LER = {
     for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'promocoes', 36))) {
       const itens = est(c, ct, 'sinais').itens, minhas = c.passadas.filter(a => a.agente === 'promocao' && a.conta_id === ct.id && a.tipo === 'desconto_entrada');
       const novosHoje = minhas.filter(a => diaDe(Date.parse(a.criado_em)) === c.dia && a.status !== 'expirada').length;
-      const acoes = A.promocao({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens, promos: est(c, ct, 'promocoes').itens, p: c.p, novosHoje });
+      const espera = id => emEspera({ agente: 'promocao', tipo: 'desconto_entrada', item_id: id }, c.passadas, c.agora);
+      const acoes = A.promocao({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens, promos: est(c, ct, 'promocoes').itens, p: c.p, novosHoje, emEspera: espera });
       out.push(...acoes, ...A.novosSemVenda({ mkt: ct.mkt, conta: ct.id, itens, entradas: minhas.filter(a => a.status === 'executada'), agora: c.agora }));
       const novos = acoes.filter(a => a.tipo === 'desconto_entrada');
       if (novos.length && !(Number(c.gastoAds) > 0)) out.push(...A.adsValidacao({ cliente: c.cli.id, mkt: ct.mkt, conta: ct.id, dia: c.dia, novos }));
