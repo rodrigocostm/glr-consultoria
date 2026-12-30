@@ -40,7 +40,7 @@ test('popula e verifica um desconto comum novo sem alteração no preço cheio',
  const a=ambiente();assert.deepEqual(await criar(a.t,p,agora),{ok:true,discount_id:20});
  assert.deepEqual(a.escritas(),[
   ['shopee_add_discount',{shopId:'10',discount_name:p.nome,start_time:p.ini,end_time:p.fim}],
-  ['shopee_add_discount_item',{shopId:'10',discount_id:20,item_list:[{item_id:30,purchase_limit:2,promotion_price:87}]}]
+  ['shopee_add_discount_item',{shopId:'10',discount_id:20,item_list:[{item_id:30,purchase_limit:2,promotion_price:87,item_promotion_price:87}]}]
  ]);
  assert.equal(a.calls.at(-1)[0],'shopee_get_discount');
 });
@@ -105,4 +105,12 @@ test('recusa de parâmetro da Shopee não fica incerta: nada foi criado e o item
  assert.equal(r.ok,false);assert.equal(r.recusada,true);assert.equal(r.incerto,undefined);
  assert.match(r.mensagem,/nada foi criado/);
  assert.deepEqual(a.escritas().map(([a])=>a),['shopee_add_discount']);
+});
+
+test('anúncio sem variação leva o preço no campo oficial da Shopee (item_promotion_price)',async()=>{
+ const a=ambiente({generico:true});
+ assert.equal((await criar(a.t,p,agora)).ok,true);
+ const [,q]=a.escritas().find(([x])=>x==='shopee_add_discount_item');
+ assert.equal(q.item_list[0].item_promotion_price,87);
+ assert.equal(q.item_list[0].promotion_price,87);
 });

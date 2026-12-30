@@ -85,6 +85,9 @@ function contratoItem(adicionar,p) {
     const campo=['promotion_price','item_promotion_price'].find(k=>tem(itemProps,k));
     if (!campo) throw new Error('O formato de preço do produto não foi confirmado pela integração.');
     item[campo]=p.modelos[0].preco/100;
+    // Campo oficial da Shopee para anúncio sem variação. A Tiops anuncia "promotion_price",
+    // mas só com ele a Shopee respondeu "Please input the discount price" (30/12/2026).
+    item.item_promotion_price=p.modelos[0].preco/100;
   } else {
     const spec=itemProps.model_list, m=spec?.items, mp=m?.properties;
     const campo=['model_promotion_price','promotion_price'].find(k=>tem(mp,k));
