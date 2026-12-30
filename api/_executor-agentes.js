@@ -40,7 +40,8 @@ function preco({ mkt, conta, dia, itens, promos = {}, p }) {
 
 // ── Promoções ──
 // novosHoje: descontos de entrada já criados hoje nesta loja (até PN.NOVO.porLojaDia)
-function promocao({ mkt, conta, dia, itens, promos = {}, p, novosHoje = 0 }) {
+// emEspera(id): anúncio que não pode receber desconto de entrada agora (fica fora antes do limite do dia)
+function promocao({ mkt, conta, dia, itens, promos = {}, p, novosHoje = 0, emEspera = null }) {
   const min = num(p.margem_minima_pct), maxD = num(p.desconto_max_pct), out = [], ruins = [];
   const vagasNovo = Math.max(0, PN.NOVO.porLojaDia - novosHoje), novos = [];
   for (const [id, x] of Object.entries(promos)) {
@@ -52,7 +53,7 @@ function promocao({ mkt, conta, dia, itens, promos = {}, p, novosHoje = 0 }) {
     const propria = op.tipo === 'PRICE_DISCOUNT' || op.tipo === 'SHOPEE_DISCOUNT';
     if (mkt === 'shopee' && ((s.vt || 0) > 0 || !propria)) continue;
     if (novo) {
-      if (mkt !== 'shopee' || op.m < min + PN.NOVO.folgaAds) continue;
+      if (mkt !== 'shopee' || op.m < min + PN.NOVO.folgaAds || emEspera?.(id)) continue;
       const dias = x.criado > 0 ? Math.max(0, Math.floor((Date.now() - x.criado) / 864e5)) : null;
       novos.push({ agente: 'promocao', tipo: 'desconto_entrada', marketplace: mkt, conta_id: conta, item_id: id, rotulo: nome(x), chave: `promo-novo:${conta}:${id}:${dia}`,
         motivo: `Produto novo (${dias == null ? 'recém-publicado' : `${dias} dia${dias === 1 ? '' : 's'} no ar`}, ${x.u30 || 0} venda${x.u30 === 1 ? '' : 's'} em 30 dias). Desconto de entrada de ${pct(op.desconto)} por ${PN.NOVO.duracaoDias} dias: ${brl(x.p)} → ${brl(op.preco)}, margem estimada de ${pct(op.m)} pela tabela de taxas da Shopee, acima da mínima de ${pct(min)} + ${PN.NOVO.folgaAds} pontos para o Ads.`,
