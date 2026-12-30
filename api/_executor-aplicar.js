@@ -103,7 +103,7 @@ async function enviar(h, a, p) {
     try { r=await require('./_shopee-discount-create').criar(call,{shopId:conta,item_id:Number(a.item_id),confirmado:true,limite:0,model_id:0,preco_cheio_centavos:x.de,preco_centavos:x.preco,nome,ini,fim},Math.floor(h.agora()/1000)); }
     catch(e) { if(!escrevendo) throw e; r={ok:false,mensagem:limpo(e)}; }
     if (r.ok) return {resultado:{...esperado,discount_id:String(r.discount_id),texto:'Desconto e preço conferidos na Shopee.'},rollback:{k:'promo_shopee_sair',discount_id:String(r.discount_id),ini}};
-    if (!escrevendo) throw new Error(r.mensagem||'Shopee não confirmou o desconto.');
+    if (!escrevendo || r.recusada) throw new Error(r.mensagem||'Shopee não confirmou o desconto.'); // recusada: nada criado, vira falha comum
     return {pendente:true,resultado:{...esperado,...(r.discount_id||r.retomar_id?{discount_id:String(r.discount_id||r.retomar_id)}:{}),confirmacao_pendente:true,texto:r.mensagem||'Aguardando confirmação do desconto na Shopee. Não será reenviado.'}};
   }
   if (p.k === 'promo_shopee_sair') {

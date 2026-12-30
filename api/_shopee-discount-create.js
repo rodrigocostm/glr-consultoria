@@ -54,10 +54,13 @@ function parametrosCriar(descricao,p) {
       (schema.required||[]).every(k=>k==='shopId'||tem(dados,k))) return {shopId:p.shopId,...dados};
   // A ação genérica da Tiops descreve o corpo oficial da Shopee em "params".
   // Não envia chaves arbitrárias: nome e período já passaram pela validação.
+  // Os mesmos campos vão também no nível de cima: só em "params" a Shopee
+  // respondeu "discount_name: This field is required" (29/12/2026), como já
+  // acontecia com shopee_ads_edit_campaign (agente-cron, 24/11/2026).
   if (descricao?.action==='shopee_add_discount' && props?.params?.type==='object' &&
       props.params.additionalProperties===true && props?.shopId?.type==='string' &&
       Object.keys(props).every(k=>['shopId','params'].includes(k)) &&
-      (schema.required||[]).every(k=>['shopId','params'].includes(k))) return {shopId:p.shopId,params:dados};
+      (schema.required||[]).every(k=>['shopId','params'].includes(k))) return {shopId:p.shopId,...dados,params:dados};
   throw new Error('A integração não confirmou o formato para criar descontos. Nada foi alterado.');
 }
 function contrato(criar,adicionar,p) {
@@ -150,6 +153,7 @@ async function detalhe(t,p,discount_id) {
   const it=itens.find(x=>id(x.item_id)===p.item_id);
   return {confirmada:confirmaPrecos(it,p),vazia:itens.length===0 && !d.more};
 }
+const recusada=e=>/error_param|wrong parameters|this field is required|invalid (param|parameter)/i.test(String(e?.message||e||''));
 async function criar(t,params,agora) {
   const p=entrada(params,agora);
   const [criarSchema,itemSchema,campanhas]=await Promise.all([
@@ -172,6 +176,8 @@ async function criar(t,params,agora) {
       const r=dados(await t('shopee_add_discount',criarParams));
       discount_id=id(r?.discount_id);
     } catch(e){
+      // Recusa de parâmetro é resposta da Shopee: nada foi criado. Só falha de rede/tempo fica incerta.
+      if(recusada(e))return {ok:false,recusada:true,mensagem:'A Shopee recusou a criação da campanha; nada foi criado. '+clean(e.message)};
       return {ok:false,incerto:true,mensagem:'Não confirmei se a campanha foi criada. Confira na Shopee antes de repetir. '+clean(e.message)};
     }
     if(!discount_id)return {ok:false,incerto:true,mensagem:'A Shopee não devolveu o número da campanha. Confira antes de enviar outro desconto.'};

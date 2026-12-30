@@ -5,7 +5,7 @@ const agora=1796752000;
 const p={shopId:'10',item_id:'30',model_id:'0',nome:'Desconto Dezembro',ini:agora+7200,fim:agora+86400,preco_centavos:8700,preco_cheio_centavos:10000,confirmado:true,limite:2};
 const wrap=response=>({status:200,data:{error:'',response}});
 const obj=properties=>({properties:Object.fromEntries(properties.map(k=>[k,{}]))});
-function ambiente({modelo=false, existente=false, cheio=100, semSchema=false, rejeita=false, semVerificacao=false, ocupado=false, aceitaMasCai=false, campo='promotion_price', perdeId=false, generico=false}={}) {
+function ambiente({modelo=false, existente=false, cheio=100, semSchema=false, rejeita=false, semVerificacao=false, ocupado=false, aceitaMasCai=false, campo='promotion_price', perdeId=false, generico=false, recusa=false}={}) {
  let criou=existente, enviado=ocupado, valor=ocupado?99:0;
  const calls=[],x={discount_id:20,discount_name:p.nome,start_time:p.ini,end_time:p.fim,status:'upcoming'};
  const t=async (a,q)=>{
@@ -18,7 +18,10 @@ function ambiente({modelo=false, existente=false, cheio=100, semSchema=false, re
    }
    if(a==='shopee_get_items_batch')return wrap({item_list:[{item_id:30,item_status:'NORMAL',price_info:[{original_price:cheio}],models:modelo?[{model_id:40,price_info:[{original_price:cheio}]},{model_id:41,price_info:[{original_price:120}]}]:[]}]});
    if(a==='shopee_get_discount_list')return wrap(criou?{discount_list:[x],more:false}:{more:false});
-   if(a==='shopee_add_discount') {criou=true;if(perdeId)throw Error('timeout externo');return wrap({discount_id:20});}
+   if(a==='shopee_add_discount') {
+     // a Shopee lê o corpo do nível de cima: sem discount_name ali, recusa e não cria
+     if(recusa||q.discount_name==null)return {status:200,data:{error:'error_param',message:'Wrong parameters, detail: discount_name: This field is required.'}};
+     criou=true;if(perdeId)throw Error('timeout externo');return wrap({discount_id:20});}
    if(a==='shopee_add_discount_item'){
      if(rejeita)return wrap({error_list:[{fail_message:'Reprovado'}]});
      enviado=true; valor=q.item_list[0].model_list?.[0]?.model_promotion_price??q.item_list[0][campo];
@@ -93,5 +96,13 @@ test('timeout ao criar, sem ID, não adiciona produto nem tenta criar outra vez'
 test('usa params com os campos oficiais quando a Tiops anuncia o envelope genérico de criação',async()=>{
  const a=ambiente({generico:true});
  assert.equal((await criar(a.t,p,agora)).ok,true);
- assert.deepEqual(a.escritas()[0],['shopee_add_discount',{shopId:'10',params:{discount_name:p.nome,start_time:p.ini,end_time:p.fim}}]);
+ const campos={discount_name:p.nome,start_time:p.ini,end_time:p.fim};
+ assert.deepEqual(a.escritas()[0],['shopee_add_discount',{shopId:'10',...campos,params:campos}]);
+});
+
+test('recusa de parâmetro da Shopee não fica incerta: nada foi criado e o item não é enviado',async()=>{
+ const a=ambiente({generico:true,recusa:true}), r=await criar(a.t,p,agora);
+ assert.equal(r.ok,false);assert.equal(r.recusada,true);assert.equal(r.incerto,undefined);
+ assert.match(r.mensagem,/nada foi criado/);
+ assert.deepEqual(a.escritas().map(([a])=>a),['shopee_add_discount']);
 });
