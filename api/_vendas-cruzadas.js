@@ -8,7 +8,9 @@
 //   • o mesmo anúncio vendendo em mais de uma loja (anúncio é de um vendedor só);
 //   • pedido da Magalu de outro vendedor gravado na loja (assim entraram 405 pedidos de
 //     Carrefour e outros na Expresso em dez/2026);
-//   • portal do cliente com loja que é de outro cliente.
+//   • portal do cliente com loja que é de outro cliente;
+//   • o que as travas barraram nas últimas 24 h (glr_pedidos_barrados: a sincronização e o
+//     banco não gravam pedido de outra loja — supabase-travas-vendas-cruzadas.sql).
 // Só lê e avisa: grava o retrato em glr_sync_estado (sistema / vendas_cruzadas) e a Fila
 // Única mostra uma exceção por cliente, na aba Conexões, no topo. Não apaga nada.
 // Loja ligada a cliente que não existe mais (ex.: a De Carli, hoje dentro da LD - Rafa)
@@ -22,7 +24,7 @@ const dt = d => d ? `${String(d).slice(8, 10)}/${String(d).slice(5, 7)}` : '';
 const pl = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
 
 // Puro: junta o retrato da base (rpc glr_conferir_vendas_cruzadas) com quem é dono de cada loja
-function montar({ conferencia = {}, vinculos = {}, clientes = [], portais = [] }) {
+function montar({ conferencia = {}, vinculos = {}, clientes = [], portais = [], barrados = [] }) {
   const existe = new Map(clientes.map(c => [String(c.id), c.nome || `Cliente ${c.id}`]));
   const donos = new Map(), rotulo = new Map();
   for (const [cid, lista] of Object.entries(vinculos || {})) {
@@ -69,6 +71,17 @@ function montar({ conferencia = {}, vinculos = {}, clientes = [], portais = [] }
     if (estranhas.length) add(cid, { tipo: 'portal_outra_loja', chave: `portal:${cid}`, titulo: `O portal do cliente mostra ${pl(estranhas.length, 'loja', 'lojas')} de outro cliente`,
       detalhe: `Lojas no portal que são de outro cliente: ${estranhas.join(', ')}. O cliente vê as vendas delas.`, recomendacao: 'Tire essas lojas do portal do cliente na configuração do portal.' });
   }
+  // 6. o que as travas barraram nas últimas 24 h (não entrou nas vendas; avisa para a equipe ver a conexão)
+  const MOTIVO = { conta_trocada: 'a Tiops respondeu por outra loja', outro_vendedor: 'pedido de outro vendedor', pedido_em_outra_loja: 'pedido que já é de outra loja', anuncio_de_outra_loja: 'anúncio que vende por outra loja' };
+  const grupos = new Map();
+  for (const b of barrados || []) { const k = `${MKT(b.marketplace)}:${b.conta_id}:${b.motivo}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(b); }
+  for (const [k, bs] of grupos) {
+    const [mkt, ...r] = k.split(':'), motivo = r.pop(), id = r.join(':'), b = bs[0];
+    for (const cid of dono(mkt, id)) add(cid, { tipo: 'barrado', chave: `barrado:${k}`,
+      titulo: b.motivo === 'conta_trocada' ? `A sincronização da loja ${loja(mkt, id)} recebeu dados de outra loja e não gravou` : `${pl(bs.length, 'pedido barrado', 'pedidos barrados')} na loja ${loja(mkt, id)}`,
+      detalhe: `Motivo: ${MOTIVO[motivo] || motivo}${b.outra_conta ? ` (${b.outra_conta})` : ''}. Nada disso entrou nas vendas do cliente.${b.motivo !== 'conta_trocada' ? ` Exemplo: pedido ${b.pedido_id}.` : ''}`,
+      recomendacao: 'Se repetir por mais de um dia, confira a conexão da loja na Tiops.' });
+  }
   return problemas;
 }
 
@@ -83,12 +96,13 @@ function paraFila(problemas = []) {
 }
 
 async function rodada({ sbSelect, sbUpsert, lerStorage, rpc, avisar }, { simular = false, dias = 120 } = {}) {
-  const [conferencia, vinculos, clientes, portais, antes] = await Promise.all([
+  const [conferencia, vinculos, clientes, portais, antes, barrados] = await Promise.all([
     rpc('glr_conferir_vendas_cruzadas', { p_dias: dias }), lerStorage('glr_mc_vinculos'), lerStorage('glr_clientes'), lerStorage('glr_portal_configs').catch(() => []),
-    sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.vendas_cruzadas&recurso=eq.diaria&select=cursor').catch(() => [])]);
+    sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.vendas_cruzadas&recurso=eq.diaria&select=cursor').catch(() => []),
+    sbSelect('glr_pedidos_barrados', `em=gte.${encodeURIComponent(new Date(Date.now() - 24 * 3600e3).toISOString())}&select=marketplace,conta_id,pedido_id,motivo,outra_conta&order=em.desc&limit=2000`).catch(() => [])]);
   if (!conferencia || !Array.isArray(conferencia.pedidos_repetidos)) throw new Error('A conferência da base não respondeu; nada foi gravado.');
   if (!Array.isArray(clientes) || !clientes.length) throw new Error('Não consegui ler a lista de clientes; nada foi gravado.');
-  const problemas = montar({ conferencia, vinculos: vinculos || {}, clientes, portais: Array.isArray(portais) ? portais : [] });
+  const problemas = montar({ conferencia, vinculos: vinculos || {}, clientes, portais: Array.isArray(portais) ? portais : [], barrados: Array.isArray(barrados) ? barrados : [] });
   const resumo = { problemas: problemas.length, clientes: new Set(problemas.map(p => p.cliente_id)).size };
   if (simular) return { simulacao: true, ...resumo, problemas };
   const em = new Date().toISOString();

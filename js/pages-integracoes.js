@@ -306,7 +306,7 @@ Router.register('integracoes', (params, el) => {
     if (contasCache.length) renderContasNaTela(contasCache);
   } catch(e) {}
 
-  window.vincularConta = () => {
+  window.vincularConta = async () => {
     const clienteId = document.getElementById('sel-cliente-vinc').value;
     const contaStr  = document.getElementById('sel-conta-vinc').value;
     if (!clienteId || !contaStr) return GLR.avisar('Selecione o cliente e a conta.', 'info');
@@ -320,6 +320,10 @@ Router.register('integracoes', (params, el) => {
     // Evita duplicata
     const jaVinculado = vinc[clienteId].some(v => v.external_id === conta.external_id);
     if (jaVinculado) return GLR.avisar('Esta conta já está vinculada a este cliente.', 'info');
+
+    // Uma loja, um cliente: ligada a outro cliente, as vendas apareceriam nos dois perfis
+    const outro = window.GLRVinculo?.outroDono(vinc, clienteId, conta, GLR.clientes, await window.GLRVinculo.compartilhadas());
+    if (outro) return GLR.avisar(`Esta loja já está ligada a ${GLR.clientes.find(c => String(c.id) === outro)?.nome || 'outro cliente'}. Tire de lá antes de ligar aqui.`, 'erro');
 
     vinc[clienteId].push(conta);
     localStorage.setItem('glr_mc_vinculos', JSON.stringify(vinc));

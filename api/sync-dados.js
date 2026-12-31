@@ -124,7 +124,39 @@ async function mcpCall1(apiKey, action, params, signal) {
     erro.status = Number(json.status || json.data?.status || r.status) || undefined;
     throw erro;
   }
+  conferirContaUsada(action, params, json);
   return json;
+}
+
+// Trava: a Tiops diz em conta_usada qual loja respondeu. Se não for a loja pedida, nada desta
+// resposta é gravado (pedido e anúncio de outra loja no cliente errado, como os 405 pedidos de
+// outras lojas na Magalu da Expresso em dez/2026). Vale para todo canal que manda conta_usada.
+const CHAVES_CONTA = ['shopId', 'meliUserId', 'amazon_account_id', 'magalu_account_id', 'shein_supplier_id', 'open_id'];
+const MKT_DA_CHAVE = { shopId: 'shopee', meliUserId: 'ml', amazon_account_id: 'amazon', magalu_account_id: 'magalu', shein_supplier_id: 'shein', open_id: 'tiktok' };
+function contaTrocada(params, json) {
+  const usada = json?.conta_usada || json?.data?.conta_usada;
+  if (!usada || typeof usada !== 'object') return null;
+  for (const k of CHAVES_CONTA) {
+    const pedida = params?.[k] ?? params?.params?.[k];
+    if (pedida == null || pedida === '' || usada[k] == null || usada[k] === '') continue;
+    if (String(usada[k]) !== String(pedida)) return { chave: k, pedida: String(pedida), usada: String(usada[k]) };
+  }
+  return null;
+}
+function conferirContaUsada(action, params, json) {
+  const t = contaTrocada(params, json);
+  if (!t) return;
+  barrar([{ marketplace: MKT_DA_CHAVE[t.chave], conta_id: t.pedida, pedido_id: `resposta:${action}`, motivo: 'conta_trocada', outra_conta: t.usada, detalhe: { acao: action } }]);
+  const erro = new Error(`A Tiops respondeu pela loja ${t.usada}, e a loja pedida era ${t.pedida} (${action}): nada foi gravado`);
+  erro.contaTrocada = true;
+  throw erro;
+}
+// Registra o que a sincronização deixou de gravar (o agente das 07h30 avisa na Fila). Nunca derruba a rodada.
+function barrar(linhas) {
+  if (!linhas.length) return;
+  const agora = new Date().toISOString();
+  return sbUpsert('glr_pedidos_barrados', linhas.map(l => ({ outra_conta: null, item_id: null, detalhe: null, ...l, em: agora })), 'marketplace,conta_id,pedido_id,motivo')
+    .catch(e => console.warn('[sync-dados] não registrei o pedido barrado:', e.message));
 }
 async function comRetry(fn, tentativas = 3) {
   let erro;
@@ -425,7 +457,10 @@ async function gravarPedidosML(apiKey, contaId, dataDe, dataAte, prazo, cursor =
     const r = await comRetry(() => mcpCall(apiKey, 'list_orders_detail', { meliUserId: contaId, date_from: dataDe, date_to: dataAte, limit: 50, offset }));
     const d = r.data || r;
     const res = d.results || [];
-    const linhas = res.filter(o => o && o.id && o.date_created).map(o => mapearPedidoML(contaId, o));
+    // Trava: só o pedido em que a loja vendedora (seller.id) é esta conta
+    const deFora = res.filter(o => o && o.id && o.seller?.id != null && String(o.seller.id) !== String(contaId));
+    if (deFora.length) barrar(deFora.map(o => ({ marketplace: 'ml', conta_id: String(contaId), pedido_id: String(o.id), motivo: 'outro_vendedor', outra_conta: String(o.seller.id), detalhe: { criado_em: o.date_created, valor: o.total_amount } })));
+    const linhas = res.filter(o => o && o.id && o.date_created && !deFora.includes(o)).map(o => mapearPedidoML(contaId, o));
     if (linhas.length) {
       // Devolução/reembolso vem das reclamações (marcarDevolucoesML) e o pedido segue
       // "paid" no ML — não deixa a releitura do pedido desfazer a marcação.
@@ -1164,6 +1199,9 @@ async function gravarPedidosMagalu(apiKey, accId, filtro, prazo) {
     const primeiro = res[0] ? String(res[0].code || res[0].id) : null;
     if (off > 0 && primeiro && primeiro === primeiroAnt) break;
     primeiroAnt = primeiro;
+    const deFora = res.filter(o => o && (o.code || o.id) && !pedidoDaConta(accId, o));
+    if (deFora.length) barrar(deFora.map(o => ({ marketplace: 'magalu', conta_id: String(accId), pedido_id: String(o.code || o.id), motivo: 'outro_vendedor',
+      outra_conta: String((o.deliveries || []).find(d => d?.seller?.id)?.seller?.name || (o.deliveries || []).find(d => d?.seller?.id)?.seller?.id || ''), detalhe: { criado_em: o.purchased_at || o.created_at } })));
     const linhas = res.filter(o => o && (o.code || o.id) && (o.purchased_at || o.created_at) && !/^new$|pending/i.test(o.status || '') && pedidoDaConta(accId, o)).map(o => mapearPedidoMagalu(accId, o));
     if (linhas.length) {
       await manterUf('magalu', accId, linhas);
@@ -1887,7 +1925,7 @@ async function conferirDia(apiKey, mkt, id, dia, prazo) {
     for (let offset = 0; offset < 5000; offset += 50) {
       const r = await comRetry(() => mcpCall(apiKey, 'list_orders_detail', { meliUserId: id, date_from: dia, date_to: dia, limit: 50, offset }));
       const d = r.data || r, rs = d.results || [];
-      apiIds.push(...rs.filter(o => o && o.id).map(o => String(o.id)));
+      apiIds.push(...rs.filter(o => o && o.id && !(o.seller?.id != null && String(o.seller.id) !== String(id))).map(o => String(o.id))); // pedido de outro vendedor não conta como faltando
       if (offset + 50 >= (parseInt(d.paging?.total) || 0) || !rs.length) break;
     }
     api = apiIds.length;
@@ -2130,6 +2168,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, pedidoDaConta, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, conferirFreteCompradorML, brutoShopee, mapearPedidoTikTok };
+module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, pedidoDaConta, contaTrocada, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, conferirFreteCompradorML, brutoShopee, mapearPedidoTikTok };
 
 

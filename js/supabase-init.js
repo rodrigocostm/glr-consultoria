@@ -181,6 +181,9 @@ async function _tentarGravar1(key, fn) {
   for (let t = 0; t < 4; t++) {
     try { const r = await fn(); if (!r?.error) return true; ultimo = r.error; }
     catch (e) { ultimo = e; }
+    // o banco recusou de propósito (ex.: loja já ligada a outro cliente): não insiste e mostra o motivo
+    const bloqueio = String(ultimo?.message || ultimo || '').match(/GLR_BLOQUEIO:\s*(.*)$/s);
+    if (bloqueio) { try { if (typeof GLR !== 'undefined' && GLR.avisar) GLR.avisar(bloqueio[1], 'erro'); } catch (e) {} return false; }
     await new Promise(res => setTimeout(res, 1500 * (t + 1) + Math.random() * 800));
   }
   console.warn('[Supabase] Não gravou', key, ultimo?.message || ultimo);
