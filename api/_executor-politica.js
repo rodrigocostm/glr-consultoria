@@ -21,6 +21,7 @@ const AGENTES = [
   { id: 'prevenda', nome: 'Pré-venda', tipo: 'age', texto: 'Responde dúvida simples no Mercado Livre. Assunto sensível fica com uma pessoa.' },
   { id: 'catalogo', nome: 'Catálogo e Buy Box', tipo: 'age', texto: 'No Mercado Livre, baixa o preço até o que ganha a Buy Box quando a margem depois do Ads aguenta, e coloca no catálogo o anúncio que pode entrar.' },
   { id: 'expansao', nome: 'Expansão de canais', tipo: 'age', texto: 'Manda para a Fábrica o produto que vende em um canal e falta em outro.' },
+  { id: 'cancelamento', nome: 'Cancelamento pela loja', tipo: 'avisa', texto: 'Na Shopee, separa o cancelamento que é culpa da loja (não enviou no prazo, sem estoque) do que é do comprador ou falta de pagamento, e leva o da loja para uma pessoa.' },
   { id: 'financeiro', nome: 'Repasse', tipo: 'avisa', texto: 'Aponta repasse fora do padrão da loja. Nunca abre disputa.' },
 ];
 const IDS = AGENTES.map(a => a.id);

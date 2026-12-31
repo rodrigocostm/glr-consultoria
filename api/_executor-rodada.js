@@ -23,7 +23,7 @@ const PN = require('./_produto-novo');
 
 const DIA = 864e5, HORA = 36e5, enc = encodeURIComponent;
 // de = primeira hora do dia (Brasília); cada = horas entre leituras (24 = uma vez por dia)
-const AGENDA = { ads_shopee: { de: 0, cada: 1 }, ads_ml: { de: 7, cada: 24 }, preco: { de: 8, cada: 24 }, promocao: { de: 8, cada: 24 }, estoque: { de: 6, cada: 3 }, anuncio: { de: 9, cada: 24 }, prevenda: { de: 8, cada: 1 }, expansao: { de: 9, cada: 24 }, financeiro: { de: 9, cada: 24 }, catalogo: { de: 10, cada: 24 } };
+const AGENDA = { ads_shopee: { de: 0, cada: 1 }, ads_ml: { de: 7, cada: 24 }, preco: { de: 8, cada: 24 }, promocao: { de: 8, cada: 24 }, estoque: { de: 6, cada: 3 }, anuncio: { de: 9, cada: 24 }, prevenda: { de: 8, cada: 1 }, expansao: { de: 9, cada: 24 }, financeiro: { de: 9, cada: 24 }, catalogo: { de: 10, cada: 24 }, cancelamento: { de: 9, cada: 24 } };
 const ESPERA = { preco: 3, promocao: 7, anuncio: 21, catalogo: 7 }; // dias sem repetir o mesmo tipo de ação no mesmo anúncio
 const PERGUNTAS = 6, TENTATIVAS = 3;
 const brt = ms => new Date(ms - 3 * HORA), diaDe = ms => brt(ms).toISOString().slice(0, 10), limpo = e => String(e?.message || e).slice(0, 300);
@@ -196,6 +196,21 @@ const LER = {
     for (const ct of lojas(c, 'ml').filter(x => fresco(c, x, 'conversao', 36) && fresco(c, x, 'sinais', 12))) {
       const tacos = await PR.tacosDaLoja((t, q) => c.h.sbSelect(t, q), ct.mkt, ct.id, c.h.agora()).catch(() => null);
       out.push(...A.catalogo({ conta: ct.id, dia: c.dia, conv: est(c, ct, 'conversao'), itens: est(c, ct, 'sinais').itens, p: c.p, tacos }));
+    }
+    return out;
+  },
+  async cancelamento(c) {
+    // cancelados dos últimos 7 dias na base; o motivo vem da Shopee em lotes de 50
+    const out = [], de = enc(new Date(c.agora - 7 * DIA).toISOString());
+    for (const ct of lojas(c, 'shopee')) {
+      if (c.acabou()) break;
+      const pedidos = await c.h.paginar('glr_pedidos', `marketplace=eq.shopee&conta_id=eq.${enc(ct.id)}&situacao=eq.cancelado&criado_em=gte.${de}&select=pedido_id,valor_bruto,itens&order=pedido_id`);
+      const detalhes = [];
+      for (let i = 0; i < Math.min(pedidos.length, 300); i += 50) {
+        const r = await c.h.t('shopee_get_order_detail', { shopId: ct.id, order_sn: pedidos.slice(i, i + 50).map(p => p.pedido_id).join(','), response_optional_fields: 'cancel_by,cancel_reason,pay_time' });
+        detalhes.push(...(dado(r)?.response?.order_list || dado(r)?.order_list || []));
+      }
+      out.push(...A.cancelamento({ conta: ct.id, dia: c.dia, detalhes, pedidos }));
     }
     return out;
   },
