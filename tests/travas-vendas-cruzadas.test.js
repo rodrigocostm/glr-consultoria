@@ -63,3 +63,18 @@ test('agente das 07h30 avisa o que as travas barraram, no cliente dono da loja',
   assert.equal(ps.length, 1); assert.equal(ps[0].cliente_id, '15'); assert.equal(ps[0].tipo, 'barrado');
   assert.match(ps[0].titulo, /2 pedidos barrados/); assert.match(ps[0].detalhe, /Nada disso entrou/);
 });
+
+test('Amazon: SKU barrado por ser de outro cliente aparece com o motivo em português', () => {
+  const ps = VC.montar({ conferencia: { pedidos_repetidos: [], anuncios_repetidos: [], magalu_outro_vendedor: [] },
+    vinculos: { 8: [{ marketplace: 'amazon', external_id: 'A2M69CDOWUQMMA', param_to_use: { amazon_account_id: 'A2M69CDOWUQMMA' } }] },
+    clientes: [{ id: '8', nome: 'Mega Fácil' }],
+    barrados: [{ marketplace: 'amazon', conta_id: 'A2M69CDOWUQMMA', pedido_id: '701-1', motivo: 'sku_de_outro_cliente', outra_conta: 'AOAGUSYL66QTK' }] });
+  assert.equal(ps.length, 1); assert.equal(ps[0].cliente_id, '8');
+  assert.match(ps[0].detalhe, /SKU que vende pela loja de outro cliente \(AOAGUSYL66QTK\)/);
+});
+
+test('Amazon e Shein: resposta da Tiops por outra conta é conta trocada', () => {
+  assert.ok(S.contaTrocada({ amazon_account_id: 'A1' }, { conta_usada: { amazon_account_id: 'A2' } }));
+  assert.ok(S.contaTrocada({ shein_supplier_id: '4381924' }, { data: { conta_usada: { shein_supplier_id: '2639465' } } }));
+  assert.equal(S.contaTrocada({ shein_supplier_id: '4381924' }, { conta_usada: { shein_supplier_id: '4381924' } }), null);
+});
