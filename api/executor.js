@@ -31,7 +31,7 @@ function criarHandler({ ambiente = () => require('./_executor-ambiente').criar()
         : await h.inserirNovas('glr_cliente_politica', [{ cliente_id: cid, cliente_nome: cli.nome, ...patch }], 'cliente_id');
       if (!linha) return { erro: 'Outra pessoa acabou de criar as regras deste cliente. Abra de novo.', s: 409 };
       await h.sbInsert('glr_agente_log', { conta_id: 'sistema', cliente_nome: cli.nome, tipo: 'sistema', titulo: `Regras dos agentes alteradas — ${cli.nome}`.slice(0, 200), explicacao: `Por ${quem}.`, resultado: 'executado', origem: 'executor',
-        dados: { cliente_id: cid, frente: 'politica', antes: atual ? Object.fromEntries(Object.keys(v.patch).map(k => [k, atual[k]])) : null, depois: v.patch } });
+        dados: { cliente_id: cid, frente: 'politica', antes: atual ? Object.fromEntries(Object.keys(v.patch).map(k => [k, k === 'margem_ideal_pct' ? P.manualDe(atual) : atual[k]])) : null, depois: v.patch } });
       return { linha };
     };
     try {
