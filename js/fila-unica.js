@@ -44,12 +44,15 @@ window.GLRFila = (function () {
     return { hoje, depois, feitasHoje };
   }
 
+  // capa atual e capa nova lado a lado (agente de Fotos de capa)
+  const fotoOk = u => /^https:\/\/[^\s"'<>]+$/.test(String(u || ''));
+  const fotosHTML = a => !fotoOk(a.antes?.foto) || !fotoOk(a.depois?.foto) ? '' : `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0">${[[a.antes, 'Capa atual', 'nota'], [a.depois, 'Capa nova', 'fidelidade']].map(([x, t, n]) => `<figure style="margin:0;text-align:center"><a href="${esc(x.foto)}" target="_blank" rel="noopener"><img src="${esc(x.foto)}" alt="${t}" loading="lazy" style="width:160px;height:160px;object-fit:contain;background:#fff;border:1px solid #ddd;border-radius:6px"></a><figcaption><small>${t}${x.nota != null ? ` · ${n} ${esc(x.nota)}/10` : ''}</small></figcaption></figure>`).join('')}</div>`;
   // exceções dos agentes executores (glr_acao_fila): a decisão passa pelo servidor, que relê limites e emergência
   function acoesHTML(i) {
     const ls = st.logs[i.id], off = st.ocupado ? 'disabled' : '', bt = (rot, acao, id, pri) => `<button class="ct-bt ${pri ? 'pri' : ''}" ${off} onclick="GLRFila.decidir('${esc(i.id)}','${acao}',${Number(id)})">${rot}</button>`;
     if (!ls) return '<small class="ct-sub">Carregando as exceções…</small>';
     if (!ls.length) return '<small class="ct-sub">Essas exceções já foram resolvidas ou venceram.</small>';
-    return `<div class="fu-sugs">${ls.map(a => `<div class="fu-sug"><div><b>${esc(a.rotulo || a.tipo)}</b><small>${esc(a.motivo)}</small>${a.antes?.pergunta ? `<small>Pergunta: ${esc(a.antes.pergunta)}</small>` : ''}${a.trava ? `<small>Parou aqui: ${esc(a.trava)}</small>` : ''}${a._erro ? `<small class="ct-neg">Não executou: ${esc(a._erro)}</small>` : ''}</div>
+    return `<div class="fu-sugs">${ls.map(a => `<div class="fu-sug"><div><b>${esc(a.rotulo || a.tipo)}</b><small>${esc(a.motivo)}</small>${fotosHTML(a)}${a.antes?.pergunta ? `<small>Pergunta: ${esc(a.antes.pergunta)}</small>` : ''}${a.trava ? `<small>Parou aqui: ${esc(a.trava)}</small>` : ''}${a._erro ? `<small class="ct-neg">Não executou: ${esc(a._erro)}</small>` : ''}</div>
       ${a.payload ? bt('Aprovar', 'aprovar', a.id, true) + bt('Recusar', 'recusar', a.id) : bt('Já tratei', 'aprovar', a.id, true)}</div>`).join('')}</div>`;
   }
   function sugestoesHTML(i) {

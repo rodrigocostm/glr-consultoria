@@ -20,6 +20,7 @@ const AGENTES = [
   { id: 'anuncio', nome: 'Anúncios', tipo: 'age', texto: 'Melhora título, descrição e ficha com informação que já está no anúncio, sem inventar.' },
   { id: 'prevenda', nome: 'Pré-venda', tipo: 'age', texto: 'Responde dúvida simples no Mercado Livre. Assunto sensível fica com uma pessoa.' },
   { id: 'catalogo', nome: 'Catálogo e Buy Box', tipo: 'age', texto: 'No Mercado Livre, baixa o preço até o que ganha a Buy Box quando a margem depois do Ads aguenta, e coloca no catálogo o anúncio que pode entrar.' },
+  { id: 'fotos', nome: 'Fotos de capa', tipo: 'age', texto: 'Na Shopee, dá nota para a capa de cada anúncio, faz uma capa nova a partir das fotos reais e um conferente reprova qualquer mudança no produto. A troca sempre passa por uma pessoa.' },
   { id: 'expansao', nome: 'Expansão de canais', tipo: 'age', texto: 'Manda para a Fábrica o produto que vende em um canal e falta em outro.' },
   { id: 'cancelamento', nome: 'Cancelamento pela loja', tipo: 'avisa', texto: 'Na Shopee, separa o cancelamento que é culpa da loja (não enviou no prazo, sem estoque) do que é do comprador ou falta de pagamento, e leva o da loja para uma pessoa.' },
   { id: 'financeiro', nome: 'Repasse', tipo: 'avisa', texto: 'Aponta repasse fora do padrão da loja. Nunca abre disputa.' },
@@ -146,6 +147,8 @@ function trava(p, a, ctx = {}) {
 // Destino de uma ação proposta: null (não entra) ou { status, trava }
 function classificar(p, a, ctx = {}) {
   if (!p?.ativo || p.kill_switch || ctx.killGlobal || !(p.agentes || []).includes(a.agente)) return null;
+  // agente ainda em teste: registra só como simulação, mesmo no cliente que está no automático
+  if (a.so_simular) return { status: 'dry_run', trava: a.trava || 'Só simulação por enquanto.' };
   if (a.escalar) return { status: 'escalada', trava: a.trava || null };
   const t = trava(p, a, ctx);
   if (p.dry_run !== false || num(p.margem_ideal_pct) == null) return { status: 'dry_run', trava: t };

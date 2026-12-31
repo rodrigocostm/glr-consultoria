@@ -130,6 +130,26 @@ async function enviar(h, a, p) {
     if (!['paused', 'closed'].includes(lido?.status)) throw new Error('A publicação de catálogo ainda aparece ativa. Pause pelo painel do Mercado Livre.');
     return { resultado: { pausada: p.item_id } };
   }
+  if (p.k === 'foto_capa' || p.k === 'foto_capa_volta') {
+    // Shopee: a capa é a primeira foto. Só troca se as fotos ainda forem as da proposta (ou, ao voltar, se a capa ainda for a do agente)
+    const fotos = async () => { const r = dado(await t('shopee_get_items_batch', { shopId: conta, item_id_list: [Number(a.item_id)] })); return ((r?.response || r)?.item_list || [])[0]?.image?.image_id_list || []; };
+    const atual = await fotos(), igual = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+    if (p.k === 'foto_capa_volta') {
+      if (!Array.isArray(p.ids) || !p.ids.length) throw new Error('Sem as fotos de antes para voltar.');
+      if (p.novo && atual[0] !== p.novo) throw new Error('A capa mudou depois da troca do agente. Volte pelo painel da Shopee.');
+      await t('shopee_update_item', { shopId: conta, item_id: Number(a.item_id), image: { image_id_list: p.ids } });
+      if (!igual(await fotos(), p.ids)) throw new Error('A Shopee não mostrou as fotos de antes.');
+      return { resultado: { voltou: p.ids.length } };
+    }
+    if (!/^https:\/\//.test(String(p.url || '')) || !igual(atual, p.ids_antes || [])) throw new Error('As fotos do anúncio mudaram depois da proposta. Gere a capa de novo.');
+    const up = dado(await t('shopee_upload_image', { shopId: conta, image_url: p.url })), novo = up?.response?.image_info?.image_id || up?.image_info?.image_id;
+    if (!novo) throw new Error('A Shopee não aceitou a foto nova.');
+    const lista = [novo, ...p.ids_antes].slice(0, 9);
+    await t('shopee_update_item', { shopId: conta, item_id: Number(a.item_id), image: { image_id_list: lista } });
+    const lido = await fotos();
+    if (lido[0] !== novo) throw new Error('A Shopee não mostrou a capa nova.');
+    return { resultado: { capa: novo, fotos: lido.length }, rollback: { k: 'foto_capa_volta', ids: p.ids_antes, novo } };
+  }
   if (p.k === 'tiops') { await t(p.acao, p.params); return { resultado: { ok: true } }; }
   if (p.k === 'adman') {
     const ad = await h.adman(); if (!ad) throw new Error('A Adman não está conectada.');
@@ -289,7 +309,7 @@ async function desfazer(h, a, quem) {
   return { ok: true };
 }
 
-const TIPO = { subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desconto_proprio: 'Desconto aplicado', desconto_entrada: 'Desconto de entrada aplicado', campanha_oficial: 'Entrou em campanha', pausar_ads: 'ADS pausado', reativar_ads: 'ADS reativado', voltar_verba: 'Verba devolvida', baixar_orcamento: 'Verba reduzida', subir_orcamento: 'Verba aumentada',
+const TIPO = { trocar_capa: 'Capa trocada', subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desconto_proprio: 'Desconto aplicado', desconto_entrada: 'Desconto de entrada aplicado', campanha_oficial: 'Entrou em campanha', pausar_ads: 'ADS pausado', reativar_ads: 'ADS reativado', voltar_verba: 'Verba devolvida', baixar_orcamento: 'Verba reduzida', subir_orcamento: 'Verba aumentada',
   subir_roas: 'Meta de ROAS subiu', baixar_roas: 'Meta de ROAS baixou', pausar_anuncio: 'Anúncio pausado no ADS', pausar_campanha: 'Campanha pausada', titulo: 'Título melhorado', descricao: 'Descrição melhorada', ficha: 'Ficha completada', responder: 'Pergunta respondida', criar_anuncio: 'Enviado para a Fábrica', baixar_preco_buybox: 'Preço para ganhar a Buy Box', entrar_catalogo: 'Entrou no catálogo' };
 // entra no histórico comum (Dossiê, relatório semanal); acao_id evita que volte como espelho
 const registrar = (h, a, resultado, explicacao, pre = '') => h.sbInsert('glr_agente_log', { conta_id: a.conta_id, cliente_nome: a.cliente_nome, tipo: 'decisao', titulo: `${pre}${TIPO[a.tipo] || a.tipo} — ${a.rotulo || ''}`.slice(0, 200), explicacao, resultado, origem: 'executor',

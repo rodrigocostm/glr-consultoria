@@ -1,0 +1,88 @@
+// Agente de Fotos de capa + conferente: candidatos, aprovação, simulação forçada, rodada e troca na Shopee.
+const test = require('node:test'), assert = require('node:assert/strict');
+const F = require('../api/_agente-fotos-capa'), P = require('../api/_executor-politica'), X = require('../api/_executor-aplicar');
+
+const AGORA = Date.parse('2026-12-31T05:00:00Z');
+const item = (id, ids) => ({ id, n: `Brinquedo ${id}`, ids, urls: ids.map(x => `https://cf.shopee.com.br/file/${x}`) });
+
+test('conferente: só aprova o mesmo produto, fiel, sem diferença nem texto novo', () => {
+  assert.equal(F.aprovada({ mesmo_produto: true, nota: 9, diferencas: [], texto_ou_marca_nova: false }), true);
+  assert.equal(F.aprovada({ mesmo_produto: true, nota: 7, diferencas: [] }), false);
+  assert.equal(F.aprovada({ mesmo_produto: true, nota: 9, diferencas: ['roda azul virou vermelha'] }), false);
+  assert.equal(F.aprovada({ mesmo_produto: false, nota: 9, diferencas: [] }), false);
+  assert.equal(F.aprovada({ mesmo_produto: true, nota: 9, diferencas: [], texto_ou_marca_nova: true }), false);
+  assert.equal(F.aprovada(null), false);
+});
+
+test('candidatos: nota baixa com as mesmas fotos, sem troca recente, pior primeiro, até 3', () => {
+  const its = [item('1', ['a']), item('2', ['b']), item('3', ['c']), item('4', ['d']), item('5', ['e']), item('6', ['f'])];
+  const cache = { 1: { nota: 4, assin: 'a' }, 2: { nota: 8, assin: 'b' }, 3: { nota: 2, assin: 'x' }, 4: { nota: 3, assin: 'd' }, 5: { nota: 5, assin: 'e' }, 6: { nota: 1, assin: 'f' } };
+  assert.deepEqual(F.candidatos(its, cache, new Set(['6'])).map(i => i.id), ['4', '1', '5']);
+  assert.equal(F.precisaAvaliar(its[0], { assin: 'a', em: new Date(AGORA - 864e5).toISOString() }, AGORA), false);
+  assert.equal(F.precisaAvaliar(its[0], { assin: 'z', em: new Date(AGORA).toISOString() }, AGORA), true);
+  assert.equal(F.precisaAvaliar(its[0], { assin: 'a', em: new Date(AGORA - 40 * 864e5).toISOString() }, AGORA), true);
+});
+
+test('troca de capa fica só em simulação, inclusive no cliente que está no automático', () => {
+  const a = F.acaoDe({ conta: '254', dia: '2026-12-31', item: item('9', ['a', 'b']), av: { nota: 3, problemas: ['fundo poluído'] }, nova: 'https://x.supabase.co/n.jpg', cf: { nota: 9 }, refs: 2 });
+  const auto = { ativo: true, dry_run: false, margem_ideal_pct: 7, agentes: ['fotos'] };
+  assert.equal(P.classificar(auto, a).status, 'dry_run');
+  assert.match(P.classificar(auto, a).trava, /pessoa/);
+  assert.equal(P.classificar({ ...auto, agentes: ['preco'] }, a), null);
+  // liberado: vai para uma pessoa aprovar, nunca direto
+  assert.equal(P.classificar(auto, { ...a, so_simular: false }).status, 'escalada');
+  assert.deepEqual(a.payload, { k: 'foto_capa', url: 'https://x.supabase.co/n.jpg', ids_antes: ['a', 'b'] });
+});
+
+function ctx(ia, itens) {
+  const gravado = [];
+  const t = async (acao, p) => {
+    if (acao === 'shopee_list_items') return { response: { item: itens.map(i => ({ item_id: Number(i.id) })), has_next_page: false } };
+    if (acao === 'shopee_get_items_batch') return { response: { item_list: itens.filter(i => p.item_id_list.includes(Number(i.id))).map(i => ({ item_id: Number(i.id), item_name: i.n, item_status: 'NORMAL', image: { image_id_list: i.ids, image_url_list: i.urls } })) } };
+    throw new Error(acao);
+  };
+  return { gravado, c: { h: { t, fotosIA: ia, sbSelect: async () => [], sbUpsert: async (_t, l) => gravado.push(...l) }, cli: { id: '68' }, dia: '2026-12-31', agora: AGORA, passadas: [], avisos: {}, acabou: () => false, prazoMs: () => 250000 } };
+}
+
+test('rodada: avalia, gera, conferente reprova uma vez e aprova na segunda; capa boa fica de fora', async () => {
+  const itens = [item('101', ['a1', 'a2']), item('102', ['b1']), item('103', ['c1'])];
+  let conf = 0;
+  const ia = {
+    baixar: async u => ({ mimeType: 'image/jpeg', data: Buffer.from(u).toString('base64') }),
+    avaliar: async (_h, it) => ({ nota: it.id === '102' ? 9 : 3, problemas: ['foto escura'] }),
+    gerar: async (_h, _it, _r, fb) => ({ mimeType: 'image/png', data: fb ? 'segunda' : 'primeira' }),
+    conferir: async (_h, it, _r, nova) => { conf++; return it.id === '103' ? { mesmo_produto: false, nota: 4, diferencas: ['outro formato'] } : nova.data === 'primeira' ? { mesmo_produto: true, nota: 6, diferencas: ['peça a mais'] } : { mesmo_produto: true, nota: 9, diferencas: [] }; },
+    guardar: async (_img, conta, id) => `https://x.supabase.co/${conta}/${id}.jpg`,
+  };
+  const { c, gravado } = ctx(ia, itens);
+  const out = await F.propor(c, { mkt: 'shopee', id: '254' });
+  assert.equal(out.length, 1);
+  assert.equal(out[0].item_id, '101');
+  assert.equal(out[0].so_simular, true);
+  assert.equal(out[0].depois.foto, 'https://x.supabase.co/254/101.jpg');
+  assert.equal(out[0].antes.foto, 'https://cf.shopee.com.br/file/a1');
+  assert.equal(conf, 4); // 101 duas vezes, 103 duas vezes
+  assert.match(c.avisos.fotos, /reprovada pelo conferente: outro formato/);
+  assert.equal(gravado[0].recurso, 'fotos_capa');
+  assert.equal(gravado[0].cursor.itens['102'].nota, 9);
+  assert.equal(gravado[0].cursor.itens['103'].conferente.aprovada, false);
+});
+
+test('troca na Shopee: confere as fotos de antes, sobe a capa nova na frente e confirma', async () => {
+  let fotos = ['a', 'b'], chamadas = [];
+  const t = async (acao, p) => {
+    chamadas.push(acao);
+    if (acao === 'shopee_get_items_batch') return { response: { item_list: [{ item_id: 9, image: { image_id_list: fotos } }] } };
+    if (acao === 'shopee_upload_image') return { response: { image_info: { image_id: 'novo' } } };
+    if (acao === 'shopee_update_item') { fotos = p.image.image_id_list; return { response: {} }; }
+    throw new Error(acao);
+  };
+  const a = { marketplace: 'shopee', conta_id: '254', item_id: '9' };
+  const r = await X.enviar({ t }, a, { k: 'foto_capa', url: 'https://x.supabase.co/n.jpg', ids_antes: ['a', 'b'] });
+  assert.deepEqual(fotos, ['novo', 'a', 'b']);
+  assert.deepEqual(r.rollback, { k: 'foto_capa_volta', ids: ['a', 'b'], novo: 'novo' });
+  await X.enviar({ t }, a, r.rollback);
+  assert.deepEqual(fotos, ['a', 'b']);
+  fotos = ['c'];
+  await assert.rejects(X.enviar({ t }, a, { k: 'foto_capa', url: 'https://x.supabase.co/n.jpg', ids_antes: ['a', 'b'] }), /mudaram/);
+});
