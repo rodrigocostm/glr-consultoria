@@ -3,11 +3,11 @@ const IA=require('../api/_executor-ia');
 const P=require('../api/_executor-politica');
 const ctx={cli:{id:'22'},p:{ativo:true,dry_run:false,margem_ideal_pct:15,margem_minima_pct:8,variacao_ads_max_pct:15,acoes_dia_max:25},contas:[],estado:new Map()};
 const prop=(agente,k='preco')=>({agente,marketplace:'ml',conta_id:'private-conta',item_id:'private-item',tipo:'subir_preco',chave:'abc',motivo:'Margem projetada suficiente',antes:{valor:100,margem:8},depois:{valor:105,margem:12},payload:{k,secret:'NAO_ENVIAR',pct:5}});
-test('nove especialistas Claude têm instruções próprias e decisão de ferramenta; nem mesmo payload vai ao modelo',async()=>{
+test('dez especialistas Claude têm instruções próprias e decisão de ferramenta; nem mesmo payload vai ao modelo',async()=>{
   let chamadas=[];
   const h={decidirIA:async x=>{chamadas.push(x);assert.match(x.params.model,/claude/);assert.equal(x.params.tool_choice.name,'decidir');assert.doesNotMatch(JSON.stringify(x.opcoes),/NAO_ENVIAR|private-conta|private-item/);return {diagnostico:'Base analisada.',prioridades:x.opcoes.map(o=>({id:o.id,motivo:'Selecionada.'}))}}};
   for(const id of P.IDS){const a=prop(id);const r=await IA.especialista(h,ctx,id,[a],{});assert.equal(r.selecionadas[0].a,a);assert.equal(r.modelo,IA.HAIKU)}
-  assert.deepEqual(chamadas.map(x=>x.frente),P.IDS);assert.equal(new Set(chamadas.map(x=>x.params.system)).size,9);
+  assert.deepEqual(chamadas.map(x=>x.frente),P.IDS);assert.equal(new Set(chamadas.map(x=>x.params.system)).size,P.IDS.length);
 });
 test('sem ações elegíveis continua analisando, mas reaproveita diagnóstico com os mesmos dados',async()=>{
   let chamadas=0;const h={decidirIA:async()=>{chamadas++;return {diagnostico:'Sem base para intervir.',prioridades:[]}}};

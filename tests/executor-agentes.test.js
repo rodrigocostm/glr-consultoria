@@ -312,3 +312,61 @@ test('subida de preço executada é medida em 7 dias e desfeita se o lucro do an
   assert.ok(a.resultado.medicao, 'mediu'); assert.ok(a.resultado.medicao.lucro < 0, JSON.stringify(a.resultado.medicao));
   assert.match(a.erro || '', /Não desfiz/); // tentou voltar o preço; o canal falso recusa, então fica registrado
 });
+
+// ── Catálogo e Buy Box do Mercado Livre ──
+const convML = () => ({ perdendo: [
+  { item_id: 'MLB101', titulo: 'Rack bom', preco: 100, preco_ganhar: 97, promo: false, tem_variacao: false, u30: 12, receita30: 1200, boosts: ['free_installments'] },
+  { item_id: 'MLB102', titulo: 'Rack em promoção', preco: 100, preco_ganhar: 97, promo: true, tem_variacao: false, u30: 30, receita30: 3000 },
+  { item_id: 'MLB103', titulo: 'Rack com cores', preco: 100, preco_ganhar: 97, promo: false, tem_variacao: true, u30: 30, receita30: 3000 },
+  { item_id: 'MLB104', titulo: 'Rack de margem curta', preco: 100, preco_ganhar: 97, promo: false, tem_variacao: false, u30: 30, receita30: 3000 },
+  { item_id: 'MLB105', titulo: 'Rack sem custo', preco: 100, preco_ganhar: 97, promo: false, tem_variacao: false, u30: 30, receita30: 3000 } ],
+  elegiveis: [{ item_id: 'MLB201', titulo: 'Painel', preco: 150, catalog_product_id: 'MLB-P1', u30: 5, receita30: 750 }, { item_id: 'MLB202', titulo: 'Painel parado', preco: 150, catalog_product_id: 'MLB-P2', u30: 1, receita30: 150 }] });
+const sinaisML = () => ({ MLB101: sinal({ c: 51, m: 20 }), MLB102: sinal({ c: 51, m: 20 }), MLB103: sinal({ c: 51, m: 20 }), MLB104: sinal(), MLB105: sinal({ c: null }) });
+
+test('catálogo: baixa até a Buy Box só sem promoção, sem variação e com margem acima da mínima + Ads; entra no catálogo quem vende', () => {
+  const acoes = A.catalogo({ conta: '777', dia: '2026-12-31', conv: convML(), itens: sinaisML(), p: pol(), tacos: 3 });
+  const bb = acoes.filter(a => a.tipo === 'baixar_preco_buybox');
+  assert.deepEqual(bb.map(a => a.item_id), ['MLB101']);
+  assert.equal(bb[0].depois.valor, 97); assert.equal(bb[0].depois.margem, 18.4); assert.match(bb[0].motivo, /parcelamento sem juros/);
+  assert.ok(Math.abs(bb[0].payload.pct + 3) < 1e-9); assert.deepEqual(bb[0].rollback, { k: 'preco_volta', de: 97, para: 100 });
+  assert.deepEqual(acoes.filter(a => a.tipo === 'entrar_catalogo').map(a => [a.item_id, a.payload.product_id]), [['MLB201', 'MLB-P1']]);
+  // preço que ganha muito abaixo (provável kit ou outro produto) fica de fora
+  const longe = convML(); longe.perdendo[0].preco_ganhar = 80;
+  assert.equal(A.catalogo({ conta: '777', dia: '2026-12-31', conv: longe, itens: sinaisML(), p: pol(), tacos: 3 }).filter(a => a.tipo === 'baixar_preco_buybox').length, 0);
+  // TACOS alto: a mesma margem já não cobre o Ads
+  assert.equal(A.catalogo({ conta: '777', dia: '2026-12-31', conv: convML(), itens: sinaisML(), p: pol(), tacos: 12 }).filter(a => a.tipo === 'baixar_preco_buybox').length, 0);
+});
+
+test('catálogo: queda acima do limite do cliente vira exceção no automático; simulação só registra', () => {
+  const [a] = A.catalogo({ conta: '777', dia: '2026-12-31', conv: convML(), itens: sinaisML(), p: pol(), tacos: 3 });
+  const real = pol({ dry_run: false, margem_ideal_pct: 15 });
+  assert.equal(P.classificar(pol(), a).status, 'dry_run');
+  assert.equal(P.classificar(real, a).status, 'pendente');
+  assert.match(P.classificar({ ...real, variacao_preco_max_pct: 2 }, a).trava, /acima do limite de 2%/);
+  assert.equal(P.classificar({ ...real, agentes: ['preco'] }, a), null);
+});
+
+test('catálogo na rodada em simulação: lê a lista do agente de Conversão e não envia nada', async () => {
+  const ml = (recurso, cursor) => ({ marketplace: 'ml', conta_id: '777', recurso, ultimo_sucesso: '2026-12-22T12:00:00Z', cursor });
+  const b = banco({ docs: { glr_mc_vinculos: { 11: [{ marketplace: 'meli', external_id: '777', param_to_use: { meliUserId: '777' } }] } },
+    tab: { glr_sync_estado: [ml('sinais', { itens: sinaisML() }), ml('conversao', convML())], glr_cliente_politica: [pol({ agentes: ['catalogo'] })] } });
+  await R.rodar(b.h, { forcar: true });
+  assert.deepEqual(b.tab.glr_acao_fila.map(a => [a.tipo, a.item_id, a.status]), [['baixar_preco_buybox', 'MLB101', 'dry_run'], ['entrar_catalogo', 'MLB201', 'dry_run']]);
+  assert.equal(b.chamadas.some(([a]) => ESCREVE.test(a) || a === 'ml_catalog_optin'), false);
+});
+
+test('entrar no catálogo confere o anúncio antes, confirma a publicação nova e desfaz pausando', async () => {
+  const itens = { MLB201: { id: 'MLB201', seller_id: 777, status: 'active', catalog_listing: false, catalog_product_id: 'MLB-P1', tags: ['catalog_listing_eligible'] }, MLB9000001: { id: 'MLB9000001', seller_id: 777, status: 'active', catalog_listing: true, catalog_product_id: 'MLB-P1', price: 150 } };
+  const t = async (acao, q) => {
+    if (acao === 'raw_read') return { data: itens[q.path.match(/items\/(MLB\d+)/)[1]] };
+    if (acao === 'ml_catalog_optin') return { data: { body: { id: 'MLB9000001' } } };
+    if (acao === 'pause_item') { itens[q.item_id].status = 'paused'; return {}; }
+    return {};
+  };
+  const a = { marketplace: 'ml', conta_id: '777', item_id: 'MLB201', tipo: 'entrar_catalogo' };
+  const r = await X.enviar({ t }, a, { k: 'catalogo_optin', product_id: 'MLB-P1' });
+  assert.deepEqual(r.rollback, { k: 'catalogo_sair', item_id: 'MLB9000001' }); assert.equal(r.resultado.publicacao, 'MLB9000001');
+  assert.deepEqual((await X.enviar({ t }, a, r.rollback)).resultado, { pausada: 'MLB9000001' });
+  itens.MLB201.tags = [];
+  await assert.rejects(X.enviar({ t }, a, { k: 'catalogo_optin', product_id: 'MLB-P1' }), /não está mais elegível/);
+});
