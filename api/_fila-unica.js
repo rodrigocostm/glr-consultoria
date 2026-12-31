@@ -18,6 +18,14 @@ const { mktDe } = require('./_central-rentabilidade');
 
 const POR_GESTOR = 15, SEMANAS_MES = 4.3, MARGEM_PADRAO = 0.10;
 const SCORE_BAIXO = 50, SCORE_QUEDA = 15, H = 3600e3, DIA = 24 * H;
+// Saldo: o valor certo da recarga e a mensagem pronta para o gestor mandar ao cliente
+const SA = require('./_saldo-ads');
+function pedidoSaldo(logs) {
+  const ult = new Map(); for (const l of logs) ult.set(String(l.conta_id), l); // um por loja, o mais novo
+  const p = SA.pedido([...ult.values()].map(l => ({ nome: String(l.cliente_nome || l.titulo || '').slice(0, 60), nivel: l.dados?.nivel, recarga: l.dados?.recarga_sugerida })));
+  if (!p) return { recomendacao: 'Peça ao cliente a recarga do saldo de ADS na Shopee.', dados: { ir: 'agente' } };
+  return { recomendacao: `Peça ao cliente a recarga de R$ ${p.total.toLocaleString('pt-BR')} na Shopee. Mensagem pronta: ${p.texto}`, dados: { ir: 'agente', recarga: p.total, mensagem: p.texto } };
+}
 const SETOR = { conexao: 'operacional', saldo: 'comercial', custo: 'comercial', retencao: 'comercial', onboarding: 'comercial' };
 const NOME = { ml: 'Mercado Livre', shopee: 'Shopee', tiktok: 'TikTok Shop', amazon: 'Amazon', magalu: 'Magalu', shein: 'Shein' };
 const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
@@ -102,7 +110,7 @@ function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}
 
     const zerado = f.saldo.filter(l => l.dados.nivel === 'zerado');
     if (f.saldo.length) por('saldo', { peso: zerado.length ? 0.25 : 0.08, topo: zerado.length > 0 && num(c.fat) >= 20000, titulo: zerado.length ? `Anúncios parados: ${pl(zerado.length, 'loja', 'lojas')} sem saldo de ADS` : 'Saldo de ADS da Shopee acabando',
-      detalhe: f.saldo.slice(0, 3).map(l => String(l.titulo)).join('; '), recomendacao: 'Peça ao cliente a recarga do saldo de ADS na Shopee.', dados: { ir: 'agente' } });
+      detalhe: f.saldo.slice(0, 3).map(l => String(l.titulo)).join('; '), ...pedidoSaldo(f.saldo) });
     if (f.conexoes.length) por('conexao', { peso: 0.5, topo: true, titulo: f.conexoes.length === 1 ? `${f.conexoes[0].nome} (${NOME[f.conexoes[0].mkt] || f.conexoes[0].mkt}) com problema na conexão` : `${f.conexoes.length} lojas com problema na conexão`,
       detalhe: f.conexoes.map(x => `${x.nome}: ${x.acao || 'reconecte a conta'}`).join(' '), recomendacao: 'Sem a conexão, vendas, preço e ADS desta loja ficam no escuro.', dados: { ir: 'integracoes' } });
 
