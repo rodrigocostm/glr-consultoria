@@ -108,7 +108,15 @@ const LER = {
     if (falhas.length) c.avisos.ads_ml = [...new Set(falhas)].join(' ');
     return out;
   },
-  async preco(c) { return lojas(c, 'ml', 'shopee').filter(ct => fresco(c, ct, 'sinais', 12)).flatMap(ct => A.preco({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p })); },
+  async preco(c) {
+    const out = [];
+    for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'sinais', 12))) {
+      // margem ideal depois do ADS: o TACOS da loja nos últimos 30 dias (sem gasto ou sem leitura, só a regra de antes)
+      const tacos = P.num(c.p.margem_ideal_pct) != null ? await PR.tacosDaLoja((t, q) => c.h.sbSelect(t, q), ct.mkt, ct.id, c.h.agora()).catch(() => null) : null;
+      out.push(...A.preco({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p, tacos }));
+    }
+    return out;
+  },
   async promocao(c) {
     const out = [];
     for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'promocoes', 36))) {
@@ -214,9 +222,9 @@ async function gerarDescricao(chave, { fonte, conta, cliente_id }) {
   return r.stop_reason === 'max_tokens' ? null : (r.content || []).map(b => b.text || '').join('').trim();
 }
 
-// título executado há mais de 7 dias: compara o lucro do anúncio e volta o anterior se piorou
+// título ou subida de preço executados há mais de 7 dias: compara o lucro do anúncio e volta o anterior se piorou
 async function medirTitulos(c) {
-  const n = PT.CFG.titulo.medir_dias, alvo = c.passadas.filter(a => a.tipo === 'titulo' && a.status === 'executada' && !a.resultado?.medicao && c.agora - Date.parse(a.executado_em) >= (n + 1) * DIA).slice(0, 5);
+  const n = PT.CFG.titulo.medir_dias, alvo = c.passadas.filter(a => ['titulo', 'subir_preco'].includes(a.tipo) && a.status === 'executada' && !a.resultado?.medicao && c.agora - Date.parse(a.executado_em) >= (n + 1) * DIA).slice(0, 5);
   for (const a of alvo) {
     const d0 = diaDe(Date.parse(a.executado_em)), m = (d, k) => new Date(Date.parse(`${d}T12:00:00Z`) + k * DIA).toISOString().slice(0, 10);
     const peds = await c.h.paginar('glr_pedidos', `marketplace=eq.${a.marketplace}&conta_id=eq.${enc(a.conta_id)}&situacao=eq.valido&criado_em=gte.${m(d0, -n - 1)}&criado_em=lt.${m(d0, n + 2)}&select=criado_em,liquido,itens&order=criado_em,pedido_id`);

@@ -22,16 +22,16 @@ const nome = s => String(s?.n || s || '').slice(0, 90);
 
 
 // ── Preço ──
-function preco({ mkt, conta, dia, itens, promos = {}, p }) {
+function preco({ mkt, conta, dia, itens, promos = {}, p, tacos = null }) {
   const maxPct = Math.min(10, Math.floor(p.variacao_preco_max_pct)), cfg = { ...PT.CFG.preco, max_pct: maxPct, passo_pct: Math.min(PT.CFG.preco.passo_pct, maxPct) }, out = [];
   for (const [id, s] of Object.entries(itens || {})) {
-    const d = PT.decidirPreco(s, { margemMin: num(p.margem_minima_pct), margemIdeal: num(p.margem_ideal_pct), cfg }); if (!d) continue;
+    const d = PT.decidirPreco(s, { margemMin: num(p.margem_minima_pct), margemIdeal: num(p.margem_ideal_pct), tacos, cfg }); if (!d) continue;
     const antes = s.p * s.m / 100, depois = d.para * (d.margemDepois ?? s.m) / 100;
     out.push({ agente: 'preco', tipo: d.pct > 0 ? 'subir_preco' : 'baixar_preco', marketplace: mkt, conta_id: conta, item_id: id, rotulo: nome(s), chave: `preco:${conta}:${id}:${dia}`,
       motivo: `${d.motivo} ${d.pct > 0 ? 'Subo' : 'Baixo'} ${pct(Math.abs(d.pct))}, e a margem vai para ${d.margemDepois == null ? 'valor não calculado' : pct(d.margemDepois)}.`,
       // ganho por mês se a venda ficar igual; na descida o ganho vem do volume, que não dá para prometer
       impacto: d.pct > 0 ? r2((depois - antes) * (s.u30 || 0)) : null,
-      antes: { valor: d.de, margem: s.m }, depois: { valor: d.para, margem: d.margemDepois },
+      antes: { valor: d.de, margem: s.m, custo: s.c ?? null, rz: s.rz ?? null, tacos }, depois: { valor: d.para, margem: d.margemDepois },
       bloqueio: promos[id]?.emPromo ? 'O anúncio está em promoção: o preço só muda dentro dela, por uma pessoa.' : null,
       payload: { k: 'preco', pct: d.pct }, rollback: { k: 'preco_volta', de: d.para, para: d.de } });
   }
