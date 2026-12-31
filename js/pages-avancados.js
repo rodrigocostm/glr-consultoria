@@ -1384,9 +1384,12 @@ const _projecaoDetalhe = (params, el) => {
       document.getElementById('btn-fechar-vinculos2').onclick = fecharVinculos;
     };
 
-    window._vincularProj = (extId) => {
+    window._vincularProj = async (extId) => {
       const conta = contas.find(c => c.external_id === extId);
       if (!conta) return;
+      // Uma loja, um cliente: ligada a outro cliente, as vendas apareceriam nos dois perfis
+      const outro = window.GLRVinculo?.outroDono(vinculos, cidAtivo, conta, GLR.clientes, await window.GLRVinculo.compartilhadas());
+      if (outro) return GLR.avisar(`Esta loja já está ligada a ${GLR.clientes.find(c => String(c.id) === outro)?.nome || 'outro cliente'}. Tire de lá antes de ligar aqui.`, 'erro');
       if (!vinculos[String(cidAtivo)]) vinculos[String(cidAtivo)] = [];
       if (!vinculos[String(cidAtivo)].some(c => c.external_id === extId)) {
         vinculos[String(cidAtivo)].push(conta);
