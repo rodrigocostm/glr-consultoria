@@ -72,7 +72,7 @@ function montar({ conferencia = {}, vinculos = {}, clientes = [], portais = [], 
       detalhe: `Lojas no portal que são de outro cliente: ${estranhas.join(', ')}. O cliente vê as vendas delas.`, recomendacao: 'Tire essas lojas do portal do cliente na configuração do portal.' });
   }
   // 6. o que as travas barraram nas últimas 24 h (não entrou nas vendas; avisa para a equipe ver a conexão)
-  const MOTIVO = { conta_trocada: 'a Tiops respondeu por outra loja', outro_vendedor: 'pedido de outro vendedor', pedido_em_outra_loja: 'pedido que já é de outra loja', anuncio_de_outra_loja: 'anúncio que vende por outra loja' };
+  const MOTIVO = { conta_trocada: 'a Tiops respondeu por outra loja', outro_vendedor: 'pedido de outro vendedor', pedido_em_outra_loja: 'pedido que já é de outra loja', anuncio_de_outra_loja: 'anúncio que vende por outra loja', sku_de_outro_cliente: 'SKU que vende pela loja de outro cliente' };
   const grupos = new Map();
   for (const b of barrados || []) { const k = `${MKT(b.marketplace)}:${b.conta_id}:${b.motivo}`; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(b); }
   for (const [k, bs] of grupos) {
