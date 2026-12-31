@@ -19,6 +19,9 @@ const arred = (v, final90) => {
   return Math.round(v * 100) / 100;
 };
 const novoPreco = (base, pct, final90) => arred(base * (1 + pct / 100), final90);
+// Agente: arredonda o centavo para dentro do limite (subida para baixo, descida para cima),
+// para 3% sobre R$ 54,66 dar R$ 56,29 e não R$ 56,30, que passaria do limite.
+const precoNoLimite = (base, pct) => { const v = base * (1 + pct / 100) * 100; return !(v > 0) ? null : (pct > 0 ? Math.floor(v + 1e-6) : Math.ceil(v - 1e-6)) / 100; };
 const erroDe = r => {
   const d = dado(r);
   if (typeof r?.error === 'string' && r.error.trim()) return r.error;
@@ -132,7 +135,7 @@ async function aplicarGuardado(t, {mkt, conta, id, pct}, conferir) {
   try {
     const antes=await ler();
     if(!valido(antes)) return falha('Não confirmei preços de todas as variações ou há promoção ativa');
-    const linhas=antes.map(v=>({...v,para:novoPreco(v.de,pct,false)}));
+    const linhas=antes.map(v=>({...v,para:precoNoLimite(v.de,pct)}));
     if(linhas.some(v=>!(v.para>0)||v.para===v.de)) return falha('Reajuste não altera todos os preços em centavos');
     const gate=await conferir(linhas);
     if(!gate?.ok) return falha(gate?.erro||'Margem individual não confirmada');
@@ -163,4 +166,4 @@ async function aplicar(t, p) {
   return { resultados };
 }
 
-module.exports = { ler, aplicar, aplicarGuardado, novoPreco, MAX_APLICAR };
+module.exports = { precoNoLimite, ler, aplicar, aplicarGuardado, novoPreco, MAX_APLICAR };

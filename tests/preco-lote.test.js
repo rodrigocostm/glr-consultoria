@@ -37,3 +37,11 @@ test('recusa percentual fora da faixa', async () => {
   await assert.rejects(mod.aplicar(async () => ({}), { mkt: 'ml', conta: '1', pct: 0, itens: ['MLB1234567'] }));
   await assert.rejects(mod.aplicar(async () => ({}), { mkt: 'ml', conta: '1', pct: 150, itens: ['MLB1234567'] }));
 });
+
+test('preço do agente fica dentro do limite no centavo',()=>{
+  const {precoNoLimite}=require('../api/_preco-lote');
+  assert.equal(precoNoLimite(54.66,3),56.29);
+  assert.equal(precoNoLimite(264.77,3),272.71);
+  assert.equal(precoNoLimite(100,-3),97);
+  assert.equal(precoNoLimite(54.66,-3),53.03);
+});
