@@ -1721,14 +1721,16 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
         const lerSt = async chave => (await sbSelect('glr_storage', `chave=eq.${chave}&select=dados`).catch(() => []))[0]?.dados;
         const regra = (await margemPolitica.regrasPorLoja({ sbSelect, lerStorage: lerSt }).catch(() => null))?.get(`${mkt}:${shopId}`) || null;
         const anuncios = regra && mkt === 'shopee' ? await produtoNovo.anunciosDaLoja({ sbSelect, lerStorage: lerSt }, mkt, shopId).catch(() => null) : null;
+        // cliente com regras dos agentes: teto de desconto e reserva do ADS real da loja
+        const tacos = regra ? await promocoesAg.tacosDaLoja(sbSelect, mkt, String(shopId)).catch(() => null) : null;
         const cur = await promocoesAg.calcularPromocoes({ mcpCall, apiKey, prazo: Math.min(prazo - 10000, Date.now() + 40000) }, mkt, shopId, sinais,
-          { margemMin: regra?.piso ?? null, novos: anuncios ? { anuncios, descontoMax: regra.descontoMax } : null });
+          { margemMin: regra?.piso ?? null, descontoMax: regra?.descontoMax ?? null, folgaAds: tacos, novos: anuncios ? { anuncios, descontoMax: regra.descontoMax } : null });
         await salvarEstado(mkt, shopId, 'promocoes', { ultimo_sucesso: new Date().toISOString(), ultimo_erro: null, registros: cur.resumo.sugeridas, cursor: cur });
         // registro do dia (Escritório e históricos)
         const r = cur.resumo;
         await sbUpsert('glr_agente_log', [{ conta_id: String(shopId), tipo: 'sistema', origem: 'cron', resultado: 'executado',
           titulo: `Promoções do dia — ${r.sugeridas} sugestão(ões)`,
-          explicacao: `Analisei ${r.analisados} produtos: ${r.sugeridas} promoção(ões) cabem na margem mínima de ${cur.margem_minima}%${r.parados ? ` (${r.parados} para girar estoque parado)` : ''}; ${r.emPromo} já estão em promoção${r.promoApertada ? `, ${r.promoApertada} com margem abaixo da mínima no preço da promoção` : ''}.`,
+          explicacao: `Analisei ${r.analisados} produtos: ${r.sugeridas} promoção(ões) cabem na margem mínima de ${cur.margem_minima}% com ${cur.folga_ads} pontos reservados para o ADS${r.parados ? ` (${r.parados} para girar estoque parado)` : ''}; ${r.emPromo} já estão em promoção${r.promoApertada ? `, ${r.promoApertada} com margem abaixo da mínima no preço da promoção` : ''}.`,
           dados: { agente: 'promocoes', marketplace: mkt, resumo: r, destaques: cur.destaques, colaboracoes: cur.colab.slice(0, 20) } }], 'id').catch(() => {});
       }
     } catch (e) { await salvarEstado(mkt, shopId, 'promocoes', { ultimo_erro: String(e.message || e).slice(0, 300) }).catch(() => {}); }
