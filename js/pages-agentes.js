@@ -63,6 +63,9 @@ window.GLRAgentes = (function () {
       <div class="ag-ia"><b>US$ ${Number(ia.total || 0).toFixed(2).replace('.', ',')}</b><span>de IA desde ${dia(ia.desde)}: US$ ${Number(ia.direto || 0).toFixed(2).replace('.', ',')} direto deste cliente e US$ ${Number(ia.rateio || 0).toFixed(2).replace('.', ',')} da parte dele no uso geral.</span></div>
       <small class="ct-sub">${D ? '' : `O comparativo aparece a partir de ${dia(pronta)}, com 7 dias completos. `}Lucro e margem usam os ${A.coberto ?? 0}% da venda com custo cadastrado. ${p.dry_run ? 'Em simulação os agentes não mudam nada, então este placar ainda não mede o efeito deles. ' : ''}Época do ano e campanhas também mexem nos números.</small></section>`;
   }
+  // capa atual e capa nova lado a lado (agente de Fotos de capa)
+  const fotoOk = u => /^https:\/\/[^\s"'<>]+$/.test(String(u || ''));
+  const fotosHTML = a => !fotoOk(a.antes?.foto) || !fotoOk(a.depois?.foto) ? '' : `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0">${[[a.antes, 'Capa atual', 'nota'], [a.depois, 'Capa nova', 'fidelidade']].map(([x, t, n]) => `<figure style="margin:0;text-align:center"><a href="${esc(x.foto)}" target="_blank" rel="noopener"><img src="${esc(x.foto)}" alt="${t}" loading="lazy" style="width:160px;height:160px;object-fit:contain;background:#fff;border:1px solid #ddd;border-radius:6px"></a><figcaption><small>${t}${x.nota != null ? ` · ${n} ${esc(x.nota)}/10` : ''}</small></figcaption></figure>`).join('')}</div>`;
   function acaoHTML(a) {
     const [rot, cor] = a.resultado?.confirmacao_pendente ? ['Aguardando confirmação', 'ct-c-meta'] : EST[a.status] || ['Registro', 'ct-c-tar'], nome = st.info.agentes.find(x => x.id === a.agente)?.nome || a.agente, off = st.ocupado ? 'disabled' : '', bt = (t, f, c = '') => `<button class="ct-bt ${c}" ${off} onclick="GLRAgentes.${f}">${t}</button>`;
     const texto = a.antes?.texto || a.depois?.texto || a.antes?.pergunta, med = a.resultado?.medicao;
@@ -70,7 +73,7 @@ window.GLRAgentes = (function () {
       : a.status === 'executada' && a.rollback ? bt('Desfazer', `desfazer(${a.id})`)
         : a.status === 'dry_run' ? bt('Faria igual', `parecer(${a.id},'certo')`, a.parecer === 'certo' ? 'pri' : '') + bt('Não faria', `parecer(${a.id},'errado')`, a.parecer === 'errado' ? 'pri' : '') : '';
     return `<div class="ag-acao"><div class="ag-acao-topo"><span class="ct-chip ${cor}">${rot}</span><b>${esc(a.rotulo || a.tipo)}</b><small>${esc(nome)} · ${esc(MKT[a.marketplace] || a.marketplace)} · ${quando(a.criado_em)}</small></div>
-      ${mudanca(a) ? `<div class="ct-num ag-mud">${esc(mudanca(a))}</div>` : ''}<div>${esc(a.motivo)}</div>
+      ${mudanca(a) ? `<div class="ct-num ag-mud">${esc(mudanca(a))}</div>` : ''}<div>${esc(a.motivo)}</div>${fotosHTML(a)}
       ${a.trava ? `<small class="ct-at">${a.status === 'dry_run' ? 'No automático, iria para uma pessoa: ' : 'Parou aqui: '}${esc(a.trava)}</small>` : ''}${a.erro ? `<small class="ct-neg">${esc(a.erro)}</small>` : ''}
       ${a.resultado?.confirmacao_pendente ? `<small class="ct-sub">${esc(a.resultado.texto || 'O marketplace ainda não confirmou. Não será reenviada.')}</small>` : ''}
       ${med ? `<small class="ct-sub">Uma semana depois: ${brl(med.lucro)} de lucro no anúncio contra a semana anterior.</small>` : ''}

@@ -18,7 +18,7 @@ async function chamar(chave, action, params) {
 }
 function criar() {
   const chave = process.env.MCP_API_KEY; let adman;
-  return { ...F, agora: () => Date.now(), anthropicKey: process.env.ANTHROPIC_API_KEY, t: (a, p) => { if (!chave) throw new Error('MCP_API_KEY ausente'); return chamar(chave, a, p); },
+  return { ...F, agora: () => Date.now(), anthropicKey: process.env.ANTHROPIC_API_KEY, geminiKey: process.env.GEMINI_API_KEY, t: (a, p) => { if (!chave) throw new Error('MCP_API_KEY ausente'); return chamar(chave, a, p); },
     adman: () => (adman ??= (async () => { const A = require('./_adman'); return (await A.disponivel()) ? A.criarCliente() : null; })()),
     gravarConsumo: () => consumo.gravar(F.sbSelect, F.sbUpsert, 'agentes').catch(e => console.warn('[executor] consumo:', e.message)) };
 }
