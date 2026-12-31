@@ -215,6 +215,24 @@ function catalogo({ conta, dia, conv, itens = {}, p, tacos = null }) {
   return out.map(({ _ordem, ...a }) => a);
 }
 
+// ── Cancelamento pela loja (Shopee) ──
+// detalhes = [{ order_sn, cancel_by, cancel_reason, pay_time }] dos pedidos cancelados; pedidos = linhas de glr_pedidos.
+// Não pago e desistência do comprador antes de pagar não pedem nada. Cancelado pela loja ou pelo sistema porque a loja
+// não enviou pune a conta: vira exceção para uma pessoa, uma por loja e semana.
+const DA_LOJA = /seller did not ship|out of stock|seller.*(cancel|request)|sem estoque|n[aã]o enviou/i;
+function cancelamento({ conta, dia, detalhes = [], pedidos = [] }) {
+  const daLoja = detalhes.filter(d => d.cancel_by === 'seller' || (d.cancel_by === 'system' && DA_LOJA.test(d.cancel_reason || '')) || DA_LOJA.test(d.cancel_reason || ''));
+  if (!daLoja.length) return [];
+  const porId = new Map(pedidos.map(p => [String(p.pedido_id), p])), valor = daLoja.reduce((t, d) => t + (Number(porId.get(String(d.order_sn))?.valor_bruto) || 0), 0);
+  const produtos = {}; for (const d of daLoja) for (const i of porId.get(String(d.order_sn))?.itens || []) produtos[i.nome || i.item_id] = (produtos[i.nome || i.item_id] || 0) + (Number(i.qtd) || 1);
+  const motivos = {}; for (const d of daLoja) motivos[d.cancel_reason || 'sem motivo'] = (motivos[d.cancel_reason || 'sem motivo'] || 0) + 1;
+  const TRAD = { 'Seller did not Ship': 'a loja não enviou no prazo', 'Out of Stock': 'sem estoque' }, top = Object.entries(produtos).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  return [{ agente: 'cancelamento', tipo: 'cancelamento_loja', escalar: true, marketplace: 'shopee', conta_id: conta, item_id: null,
+    rotulo: `${daLoja.length} ${daLoja.length === 1 ? 'pedido cancelado' : 'pedidos cancelados'} por culpa da loja`, chave: `canc:${conta}:${dia.slice(0, 7)}:${Math.ceil(Number(dia.slice(8)) / 7)}`,
+    motivo: `${Object.entries(motivos).map(([m, n]) => `${n} porque ${TRAD[m] || m}`).join('; ')}, somando ${brl(valor)}. Esse cancelamento pesa na saúde da loja na Shopee e pode tirar exposição.${top.length ? ` Produtos: ${top.map(([n, q]) => `${String(n).slice(0, 50)} (${q})`).join('; ')}.` : ''} Confira prazo de envio e estoque com o cliente.`,
+    impacto: r2(valor), antes: { pedidos: daLoja.slice(0, 40).map(d => String(d.order_sn)) }, depois: {} }];
+}
+
 // ── Expansão: manda para a Fábrica, onde o criador revisa e publica ──
 function expansao({ oportunidades, sinais = {}, contas }) {
   return (oportunidades || []).filter(o => o.temConta && !o.confere && ['ml', 'shopee', 'tiktok'].includes(o.alvo) && ['ml', 'shopee'].includes(o.fonte?.mkt) && o.fonte.item_id).slice(0, 3).map(o => {
@@ -273,4 +291,4 @@ function validarDescricao(novo, fonte, atual) {
   return t;
 }
 
-module.exports = { preco, catalogo, margemNoPrecoNovo, CAT, promocao, novosSemVenda, adsValidacao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };
+module.exports = { preco, catalogo, cancelamento, margemNoPrecoNovo, CAT, promocao, novosSemVenda, adsValidacao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };

@@ -370,3 +370,14 @@ test('entrar no catálogo confere o anúncio antes, confirma a publicação nova
   itens.MLB201.tags = [];
   await assert.rejects(X.enviar({ t }, a, { k: 'catalogo_optin', product_id: 'MLB-P1' }), /não está mais elegível/);
 });
+
+test('cancelamento: só o que é culpa da loja vira exceção; não pago e desistência do comprador ficam de fora', () => {
+  const pedidos = [{ pedido_id: 'A1', valor_bruto: 150, itens: [{ nome: 'Rack', qtd: 1 }] }, { pedido_id: 'A2', valor_bruto: 90, itens: [{ nome: 'Painel', qtd: 2 }] }, { pedido_id: 'A3', valor_bruto: 50, itens: [] }];
+  const so = (...d) => A.cancelamento({ conta: '900', dia: '2026-12-31', pedidos, detalhes: d });
+  assert.deepEqual(so({ order_sn: 'A3', cancel_by: 'system', cancel_reason: 'Unpaid Order' }, { order_sn: 'A2', cancel_by: 'buyer', cancel_reason: "Don't Want to Buy Anymore" }), []);
+  const [a] = so({ order_sn: 'A1', cancel_by: 'system', cancel_reason: 'Seller did not Ship' }, { order_sn: 'A2', cancel_by: 'seller', cancel_reason: 'Out of Stock' }, { order_sn: 'A3', cancel_by: 'system', cancel_reason: 'Unpaid Order' });
+  assert.equal(a.escalar, true); assert.equal(a.impacto, 240); assert.match(a.rotulo, /^2 pedidos/);
+  assert.match(a.motivo, /1 porque a loja não enviou no prazo; 1 porque sem estoque/); assert.match(a.motivo, /Painel \(2\)/);
+  assert.deepEqual(a.antes.pedidos, ['A1', 'A2']);
+  assert.equal(P.classificar(pol(), a).status, 'escalada');
+});
