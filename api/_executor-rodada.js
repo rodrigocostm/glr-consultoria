@@ -9,6 +9,7 @@
 // o motivo fica em glr_executor_rodada e aparece no painel.
 // ============================================================
 const P = require('./_executor-politica');
+const MI = require('./_margem-ideal-auto');
 const A = require('./_executor-agentes');
 const X = require('./_executor-aplicar');
 const PT = require('./_agente-preco-titulo');
@@ -404,7 +405,12 @@ async function liberarCliente(h,reserva){
 }
 async function rodar(h, { clienteId = null, simular = false, forcar = false, limiteMs = 270000 } = {}) {
   const prazo = h.agora() + limiteMs; if (!simular) await limpar(h);
-  const [pols, base, ultimas] = await Promise.all([P.ler(h.sbSelect, clienteId), preparar(h), h.sbSelect('glr_executor_rodada', `dia=eq.${diaDe(h.agora())}&select=cliente_id,ultima_em`)]);
+  let [pols, base, ultimas] = await Promise.all([P.ler(h.sbSelect, clienteId), preparar(h), h.sbSelect('glr_executor_rodada', `dia=eq.${diaDe(h.agora())}&select=cliente_id,ultima_em`)]);
+  // margem ideal automática: recalcula a dos clientes ativos uma vez por semana, antes de os agentes lerem
+  if (!simular) {
+    const mudou = await MI.atualizar(h, pols.filter(p => p.ativo), base, { prazo: prazo - 120000 }).catch(() => []);
+    if (mudou.length) pols = await P.ler(h.sbSelect, clienteId);
+  }
   const quando = new Map(ultimas.map(x => [x.cliente_id, x.ultima_em])), fila = pols.filter(p => p.ativo).sort((a, b) => String(quando.get(a.cliente_id) || '').localeCompare(String(quando.get(b.cliente_id) || ''))), feitos = [], total = fila.length;
   await Promise.all(Array.from({ length: 3 }, async () => {
     while (fila.length && h.agora() < prazo - 40000) {

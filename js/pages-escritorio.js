@@ -69,7 +69,7 @@
     };
     const info=async()=>{const r=await window.glrApiFetch('/api/executor',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({acao:'painel'})});if(!r.ok)throw Error('Painel indisponível');const j=await r.json();if(typeof j.emergencia!=='boolean')throw Error('Estado da emergência indisponível');return j.emergencia;};
     const [pols,rodadas,locks,{acoes,truncado},emergencia]=await Promise.all([
-      ler(_sb.from('glr_cliente_politica').select('cliente_id,ativo,dry_run,kill_switch,agentes,margem_ideal_pct,margem_minima_pct').in('cliente_id',ids)),
+      ler(_sb.from('glr_cliente_politica').select('cliente_id,ativo,dry_run,kill_switch,agentes,margem_ideal_pct,margem_ideal_auto_pct,margem_minima_pct').in('cliente_id',ids)),
       ler(_sb.from('glr_executor_rodada').select('cliente_id,dia,agentes,ultima_em').in('cliente_id',ids).gte('dia',anterior).order('dia',{ascending:false})),
       ler(_sb.from('glr_sync_estado').select('conta_id,ultima_tentativa,cursor').eq('marketplace','sistema').eq('recurso','executor_ia_lock').in('conta_id',ids.map(x=>'cliente:'+x)).gt('ultima_tentativa',new Date(ms).toISOString())),
       paginar(),info()
@@ -130,7 +130,7 @@
       for(const [id,x] of setores)x.station.classList.toggle('selected',id===selecionado);
       if(!m){d.append(el('p',null,'Aguardando dados do executor. Nada está sendo simulado nesta tela.'));return}
       const nn=id=>permitido.get(String(id))||'Cliente';const p=dados.raw.pols.find(x=>String(x.cliente_id)===so.value);
-      if(p)d.append(linha('Margem ideal configurada',p.margem_ideal_pct==null?'Não configurada':p.margem_ideal_pct+'%'));
+      if(p)d.append(linha('Margem ideal configurada',p.margem_ideal_pct!=null?p.margem_ideal_pct+'%':p.margem_ideal_auto_pct!=null?Math.max(Number(p.margem_ideal_auto_pct),Number(p.margem_minima_pct??8))+'% (automática)':'Não configurada'));
       if(selecionado){
         const x=m.setores[selecionado], u=x.ultimo;d.append(linha('Estado',x.rotulo),linha('Clientes habilitados',String(x.habilitados)));
         if(x.emAndamento.length)d.append(linha('Trabalhando em',x.emAndamento.map(a=>nn(a.cid)+(a.modo==='simulacao'?' (simulação)':'')).join(' · ')));

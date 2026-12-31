@@ -34,6 +34,16 @@ const LIMITES = {
   acoes_dia_max: { min: 1, max: 100, nome: 'Ações por dia' },
 };
 const num = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+// margem ideal que um gestor preencheu (a linha pode vir de ler(), já com a automática somada)
+const manualDe = p => num(p && 'margem_ideal_manual_pct' in p ? p.margem_ideal_manual_pct : p?.margem_ideal_pct);
+// Política que os agentes usam: a margem ideal do gestor; sem ela, a automática (nunca abaixo da mínima).
+// margem_ideal_manual_pct guarda o que o gestor preencheu; margem_ideal_origem diz de onde veio.
+function efetiva(p) {
+  if (!p || 'margem_ideal_manual_pct' in p) return p;
+  const manual = num(p.margem_ideal_pct), auto = num(p.margem_ideal_auto_pct), min = num(p.margem_minima_pct) ?? 8;
+  const ideal = manual ?? (auto != null ? Math.max(auto, min) : null);
+  return { ...p, margem_ideal_manual_pct: manual, margem_ideal_pct: ideal, margem_ideal_origem: manual != null ? 'gestor' : ideal != null ? 'automatica' : null };
+}
 const pct = v => String(Math.round(v * 10) / 10).replace('.', ',') + '%';
 const travado = () => false;
 
@@ -68,11 +78,12 @@ function validar(entrada, atual = {}, agora = Date.now()) {
     patch.dry_run = true;
   }
   if (patch.ativo === false) patch.dry_run = true;
-  const p = { dry_run: true, margem_minima_pct: 8, ...atual, ...patch }, ideal = num(p.margem_ideal_pct);
+  const p = { dry_run: true, margem_minima_pct: 8, ...atual, ...patch }, ideal = 'margem_ideal_pct' in patch ? num(patch.margem_ideal_pct) : manualDe(atual);
   if (ideal != null && ideal < num(p.margem_minima_pct)) return { erro: 'A margem ideal não pode ser menor que a mínima.' };
   if (p.dry_run === false) {
     if (!p.ativo) return { erro: 'Coloque o cliente em simulação antes de ligar o automático.' };
-    if (ideal == null) return { erro: 'Preencha a margem ideal combinada com o cliente antes de ligar o automático.' };
+    // a margem automática (calculada pelo histórico do cliente) também libera o automático
+    if (ideal == null && num(atual?.margem_ideal_auto_pct) == null) return { erro: 'Preencha a margem ideal ou espere o cálculo automático dela antes de ligar o automático.' };
   }
   return { patch };
 }
@@ -93,7 +104,7 @@ function patchDoLote(m, atual) {
   const patch = { ...m, ativo: true, ...(atual ? {} : { dry_run: true }) };
   if (atual && !atual.ativo) patch.dry_run = true;
   for (const k of ['verba_ads_mes_max', 'tacos_max_pct']) if (num(atual?.[k]) != null) delete patch[k];
-  const ideal = num(atual?.margem_ideal_pct); // a mínima do modelo nunca passa da ideal já combinada
+  const ideal = manualDe(atual); // a mínima do modelo nunca passa da ideal já combinada
   if (ideal != null && patch.margem_minima_pct > ideal) patch.margem_minima_pct = num(atual.margem_minima_pct);
   return patch;
 }
@@ -137,7 +148,7 @@ function classificar(p, a, ctx = {}) {
 async function ler(sbSelect, clienteId) {
   const r = await sbSelect('glr_cliente_politica', `${clienteId == null ? '' : `cliente_id=eq.${encodeURIComponent(clienteId)}&`}select=*&order=cliente_nome`);
   if (!Array.isArray(r)) throw new Error('Política dos agentes indisponível.');
-  return r;
+  return r.map(efetiva);
 }
 
-module.exports = { AGENTES, IDS, LIMITES, LIBERA_EM, travado, validar, modelo, validarModelo, patchDoLote, trava, classificar, ler, num, pct };
+module.exports = { AGENTES, IDS, LIMITES, LIBERA_EM, travado, validar, efetiva, manualDe, modelo, validarModelo, patchDoLote, trava, classificar, ler, num, pct };
