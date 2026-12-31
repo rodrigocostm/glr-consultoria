@@ -270,3 +270,45 @@ test('lease impede dois coordenadores no mesmo cliente e permite outro cliente',
   assert.ok(await R.reservarCliente(b.h,'12'));
   await R.liberarCliente(b.h,a);assert.ok(await R.reservarCliente(b.h,'11'));
 });
+
+// ── Preço pela margem depois do ADS ──
+const PT = require('../api/_agente-preco-titulo');
+test('preço sobe até a margem ideal depois do ADS e não desce abaixo dela', () => {
+  const cfg = { ...PT.CFG.preco, max_pct: 8, passo_pct: 5 };
+  const d = PT.decidirPreco(sinal({ m: 14 }), { margemMin: 8, margemIdeal: 7, tacos: 15, cfg });
+  assert.equal(d.pct, 8); assert.match(d.motivo, /depois do ADS fica em -1%/);
+  const perto = PT.decidirPreco(sinal({ m: 20 }), { margemMin: 8, margemIdeal: 7, tacos: 15, cfg });
+  assert.ok(perto.pct > 0 && perto.pct < 8 && perto.margemDepois >= 22, JSON.stringify(perto));
+  assert.equal(PT.decidirPreco(sinal({ m: 14 }), { margemMin: 8, margemIdeal: 7, cfg }), null); // sem TACOS: regra de antes
+  assert.equal(PT.decidirPreco(sinal({ m: 14 }), { margemMin: 8, margemIdeal: 7, tacos: 2, cfg }), null); // já passa da ideal
+  assert.equal(PT.decidirPreco(sinal({ m: 14, u30: 2 }), { margemMin: 8, margemIdeal: 7, tacos: 15, cfg }), null); // pouca venda para medir
+  const caindo = sinal({ m: 30, c: 40, u30: 60, u14: 15, d: 90 });
+  assert.ok(PT.decidirPreco(caindo, { margemMin: 8, margemIdeal: 7, cfg }).pct < 0);
+  assert.ok(PT.decidirPreco(caindo, { margemMin: 8, margemIdeal: 7, tacos: 25, cfg }).pct > 0); // com ADS a 25%, sobe em vez de descer
+  assert.ok(PT.decidirPreco(caindo, { margemMin: 8, margemIdeal: 7, tacos: 21, cfg }).margemDepois >= 28); // desce só até a ideal depois do ADS
+  assert.equal(PT.decidirPreco(caindo, { margemMin: 8, margemIdeal: 7, tacos: 23, cfg }), null); // sem folga depois do ADS: não desce
+});
+
+test('rodada: TACOS da loja entra no agente de preço e a subida guarda o custo para medir', async () => {
+  const b = banco({ tab: {
+    glr_sync_estado: [estado('sinais', { itens: { 1: sinal({ m: 14 }) } })],
+    glr_cliente_politica: [pol({ agentes: ['preco'], margem_ideal_pct: 9 })],
+    glr_ads_diario: [{ marketplace: 'shopee', conta_id: '900', data: '2026-12-15', gasto: '150' }],
+    glr_pedidos: [{ marketplace: 'shopee', conta_id: '900', situacao: 'valido', criado_em: '2026-12-15T15:00:00Z', valor_bruto: '1000', pedido_id: 'a' }] } });
+  await R.rodar(b.h);
+  const a = b.tab.glr_acao_fila.find(x => x.agente === 'preco');
+  assert.equal(a.tipo, 'subir_preco'); assert.match(a.motivo, /ADS da loja em 15%/);
+  assert.equal(a.antes.tacos, 15); assert.equal(a.antes.custo, 60); assert.equal(a.depois.valor, 108);
+});
+
+test('subida de preço executada é medida em 7 dias e desfeita se o lucro do anúncio cair', async () => {
+  const exec = '2026-12-12T13:00:00Z', ped = (dia, v) => ({ marketplace: 'shopee', conta_id: '900', situacao: 'valido', criado_em: `${dia}T15:00:00Z`, liquido: v * 0.75, valor_bruto: v, pedido_id: dia, itens: [{ item_id: '1', preco: v, qtd: 1 }] });
+  const antes = ['2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11'].map(d => ped(d, 100)), depois = [ped('2026-12-14', 108)];
+  const b = banco({ tab: { glr_cliente_politica: [pol({ agentes: ['preco'], dry_run: false, margem_ideal_pct: 9 })], glr_pedidos: [...antes, ...depois],
+    glr_acao_fila: [{ id: 7, cliente_id: '11', cliente_nome: 'Zion', marketplace: 'shopee', conta_id: '900', agente: 'preco', tipo: 'subir_preco', status: 'executada', item_id: '1', chave: 'preco:900:1:x',
+      antes: { valor: 100, custo: 60, rz: 0.75 }, depois: { valor: 108 }, payload: { k: 'preco', pct: 8 }, rollback: { k: 'preco_volta', de: 108, para: 100 }, resultado: {}, criado_em: exec, executado_em: exec, desfeito_em: null }] } });
+  await R.rodar(b.h);
+  const a = b.tab.glr_acao_fila.find(x => x.id === 7);
+  assert.ok(a.resultado.medicao, 'mediu'); assert.ok(a.resultado.medicao.lucro < 0, JSON.stringify(a.resultado.medicao));
+  assert.match(a.erro || '', /Não desfiz/); // tentou voltar o preço; o canal falso recusa, então fica registrado
+});

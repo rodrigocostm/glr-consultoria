@@ -51,29 +51,38 @@ function margemNoPreco(s, preco) {
 
 // Decide o preço de um anúncio (só lê os sinais). Devolve null ou { pct, motivo, margemDepois }.
 // margemIdeal (opcional): onde o preço quer chegar; sem ela, o alvo é o próprio piso.
-function decidirPreco(s, { margemMin, margemIdeal = null, ultimaDias = null, cfg = CFG.preco } = {}) {
+// tacos (opcional): ADS da loja em % da venda. Com margemIdeal, o preço sobe até a margem
+// depois do ADS (margem − TACOS) chegar na ideal, e não desce abaixo dela.
+function decidirPreco(s, { margemMin, margemIdeal = null, tacos = null, ultimaDias = null, cfg = CFG.preco } = {}) {
   if (!s || !(s.c > 0) || s.m == null || !(s.p > 0) || s.rz == null) return null;
   if (s.st && s.st !== 'NORMAL' && s.st !== 'active') return null;
   if ((s.u30 || 0) < cfg.min_vendas30 || s.ne === 'zerado') return null;
   if (ultimaDias != null && ultimaDias < cfg.espera_dias) return null;
   const ritmo14 = (s.u14 || 0) / 14, ritmo30 = (s.u30 || 0) / 30;
+  const ads = Number.isFinite(Number(tacos)) && tacos != null && Number(tacos) > 0 ? Math.min(40, Number(tacos)) : null;
+  const metaPosAds = margemIdeal != null && ads != null ? margemIdeal + ads : null; // margem antes do ADS que deixa a ideal depois dele
+  const subirAte = meta => { for (let p = 1; p <= cfg.max_pct; p++) { const m = margemNoPreco(s, s.p * (1 + p / 100)); if (m != null && m >= meta) return p; } return cfg.max_pct; };
   let pct = 0, motivo = '';
   if (s.m < margemMin) {
     // margem abaixo do piso: sobe o necessário para chegar no alvo, até o máximo por vez
-    let alvo = null; const meta = margemIdeal ?? margemMin;
+    let alvo = null; const meta = metaPosAds ?? margemIdeal ?? margemMin;
     for (let p = 1; p <= cfg.max_pct; p++) { const m = margemNoPreco(s, s.p * (1 + p / 100)); if (m != null && m >= meta) { alvo = p; break; } }
     pct = alvo ?? cfg.max_pct;
     motivo = `A margem está em ${pctTxt(s.m)}, abaixo do piso de ${pctTxt(margemMin)}.`;
   } else if (s.d != null && s.d < cfg.estoque_curto_dias && s.e > 0) {
     pct = cfg.passo_pct;
     motivo = `O estoque (${s.e} un.) acaba em ${String(r1(s.d)).replace('.', ',')} dias no ritmo atual: subir o preço ganha margem e segura a ruptura.`;
+  } else if (metaPosAds != null && s.m < metaPosAds - 0.05 && s.e > 0) {
+    // margem depois do ADS abaixo da ideal: sobe o necessário para chegar nela, até o máximo por vez
+    pct = subirAte(metaPosAds);
+    motivo = `Com o ADS da loja em ${pctTxt(ads)} das vendas, a margem depois do ADS fica em ${pctTxt(s.m - ads)}, abaixo da ideal de ${pctTxt(margemIdeal)}.`;
   } else if (s.m >= (margemIdeal != null ? margemIdeal + 5 : margemMin + cfg.folga_pontos) && (s.d == null || s.d > cfg.estoque_longo_dias) && ritmo30 > 0 && ritmo14 < ritmo30 * 0.8) {
     pct = -cfg.passo_pct;
     motivo = `As vendas dos últimos 14 dias caíram ${pctTxt((1 - ritmo14 / ritmo30) * 100)} contra o mês, com margem folgada (${pctTxt(s.m)}) e estoque para ${s.d == null ? 'muito tempo' : Math.round(s.d) + ' dias'}.`;
   } else return null;
   let margemDepois = margemNoPreco(s, s.p * (1 + pct / 100));
-  if (pct < 0) { // descida não passa do piso + 5 pontos nem da margem ideal
-    const chao = Math.max(margemMin + 5, margemIdeal ?? 0);
+  if (pct < 0) { // descida não passa do piso + 5 pontos nem da margem ideal (depois do ADS, quando há TACOS)
+    const chao = Math.max(margemMin + 5, metaPosAds ?? margemIdeal ?? 0);
     while (pct < 0 && margemDepois != null && margemDepois < chao) { pct += 1; margemDepois = margemNoPreco(s, s.p * (1 + pct / 100)); }
     if (pct >= 0) return null;
   }
