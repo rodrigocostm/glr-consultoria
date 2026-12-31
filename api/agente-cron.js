@@ -412,6 +412,7 @@ const reservarRodada = slot => rodadas.reservar(slot);
 // Recarregar é com o analista/cliente — o agente só avisa, nunca paga nada.
 // Estado em glr_sync_estado (sistema / saldo_ads / shopee) para não repetir aviso.
 const NIVEL_SALDO = { ok: 0, sem_uso: 0, baixo: 1, critico: 2, zerado: 3 };
+const SA = require('./_saldo-ads');
 async function monitorarSaldoShopee(mcApiKey, simular = false) {
   const r = await mcpCall(mcApiKey, 'list_accounts', {});
   const lojas = (r.data?.accounts || r.accounts || []).filter(c => mktDe(c.marketplace) === 'shopee')
@@ -430,19 +431,20 @@ async function monitorarSaldoShopee(mcApiKey, simular = false) {
         const temBase = baseCobreAds(base, isoMenos(ontem, 29));
         const g7 = somarBase(base, isoMenos(ontem, 6), ontem).ads, g30 = somarBase(base, isoMenos(ontem, 29), ontem).ads;
         const media = temBase || g7 > 0 ? g7 / 7 : null;
+        const recarga = SA.recarga(saldo, media), vendaDia = SA.vendaAdsDia(somarBase(base, isoMenos(ontem, 6), ontem).ads_gmv);
         const dias = media > 0 ? saldo / media : null;
         const nivel = (temBase ? g30 === 0 : g7 === 0) && saldo < 5 ? 'sem_uso' // loja que não usa ADS: saldo zerado não é problema
           : saldo < Math.max(5, (media || 0) * 0.05) ? 'zerado' : dias != null && dias < 1 ? 'critico' : dias != null && dias < 3 ? 'baixo' : 'ok';
         const n = NIVEL_SALDO[nivel], jaHoje = ant.avisado_dia === hojeIso ? NIVEL_SALDO[ant.avisado_nivel] || 0 : 0;
         const avisar = n > 0 && n > jaHoje && (n >= 2 ? (NIVEL_SALDO[ant.nivel] || 0) < n || hora >= 8 : (NIVEL_SALDO[ant.nivel] || 0) < n);
-        novo[l.id] = { nome: l.nome, nivel, saldo, media, dias, em: agoraIso, avisado_dia: avisar ? hojeIso : ant.avisado_dia || null, avisado_nivel: avisar ? nivel : ant.avisado_nivel || null };
+        novo[l.id] = { nome: l.nome, nivel, saldo, media, dias, recarga, venda_dia: vendaDia, em: agoraIso, avisado_dia: avisar ? hojeIso : ant.avisado_dia || null, avisado_nivel: avisar ? nivel : ant.avisado_nivel || null };
         if (avisar && simular) saida.push({ loja: l.nome, nivel, saldo, dias, simulado: true });
         else if (avisar) {
           const diasTxt = dias == null ? '' : dias < 1 ? `dura menos de 1 dia (~${Math.max(1, Math.round(dias * 24))}h)` : `dura ~${String(Math.round(dias * 10) / 10).replace('.', ',')} dias`;
           const titulo = nivel === 'zerado' ? `Saldo de ADS zerado — ${l.nome}` : `Saldo de ADS ${nivel === 'critico' ? 'acabando hoje' : 'baixo'} — ${l.nome}`;
-          const explicacao = `${nivel === 'zerado' ? `O saldo de ADS da Shopee está em ${R$(saldo)}: os anúncios pararam.` : `Saldo de ADS da Shopee em ${R$(saldo)}${diasTxt ? ` — no ritmo de ${R$(media)}/dia (média dos últimos 7 dias), ${diasTxt}` : ''}.`} Recarregue em Shopee → Marketing → Anúncios Shopee → Adicionar saldo${nivel === 'baixo' ? ' antes que os anúncios parem' : ''}.`;
+          const explicacao = `${nivel === 'zerado' ? `O saldo de ADS da Shopee está em ${R$(saldo)}: os anúncios pararam.` : `Saldo de ADS da Shopee em ${R$(saldo)}${diasTxt ? ` — no ritmo de ${R$(media)}/dia (média dos últimos 7 dias), ${diasTxt}` : ''}.`} Recarregue em Shopee → Marketing → Anúncios Shopee → Adicionar saldo${nivel === 'baixo' ? ' antes que os anúncios parem' : ''}.${recarga > 0 ? ` Recarga sugerida: ${R$(recarga)}, para ~${SA.DIAS} dias no ritmo atual.` : ''}${vendaDia ? ` O ADS trouxe ~${R$(vendaDia)} em vendas por dia na última semana.` : ''}`;
           await sbInsert('glr_agente_log', { conta_id: l.id, cliente_nome: l.nome, tipo: 'alerta', titulo, explicacao,
-            dados: { marketplace: 'shopee', acao: 'saldo_ads', nivel, saldo, media_dia: media, dias_restantes: dias }, resultado: 'so_alerta', origem: 'cron' }).catch(() => {});
+            dados: { marketplace: 'shopee', acao: 'saldo_ads', nivel, saldo, media_dia: media, dias_restantes: dias, recarga_sugerida: recarga, venda_ads_dia: vendaDia }, resultado: 'so_alerta', origem: 'cron' }).catch(() => {});
           saida.push({ loja: l.nome, nivel, saldo, dias });
         }
         // saldo voltou: fecha os avisos de saldo pendentes desta loja
@@ -453,7 +455,7 @@ async function monitorarSaldoShopee(mcApiKey, simular = false) {
       } catch (e) { novo[l.id] = { ...ant, nome: l.nome, erro: String(e.message || e).slice(0, 200), em: agoraIso }; }
     }));
   }
-  if (simular) return { simulacao: true, lojas: lojas.length, avisaria: saida, situacao: Object.values(novo).map(x => ({ loja: x.nome, nivel: x.nivel, saldo: x.saldo, gasto_dia: x.media != null ? Math.round(x.media * 100) / 100 : null, dias: x.dias != null ? Math.round(x.dias * 10) / 10 : null, erro: x.erro })) };
+  if (simular) return { simulacao: true, lojas: lojas.length, avisaria: saida, situacao: Object.values(novo).map(x => ({ loja: x.nome, nivel: x.nivel, saldo: x.saldo, recarga: x.recarga, gasto_dia: x.media != null ? Math.round(x.media * 100) / 100 : null, dias: x.dias != null ? Math.round(x.dias * 10) / 10 : null, erro: x.erro })) };
   await sbUpsert('glr_sync_estado', { marketplace: 'sistema', conta_id: 'saldo_ads', recurso: 'shopee', ultima_tentativa: agoraIso, ultimo_sucesso: agoraIso, cursor: { lojas: novo } }, 'marketplace,conta_id,recurso');
   const urgentes = saida.filter(x => x.nivel === 'zerado' || x.nivel === 'critico');
   if (urgentes.length) { // "baixo" não toca o celular na hora: entra na Caixa de decisões e no resumo das 08:00
