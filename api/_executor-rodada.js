@@ -23,8 +23,8 @@ const PN = require('./_produto-novo');
 
 const DIA = 864e5, HORA = 36e5, enc = encodeURIComponent;
 // de = primeira hora do dia (Brasília); cada = horas entre leituras (24 = uma vez por dia)
-const AGENDA = { ads_shopee: { de: 0, cada: 1 }, ads_ml: { de: 7, cada: 24 }, preco: { de: 8, cada: 24 }, promocao: { de: 8, cada: 24 }, estoque: { de: 6, cada: 3 }, anuncio: { de: 9, cada: 24 }, prevenda: { de: 8, cada: 1 }, expansao: { de: 9, cada: 24 }, financeiro: { de: 9, cada: 24 } };
-const ESPERA = { preco: 3, promocao: 7, anuncio: 21 }; // dias sem repetir o mesmo tipo de ação no mesmo anúncio
+const AGENDA = { ads_shopee: { de: 0, cada: 1 }, ads_ml: { de: 7, cada: 24 }, preco: { de: 8, cada: 24 }, promocao: { de: 8, cada: 24 }, estoque: { de: 6, cada: 3 }, anuncio: { de: 9, cada: 24 }, prevenda: { de: 8, cada: 1 }, expansao: { de: 9, cada: 24 }, financeiro: { de: 9, cada: 24 }, catalogo: { de: 10, cada: 24 } };
+const ESPERA = { preco: 3, promocao: 7, anuncio: 21, catalogo: 7 }; // dias sem repetir o mesmo tipo de ação no mesmo anúncio
 const PERGUNTAS = 6, TENTATIVAS = 3;
 const brt = ms => new Date(ms - 3 * HORA), diaDe = ms => brt(ms).toISOString().slice(0, 10), limpo = e => String(e?.message || e).slice(0, 300);
 const dado = r => r?.data ?? r;
@@ -114,7 +114,9 @@ const LER = {
     for (const ct of lojas(c, 'ml', 'shopee').filter(x => fresco(c, x, 'sinais', 12))) {
       // margem ideal depois do ADS: o TACOS da loja nos últimos 30 dias (sem gasto ou sem leitura, só a regra de antes)
       const tacos = P.num(c.p.margem_ideal_pct) != null ? await PR.tacosDaLoja((t, q) => c.h.sbSelect(t, q), ct.mkt, ct.id, c.h.agora()).catch(() => null) : null;
-      out.push(...A.preco({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p, tacos }));
+      // preço que o agente de Catálogo baixou para ganhar a Buy Box não volta a subir por aqui nos 14 dias seguintes
+      const buybox = new Set(c.passadas.filter(a => a.agente === 'catalogo' && a.tipo === 'baixar_preco_buybox' && a.conta_id === ct.id && !['expirada', 'erro', 'desfeita'].includes(a.status) && c.agora - Date.parse(a.criado_em) < 14 * DIA).map(a => String(a.item_id)));
+      out.push(...A.preco({ mkt: ct.mkt, conta: ct.id, dia: c.dia, itens: est(c, ct, 'sinais').itens, promos: est(c, ct, 'promocoes').itens, p: c.p, tacos }).filter(a => !buybox.has(String(a.item_id))));
     }
     return out;
   },
@@ -188,6 +190,15 @@ const LER = {
     }
     return out;
   },
+  async catalogo(c) {
+    const out = [];
+    // conversao: lista do agente de Conversão (Buy Box e elegíveis), refeita 1x por dia de madrugada
+    for (const ct of lojas(c, 'ml').filter(x => fresco(c, x, 'conversao', 36) && fresco(c, x, 'sinais', 12))) {
+      const tacos = await PR.tacosDaLoja((t, q) => c.h.sbSelect(t, q), ct.mkt, ct.id, c.h.agora()).catch(() => null);
+      out.push(...A.catalogo({ conta: ct.id, dia: c.dia, conv: est(c, ct, 'conversao'), itens: est(c, ct, 'sinais').itens, p: c.p, tacos }));
+    }
+    return out;
+  },
   async expansao(c) {
     const e = (await c.h.sbSelect('glr_sync_estado', `marketplace=eq.sistema&conta_id=eq.${enc(`cliente:${c.cli.id}`)}&recurso=eq.expansao&select=cursor`))[0]?.cursor; if (!e) return [];
     const usadas = new Set(c.passadas.map(x => x.chave)), sinais = Object.fromEntries(c.contas.map(ct => [ct.id, est(c, ct, 'sinais').itens || {}]));
@@ -223,9 +234,9 @@ async function gerarDescricao(chave, { fonte, conta, cliente_id }) {
   return r.stop_reason === 'max_tokens' ? null : (r.content || []).map(b => b.text || '').join('').trim();
 }
 
-// título ou subida de preço executados há mais de 7 dias: compara o lucro do anúncio e volta o anterior se piorou
+// título, subida de preço ou preço da Buy Box executados há mais de 7 dias: compara o lucro do anúncio e volta o anterior se piorou
 async function medirTitulos(c) {
-  const n = PT.CFG.titulo.medir_dias, alvo = c.passadas.filter(a => ['titulo', 'subir_preco'].includes(a.tipo) && a.status === 'executada' && !a.resultado?.medicao && c.agora - Date.parse(a.executado_em) >= (n + 1) * DIA).slice(0, 5);
+  const n = PT.CFG.titulo.medir_dias, alvo = c.passadas.filter(a => ['titulo', 'subir_preco', 'baixar_preco_buybox'].includes(a.tipo) && a.status === 'executada' && !a.resultado?.medicao && c.agora - Date.parse(a.executado_em) >= (n + 1) * DIA).slice(0, 5);
   for (const a of alvo) {
     const d0 = diaDe(Date.parse(a.executado_em)), m = (d, k) => new Date(Date.parse(`${d}T12:00:00Z`) + k * DIA).toISOString().slice(0, 10);
     const peds = await c.h.paginar('glr_pedidos', `marketplace=eq.${a.marketplace}&conta_id=eq.${enc(a.conta_id)}&situacao=eq.valido&criado_em=gte.${m(d0, -n - 1)}&criado_em=lt.${m(d0, n + 2)}&select=criado_em,liquido,itens&order=criado_em,pedido_id`);
@@ -244,7 +255,7 @@ const linhaDe = (c, a, status, trava) => { const x = { ...a, cliente_id: String(
 async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killGlobal, aliquotas, memo }, { simular = false, forcar = false, prazo = Infinity, andamento = () => {} } = {}) {
   const agora = h.agora(), dia = diaDe(agora), cid = String(cli.id);
   const [linhasEst, passadas, hojeLinha] = await Promise.all([
-    contas.length ? h.sbSelect('glr_sync_estado', `conta_id=in.(${enc(contas.map(x => `"${x.id}"`).join(','))})&recurso=in.(sinais,promocoes,qualidade,funil)&select=marketplace,conta_id,recurso,ultimo_sucesso,cursor`) : [],
+    contas.length ? h.sbSelect('glr_sync_estado', `conta_id=in.(${enc(contas.map(x => `"${x.id}"`).join(','))})&recurso=in.(sinais,promocoes,qualidade,funil,conversao)&select=marketplace,conta_id,recurso,ultimo_sucesso,cursor`) : [],
     h.paginar('glr_acao_fila', `cliente_id=eq.${enc(cid)}&criado_em=gte.${enc(new Date(agora - 45 * DIA).toISOString())}&select=id,agente,tipo,status,chave,conta_id,marketplace,item_id,antes,depois,payload,rollback,resultado,parecer,log_id,criado_em,executado_em&order=id`),
     h.sbSelect('glr_executor_rodada', `cliente_id=eq.${enc(cid)}&dia=eq.${dia}&select=*`),
   ]);

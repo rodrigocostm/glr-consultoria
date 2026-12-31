@@ -19,6 +19,7 @@ const AGENTES = [
   { id: 'estoque', nome: 'Estoque e ruptura', tipo: 'age', texto: 'Corta a verba do produto que está acabando, pausa o zerado e volta quando o estoque chega.' },
   { id: 'anuncio', nome: 'Anúncios', tipo: 'age', texto: 'Melhora título, descrição e ficha com informação que já está no anúncio, sem inventar.' },
   { id: 'prevenda', nome: 'Pré-venda', tipo: 'age', texto: 'Responde dúvida simples no Mercado Livre. Assunto sensível fica com uma pessoa.' },
+  { id: 'catalogo', nome: 'Catálogo e Buy Box', tipo: 'age', texto: 'No Mercado Livre, baixa o preço até o que ganha a Buy Box quando a margem depois do Ads aguenta, e coloca no catálogo o anúncio que pode entrar.' },
   { id: 'expansao', nome: 'Expansão de canais', tipo: 'age', texto: 'Manda para a Fábrica o produto que vende em um canal e falta em outro.' },
   { id: 'financeiro', nome: 'Repasse', tipo: 'avisa', texto: 'Aponta repasse fora do padrão da loja. Nunca abre disputa.' },
 ];
@@ -120,6 +121,12 @@ function trava(p, a, ctx = {}) {
     if (varia > num(p.variacao_preco_max_pct) + 0.05) return `Muda o preço em ${pct(varia)}, acima do limite de ${pct(p.variacao_preco_max_pct)}.`;
     if (m == null) return 'Sem custo cadastrado para confirmar a margem.';
     if (m < min) return `Mesmo com o reajuste a margem ficaria em ${pct(m)}, abaixo da mínima de ${pct(min)}.`;
+  }
+  if (a.agente === 'catalogo' && a.tipo === 'baixar_preco_buybox') {
+    if (varia == null) return 'Preço atual ou novo sem valor válido.';
+    if (varia > num(p.variacao_preco_max_pct) + 0.05) return `Baixa o preço em ${pct(varia)}, acima do limite de ${pct(p.variacao_preco_max_pct)}.`;
+    if (m == null) return 'Sem custo cadastrado para confirmar a margem.';
+    if (m < min) return `No preço que ganha a Buy Box a margem ficaria em ${pct(m)}, abaixo da mínima de ${pct(min)}.`;
   }
   if (a.agente === 'promocao') {
     if (num(a.depois?.desconto) == null || a.depois.desconto > num(p.desconto_max_pct) + 0.05) return `Desconto acima do limite de ${pct(p.desconto_max_pct)}.`;

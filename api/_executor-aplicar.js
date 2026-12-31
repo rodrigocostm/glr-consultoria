@@ -110,6 +110,26 @@ async function enviar(h, a, p) {
     await t(Date.now() / 1000 < p.ini ? 'shopee_delete_discount' : 'shopee_end_discount', { shopId: conta, discount_id: Number(p.discount_id) });
     return { resultado: { encerrado: p.discount_id } };
   }
+  if (p.k === 'catalogo_optin') {
+    // confere antes: anúncio desta loja, ativo, fora do catálogo e ainda elegível para o mesmo produto
+    const lerItem = async id => dado(await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,seller_id,status,catalog_listing,catalog_product_id,tags,price`, meliUserId: conta }));
+    const it = await lerItem(a.item_id);
+    if (it?.id !== a.item_id || String(it.seller_id) !== String(conta) || it.status !== 'active') throw new Error('O anúncio não está ativo nesta loja.');
+    if (it.catalog_listing || String(it.catalog_product_id || '') !== String(p.product_id) || !(it.tags || []).includes('catalog_listing_eligible')) throw new Error('O anúncio não está mais elegível para este produto de catálogo.');
+    const r = await t('ml_catalog_optin', { meliUserId: conta, item_id: a.item_id, product_id: p.product_id });
+    const novo = dado(r)?.body || dado(r), id = String(novo?.id || '');
+    if (!/^MLB\d{6,14}$/.test(id)) throw new Error(String(r?.error || novo?.message || 'O Mercado Livre não devolveu a publicação de catálogo.').slice(0, 200));
+    const lido = await lerItem(id);
+    if (lido?.id !== id || !lido.catalog_listing || String(lido.catalog_product_id || '') !== String(p.product_id)) throw new Error('O Mercado Livre não mostrou a publicação de catálogo nova.');
+    return { resultado: { publicacao: id, preco: Number(lido.price) || null }, rollback: { k: 'catalogo_sair', item_id: id } };
+  }
+  if (p.k === 'catalogo_sair') {
+    if (!/^MLB\d{6,14}$/.test(String(p.item_id))) throw new Error('Publicação de catálogo inválida.');
+    try { await t('pause_item', { meliUserId: conta, item_id: p.item_id }); } catch (_) { /* a leitura abaixo confirma */ }
+    const lido = dado(await t('raw_read', { method: 'GET', path: `/items/${p.item_id}?attributes=id,status`, meliUserId: conta }));
+    if (!['paused', 'closed'].includes(lido?.status)) throw new Error('A publicação de catálogo ainda aparece ativa. Pause pelo painel do Mercado Livre.');
+    return { resultado: { pausada: p.item_id } };
+  }
   if (p.k === 'tiops') { await t(p.acao, p.params); return { resultado: { ok: true } }; }
   if (p.k === 'adman') {
     const ad = await h.adman(); if (!ad) throw new Error('A Adman não está conectada.');
@@ -210,7 +230,7 @@ async function confirmarShopee(h,a,e) {
 async function concluir(h,a,r) {
   const [linha]=await h.mudar(TABELA,`id=eq.${a.id}&status=eq.executando`,{status:'executada',resultado:r.resultado||null,erro:null,...(r.rollback?{rollback:r.rollback}:{})});
   if(linha) await registrar(h,a,'executado',a.motivo);
-  return {ok:!!linha,confirmado:!!linha&&['preco','titulo','ficha','descricao','promo_ml','promo_shopee'].includes(a.payload?.k)};
+  return {ok:!!linha,confirmado:!!linha&&['preco','titulo','ficha','descricao','promo_ml','promo_shopee','catalogo_optin'].includes(a.payload?.k)};
 }
 async function reconciliar(h,a) {
   if(!ehPromo(a)||!a.resultado?.confirmacao_pendente||!(await contaDoCliente(h,a)))return false;
@@ -270,7 +290,7 @@ async function desfazer(h, a, quem) {
 }
 
 const TIPO = { subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desconto_proprio: 'Desconto aplicado', desconto_entrada: 'Desconto de entrada aplicado', campanha_oficial: 'Entrou em campanha', pausar_ads: 'ADS pausado', reativar_ads: 'ADS reativado', voltar_verba: 'Verba devolvida', baixar_orcamento: 'Verba reduzida', subir_orcamento: 'Verba aumentada',
-  subir_roas: 'Meta de ROAS subiu', baixar_roas: 'Meta de ROAS baixou', pausar_anuncio: 'Anúncio pausado no ADS', pausar_campanha: 'Campanha pausada', titulo: 'Título melhorado', descricao: 'Descrição melhorada', ficha: 'Ficha completada', responder: 'Pergunta respondida', criar_anuncio: 'Enviado para a Fábrica' };
+  subir_roas: 'Meta de ROAS subiu', baixar_roas: 'Meta de ROAS baixou', pausar_anuncio: 'Anúncio pausado no ADS', pausar_campanha: 'Campanha pausada', titulo: 'Título melhorado', descricao: 'Descrição melhorada', ficha: 'Ficha completada', responder: 'Pergunta respondida', criar_anuncio: 'Enviado para a Fábrica', baixar_preco_buybox: 'Preço para ganhar a Buy Box', entrar_catalogo: 'Entrou no catálogo' };
 // entra no histórico comum (Dossiê, relatório semanal); acao_id evita que volte como espelho
 const registrar = (h, a, resultado, explicacao, pre = '') => h.sbInsert('glr_agente_log', { conta_id: a.conta_id, cliente_nome: a.cliente_nome, tipo: 'decisao', titulo: `${pre}${TIPO[a.tipo] || a.tipo} — ${a.rotulo || ''}`.slice(0, 200), explicacao, resultado, origem: 'executor',
   dados: { acao_id: a.id, cliente_id: a.cliente_id, agente: a.agente, tipo: a.tipo, marketplace: a.marketplace, item_id: a.item_id, antes: a.antes, depois: a.depois, ...(a.decidido_por ? { aprovado_por: a.decidido_por } : {}) } }).catch(e => console.warn('[executor] histórico:', e.message));

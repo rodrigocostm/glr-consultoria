@@ -176,6 +176,45 @@ const deAdman = (conta, dia, a) => ({ agente: 'ads_ml', tipo: a.acao, marketplac
   antes: { valor: num(a.antes), entidade: a.entidade, campanha: a.campaign_id, situacao: num(a.antes) == null ? a.antes : undefined }, depois: { valor: num(a.depois), situacao: num(a.depois) == null ? a.depois : undefined },
   payload: { k: 'adman', acao: { acao: a.acao, campaign_id: a.campaign_id, adgroup_id: a.adgroup_id || null, antes: a.antes, depois: a.depois } }, rollback: desfazerAdman(a) });
 
+// ── Catálogo e Buy Box do Mercado Livre ──
+// conv = estado 'conversao' da loja (api/_conversao.js, 1x por dia): perdendo = anúncios de catálogo que perdem a
+// Buy Box, com o preço que ganha; elegiveis = anúncios que podem entrar no catálogo e não estão.
+// itens = mural de sinais (custo, repasse, margem). folga = pontos de margem reservados para o Ads (TACOS da loja).
+// Preço: só anúncio sem promoção e sem variação, com custo, e com a margem no preço novo acima da mínima + folga.
+// Entrada no catálogo: só quem vende (2+ em 30 dias); o ML cria a publicação de catálogo com o mesmo preço.
+// quedaMax: preço que ganha muito abaixo do nosso costuma ser outro produto ou kit no mesmo catálogo; fica de fora
+const CAT = { porContaPreco: 3, porContaOptin: 2, folgaPadrao: 3, quedaMax: 15 };
+const BOOST = { free_installments: 'parcelamento sem juros', fulfillment: 'Full', same_day_shipping: 'envio no mesmo dia', free_shipping: 'frete grátis', shipping_collect: 'coleta' };
+function margemNoPrecoNovo(s, preco) {
+  if (!s || !(s.c > 0) || !(s.rz > 0) || s.m == null || !(s.p > 0) || !(preco > 0)) return null;
+  const aliq = s.rz - s.c / s.p - s.m / 100; // a alíquota sai da margem que o agente de Margem já calculou
+  return r1((s.rz - s.c / preco - aliq) * 100);
+}
+function catalogo({ conta, dia, conv, itens = {}, p, tacos = null }) {
+  const min = num(p.margem_minima_pct) ?? 8, folga = tacos == null ? CAT.folgaPadrao : Math.max(0, tacos), out = [];
+  const precos = [];
+  for (const x of conv?.perdendo || []) {
+    const s = itens[x.item_id], atual = num(x.preco), ptw = num(x.preco_ganhar);
+    if (x.promo || x.tem_variacao || !(atual > 0) || !(ptw > 0) || ptw >= atual || !((x.u30 || 0) >= 1)) continue;
+    const queda = r1((1 - ptw / atual) * 100), u30 = x.u30 || 0;
+    if (queda > CAT.quedaMax) continue;
+    const m = margemNoPrecoNovo(s, ptw);
+    if (m == null || m < min + folga) continue;
+    precos.push({ agente: 'catalogo', tipo: 'baixar_preco_buybox', marketplace: 'ml', conta_id: conta, item_id: x.item_id, rotulo: nome(x.titulo), chave: `buybox:${conta}:${x.item_id}:${dia}`,
+      motivo: `Perde a Buy Box do catálogo: ${brl(atual)} hoje, o Mercado Livre diz que ganha a ${brl(ptw)} (−${pct(queda)}). Nesse preço a margem fica em ${pct(m)}, acima da mínima de ${pct(min)} + ${pct(folga)} reservados para o Ads. Vendeu ${u30} em 30 dias sem a vitrine.${(x.boosts || []).length ? ` O ML também ajuda a ganhar com: ${x.boosts.map(b => BOOST[b] || b).join(', ')}.` : ''}`,
+      impacto: null, antes: { valor: atual, margem: s.m ?? null, custo: s.c ?? null, rz: s.rz ?? null, tacos }, depois: { valor: ptw, margem: m },
+      payload: { k: 'preco', pct: (ptw / atual - 1) * 100 }, rollback: { k: 'preco_volta', de: ptw, para: atual }, _ordem: (x.receita30 || 0) });
+  }
+  precos.sort((a, b) => b._ordem - a._ordem);
+  out.push(...precos.slice(0, CAT.porContaPreco));
+  const optins = (conv?.elegiveis || []).filter(x => x.item_id && x.catalog_product_id && (x.u30 || 0) >= 2).sort((a, b) => (b.receita30 || 0) - (a.receita30 || 0)).slice(0, CAT.porContaOptin);
+  for (const x of optins) out.push({ agente: 'catalogo', tipo: 'entrar_catalogo', marketplace: 'ml', conta_id: conta, item_id: x.item_id, rotulo: nome(x.titulo), chave: `catalogo:${conta}:${x.item_id}`,
+    motivo: `Pode entrar no catálogo do Mercado Livre e ainda não está. Vendeu ${x.u30} em 30 dias fora da vitrine do catálogo. O ML cria a publicação de catálogo ligada a este anúncio, com o mesmo preço, e dá para pausar depois.`,
+    impacto: null, antes: { valor: num(x.preco), catalogo: false }, depois: { valor: num(x.preco), catalogo: true },
+    payload: { k: 'catalogo_optin', product_id: String(x.catalog_product_id) }, rollback: null });
+  return out.map(({ _ordem, ...a }) => a);
+}
+
 // ── Expansão: manda para a Fábrica, onde o criador revisa e publica ──
 function expansao({ oportunidades, sinais = {}, contas }) {
   return (oportunidades || []).filter(o => o.temConta && !o.confere && ['ml', 'shopee', 'tiktok'].includes(o.alvo) && ['ml', 'shopee'].includes(o.fonte?.mkt) && o.fonte.item_id).slice(0, 3).map(o => {
@@ -234,4 +273,4 @@ function validarDescricao(novo, fonte, atual) {
   return t;
 }
 
-module.exports = { preco, promocao, novosSemVenda, adsValidacao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };
+module.exports = { preco, catalogo, margemNoPrecoNovo, CAT, promocao, novosSemVenda, adsValidacao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };
