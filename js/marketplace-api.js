@@ -332,6 +332,10 @@ const MarketplaceAPI = {
 
       let saiuDoPeriodo = false;
       for (const o of results) {
+        // A Tiops também devolve pedidos de outros vendedores da Magalu: só entra
+        // o pedido com uma entrega cujo seller.id é esta conta (31/12/2026).
+        const dels = o.deliveries || [];
+        if (accountId && dels.some(d => d?.seller?.id) && !dels.some(d => String(d?.seller?.id || '') === String(accountId))) continue;
         // Para a paginação com base em created_at (mesmo campo do _sort — garante
         // ordem monotônica). O filtro de inclusão usa purchased_at (data real da
         // venda), caindo pra created_at quando não vier.

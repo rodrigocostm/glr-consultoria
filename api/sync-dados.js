@@ -1119,8 +1119,18 @@ async function gravarPedidosAmazon(apiKey, accId, deUnix, ateUnix, prazo) {
 //    valor = itens (preço × qtd) − desconto, sem frete; "new" (pagamento não
 //    aprovado) não entra; cancelado/não aprovado = cancelado; com devolução = devolvido.
 const centavos = o => (parseFloat(o?.value ?? o?.total) || 0) / (parseFloat(o?.normalizer) || 100);
+// A lista de pedidos da Magalu pela Tiops também devolve pedidos de OUTROS vendedores
+// (Carrefour, loja de porcelana etc. apareceram na Expresso — 31/12/2026). Cada entrega
+// traz seller.id = a conta que vendeu: só vale a entrega da própria conta. Pedido sem
+// nenhuma entrega da conta não é dela e não entra. Sem seller na resposta, mantém.
+const entregasDaConta = (accId, o) => {
+  const dels = o?.deliveries || [];
+  if (!dels.some(d => d?.seller?.id)) return dels;
+  return dels.filter(d => String(d?.seller?.id || '') === String(accId));
+};
+const pedidoDaConta = (accId, o) => entregasDaConta(accId, o).length > 0;
 function mapearPedidoMagalu(accId, o) {
-  const dels = o.deliveries || [];
+  const dels = entregasDaConta(accId, o);
   const itens = dels.flatMap(d => (d.items || []).map(i => ({
     item_id: i.info?.id || '', sku: i.info?.sku || '', nome: i.info?.name || '—', qtd: parseInt(i.quantity) || 1,
     preco: r2(centavos(i.unit_price)), imagem: i.info?.images?.[0]?.url || '',
@@ -1154,7 +1164,7 @@ async function gravarPedidosMagalu(apiKey, accId, filtro, prazo) {
     const primeiro = res[0] ? String(res[0].code || res[0].id) : null;
     if (off > 0 && primeiro && primeiro === primeiroAnt) break;
     primeiroAnt = primeiro;
-    const linhas = res.filter(o => o && (o.code || o.id) && (o.purchased_at || o.created_at) && !/^new$|pending/i.test(o.status || '')).map(o => mapearPedidoMagalu(accId, o));
+    const linhas = res.filter(o => o && (o.code || o.id) && (o.purchased_at || o.created_at) && !/^new$|pending/i.test(o.status || '') && pedidoDaConta(accId, o)).map(o => mapearPedidoMagalu(accId, o));
     if (linhas.length) {
       await manterUf('magalu', accId, linhas);
       await sbUpsert('glr_pedidos', [...new Map(linhas.map(l => [l.pedido_id, l])).values()], 'marketplace,conta_id,pedido_id');
@@ -2118,6 +2128,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, conferirFreteCompradorML, brutoShopee, mapearPedidoTikTok };
+module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, pedidoDaConta, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, conferirFreteCompradorML, brutoShopee, mapearPedidoTikTok };
 
 
