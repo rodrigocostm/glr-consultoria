@@ -2087,6 +2087,8 @@ module.exports = async function handler(req, res) {
   if (!conta) waitUntil(dispararAgente(req, 'monitor'));
   // produto que vendeu sem custo cadastrado: de hora em hora
   if (minuto >= 15 && minuto < 30 && !conta) waitUntil(dispararAgente(req, 'custos'));
+  // Venda no cliente errado: 1x por dia às 07h30 (antes da Fila das 07h45); só confere e avisa
+  if (hora === 7 && minuto >= 30 && minuto < 45 && !conta) waitUntil(dispararAgente(req, 'cruzadas'));
   // Fila Única de Exceções: de hora em hora, das 06h às 22h, depois das outras rodadas da hora
   if (hora >= 6 && hora <= 22 && minuto >= 45 && !conta) waitUntil(dispararAgente(req, 'fila'));
   // Agente Saúde da API: confere os pedidos da base × marketplace, de hora em hora

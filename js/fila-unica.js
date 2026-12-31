@@ -12,7 +12,7 @@ window.GLRFila = (function () {
   const POR_GESTOR = 15;
   const esc = v => (window.glrEsc ? window.glrEsc(v) : String(v ?? ''));
   const TIPOS = { chamado: ['Chamado', 'ct-c-concil'], vendas: ['Vendas', 'ct-c-queda'], ads: ['ADS', 'ct-c-ads'], estoque: ['Estoque', 'ct-c-est'], custo: ['Sem custo', 'ct-c-custo'], aprovar: ['Aprovar', 'ct-c-ag'], ajuste: ['Ajustar', 'ct-c-meta'], executor: ['Agentes', 'ct-c-ag'],
-    saldo: ['Saldo de ADS', 'ct-c-queda'], conexao: ['Conexão', 'ct-c-queda'], reclamacao: ['Reclamação', 'ct-c-queda'], score: ['Score', 'ct-c-meta'], retencao: ['Risco de sair', 'ct-c-queda'], onboarding: ['Implantação', 'ct-c-concil'] };
+    saldo: ['Saldo de ADS', 'ct-c-queda'], conexao: ['Conexão', 'ct-c-queda'], reclamacao: ['Reclamação', 'ct-c-queda'], score: ['Score', 'ct-c-meta'], retencao: ['Risco de sair', 'ct-c-queda'], onboarding: ['Implantação', 'ct-c-concil'], cruzadas: ['Venda no cliente errado', 'ct-c-queda'] };
   const SETORES = [['tecnico', 'Gestor técnico'], ['comercial', 'Falar com o cliente'], ['operacional', 'Conexões']];
   const TELAS = { vendas: 'Ver vendas', 'plano-acao': 'Ver plano do mês', agente: 'Ver campanhas', 'estoque-margem': 'Ver estoque', produtos: 'Cadastrar custos', decisoes: 'Abrir na Caixa', integracoes: 'Reconectar', atendimento: 'Responder', 'score-operacao': 'Ver score', retencao: 'Ver cliente', onboarding: 'Ver implantação' };
   const st = { itens: [], hoje: [], erro: null, setor: 'tecnico', resto: false, aberto: null, logs: {}, ocupado: null, aoMudar: () => {} };

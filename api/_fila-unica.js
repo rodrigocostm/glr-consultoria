@@ -26,7 +26,7 @@ function pedidoSaldo(logs) {
   if (!p) return { recomendacao: 'Peça ao cliente a recarga do saldo de ADS na Shopee.', dados: { ir: 'agente' } };
   return { recomendacao: `Peça ao cliente a recarga de R$ ${p.total.toLocaleString('pt-BR')} na Shopee. Mensagem pronta: ${p.texto}`, dados: { ir: 'agente', recarga: p.total, mensagem: p.texto } };
 }
-const SETOR = { conexao: 'operacional', saldo: 'comercial', custo: 'comercial', retencao: 'comercial', onboarding: 'comercial' };
+const SETOR = { conexao: 'operacional', cruzadas: 'operacional', saldo: 'comercial', custo: 'comercial', retencao: 'comercial', onboarding: 'comercial' };
 const NOME = { ml: 'Mercado Livre', shopee: 'Shopee', tiktok: 'TikTok Shop', amazon: 'Amazon', magalu: 'Magalu', shein: 'Shein' };
 const num = v => { const n = parseFloat(v); return Number.isFinite(n) ? n : 0; };
 const r0 = v => Math.round(v || 0);
@@ -48,11 +48,11 @@ function notas(registros, cfgSalva) {
   return saida;
 }
 
-function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}, conexoes = {}, reclamacoes = [], acoes = [], agora = Date.now() }) {
+function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}, conexoes = {}, reclamacoes = [], acoes = [], cruzadas = [], agora = Date.now() }) {
   const gestorDe = new Map(gestores.map(g => [String(g.id), g.nome])), cadastro = new Map(clientes.map(c => [String(c.id), c]));
   const donos = new Map(), porCli = new Map(), itens = [];
   for (const c of carteira?.clientes || []) {
-    porCli.set(String(c.id), { c, logs: [], quedas: [], saldo: [], conexoes: [], reclamacoes: [], notas: [], acoes: [] });
+    porCli.set(String(c.id), { c, logs: [], quedas: [], saldo: [], conexoes: [], reclamacoes: [], notas: [], acoes: [], cruzadas: null });
     for (const ct of c.contas || []) donos.set(`${mktDe(ct.mp)}:${ct.id}`, String(c.id));
   }
   const doDono = (mkt, conta) => porCli.get(donos.get(`${mktDe(mkt)}:${conta}`));
@@ -67,6 +67,7 @@ function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}
   for (const x of Object.values(conexoes || {})) if (['erro', 'ads'].includes(x?.status)) doDono(x.mkt, x.id)?.conexoes.push(x);
   for (const r of reclamacoes) { const f = doDono(r.marketplace, r.conta_id); if (f) f.reclamacoes.push(...(r.itens || []).map(x => ({ ...x, mkt: r.marketplace }))); }
   for (const a of acoes) porCli.get(String(a.cliente_id))?.acoes.push(a);
+  for (const x of cruzadas) { const f = porCli.get(String(x.cliente_id)); if (f) f.cruzadas = x; } // venda no cliente errado (api/_vendas-cruzadas.js)
   for (const [loja, n] of Object.entries(scores)) { const [mkt, ...id] = loja.split(':'); doDono(mkt, id.join(':'))?.notas.push({ ...n, mkt, loja }); }
 
   for (const [cid, f] of porCli) {
@@ -111,6 +112,8 @@ function montar({ carteira, clientes = [], gestores = [], logs = [], scores = {}
     const zerado = f.saldo.filter(l => l.dados.nivel === 'zerado');
     if (f.saldo.length) por('saldo', { peso: zerado.length ? 0.25 : 0.08, topo: zerado.length > 0 && num(c.fat) >= 20000, titulo: zerado.length ? `Anúncios parados: ${pl(zerado.length, 'loja', 'lojas')} sem saldo de ADS` : 'Saldo de ADS da Shopee acabando',
       detalhe: f.saldo.slice(0, 3).map(l => String(l.titulo)).join('; '), ...pedidoSaldo(f.saldo) });
+    if (f.cruzadas) por('cruzadas', { peso: 0.6, topo: true, impacto: null, titulo: f.cruzadas.titulo, detalhe: f.cruzadas.detalhe + (f.cruzadas.impacto > 0 ? ` Total fora do lugar: ${brl(f.cruzadas.impacto)}.` : ''),
+      recomendacao: f.cruzadas.recomendacao, dados: { ir: 'integracoes', chaves: f.cruzadas.chaves } });
     if (f.conexoes.length) por('conexao', { peso: 0.5, topo: true, titulo: f.conexoes.length === 1 ? `${f.conexoes[0].nome} (${NOME[f.conexoes[0].mkt] || f.conexoes[0].mkt}) com problema na conexão` : `${f.conexoes.length} lojas com problema na conexão`,
       detalhe: f.conexoes.map(x => `${x.nome}: ${x.acao || 'reconecte a conta'}`).join(' '), recomendacao: 'Sem a conexão, vendas, preço e ADS desta loja ficam no escuro.', dados: { ir: 'integracoes' } });
 
@@ -155,7 +158,7 @@ function conciliar(itens, vivas, fechadas, agora = Date.now()) {
 async function rodar({ sbSelect, sbInsert, sbUpdate, sbUpsert, lerStorage }, { simular = false, agora = Date.now() } = {}) {
   const paginar = async (t, qs) => { const out = []; for (let o = 0; o < 20000; o += 1000) { const p = await sbSelect(t, `${qs}&limit=1000&offset=${o}`); out.push(...p); if (p.length < 1000) break; } return out; };
   const hoje = SC.hojeBRT(agora), enc = encodeURIComponent, dez = enc(new Date(agora - 10 * DIA).toISOString());
-  const [central, clientes, gestores, logs, regs, cfg, con, rec, vivas, fechadas, acoes] = await Promise.all([
+  const [central, clientes, gestores, logs, regs, cfg, con, rec, vivas, fechadas, acoes, cruz] = await Promise.all([
     sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.central&recurso=eq.carteira&select=cursor,ultimo_sucesso'), lerStorage('glr_clientes'), lerStorage('glr_gestores'),
     paginar('glr_agente_log', `tipo=eq.alerta&resultado=eq.so_alerta&criado_em=gte.${dez}&select=id,conta_id,cliente_nome,titulo,dados,criado_em&order=criado_em.desc,id`),
     sbSelect('glr_storage', `chave=gte.${SC.CHAVE_DIA}${SC.diaMenos(hoje, 9)}&chave=lte.${SC.CHAVE_DIA}${hoje}&select=chave,dados`), lerStorage('glr_dc_score').catch(() => null),
@@ -163,11 +166,13 @@ async function rodar({ sbSelect, sbInsert, sbUpdate, sbUpsert, lerStorage }, { s
     paginar('glr_sync_estado', 'recurso=eq.reputacao&select=marketplace,conta_id,itens:cursor->reclamacoes&order=marketplace,conta_id'),
     paginar('glr_fila_excecoes', 'status=in.(aberta,adiada)&select=id,chave,status,adiada_ate&order=id'),
     paginar('glr_fila_excecoes', `status=in.(resolvida,descartada)&fechada_em=gte.${enc(new Date(agora - 7 * DIA).toISOString())}&select=chave,status,fechada_em,prioridade,dados&order=id`),
-    paginar('glr_acao_fila', 'status=eq.escalada&select=id,cliente_id,agente,rotulo,motivo,impacto,payload&order=id')]);
+    paginar('glr_acao_fila', 'status=eq.escalada&select=id,cliente_id,agente,rotulo,motivo,impacto,payload&order=id'),
+    sbSelect('glr_sync_estado', 'marketplace=eq.sistema&conta_id=eq.vendas_cruzadas&recurso=eq.diaria&select=cursor').catch(() => [])]);
   const carteira = central[0]?.cursor;
   if (!carteira?.clientes?.length) throw new Error('A Central ainda não tem o retrato da carteira; a fila ficou como estava.');
   const registros = Object.fromEntries(regs.filter(r => r.dados?.lojas).map(r => [r.chave.slice(SC.CHAVE_DIA.length), r.dados]));
-  const itens = montar({ carteira, clientes: clientes || [], gestores: gestores || [], logs, scores: notas(registros, cfg), conexoes: con[0]?.cursor?.contas, reclamacoes: rec.map(r => ({ ...r, itens: Array.isArray(r.itens) ? r.itens : [] })), acoes, agora });
+  const itens = montar({ carteira, clientes: clientes || [], gestores: gestores || [], logs, scores: notas(registros, cfg), conexoes: con[0]?.cursor?.contas, reclamacoes: rec.map(r => ({ ...r, itens: Array.isArray(r.itens) ? r.itens : [] })), acoes,
+    cruzadas: Date.parse(cruz[0]?.cursor?.em) > agora - 3 * DIA ? (cruz[0].cursor.fila || []) : [], agora }); // conferência de mais de 3 dias não vale mais
   const p = conciliar(itens, vivas, fechadas, agora);
   const resumo = { excecoes: itens.length, novas: p.novas.length, atualizadas: p.atualizar.length, normalizadas: p.normalizadas.length, voltaram: p.voltam.length };
   if (simular) return { simulacao: true, ...resumo, itens };

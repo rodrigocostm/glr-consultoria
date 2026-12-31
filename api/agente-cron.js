@@ -733,6 +733,21 @@ async function handler(req, res) {
       return res.status(202).json({ ok: true, rodada: 'fila', slot });
     } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
+  // ?rodada=cruzadas — venda de um cliente no perfil de outro (api/_vendas-cruzadas.js), 1x por dia às 07h30;
+  // só confere e avisa na Fila Única (aba Conexões); &agora=1 já; &simular=1 não grava
+  if (req.query?.rodada === 'cruzadas') {
+    try {
+      const rpc = async (fn, body) => { const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(150000) });
+        if (!r.ok) throw new Error(`Supabase rpc ${fn}: HTTP ${r.status} ${await r.text().catch(() => '')}`); return r.json(); };
+      const ajud = { sbSelect, sbUpsert, lerStorage, rpc, avisar: (t, x, tag) => require('./_alerta').avisar(sbSelect, t, x, tag) };
+      const cruzadas = require('./_vendas-cruzadas');
+      if (req.query?.simular === '1' || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'cruzadas', ...(await cruzadas.rodada(ajud, { simular: req.query?.simular === '1' })) });
+      const { dia } = agoraBRT(), slot = `${dia}-cruzadas`;
+      if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
+      waitUntil(cruzadas.rodada(ajud).then(r => console.log('[cruzadas]', JSON.stringify(r))).catch(e => rodadas.falhou('cruzadas', e)));
+      return res.status(202).json({ ok: true, rodada: 'cruzadas', slot });
+    } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
   // ?rodada=custos — produto que vendeu sem custo (api/_sem-custo.js), de hora em hora; &agora=1 já; &simular=1 só conta
   if (req.query?.rodada === 'custos') {
     try {
