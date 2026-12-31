@@ -266,6 +266,20 @@ async function aplicarAcaoML(d, { cfg, contaId, mcpCall, mcApiKey, adman }) {
   }
 }
 
+// Confere uma vez por rodada (10 min) se a Adman ainda aceita chamadas. Com a assinatura
+// vencida ela recusa tudo; sem esta checagem o modo autônomo registrava "Não aplicado" e a
+// decisão não chegava ao gestor (15/12 a 30/12/2026: 219 decisões perdidas em 7 contas).
+let provaAdman = null;
+async function admanRecusada(cli, agora = Date.now()) {
+  if (provaAdman && agora - provaAdman.em < 10 * 60000) return provaAdman.recusada;
+  let recusada = false;
+  try { await cli.chamar('get_current_date', {}); }
+  catch (e) { recusada = require('./_agente-ml-adman').semPlano(e); }
+  provaAdman = { em: agora, recusada };
+  return recusada;
+}
+admanRecusada._limpar = () => { provaAdman = null; };
+
 async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   const { sbSelect, sbInsert, sbUpdate, sbUpsert, lerBase, baseCobre, baseCobreAds, somarBase, isoMenos, dataBRT, R$, mcpCall } = h;
   const contaId = String(cfg.conta_id);
@@ -282,6 +296,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   // false = ML recusou por permissão (401) — não tenta de novo até a próxima rodada.
   let escritaML = null;
   let admanA = null;
+  let admanVencida = false; // Adman recusou por assinatura vencida: as decisões viram sugestão para o gestor
   const naoAplicadas = []; // escrita pela Adman: só conta com modo autônomo em execução (glr_ads_autonomo)
   const aplicadas = [];
   async function tentarAplicar(d) {
@@ -359,10 +374,14 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
         try {
           const ad = require('./_adman');
           if (await ad.disponivel()) {
+            const cliA = ad.criarCliente();
+            if (await admanRecusada(cliA)) admanVencida = true; // assinatura vencida: volta a sugerir para o gestor
+            else {
             const hojeA = dataBRT(0).iso;
-            admanA = { cli: ad.criarCliente(), cust: auto.adman_cust_id || contaId, camps: null, maxDia: +(auto.limites?.max_acoes_dia) || 6,
+            admanA = { cli: cliA, cust: auto.adman_cust_id || contaId, camps: null, maxDia: +(auto.limites?.max_acoes_dia) || 6,
               feitasHoje: logs.filter(l => l.dados?.aplicado_por === 'agente' && (l.dados?.aplicado_dia === hojeA)).length,
               nomeDe: id => { const c = campanhas.find(x => String(x.id) === String(id)); return c ? c.name : null; } };
+            }
           }
         } catch (e) { console.warn('[ML] Adman indisponível:', e.message); }
       }
@@ -1119,7 +1138,7 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
     }
     const nProdutos = C.reduce((s, x) => s + x.familias.length, 0);
     await logar('sistema', `Análise ML concluída — ${aplicadas.length ? `${aplicadas.length} aplicada(s) pelo agente, ` : ''}${sugestoes.length} sugestão(ões)`,
-      `${admanA ? `Modo autônomo pela Adman: ${aplicadas.length} ação(ões) aplicada(s) sozinho nesta análise (limite ${admanA.maxDia}/dia)${naoAplicadas.length ? `; ${naoAplicadas.length} não deu para aplicar (motivo no Histórico)` : ''}. ` : ML_SO_SUGERIR ? 'No Mercado Livre o agente só sugere: as ações ficam para a equipe aplicar no painel. ' : escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}${descansando ? `${descansando} sugestão(ões) que venceram 2 vezes sem ser aplicadas ficaram em descanso. ` : ''}${admanA ? '' : 'Modo copiloto: aplique no painel do ML.'}`,
+      `${admanVencida ? 'A Adman está com a assinatura vencida, então o modo autônomo desta conta voltou a sugerir: as ações ficam para a equipe aplicar no painel. ' : ''}${admanA ? `Modo autônomo pela Adman: ${aplicadas.length} ação(ões) aplicada(s) sozinho nesta análise (limite ${admanA.maxDia}/dia)${naoAplicadas.length ? `; ${naoAplicadas.length} não deu para aplicar (motivo no Histórico)` : ''}. ` : ML_SO_SUGERIR ? 'No Mercado Livre o agente só sugere: as ações ficam para a equipe aplicar no painel. ' : escritaML === false ? 'O Mercado Livre ainda recusou a escrita em Product Ads por integração (permissão), então as ações ficaram como sugestão para aplicar no painel. ' : ''}Analisadas ${C.length} campanhas ativas e ${nProdutos} produtos dentro delas (campanhas: ${dias} dias; produtos: ${diasProd} dias; ${R$(C.reduce((s, x) => s + x.gasto, 0))} investidos na janela da campanha). ${tacosMes != null ? `TACOS do mês: ${r1(tacosMes)}% (teto ${crescimento.teto_tacos ?? '—'}%). ` : ''}${taxaCancel > 0.005 ? `ACOS sem cancelados (cancelamentos/devoluções da loja: ${r1(taxaCancel * 100)}%). ` : ''}${sugestoes.length >= MAX_SUGESTOES ? `Parou em ${MAX_SUGESTOES} sugestões para não lotar a fila — o resto vem na próxima análise. ` : ''}${detectadas ? `${detectadas} sugestão(ões) já aplicada(s) no painel detectada(s) pela leitura das campanhas. ` : ''}${medidas ? `${medidas} resultado(s) medido(s) (7 dias antes × 7 dias depois). ` : ''}${expiradas ? `${expiradas} sugestão(ões) com mais de 7 dias venceram e foram refeitas com números novos quando ainda valiam. ` : ''}${descansando ? `${descansando} sugestão(ões) que venceram 2 vezes sem ser aplicadas ficaram em descanso. ` : ''}${admanA ? '' : 'Modo copiloto: aplique no painel do ML.'}`,
       { campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, escrita_ml: escritaML === null ? 'nao_testada' : escritaML ? 'liberada' : 'bloqueada', tacos_mes: tacosMes, limite_pausa: limitePausa, taxa_cancelamento: taxaCancel, detectadas, medidas, expiradas, descansando }, 'executado');
     return { conta_id: contaId, marketplace: 'ml', campanhas: C.length, produtos: nProdutos, sugestoes: sugestoes.length, aplicadas: aplicadas.length, nao_aplicadas: naoAplicadas.length, autonomo: !!admanA, escrita_ml: escritaML, tacos_mes: tacosMes, detectadas, medidas, expiradas };
   } catch (e) {
@@ -1128,4 +1147,4 @@ async function processarContaML(cfg, mcApiKey, h, opc = {}) {
   }
 }
 
-module.exports = { processarContaML, aplicarAcaoML, aplicarPelaAdman, agruparFamilias, listarAnunciosML, normalizarAnuncios };
+module.exports = { processarContaML, aplicarAcaoML, aplicarPelaAdman, admanRecusada, agruparFamilias, listarAnunciosML, normalizarAnuncios };
