@@ -36,3 +36,20 @@ test('Ads legado só consulta Claude se cliente ativado manualmente; estado simu
   p.dry_run=false;assert.equal((await IA.autorizarAdsLegado(h,input)).ok,true);assert.equal(calls,1);
   p.agentes=[];assert.equal((await IA.autorizarAdsLegado(h,input)).ok,false);assert.equal(calls,1);
 });
+test('Sonnet recebe a ferramenta com escolha automática; se falhar, o Haiku decide com a ferramenta obrigatória',async()=>{
+  assert.deepEqual(IA.escolhaDaFerramenta(IA.SONNET),{type:'auto'});
+  assert.deepEqual(IA.escolhaDaFerramenta(IA.HAIKU),{type:'tool',name:'decidir'});
+  const Mod=require('node:module'),carregar=Mod._load;
+  const pedidos=[];
+  class Falso{constructor(){this.messages={create:async ps=>{pedidos.push(ps);
+    if(ps.tool_choice.type!=='auto'&&/sonnet/.test(ps.model))throw Error('400 tool_choice não suportado');
+    if(ps.model===IA.SONNET)return {stop_reason:'end_turn',content:[{type:'text',text:'sem ferramenta'}]};
+    return {stop_reason:'tool_use',content:[{type:'tool_use',name:'decidir',input:{diagnostico:'Ok.',prioridades:[{id:'op1',motivo:'Selecionada.'}]}}]};}}}}
+  Mod._load=function(pedido,...resto){return pedido==='@anthropic-ai/sdk'?Falso:carregar.call(this,pedido,...resto)};
+  try{
+    const r=await IA.chamar({anthropicKey:'x'},{frente:'tim',modelo:IA.SONNET,contexto:{},opcoes:[{id:'op1'}]});
+    assert.equal(pedidos[0].model,IA.SONNET);assert.equal(pedidos[0].tool_choice.type,'auto');assert.match(pedidos[0].system,/chamando a ferramenta decidir/);
+    assert.equal(pedidos[1].model,IA.HAIKU);assert.deepEqual(pedidos[1].tool_choice,{type:'tool',name:'decidir'});
+    assert.equal(r.modelo,IA.HAIKU);assert.equal(r.prioridades[0].id,'op1');
+  }finally{Mod._load=carregar;}
+});
