@@ -42,10 +42,11 @@ function criarApuracaoGLR(ambiente = {}) {
     // Sem a taxa real ainda (o TikTok acerta semanas depois): taxa média da conta, a mesma
     // regra do Financeiro. Sem ela o líquido ficava vazio e o lucro saía como se não houvesse taxa.
     let liquidoEstimado = false;
-    const fixa = BaseDados?.taxaFixaPorPlataforma?.(p.plataforma);
+    // TikTok: tabela por item + extra da conta (contexto.taxaExtraTikTok), ou o extra padrão
+    const fixa = (p.plataforma === 'TikTok Shop' ? contexto?.taxaExtraTikTok?.[p.contaId] : undefined) ?? BaseDados?.taxaFixaPorPlataforma?.(p.plataforma);
     const taxaConta = fixa ?? contexto?.taxaMedia?.[p.contaId];
     if (liquido == null && taxaConta != null && ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma)) {
-      const repasse = BaseDados?.estimarRepasse?.(p.plataforma, receita, taxaConta, p.descontoPlataforma) ?? receita * (1 - taxaConta);
+      const repasse = BaseDados?.estimarRepasse?.(p.plataforma, receita, taxaConta, p.descontoPlataforma, p.itens) ?? receita * (1 - taxaConta);
       liquido = Math.round(repasse * 100) / 100; liquidoEstimado = true;
     }
 

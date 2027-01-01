@@ -245,6 +245,10 @@ Router.register('financeiro', async (params, el) => {
     const taxaMedia = BD.taxaMediaPorConta ? { ...BD.taxaMediaPorConta(_taxaHist), ...BD.taxaMediaPorConta(lista
       .filter(p => !isReembolsado(p) && !p._liqEstimar && p.taxas?.liquido != null)
       .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + recargaDe(p.taxas) }))) } : {};
+    // TikTok: extra da conta sobre a tabela por item (afiliado etc.), 90 dias + acertados do período
+    const extraTT = BD.taxaExtraTikTokPorConta ? { ...BD.taxaExtraTikTokPorConta(_taxaHist.filter(x => x.base != null)), ...BD.taxaExtraTikTokPorConta(lista
+      .filter(p => p.plataforma === 'TikTok Shop' && !isReembolsado(p) && !p._liqEstimar && p.taxas?.liquido != null && !p.taxas?.estimado)
+      .map(p => ({ conta: p.contaId, base: (parseFloat(p.valor) || 0) + (+p.descontoPlataforma || 0), liquido: p.taxas.liquido, itens: p.itens }))) } : {};
     const plats = {};
     for (const p of lista) {
       const nome = p.plataforma;
@@ -278,11 +282,11 @@ Router.register('financeiro', async (params, el) => {
       const recarga = recargaDe(tx);
       let liq       = (tx.liquido!=null ? parseFloat(tx.liquido) : valor) + recarga;
       let taxaEst   = 0;
-      const fixa = p._liqEstimar ? BD.taxaFixaPorPlataforma?.(nome) : null;
+      const fixa = p._liqEstimar ? ((nome === 'TikTok Shop' ? extraTT[p.contaId] : undefined) ?? BD.taxaFixaPorPlataforma?.(nome)) : null;
       const taxa = fixa ?? taxaMedia[p.contaId];
       const credito = nome === 'TikTok Shop' ? (+p.descontoPlataforma || 0) : 0;
       if (p._liqEstimar && taxa != null) {
-        liq = BD.estimarRepasse(nome, valor, taxa, credito);
+        liq = BD.estimarRepasse(nome, valor, taxa, credito, p.itens);
         taxaEst = valor + credito - liq;
       }
       else if (p._liqEstimar && p.plataforma !== 'Shopee' && !isCancelado(p) && !isDevolvido(p)) { (plats[p.plataforma] || {}).semTaxaReal = ((plats[p.plataforma] || {}).semTaxaReal || 0) + 1; }
@@ -891,10 +895,11 @@ Router.register('financeiro', async (params, el) => {
       }
       if (mkt === 'tiktok' || mkt === 'amazon' || mkt === 'shopee') {
         const d90 = new Date(new Date(fim).getTime() - 90 * 86400000).toISOString();
-        const { data: ac, error: eAc } = await _sb.from('glr_pedidos').select('conta_id,valor_bruto,liquido,taxas')
+        const { data: ac, error: eAc } = await _sb.from('glr_pedidos').select(mkt === 'tiktok' ? 'conta_id,valor_bruto,valor_itens,liquido,taxas,itens' : 'conta_id,valor_bruto,liquido,taxas')
           .eq('marketplace', mkt).eq('situacao', 'valido').in('conta_id', ids).not('liquido', 'is', null)
           .gte('criado_em', d90).lt('criado_em', fim).order('criado_em', { ascending: false }).limit(3000);
-        if (!eAc) for (const r of (ac || [])) if (!r.taxas?.estimado) hist.push({ conta: contaDe[r.conta_id], valor: parseFloat(r.valor_bruto) || 0, liquido: parseFloat(r.liquido) + (window.BaseDados?.recargaAdsDoRepasse ? BaseDados.recargaAdsDoRepasse(r.taxas) : 0) });
+        if (!eAc) for (const r of (ac || [])) if (!r.taxas?.estimado) hist.push({ conta: contaDe[r.conta_id], valor: parseFloat(r.valor_bruto) || 0, liquido: parseFloat(r.liquido) + (window.BaseDados?.recargaAdsDoRepasse ? BaseDados.recargaAdsDoRepasse(r.taxas) : 0),
+          ...(mkt === 'tiktok' ? { base: parseFloat(r.valor_itens) || parseFloat(r.valor_bruto) || 0, itens: (r.itens || []).map(i => ({ preco: i.preco, qtd: i.qtd })) } : {}) });
       }
       const { data: ads, error: eAds } = await _sb.from('glr_ads_diario')
         .select('gasto,gmv_ads,pedidos_ads,impressoes,cliques').eq('marketplace', mkt).in('conta_id', ids).gte('data', primeiroDia).lte('data', dataTo);

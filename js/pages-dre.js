@@ -97,10 +97,13 @@ Router.register('dre', (params, el) => {
     const recargaDe = tx => BaseDados.recargaAdsDoRepasse(tx);
     const taxaMedia = BaseDados.taxaMediaPorConta(filtrados.filter(p => !p._liqEstimar && p.taxas?.liquido != null)
       .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + recargaDe(p.taxas) })));
+    const extraTT = BaseDados.taxaExtraTikTokPorConta ? BaseDados.taxaExtraTikTokPorConta(filtrados
+      .filter(p => p.plataforma === 'TikTok Shop' && !p._liqEstimar && p.taxas?.liquido != null && !p.taxas?.estimado)
+      .map(p => ({ conta: p.contaId, base: (parseFloat(p.valor) || 0) + (+p.descontoPlataforma || 0), liquido: p.taxas.liquido, itens: p.itens }))) : {};
     const liq = filtrados.reduce((s, p) => {
       const tx = p.taxas || {}, valor = parseFloat(p.valor) || 0;
-      const taxa = BaseDados.taxaFixaPorPlataforma?.(p.plataforma) ?? taxaMedia[p.contaId];
-      if (p._liqEstimar && taxa != null) return s + BaseDados.estimarRepasse(p.plataforma, valor, taxa, p.descontoPlataforma);
+      const taxa = (p.plataforma === 'TikTok Shop' ? extraTT[p.contaId] : undefined) ?? BaseDados.taxaFixaPorPlataforma?.(p.plataforma) ?? taxaMedia[p.contaId];
+      if (p._liqEstimar && taxa != null) return s + BaseDados.estimarRepasse(p.plataforma, valor, taxa, p.descontoPlataforma, p.itens);
       return s + (tx.liquido != null ? parseFloat(tx.liquido) : valor) + recargaDe(tx);
     }, 0);
     // Cobranças da carteira Shopee fora dos pedidos (devolução depois do repasse etc.) entram nas taxas
@@ -203,7 +206,13 @@ Router.register('dre', (params, el) => {
           if (!data || data.length < 1000) break;
         }
         const { data: ads } = await _sb.from('glr_ads_diario').select('gasto').eq('marketplace', mkt).eq('conta_id', id).gte('data', ini).lte('data', fim);
-        porConta[String(c.external_id)] = { mkt, pedidos, ads: (ads || []).reduce((s, a) => s + (parseFloat(a.gasto) || 0), 0) };
+        // TikTok: pedidos acertados dos 90 dias antes do fim do mês, para o extra da conta (afiliado etc.)
+        let hist = [];
+        if (mkt === 'tiktok' && BaseDados.historicoTaxas) {
+          try { hist = await BaseDados.historicoTaxas('tiktok', { [id]: 'c' }, new Date(new Date(`${fim}T00:00:00-03:00`).getTime() + 86400000).toISOString()); }
+          catch (e) { console.warn('[DRE] histórico de taxas do TikTok indisponível:', e.message); }
+        }
+        porConta[String(c.external_id)] = { mkt, pedidos, hist, ads: (ads || []).reduce((s, a) => s + (parseFloat(a.gasto) || 0), 0) };
       }
       if (carregandoBase !== chave) return;
       baseDRE = { chave, porConta };
@@ -264,7 +273,13 @@ Router.register('dre', (params, el) => {
       // Cobranças da carteira Shopee fora dos pedidos (lidas pelo Financeiro do mesmo mês)
       carteiraTot += parseFloat(finCache?.carteira?.[String(c.external_id)]?.total) || 0;
       // Taxa de referência da plataforma ou média da conta para pedidos sem acerto
-      const taxaMedia = BaseDados.taxaFixaPorPlataforma?.(d.mkt) ?? BaseDados.taxaMediaPorConta(d.pedidos.filter(p => GLRStatusPedido.valido(p) && p.liquido != null)
+      // TikTok: tabela por item + extra da conta (acertados do mês; sem 10 no mês, os 90 dias antes)
+      const extraTT = d.mkt !== 'tiktok' || !BaseDados.taxaExtraTikTokPorConta ? undefined : {
+        ...BaseDados.taxaExtraTikTokPorConta(d.hist || []),
+        ...BaseDados.taxaExtraTikTokPorConta(d.pedidos.filter(p => GLRStatusPedido.valido(p) && p.liquido != null && !p.taxas?.estimado)
+          .map(p => ({ conta: 'c', base: parseFloat(p.valor_itens) || parseFloat(p.valor_bruto) || 0, liquido: p.liquido, itens: p.itens }))),
+      }.c;
+      const taxaMedia = extraTT ?? BaseDados.taxaFixaPorPlataforma?.(d.mkt) ?? BaseDados.taxaMediaPorConta(d.pedidos.filter(p => GLRStatusPedido.valido(p) && p.liquido != null)
         .map(p => ({ conta: 'c', valor: p.valor_bruto, liquido: parseFloat(p.liquido) + BaseDados.recargaAdsDoRepasse(p.taxas) }))).c;
       for (const p of d.pedidos) {
         if (!GLRStatusPedido.valido(p)) continue; // cancelado/devolvido fora (mesma regra de antes)
@@ -275,7 +290,7 @@ Router.register('dre', (params, el) => {
         const tarifa = parseFloat(p.taxas?.tarifa_venda) || 0;
         if (p.liquido != null) liq += parseFloat(p.liquido) + BaseDados.recargaAdsDoRepasse(p.taxas);
         else if (d.mkt === 'ml' && (tarifa > 0 || p.frete != null || p.taxas?.ml_frete_previo)) { liq += window.GLRPedidoBase.valoresML(p).liquido; semTaxa++; }
-        else { liq += !(tarifa > 0) && taxaMedia != null ? BaseDados.estimarRepasse(d.mkt, valor, taxaMedia, (parseFloat(p.valor_itens) || 0) - valor) : valor - tarifa; semTaxa++; }
+        else { liq += !(tarifa > 0) && taxaMedia != null ? BaseDados.estimarRepasse(d.mkt, valor, taxaMedia, (parseFloat(p.valor_itens) || 0) - valor, p.itens) : valor - tarifa; semTaxa++; }
         const cst = custos[p.pedido_id] || {};
         imposto += valor * (parseFloat(cst.imposto) || parseFloat(aliquotas[c.external_id] || 0)) / 100; // imposto do escrow Shopee já está no líquido
         custoProd += BaseDados.custoProdutosPedido(d.mkt, p.itens, cst.custo, catalogo, p.pedido_id, Date.parse(p.criado_em)); // custo unitário × quantidade, item a item

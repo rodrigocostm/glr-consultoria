@@ -754,8 +754,11 @@ const _projecaoDetalhe = (params, el) => {
       const acertados = pedidos.filter(p => ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma) && p.taxas?.liquido != null && !p.taxas?.estimado && !p.taxasPendente)
         .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + (BaseDados.recargaAdsDoRepasse ? BaseDados.recargaAdsDoRepasse(p.taxas) : 0) }));
       const taxaMedia = { ...BaseDados.taxaMediaPorConta(hist), ...BaseDados.taxaMediaPorConta(acertados) };
+      const taxaExtraTikTok = BaseDados.taxaExtraTikTokPorConta ? { ...BaseDados.taxaExtraTikTokPorConta(hist.filter(x => x.base != null)),
+        ...BaseDados.taxaExtraTikTokPorConta(pedidos.filter(p => p.plataforma === 'TikTok Shop' && p.taxas?.liquido != null && !p.taxas?.estimado && !p.taxasPendente)
+          .map(p => ({ conta: p.contaId, base: (parseFloat(p.valor) || 0) + (+p.descontoPlataforma || 0), liquido: p.taxas.liquido, itens: p.itens }))) } : {};
       const ctx = { custos: ler('glr_vendas_custos', {}), catalogoCusto: ler('glr_vendas_custo_catalogo', {}), linhasExt: ler('glr_vendas_linhas', []),
-        aliquotas: ler('glr_aliquotas', {}), produtos: ler('glr_produtos', []), clienteId: String(cid), taxaMedia };
+        aliquotas: ler('glr_aliquotas', {}), produtos: ler('glr_produtos', []), clienteId: String(cid), taxaMedia, taxaExtraTikTok };
       for (const p of pedidos) {
         const r = GLR_Margem.calcularLucroPedido(p, ctx);
         const c = porConta[p.contaId] = porConta[p.contaId] || { lucro: 0, fat: 0, semCusto: 0, semTaxa: 0 };

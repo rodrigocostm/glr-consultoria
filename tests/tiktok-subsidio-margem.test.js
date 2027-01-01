@@ -18,13 +18,13 @@ function margem(liquido, itens = 189.90) {
 test('TikTok: crédito na base da taxa, sem mudar faturamento e imposto', () => {
   const r = margem(null);
   assert.equal(r.receita, 170.91);
-  assert.equal(r.liquido, 161.46);
-  assert.equal(r.lucro.toFixed(2), '23.04');
+  assert.equal(r.liquido, 149.07);
+  assert.equal(r.lucro.toFixed(2), '10.65');
   assert.equal(r.impVal.toFixed(2), '3.42');
 });
 test('TikTok: repasse confirmado não ganha o crédito novamente', () => {
   assert.equal(margem(150).liquido, 150);
-  assert.equal(margem(null, 170.91).liquido, 145.32);
-  assert.equal(margem(null, null).liquido, 145.32);
+  assert.equal(margem(null, 170.91).liquido, 134.16);
+  assert.equal(margem(null, null).liquido, 134.16);
   assert.equal(ctx.window.BaseDados.estimarRepasse('shopee', 100, .2, 30), 80);
 });
