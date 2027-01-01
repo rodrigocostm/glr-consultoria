@@ -314,19 +314,55 @@ const BaseDados = (() => {
   // taxa do marketplace. Usada no lugar de "líquido = valor cheio" dos pedidos que ainda
   // não têm (lucro aparecia inflado). Precisa de pelo menos 10 pedidos com taxa real.
   //   lista: [{ conta, valor, liquido }] (só pedidos com taxa real)
-  // Referência única para pedidos TikTok sem acerto. A taxa efetiva
-  // inclui as deduções por item e não muda com a janela de repasses.
+  // TikTok sem acerto (o repasse só vem semanas depois): estimativa por pedido.
+  //   taxa da tabela da plataforma por item (desde 15/07/2026: 6% + R$ 6 por item de R$ 50 ou
+  //   mais; 10% + R$ 4 abaixo) + o "extra" da conta (afiliado, taxa de serviço e o que mais
+  //   o TikTok tira), medido nos pedidos já acertados da própria conta.
+  //   O extra padrão (12% da base) é a mediana das contas da carteira de set a dez/2026,
+  //   para conta com menos de 10 pedidos acertados. Antes era 14,98% fixo de tudo, que
+  //   deixava a taxa baixa (Compra Comprador dez/2026: 14% estimado × 22,9% real).
+  const TIKTOK_EXTRA_PADRAO = 0.12;
   function taxaFixaPorPlataforma(plataforma) {
     const mkt = mktDe(String(plataforma || '').replace(/\s+/g, ''));
-    return mkt === 'tiktok' ? 0.14975339487240866 : null;
+    return mkt === 'tiktok' ? TIKTOK_EXTRA_PADRAO : null;
+  }
+  // Tabela do TikTok por item (preço já com o desconto do vendedor). null sem itens com preço.
+  function tabelaTikTok(itens) {
+    let t = 0, ok = false;
+    for (const i of Array.isArray(itens) ? itens : []) {
+      const preco = parseFloat(i?.preco), q = parseInt(i?.qtd) || 1;
+      if (!(preco > 0)) continue;
+      ok = true;
+      t += (preco >= 50 ? preco * 0.06 + 6 : preco * 0.10 + 4) * q;
+    }
+    return ok ? Math.round(t * 100) / 100 : null;
+  }
+  // Extra de cada conta TikTok = (Σbase − Σlíquido − Σtabela) / Σbase nos pedidos acertados.
+  //   lista: [{ conta, base, liquido, itens }] — base = valor dos itens (bruto + cupom da TikTok)
+  function taxaExtraTikTokPorConta(lista) {
+    const soma = {};
+    for (const x of lista || []) {
+      const b = parseFloat(x.base) || 0, l = parseFloat(x.liquido), t = tabelaTikTok(x.itens);
+      if (b <= 0 || !Number.isFinite(l) || l <= 0 || t == null) continue; // devolvido depois do repasse não é taxa
+      const s = soma[x.conta] = soma[x.conta] || { b: 0, l: 0, t: 0, n: 0 };
+      s.b += b; s.l += l; s.t += t; s.n++;
+    }
+    const out = {};
+    for (const [c, s] of Object.entries(soma)) if (s.n >= 10) out[c] = Math.min(0.5, Math.max(0, (s.b - s.l - s.t) / s.b));
+    return out;
   }
 
   // Só para repasses pendentes. O comprador paga menos, mas o cupom do
   // TikTok recompõe a base do vendedor. O desconto da loja já saiu dos itens.
-  function estimarRepasse(plataforma, valor, taxa, credito = 0) {
+  //   TikTok: taxa = extra da conta (ou o padrão) e itens = itens do pedido (tabela por item).
+  //   Sem itens, a tabela entra pela média da carteira (9,5% da base).
+  function estimarRepasse(plataforma, valor, taxa, credito = 0, itens = null) {
     if (taxaFixaPorPlataforma(plataforma) == null) return valor * (1 - taxa);
     const base = Math.round((valor + Math.max(0, Number(credito) || 0)) * 100);
-    return (base - Math.round(base * taxa)) / 100;
+    const tab = tabelaTikTok(itens);
+    const extra = Number.isFinite(+taxa) ? +taxa : TIKTOK_EXTRA_PADRAO;
+    const taxaCents = tab != null ? Math.round(tab * 100) + Math.round(base * extra) : Math.round(base * (extra + 0.095));
+    return (base - taxaCents) / 100;
   }
 
   function taxaMediaPorConta(lista) {
@@ -354,11 +390,12 @@ const BaseDados = (() => {
     const hit = _histTaxas.get(k);
     if (hit && Date.now() - hit.em < 10 * 60 * 1000) return hit.lista;
     const d90 = new Date(new Date(fimISO).getTime() - 90 * 86400000).toISOString();
-    const { data, error } = await _sb.from('glr_pedidos').select('conta_id,valor_bruto,liquido,taxas')
+    const { data, error } = await _sb.from('glr_pedidos').select(mkt === 'tiktok' ? 'conta_id,valor_bruto,valor_itens,liquido,taxas,itens' : 'conta_id,valor_bruto,liquido,taxas')
       .eq('marketplace', mkt).eq('situacao', 'valido').in('conta_id', ids).not('liquido', 'is', null)
       .gte('criado_em', d90).lt('criado_em', fimISO).order('criado_em', { ascending: false }).limit(3000);
     if (error) throw error;
-    const lista = (data || []).filter(r => !r.taxas?.estimado).map(r => ({ conta: contaDe[r.conta_id], valor: parseFloat(r.valor_bruto) || 0, liquido: parseFloat(r.liquido) + recargaAdsDoRepasse(r.taxas) }));
+    const lista = (data || []).filter(r => !r.taxas?.estimado).map(r => ({ conta: contaDe[r.conta_id], valor: parseFloat(r.valor_bruto) || 0, liquido: parseFloat(r.liquido) + recargaAdsDoRepasse(r.taxas),
+      ...(mkt === 'tiktok' ? { base: parseFloat(r.valor_itens) || parseFloat(r.valor_bruto) || 0, itens: (r.itens || []).map(i => ({ preco: i.preco, qtd: i.qtd })) } : {}) }));
     _histTaxas.set(k, { em: Date.now(), lista });
     return lista;
   }
@@ -447,7 +484,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, desconectada, somar, comissaoCliente, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, estimarRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, desconectada, somar, comissaoCliente, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, tabelaTikTok, taxaExtraTikTokPorConta, estimarRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();

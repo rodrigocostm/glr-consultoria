@@ -265,6 +265,7 @@ Router.register('vendas', async (params, el) => {
   // Taxa média de cada conta (TikTok, Amazon, Shopee) para o pedido que ainda não tem a taxa
   // real: mesma regra do Financeiro (90 dias de pedidos acertados + os acertados do período).
   let taxaMediaVendas = {};
+  let taxaExtraTikTokVendas = {}; // TikTok: extra da conta sobre a tabela por item
   async function atualizarTaxaMedia(contasAlvo, dataTo) {
     if (!window.BaseDados?.historicoTaxas) return;
     const fim = new Date(new Date(`${dataTo}T00:00:00-03:00`).getTime() + 86400000).toISOString();
@@ -278,10 +279,13 @@ Router.register('vendas', async (params, el) => {
     const doPeriodo = pedidos.filter(p => ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma) && p.taxas?.liquido != null && !p.taxas?.estimado && !p.taxasPendente)
       .map(p => ({ conta: p.contaId, valor: p.valor, liquido: parseFloat(p.taxas.liquido) + (BaseDados.recargaAdsDoRepasse ? BaseDados.recargaAdsDoRepasse(p.taxas) : 0) }));
     taxaMediaVendas = { ...BaseDados.taxaMediaPorConta(hist), ...BaseDados.taxaMediaPorConta(doPeriodo) };
+    taxaExtraTikTokVendas = BaseDados.taxaExtraTikTokPorConta ? { ...BaseDados.taxaExtraTikTokPorConta(hist.filter(x => x.base != null)),
+      ...BaseDados.taxaExtraTikTokPorConta(pedidos.filter(p => p.plataforma === 'TikTok Shop' && p.taxas?.liquido != null && !p.taxas?.estimado && !p.taxasPendente)
+        .map(p => ({ conta: p.contaId, base: (parseFloat(p.valor) || 0) + (+p.descontoPlataforma || 0), liquido: p.taxas.liquido, itens: p.itens }))) } : {};
   }
   function calcLucro(p) {
     // portal: o cliente é o do acesso (os vínculos da equipe não ficam no navegador do cliente)
-    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, cfgProdutos, taxaMedia: taxaMediaVendas, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
+    return window.GLR_Margem.calcularLucroPedido(p, { custos, catalogoCusto, linhasExt, aliquotas, produtos:produtosCusto, cfgProdutos, taxaMedia: taxaMediaVendas, taxaExtraTikTok: taxaExtraTikTokVendas, ...(portal ? { clienteId: String(window._portalConfig?.clienteId ?? '') } : {}) });
   }
 
   function calcTotais(lista, aposGLR = false) {
