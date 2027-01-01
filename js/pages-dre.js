@@ -1027,61 +1027,18 @@ Router.register('dre', (params, el) => {
     if(hist) hist.innerHTML=`<h3 style="font-size:14px;font-weight:700;margin:0 0 16px;">Histórico de DREs</h3>${renderHistorico()}`;
   };
 
-  // PDF: relatório próprio (cada conta + consolidado geral) num quadro invisível — antes imprimia a página
-  // inteira do sistema (cabeçalho do cliente, filtros) e a tabela caía quebrada na 2ª página.
-  // PDF: um DRE embaixo do outro — Conta 1, Conta 2…, Consolidado Geral —, no mesmo formato da tela
-  // (Linha · Moeda · DRE · Percentual + Resultado + métricas). Janela própria só com o relatório.
+  // PDF: uma página por conta + Consolidado Geral, com a identidade da GLR (js/dre-pdf.js).
+  // Janela própria só com o relatório.
   window.dreExportarPDF = function() {
     const M = montarMatrizDRE(); if (!M.contas.length) return;
-    const cli = clientes.find(c => c.id === estado.clienteId)?.nome || 'DRE';
-    const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v || 0);
-    const n2 = v => new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(v || 0);
-    const pc = (v, f) => (f > 0 ? (v || 0) / f * 100 : 0).toFixed(2).replace('.', ',') + '%';
-    const dias = diasNoMes(estado.mes, estado.ano);
-    const titulo = `DRE - ${cli} - ${meses[estado.mes]} ${estado.ano}`;
-    // colunas: cada conta (k) e o consolidado (-1)
-    const blocos = [...M.contas.map((nome, k) => ({ nome, k })), { nome: 'Consolidado Geral', k: -1 }];
-    const bloco = ({ nome, k }) => {
-      const val = l => k < 0 ? l.tot : l.vs[k];
-      const fat = k < 0 ? M.fatTot : M.fat[k];
-      const pv = k < 0 ? M.pv.reduce((a, b) => a + b, 0) : M.pv[k];
-      const ads = k < 0 ? M.ads.reduce((a, b) => a + b, 0) : M.ads[k];
-      const res = M.linhas.find(l => l.tipo === 'resultado');
-      const r = val(res), cor = r >= 0 ? '#027a48' : '#b42318';
-      const linhas = M.linhas.filter(l => l.tipo !== 'resultado' && val(l) != null);
-      return `<section class="dre">
-        <div class="cab"><div><h1>${esc(cli)}</h1><div class="sub">${esc(nome)} · ${esc(meses[estado.mes])} ${estado.ano} · ${dias} dias</div></div>
-          <div class="res"><div class="rot">Resultado</div><div class="val" style="color:${cor}">${brl(r)}</div><div class="pct" style="color:${cor}">${pc(r, fat)} sobre faturamento</div></div></div>
-        <table><thead><tr><th class="l">${esc(nome)}</th><th class="c">Moeda</th><th>DRE</th><th>Percentual</th></tr></thead><tbody>
-          ${linhas.map(l => `<tr class="${l.tipo === 'receita' ? 'rec' : ''}"><td class="l">${esc(l.nome)}${l.extra ? ` <span class="x">(${l.tipo})</span>` : ''}</td><td class="c">R$</td><td class="n">${n2(val(l))}</td><td class="n p">${pc(val(l), fat)}</td></tr>`).join('')}
-          <tr class="tot"><td class="l">Resultado</td><td class="c">R$</td><td class="n" style="color:${cor}">${brl(r)}</td><td class="n" style="color:${cor}">${pc(r, fat)}</td></tr>
-        </tbody></table>
-        <div class="met-t">Métricas operacionais · ${dias} dias no mês</div>
-        <table class="met"><tbody>
-          <tr><td class="l">Produtos vendidos</td><td class="c"></td><td class="n">${pv ? Math.round(pv).toLocaleString('pt-BR') : '-'}</td><td></td></tr>
-          <tr><td class="l">Média de venda/dia</td><td class="c"></td><td class="n">${pv ? (pv / dias).toFixed(0) : '-'}</td><td></td></tr>
-          <tr><td class="l">Média faturamento/dia</td><td class="c">R$</td><td class="n">${fat ? n2(fat / dias) : '-'}</td><td></td></tr>
-          <tr><td class="l">Ticket médio</td><td class="c">R$</td><td class="n">${pv ? n2(fat / pv) : '-'}</td><td></td></tr>
-          <tr><td class="l">Média ADS/dia</td><td class="c">R$</td><td class="n">${ads ? n2(ads / dias) : '-'}</td><td></td></tr>
-        </tbody></table>
-      </section>`;
-    };
-    const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>${esc(titulo)}</title><style>
-      @page { size: A4 portrait; margin: 14mm; }
-      * { box-sizing: border-box; } body { font: 12px/1.45 -apple-system, 'Segoe UI', Arial, sans-serif; color: #101828; margin: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      .dre { break-after: page; page-break-after: always; } .dre:last-child { break-after: auto; page-break-after: auto; }
-      .cab { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 2px solid #101828; }
-      h1 { font-size: 18px; margin: 0; } .sub { color: #667085; font-size: 12px; margin-top: 3px; }
-      .res { text-align: right; } .res .rot { font-size: 10px; color: #667085; } .res .val { font-size: 20px; font-weight: 800; } .res .pct { font-size: 11px; }
-      table { width: 100%; border-collapse: collapse; } th { font-size: 10px; color: #475467; text-align: right; padding: 7px 10px; border-bottom: 1px solid #d0d5dd; background: #f9fafb; }
-      td { padding: 8px 10px; border-bottom: 1px solid #eaecf0; } .l { text-align: left; font-style: italic; width: 46%; } th.l { font-style: normal; } .c { text-align: center; color: #98a2b3; width: 10%; }
-      .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; } .p { font-style: italic; color: #475467; } .x { color: #98a2b3; font-style: normal; font-size: 10px; }
-      tr.rec td.l { font-weight: 700; } tr.tot td { font-weight: 800; font-style: normal; border-top: 2px solid #101828; border-bottom: none; font-size: 13px; }
-      .met-t { margin: 18px 0 6px; font-size: 10px; font-weight: 600; color: #667085; } .met td { padding: 5px 10px; font-size: 11px; }
-    </style></head><body>${blocos.map(bloco).join('')}
-      <script>window.onload = function () { setTimeout(function () { window.focus(); window.print(); }, 200); }; window.onafterprint = function () { window.close(); };<\/script>
-    </body></html>`;
+    if (!window.GLRDrePdf) { GLR.avisar('O PDF ainda está carregando. Tente de novo em alguns segundos.', 'erro'); return; }
+    const html = window.GLRDrePdf.montarHTML({
+      cliente: clientes.find(c => c.id === estado.clienteId)?.nome || 'DRE',
+      mesNome: meses[estado.mes], ano: estado.ano, dias: diasNoMes(estado.mes, estado.ano), M,
+      logoUrl: new URL('/img/logo-glr-branco.png', location.href).href, geradoEm: new Date(),
+      // imprime só depois que a logo carregou (load espera as imagens)
+      script: `<script>window.onload = function () { setTimeout(function () { window.focus(); window.print(); }, 300); }; window.onafterprint = function () { window.close(); };<\/script>`,
+    });
     const w = window.open('', '_blank');
     if (!w) { GLR.avisar('O navegador bloqueou a janela do PDF. Permita pop-ups para consultoriaglr.com.br e clique em PDF de novo.', 'erro'); return; }
     w.document.open(); w.document.write(html); w.document.close();
