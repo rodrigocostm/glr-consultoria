@@ -352,6 +352,14 @@ const BaseDados = (() => {
     return out;
   }
 
+  // Repasse que a própria TikTok estima para o pedido ainda sem acerto (gravado pelo servidor
+  // 1x/hora em taxas.repasse_estimado). Quando existe, vale antes da tabela + extra da conta.
+  function repasseEstimadoTikTok(taxas) {
+    const e = taxas?.repasse_estimado;
+    const l = parseFloat(e?.liquido), rec = parseFloat(e?.receita);
+    return e && Number.isFinite(l) && rec > 0 ? l : null;
+  }
+
   // Só para repasses pendentes. O comprador paga menos, mas o cupom do
   // TikTok recompõe a base do vendedor. O desconto da loja já saiu dos itens.
   //   TikTok: taxa = extra da conta (ou o padrão) e itens = itens do pedido (tabela por item).
@@ -484,7 +492,7 @@ const BaseDados = (() => {
       .subscribe();
   }
 
-  return { carregar, cobre, cobreAds, desconectada, somar, comissaoCliente, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, tabelaTikTok, taxaExtraTikTokPorConta, estimarRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
+  return { carregar, cobre, cobreAds, desconectada, somar, comissaoCliente, invalidar, iniciarTempoReal, mktDe, chave, chaveProduto, chavesProduto, custoProdutosPedido, historicoCusto, recargaAdsDoRepasse, taxaFixaPorPlataforma, tabelaTikTok, taxaExtraTikTokPorConta, repasseEstimadoTikTok, estimarRepasse, taxaMediaPorConta, historicoTaxas, cobrancasCarteiraShopee, snDoLancamento };
 })();
 window.BaseDados = BaseDados;
 BaseDados.iniciarTempoReal();

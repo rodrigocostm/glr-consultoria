@@ -103,6 +103,7 @@ Router.register('dre', (params, el) => {
     const liq = filtrados.reduce((s, p) => {
       const tx = p.taxas || {}, valor = parseFloat(p.valor) || 0;
       const taxa = (p.plataforma === 'TikTok Shop' ? extraTT[p.contaId] : undefined) ?? BaseDados.taxaFixaPorPlataforma?.(p.plataforma) ?? taxaMedia[p.contaId];
+      if (p._liqEstimar && p.repasseEstimado != null) return s + p.repasseEstimado; // estimado pela própria TikTok
       if (p._liqEstimar && taxa != null) return s + BaseDados.estimarRepasse(p.plataforma, valor, taxa, p.descontoPlataforma, p.itens);
       return s + (tx.liquido != null ? parseFloat(tx.liquido) : valor) + recargaDe(tx);
     }, 0);
@@ -290,6 +291,7 @@ Router.register('dre', (params, el) => {
         const tarifa = parseFloat(p.taxas?.tarifa_venda) || 0;
         if (p.liquido != null) liq += parseFloat(p.liquido) + BaseDados.recargaAdsDoRepasse(p.taxas);
         else if (d.mkt === 'ml' && (tarifa > 0 || p.frete != null || p.taxas?.ml_frete_previo)) { liq += window.GLRPedidoBase.valoresML(p).liquido; semTaxa++; }
+        else if (d.mkt === 'tiktok' && BaseDados.repasseEstimadoTikTok?.(p.taxas) != null) { liq += BaseDados.repasseEstimadoTikTok(p.taxas); semTaxa++; } // estimado pela própria TikTok
         else { liq += !(tarifa > 0) && taxaMedia != null ? BaseDados.estimarRepasse(d.mkt, valor, taxaMedia, (parseFloat(p.valor_itens) || 0) - valor, p.itens) : valor - tarifa; semTaxa++; }
         const cst = custos[p.pedido_id] || {};
         imposto += valor * (parseFloat(cst.imposto) || parseFloat(aliquotas[c.external_id] || 0)) / 100; // imposto do escrow Shopee já está no líquido

@@ -9,6 +9,8 @@
   function mapear(mkt, r, contaId, thumbs) {
     thumbs = thumbs || {};
       const valor = parseFloat(r.valor_bruto) || 0;
+      // repasse que a TikTok estima (taxas.repasse_estimado) para pedido ainda sem acerto
+      const repasseTT = tx => { const e = tx?.repasse_estimado, l = parseFloat(e?.liquido); return e && Number.isFinite(l) && parseFloat(e.receita) > 0 ? l : null; };
       const status = r.situacao === 'devolvido' ? 'devolvido' : (r.status_original || '');
       const ts = Date.parse(r.criado_em);
       const liq = r.liquido != null ? parseFloat(r.liquido) : null;
@@ -25,7 +27,7 @@
         return { id: r.pedido_id, plataforma: { amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' }[mkt] || mkt, contaId, data: diaBR(ts), dataTs: ts,
           produto: itens.length > 1 ? `${itens[0].nome} (+${itens.length - 1})` : (itens[0]?.nome || r.pedido_id), imagem: itens[0]?.imagem || '',
           qtd: itens.reduce((t, i) => t + i.qtd, 0) || 1, valor, status, itens, taxas, taxasPendente:mkt==='tiktok' && (ttEstimado || liq==null) && !tarifa, _base: true,
-          ...(mkt === 'tiktok' ? { descontoPlataforma: Math.max(0, (parseFloat(r.valor_itens) || 0) - valor) } : {}) };
+          ...(mkt === 'tiktok' ? { descontoPlataforma: Math.max(0, (parseFloat(r.valor_itens) || 0) - valor), repasseEstimado: liq == null ? repasseTT(r.taxas) : null } : {}) };
       }
       if (mkt === 'shopee') {
         // Shopee: chave de produto = nome (igual à busca antiga — preserva custos já salvos)

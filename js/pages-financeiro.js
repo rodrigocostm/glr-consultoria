@@ -285,7 +285,12 @@ Router.register('financeiro', async (params, el) => {
       const fixa = p._liqEstimar ? ((nome === 'TikTok Shop' ? extraTT[p.contaId] : undefined) ?? BD.taxaFixaPorPlataforma?.(nome)) : null;
       const taxa = fixa ?? taxaMedia[p.contaId];
       const credito = nome === 'TikTok Shop' ? (+p.descontoPlataforma || 0) : 0;
-      if (p._liqEstimar && taxa != null) {
+      if (p._liqEstimar && p.repasseEstimado != null) {
+        // repasse estimado pela própria TikTok
+        liq = p.repasseEstimado;
+        taxaEst = valor + credito - liq;
+      }
+      else if (p._liqEstimar && taxa != null) {
         liq = BD.estimarRepasse(nome, valor, taxa, credito, p.itens);
         taxaEst = valor + credito - liq;
       }
@@ -854,7 +859,9 @@ Router.register('financeiro', async (params, el) => {
       const tarifa = parseFloat(r.taxas?.tarifa_venda ?? r.taxas?.comissao) || 0;
       const liq = r.liquido != null ? parseFloat(r.liquido) : (tarifa > 0 ? valor - tarifa : valor);
       return { id: r.pedido_id, itensCusto: itensDeCusto(r.itens), descontoPlataforma: mkt === 'tiktok' ? Math.max(0, (parseFloat(r.valor_itens) || 0) - valor) : 0, plataforma: { amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' }[mkt] || mkt, contaId, dataTs: Date.parse(r.criado_em), valor, status,
-        taxas: { liquido: liq, comissao: tarifa, taxaServico: parseFloat(r.taxas?.taxa_servico) || 0, imposto: 0, frete: 0, voucher: 0 }, _base: true, _semTaxa: r.liquido == null && r.situacao === 'valido' && mkt !== 'magalu', _liqEstimar: r.liquido == null && !(tarifa > 0) }; // estimada ainda conta como sem taxa real
+        taxas: { liquido: liq, comissao: tarifa, taxaServico: parseFloat(r.taxas?.taxa_servico) || 0, imposto: 0, frete: 0, voucher: 0 }, _base: true, _semTaxa: r.liquido == null && r.situacao === 'valido' && mkt !== 'magalu', _liqEstimar: r.liquido == null && !(tarifa > 0),
+        // TikTok: itens com preço (tabela por item) e o repasse que a TikTok estima para o pedido sem acerto
+        ...(mkt === 'tiktok' ? { itens: (r.itens || []).map(i => ({ preco: i.preco, qtd: i.qtd })), repasseEstimado: r.liquido == null ? (window.BaseDados?.repasseEstimadoTikTok?.(r.taxas) ?? null) : null } : {}) }; // estimada ainda conta como sem taxa real
     }
     if (mkt === 'shopee') {
       // Igual à busca antiga: sem escrow (pedido ainda não concluído) → líquido = valor, sem taxas
