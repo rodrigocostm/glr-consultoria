@@ -156,7 +156,7 @@ Router.register('financeiro', async (params, el) => {
   }
   const salvarManual = () => localStorage.setItem(STORAGE_MANUAL, JSON.stringify(manualAll));
 
-  const CACHE_VER = 31; // bump quando a estrutura de taxas muda — invalida caches antigos
+  const CACHE_VER = 32; // bump quando a estrutura de taxas muda — invalida caches antigos
   // ADS, afiliados e payout do cache são do cliente/conta da última busca — só valem para o mesmo filtro
   // (sem isto o Financeiro de um cliente abria com o ADS de outro até a busca nova terminar).
   const escopoAtual = () => `${empresaSel}|${contaSel}`;
@@ -253,6 +253,7 @@ Router.register('financeiro', async (params, el) => {
         recargaAds:0,   // recarga de ADS tirada do repasse (somada de volta: já está em Investimento em ADS)
         creditoTikTok:0, taxaEstimada:0, nEstimados:0, // pedidos ainda sem taxa real: taxa média da conta
         carteira:0, carteiraTipos:{}, // cobranças da carteira fora dos pedidos (devolução depois do repasse etc.)
+        carteiraRecargaAds:0, nCarteiraRecargaAds:0, // recarga de ADS paga pela carteira (só informativo: já está em Investimento em ADS)
         frete:0,        // frete descontado do vendedor
         comissao:0,     // comissão % (sale_fee / commission_fee)
         taxaServico:0,  // taxa de serviço / taxa fixa
@@ -352,8 +353,10 @@ Router.register('financeiro', async (params, el) => {
       if (idsFoco && !idsFoco.has(String(contaId))) continue;
       // cache antigo pode ter o texto cru do provedor (link, contato, upgrade): troca pelo nosso aviso
       if (c?.erro && plats['Shopee']) plats['Shopee'].carteiraErro = /https?:|wa\.me|www\.|plano|upgrade|contato/i.test(c.erro) ? 'não consegui ler agora. Atualize a página em alguns minutos.' : c.erro;
-      if (!c?.total || !plats['Shopee']) continue;
+      if (!plats['Shopee']) continue;
       const a = plats['Shopee'];
+      a.carteiraRecargaAds += parseFloat(c?.recargaAds?.valor) || 0; a.nCarteiraRecargaAds += c?.recargaAds?.n || 0;
+      if (!c?.total) continue;
       a.carteira += c.total;
       for (const [tipo, x] of Object.entries(c.porTipo || {})) {
         const t = a.carteiraTipos[tipo] = a.carteiraTipos[tipo] || { valor: 0, n: 0, rotulo: x.rotulo };
@@ -637,6 +640,7 @@ Router.register('financeiro', async (params, el) => {
         if (a.custoProdDevolv>0)                    rows.push(sublinha('Custo produtos devolvidos', a.custoProdDevolv));
         if (a.imposto>0)                            rows.push(sublinha('Impostos', a.imposto));
         for (const x of Object.values(a.carteiraTipos || {})) if (Math.abs(x.valor) > 0.01) rows.push(sublinha(`${x.rotulo} (carteira, ${x.n})`, Math.abs(x.valor), x.valor < 0 ? '+' : '−'));
+        if (a.carteiraRecargaAds > 0.01) rows.push(`<div class="fin-sub" style="color:var(--text-muted);"><span>Recarga de ADS paga pela carteira (${a.nCarteiraRecargaAds}), já contada em Investimento em ADS, não sai de novo:</span><em style="color:var(--text-muted);">${R$(a.carteiraRecargaAds)}</em></div>`);
         if (a.carteiraErro) rows.push(`<div class="fin-sub" style="color:var(--orange);"><span>⚠️ Carteira Shopee não lida — cobranças fora dos pedidos podem faltar:</span><em>${String(a.carteiraErro).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}</em></div>`);
         rows.push(subfinal(lucroPlat[n]));
         return `<div class="fin-grupo">${rows.join('')}</div>`;
