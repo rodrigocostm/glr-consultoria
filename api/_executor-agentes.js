@@ -146,8 +146,8 @@ const editarVerba = (conta, id, v) => { const c = { campaign_id: id, budget: v, 
 
 // ── GMV Max da Loja (Shopee): tira da campanha o produto que gasta e não vende ──
 // O agente antigo de ADS só acompanha o GMV Max. Este corta o gasto sem retorno, produto a produto.
-// GMS.liberado false: fica só como simulação, em qualquer cliente (mesmo no automático).
-const GMS = { liberado: false, gastoMin: 15, cliquesMin: 40, porLoja: 2, dias: 30 };
+// GMS.liberado false: fica só como simulação, em qualquer cliente (mesmo no automático). Ligado em 01/01/2027 a pedido do usuário.
+const GMS = { liberado: true, gastoMin: 15, cliquesMin: 40, porLoja: 2, dias: 30 };
 // itens = [{ item_id, gasto, cliques, pedidos }] do GMV Max nos últimos GMS.dias
 function gmvMax({ conta, dia, campanha, itens = [], nomes = {}, tacos = null }) {
   if (!campanha) return [];
