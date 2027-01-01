@@ -87,3 +87,39 @@ test('rodada: cliente em "Como hoje" não roda; em simulação registra e não m
   assert.equal(l2[0].resultado, 'simulado');
   assert.match(l2[0].titulo, /^Simulação Preço: faria preço R\$/);
 });
+
+test('título: anúncio sem venda em 30 dias entra depois dos que vendem, o mais visitado primeiro', () => {
+  const itens = { a: { ...base, n: 'Patinete', u30: 2, e: 20 } };
+  const funil = { itens: { a: { h: { '2027-01-01': 340 } } } };
+  const semVenda = [
+    { id: 'x', n: 'Piscina Infantil', visitas: 39, vendas: 0 },
+    { id: 'y', n: 'Carro Elétrico', visitas: 210, vendas: 0 },
+    { id: 'z', n: 'Kit Pendurador', visitas: 3, vendas: 73 }, // já vendeu: não mexe
+    { id: 'a', n: 'Patinete', visitas: 340, vendas: 0 },       // já está nos sinais
+  ];
+  const c = A.candidatosTitulo(itens, funil, { semVenda });
+  assert.deepEqual(c.map(x => x.id), ['a', 'y', 'x']);
+  assert.equal(c[1].porque, 'conversao');
+});
+
+test('título: Haiku sem pensamento e anúncio fora do ar não é tocado', async () => {
+  let pedido = null;
+  const h = {
+    anthropicKey: 'k',
+    t: async (acao) => acao === 'shopee_get_items_batch'
+      ? { response: { item_list: [{ item_name: 'Patinete Infantil Motor Elétrico Rodas 3 Azul', item_status: 'NORMAL' }] } }
+      : { response: { suggested_keyword_list: [{ keyword: 'patinete infantil menino', search_volume: 300 }, { keyword: 'patinete scooter infantil', search_volume: 200 }] } },
+    gerarTitulo: async (_k, o) => { pedido = o; return 'Patinete Elétrico Infantil Menino 3 Rodas Motor Azul'; },
+  };
+  const n = await A.tituloNovo(h, 'shopee', '1', '2', {});
+  assert.ok(n && n.novo.startsWith('Patinete Elétrico'));
+  assert.ok(pedido.buscas.length >= 2);
+  const fora = { ...h, t: async (acao) => acao === 'shopee_get_items_batch' ? { response: { item_list: [{ item_name: 'Cozinha Infantil', item_status: 'UNLIST' }] } } : h.t(acao) };
+  assert.equal(await A.tituloNovo(fora, 'shopee', '1', '3', {}), null);
+});
+
+test('título: recusa número ou medida que o anúncio não tinha', () => {
+  const antigo = 'Carro Infantil Eletrico 6V Mini Copiloto Esportivo Azul';
+  assert.equal(A.validarTitulo('Carro Elétrico Infantil 12v 2 Lugares Menino Azul', antigo, 120), null);
+  assert.ok(A.validarTitulo('Carro Elétrico Infantil Menino 6V Mini Esportivo Azul', antigo, 120));
+});

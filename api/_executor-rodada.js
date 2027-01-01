@@ -80,6 +80,20 @@ async function refazerPromocoes(c) {
 }
 
 // ── Leitura e proposta de cada agente. c = { cli, p, contas, estado, passadas, agora, dia, h } ──
+// anúncios da loja que não aparecem nos sinais (sem venda em 30 dias), com as visitas da Shopee: 1 chamada a cada 50
+async function semVendaShopee(c, ct) {
+  const ja = est(c, ct, 'sinais').itens || {}, todos = est(c, ct, 'precos').itens || {};
+  const ids = Object.keys(todos).filter(id => !ja[id] && todos[id]?.t).slice(0, 100);
+  if (!ids.length) return [];
+  const vis = {};
+  for (let i = 0; i < ids.length; i += 50) {
+    if (c.acabou()) break;
+    const r = await c.h.t('shopee_get_extra_info', { shopId: ct.id, item_id_list: ids.slice(i, i + 50).join(',') }).catch(() => null);
+    for (const x of ((r?.data || r)?.response?.item_list || [])) vis[String(x.item_id)] = { visitas: parseInt(x.views) || 0, vendas: parseInt(x.sale) || 0 };
+  }
+  // sem leitura de visitas não dá para escolher: fica de fora
+  return ids.filter(id => vis[id]).map(id => ({ id, n: todos[id].t, ...vis[id] }));
+}
 const est = (c, ct, r) => c.estado.get(`${ct.mkt}:${ct.id}:${r}`)?.cursor || {};
 const fresco = (c, ct, r, horas) => c.agora - Date.parse(c.estado.get(`${ct.mkt}:${ct.id}:${r}`)?.ultimo_sucesso || 0) < horas * HORA;
 const lojas = (c, ...m) => c.contas.filter(x => m.includes(x.mkt));
@@ -156,7 +170,7 @@ const LER = {
   },
   async anuncio(c) {
     const out = [], extra = { cliente_id: c.cli.id }, livre = (tipo, id) => !emEspera({ agente: 'anuncio', tipo, item_id: id }, c.passadas, c.agora);
-    for (const ct of lojas(c, 'shopee')) for (const x of PT.candidatosTitulo(est(c, ct, 'sinais').itens, est(c, ct, 'funil'))) {
+    for (const ct of lojas(c, 'shopee')) for (const x of PT.candidatosTitulo(est(c, ct, 'sinais').itens, est(c, ct, 'funil'), { semVenda: await semVendaShopee(c, ct) })) {
       if (out.length >= PT.CFG.titulo.por_cliente_dia || c.acabou()) break;
       if (!livre('titulo', x.id)) continue;
       const n = await PT.tituloNovo(c.h, 'shopee', ct.id, x.id, extra); if (!n) continue;
@@ -276,7 +290,7 @@ const linhaDe = (c, a, status, trava) => { const x = { ...a, cliente_id: String(
 async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killGlobal, aliquotas, memo }, { simular = false, forcar = false, prazo = Infinity, andamento = () => {} } = {}) {
   const agora = h.agora(), dia = diaDe(agora), cid = String(cli.id);
   const [linhasEst, passadas, hojeLinha] = await Promise.all([
-    contas.length ? h.sbSelect('glr_sync_estado', `conta_id=in.(${enc(contas.map(x => `"${x.id}"`).join(','))})&recurso=in.(sinais,promocoes,qualidade,funil,conversao)&select=marketplace,conta_id,recurso,ultimo_sucesso,cursor`) : [],
+    contas.length ? h.sbSelect('glr_sync_estado', `conta_id=in.(${enc(contas.map(x => `"${x.id}"`).join(','))})&recurso=in.(sinais,promocoes,qualidade,funil,conversao,precos)&select=marketplace,conta_id,recurso,ultimo_sucesso,cursor`) : [],
     h.paginar('glr_acao_fila', `cliente_id=eq.${enc(cid)}&criado_em=gte.${enc(new Date(agora - 45 * DIA).toISOString())}&select=id,agente,tipo,status,chave,conta_id,marketplace,item_id,antes,depois,payload,rollback,resultado,parecer,log_id,criado_em,executado_em&order=id`),
     h.sbSelect('glr_executor_rodada', `cliente_id=eq.${enc(cid)}&dia=eq.${dia}&select=*`),
   ]);
