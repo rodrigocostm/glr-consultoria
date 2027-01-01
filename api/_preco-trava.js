@@ -109,14 +109,15 @@ function criar({sbSelect,lerStorage,t,agora=()=>Date.now()}) {
       }
       const aliq=num(d.glr_aliquotas[conta]);
       if (aliq==null||aliq<0||aliq>100||!extrasValidos(d.glr_vendas_linhas)) return negado('Faltam impostos ou despesas válidas');
-      // Mercado Livre da Zion tem cotação de tarifa e frete no preço novo.
+      // Mercado Livre: cotação de tarifa e frete no preço novo, na conta do próprio anúncio.
+      // Sem ela, uma subida nunca passaria (não há vendas no preço que ainda não existe).
       // Sem resposta completa, só seguem evidências liquidadas no preço exato.
       let margensCotadas=new Map();
-      if(mkt==='ml'&&noEscopo(mkt,conta)&&typeof t==='function'&&linhas.every(v=>v.para===linhas[0].para)){
+      if(mkt==='ml'&&typeof t==='function'&&linhas.every(v=>v.para===linhas[0].para)){
         const para=linhas[0].para, glr=comissaoUnidade(d,cliente,conta,para);
         if(!Number.isFinite(glr)||glr<0) return negado('Comissão GLR inválida');
         const custos=Object.fromEntries(linhas.map(v=>[item+(v.variacao==null?'':'#'+v.variacao),custoExato(d,cliente.id,mkt,conta,item,v.variacao,agoraMs)]));
-        const cotada=await cotacaoML.cotar({anuncio:item,preco:para,
+        const cotada=await cotacaoML.cotar({anuncio:item,preco:para,conta,
           read:(acao,q)=>t(acao==='raw'?'raw_read':acao,q),
           docs:async()=>({custos,aliquotas:{[conta]:aliq},extras:[...d.glr_vendas_linhas,{tipo:'fixo',valor:glr}]})
         }).catch(()=>null);

@@ -121,3 +121,23 @@ test('cotação ML da Zion usa frete de cada ID e desconta comissão',async()=>{
   f2=18;
   assert.deepEqual(await guard(linhas),{ok:true});
 });
+
+test('subida de preço no ML de outro cliente é conferida pela cotação da própria conta, sem venda no preço novo',async()=>{
+  const conta='3621563301',id='MLB5265033653';
+  const C=require('../api/_preco-trava');
+  const cli={id:41,valorPorVenda:0};
+  const lidas=[];
+  const d={glr_produtos:[{clienteId:41,custo:125,anuncios:[{mkt:'ml',conta,id}]}],glr_vendas_custo_catalogo:{},glr_aliquotas:{[conta]:10}};
+  const guard=C.criar({lerStorage:async k=>k==='glr_executor'?{clientes:{41:{modo:'real'}}}:{41:[{marketplace:'ml',external_id:conta}]},
+    sbSelect:async tab=>tab==='glr_storage'?Object.entries(d).map(([chave,dados])=>({chave,dados})):[],
+    t:async(_a,{path,meliUserId})=>{
+      lidas.push(meliUserId);
+      if (path.startsWith('/items/')) return {id,seller_id:Number(conta),category_id:'MLB33367',listing_type_id:'gold_special',
+        condition:'new',shipping:{logistic_type:'xd_drop_off',mode:'me2'},currency_id:'BRL',variations:[]};
+      if(path.includes('listing_prices')) return {listing_type_id:'gold_special',sale_fee_amount:30.19};
+      return {coverage:{all_country:{list_cost:70.95}}};
+    }
+  })({mkt:'ml',conta,item:id,cliente:cli});
+  assert.deepEqual(await guard([{variacao:null,de:279.11,para:287.48}]),{ok:true});
+  assert.ok(lidas.length>0&&lidas.every(x=>x===conta));
+});

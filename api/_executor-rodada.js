@@ -70,7 +70,7 @@ async function refazerPromocoes(c) {
       const anuncios = ct.mkt === 'shopee' ? await PN.anunciosDaLoja(c.h, ct.mkt, ct.id).catch(() => null) : null;
       const tacos = await PR.tacosDaLoja((t, q) => c.h.sbSelect(t, q), ct.mkt, ct.id, c.h.agora()).catch(() => null);
       const cur = await PR.calcularPromocoes({ mcpCall: (_chave, acao, q) => c.h.t(acao, q), apiKey: null, prazo: Date.now() + Math.min(40000, folga) }, ct.mkt, ct.id, sinais,
-        { margemMin: MP.pisoDaPolitica(ct.mkt, ct.id, c.cli.id, c.p.margem_minima_pct), descontoMax: P.num(c.p.desconto_max_pct), folgaAds: tacos, novos: anuncios ? { anuncios, descontoMax: c.p.desconto_max_pct } : null });
+        { margemMin: MP.pisoDaPolitica(ct.mkt, ct.id, c.cli.id, c.p.margem_minima_pct), descontoMax: P.num(c.p.desconto_max_pct), folgaAds: tacos, margemIdeal: P.num(c.p.margem_ideal_pct), novos: anuncios ? { anuncios, descontoMax: c.p.desconto_max_pct } : null });
       const iso = new Date(c.h.agora()).toISOString();
       await c.h.sbUpsert('glr_sync_estado', [{ marketplace: ct.mkt, conta_id: ct.id, recurso: 'promocoes', ultima_tentativa: iso, ultimo_sucesso: iso, ultimo_erro: null, registros: cur.resumo.sugeridas, cursor: cur }], 'marketplace,conta_id,recurso');
       c.estado.set(`${k}:promocoes`, { marketplace: ct.mkt, conta_id: ct.id, recurso: 'promocoes', ultimo_sucesso: iso, cursor: cur });

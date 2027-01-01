@@ -51,3 +51,13 @@ test('TACOS da loja: gasto de 30 dias sobre a venda válida, em páginas', async
   assert.equal(await PR.tacosDaLoja(async t => t === 'glr_ads_diario' ? [] : [], 'ml', '1'), null);
   assert.equal(await PR.tacosDaLoja(async t => t === 'glr_ads_diario' ? [{ gasto: 5 }] : [], 'ml', '1'), 40);
 });
+
+test('com margem ideal, a promoção para na ideal + ADS e não desfaz a subida do agente de preço', async () => {
+  // MR em 01/01: TACOS 11,3%, mínima 3%, ideal 7%. Pela mínima, o Rack desce a 14,3%; pela ideal, precisa de 18,3%.
+  const pelaMinima = await PR.calcularPromocoes(ctx, 'ml', '1', sinais, { margemMin: 3, descontoMax: 15, folgaAds: 11.3 });
+  assert.ok(pelaMinima.itens.MLB1.melhor.m >= 14.25 && pelaMinima.itens.MLB1.melhor.m < 16.7);
+  const pelaIdeal = await PR.calcularPromocoes(ctx, 'ml', '1', sinais, { margemMin: 3, descontoMax: 15, folgaAds: 11.3, margemIdeal: 7 });
+  assert.equal(pelaIdeal.itens.MLB1?.melhor ?? null, null);
+  assert.equal(PR.baseDe({ margem_alvo: 2 }, 3), 3); // ideal nunca fica abaixo da mínima
+  assert.equal(PR.baseDe({}, 3), 3);
+});

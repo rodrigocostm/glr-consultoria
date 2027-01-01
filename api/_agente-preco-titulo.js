@@ -86,7 +86,7 @@ function decidirPreco(s, { margemMin, margemIdeal = null, tacos = null, ultimaDi
     while (pct < 0 && margemDepois != null && margemDepois < chao) { pct += 1; margemDepois = margemNoPreco(s, s.p * (1 + pct / 100)); }
     if (pct >= 0) return null;
   }
-  return { pct, motivo, margemDepois, de: r2(s.p), para: r2(s.p * (1 + pct / 100)) };
+  return { pct, motivo, margemDepois, de: r2(s.p), para: require('./_preco-lote').precoNoLimite(s.p, pct) };
 }
 
 // lucro por dia de um anúncio entre duas datas (pedidos), com a margem de cada venda
