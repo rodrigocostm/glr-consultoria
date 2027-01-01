@@ -32,7 +32,7 @@ const travaPreco = require('./_preco-trava');
 
 const CFG = {
   preco: { passo_pct: 5, max_pct: 10, espera_dias: 3, estoque_curto_dias: 10, estoque_longo_dias: 45, folga_pontos: 15, min_vendas30: 3, por_conta: 8 },
-  titulo: { por_cliente_dia: 3, medir_dias: 7, espera_dias: 21, min_visitas30: 300, max_vendas30: 30, max_shopee: 120, max_ml: 60, palavras: 6 },
+  titulo: { por_cliente_dia: 3, medir_dias: 7, espera_dias: 21, min_visitas30: 300, max_vendas30: 30, max_shopee: 120, max_ml: 60, palavras: 6, min_visitas_sem_venda: 30 },
 };
 const MODELO = 'claude-haiku-5-5';
 const r1 = v => Math.round(v * 10) / 10;
@@ -120,7 +120,7 @@ function buscasFaltando(titulo, palavras, n = CFG.titulo.palavras) {
 }
 
 // candidatos a título: visita com pouca venda, ou pouca visita com estoque (Shopee: visitas de 30 dias do funil)
-function candidatosTitulo(sItens, funil, { cfg = CFG.titulo } = {}) {
+function candidatosTitulo(sItens, funil, { cfg = CFG.titulo, semVenda = null } = {}) {
   const linhas = Object.entries(sItens || {}).map(([id, s]) => {
     const h = funil?.itens?.[id]?.h || {}, dias = Object.keys(h).sort(), v30 = dias.length ? Number(h[dias[dias.length - 1]]) || 0 : null;
     return { id, s, v30, conv: v30 > 0 ? (s.u30 || 0) / v30 : null };
@@ -134,7 +134,18 @@ function candidatosTitulo(sItens, funil, { cfg = CFG.titulo } = {}) {
     if (x.v30 >= cfg.min_visitas30 && med != null && x.conv < med / 2) out.push({ ...x, porque: 'conversao', motivo: `${x.v30} visitas em 30 dias e ${x.s.u30 || 0} vendas: converte ${pctTxt(x.conv * 100)}, menos da metade da média da loja (${pctTxt(med * 100)}).` });
     else if (q1 != null && x.v30 <= q1 && (x.s.e == null || x.s.e > 0)) out.push({ ...x, porque: 'visita', motivo: `Só ${x.v30} visitas em 30 dias, entre as menores da loja, com estoque disponível.` });
   }
-  return out.sort((a, b) => (b.v30 || 0) - (a.v30 || 0));
+  out.sort((a, b) => (b.v30 || 0) - (a.v30 || 0));
+  // anúncios que não vendem há 30 dias não entram nos sinais: vêm à parte (lista de preços + visitas da Shopee).
+  // Primeiro os que recebem visita e não vendem, depois os sem visita. Ficam atrás dos que já vendem.
+  const ja = new Set(Object.keys(sItens || {}));
+  const sem = (semVenda || []).filter(x => x && x.id && x.n && !ja.has(String(x.id)) && !(x.vendas > 0))
+    .sort((a, b) => (b.visitas || 0) - (a.visitas || 0));
+  for (const x of sem) {
+    const v = x.visitas || 0, s = { n: x.n, u30: 0, c: null, rz: null };
+    out.push({ id: String(x.id), s, v30: v, conv: v > 0 ? 0 : null, porque: v >= cfg.min_visitas_sem_venda ? 'conversao' : 'visita',
+      motivo: v >= cfg.min_visitas_sem_venda ? `${v} visitas e nenhuma venda.` : `Sem venda e ${v ? `só ${v} visitas` : 'sem visitas'}: o título não está aparecendo nas buscas.` });
+  }
+  return out;
 }
 
 function validarTitulo(novo, antigo, max) {
@@ -145,6 +156,8 @@ function validarTitulo(novo, antigo, max) {
   if ((t.match(/[A-ZÀ-Ú]{4,}/g) || []).length > 2) return null;            // sem título em caixa alta
   const ws = norm(t).split(' '), rep = ws.filter((w, i) => w.length > 3 && ws.indexOf(w) !== i);
   if (rep.length > 2) return null;                                       // sem repetir palavra para encher
+  const nums = x => (norm(x).match(/\d+[a-z]*/g) || []), velhos = new Set(nums(antigo));
+  if (nums(t).some(n => !velhos.has(n))) return null;                    // número ou medida que o título não tinha (12v, 120kg, 2 lugares)
   return t;
 }
 
@@ -152,11 +165,12 @@ async function gerarTitulo(anthropicKey, { antigo, buscas, max, marketplace, ext
   const sdk = require('@anthropic-ai/sdk'), Anthropic = sdk.default || sdk;
   const client = require('./_ia-uso').medir(new Anthropic({ apiKey: anthropicKey }), 'agente-titulo', extra);
   const r = await client.messages.create({
-    model: MODELO, max_tokens: 200,
+    // Haiku 5.5 pensa por padrão e o pensamento consumia os 200 tokens: o título vinha vazio e era descartado
+    model: MODELO, max_tokens: 400, thinking: { type: 'disabled' }, output_config: { effort: 'low' },
     system: `Você reescreve títulos de anúncio de marketplace brasileiro (${marketplace}) para aparecer nas buscas. Use só o que o título atual já diz do produto: nunca invente medida, cor, material, quantidade, marca ou função. Coloque primeiro o nome do produto como as pessoas buscam, depois as buscas de maior volume que combinam com ele, sem repetir palavra e sem caixa alta. Até ${max} caracteres. Responda só com o título.`,
     messages: [{ role: 'user', content: `Título atual: ${antigo}\nBuscas de maior volume para este produto (da mais buscada para a menos): ${buscas.map(b => b.original).join('; ')}` }],
   });
-  return (r.content || []).map(c => c.text || '').join('').split('\n')[0].replace(/^["“]|["”]$/g, '');
+  return (r.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('').trim().split('\n')[0].replace(/^["“]|["”]$/g, '');
 }
 
 // ── Rodada ──
@@ -277,6 +291,7 @@ async function rodada(h, { clienteId = null, simular = false, limiteMs = 240000 
 // Título novo para um anúncio, com as buscas que faltam nele. null = não há o que melhorar.
 async function tituloNovo(h, mkt, conta, id, extra) {
   const atual = await lerTitulo(h.t, mkt, conta, id).catch(() => null); if (!atual?.titulo) return null;
+  if (atual.status && atual.status !== 'NORMAL') return null; // anúncio fora do ar: não mexe
   if (mkt === 'ml' && atual.vendidos > 0) return null; // o ML não deixa mudar o título de anúncio com venda
   const kw = mkt === 'shopee' ? await h.t('shopee_ads_recommended_keywords', { shopId: conta, item_id: Number(id) }).catch(() => null) : null;
   const buscas = buscasFaltando(atual.titulo, h.buscas || (kw?.response || kw?.data?.response || {}).suggested_keyword_list || []);
@@ -292,7 +307,7 @@ async function lerTitulo(t, mkt, conta, id) {
   if (mkt === 'shopee') {
     const r = await t('shopee_get_items_batch', { shopId: conta, item_id_list: [Number(id)] });
     const b = ((r?.data ?? r)?.response || (r?.data ?? r))?.item_list?.[0];
-    return b ? { titulo: b.item_name, vendidos: null } : null;
+    return b ? { titulo: b.item_name, vendidos: null, status: b.item_status || null } : null;
   }
   const r = await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,title,sold_quantity`, meliUserId: conta });
   const b = r?.data ?? r;
