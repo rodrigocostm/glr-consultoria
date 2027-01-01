@@ -80,6 +80,22 @@ async function refazerPromocoes(c) {
 }
 
 // ── Leitura e proposta de cada agente. c = { cli, p, contas, estado, passadas, agora, dia, h } ──
+// GMV Max da loja: desempenho por produto nos últimos dias (a Shopee pede DD-MM-AAAA)
+async function gmvMaxLoja(c, ct) {
+  const d = ms => { const x = brt(ms).toISOString().slice(0, 10).split('-'); return `${x[2]}-${x[1]}-${x[0]}`; };
+  const per = { start_date: d(c.agora - A.GMS.dias * DIA), end_date: d(c.agora - DIA) };
+  const camp = dado(await c.h.t('shopee_ads_gms_performance', { shopId: ct.id, params: per }))?.response?.campaign_id;
+  if (!camp) return [];
+  const itens = [];
+  for (let off = 0; off < 500; off += 100) {
+    const r = dado(await c.h.t('shopee_ads_gms_items', { shopId: ct.id, params: { ...per, campaign_id: camp, limit: 100, offset: off } }))?.response;
+    for (const x of r?.result_list || []) itens.push({ item_id: String(x.item_id), gasto: Number(x.report?.expense) || 0, cliques: Number(x.report?.clicks) || 0, pedidos: Number(x.report?.broad_order) || 0 });
+    if (!r?.has_next_page) break;
+  }
+  const nomes = Object.fromEntries(Object.entries(est(c, ct, 'precos').itens || {}).map(([id, x]) => [id, x.t]));
+  const tacos = await PR.tacosDaLoja((t, q) => c.h.sbSelect(t, q), 'shopee', ct.id, c.h.agora()).catch(() => null);
+  return A.gmvMax({ conta: ct.id, dia: c.dia, campanha: camp, itens, nomes, tacos });
+}
 // anúncios da loja que não aparecem nos sinais (sem venda em 30 dias), com as visitas da Shopee: 1 chamada a cada 50
 async function semVendaShopee(c, ct) {
   const ja = est(c, ct, 'sinais').itens || {}, todos = est(c, ct, 'precos').itens || {};
@@ -103,6 +119,8 @@ const LER = {
   async ads_shopee(c) {
     const out = [];
     for (const ct of lojas(c, 'shopee')) out.push(...A.espelho({ agente: 'ads_shopee', mkt: 'shopee', conta: ct.id, logs: (await logsDe(c, ct.id, 'cron,executor')).filter(l => l.origem === 'cron' || ['ads', 'pausas'].includes(l.dados?.frente)) }));
+    // GMV Max: 1x por dia, na rodada das 7h (2 chamadas por loja)
+    if (brt(c.agora).getUTCHours() === 7) for (const ct of lojas(c, 'shopee')) { if (c.acabou()) break; out.push(...await gmvMaxLoja(c, ct).catch(e => { c.avisos.ads_shopee = `GMV Max: ${limpo(e)}`; return []; })); }
     return out;
   },
   async ads_ml(c) {

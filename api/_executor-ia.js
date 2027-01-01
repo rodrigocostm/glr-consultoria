@@ -10,7 +10,7 @@ const HAIKU='claude-haiku-5-5', SONNET='claude-sonnet-5-5';
 // oferecida com "auto" e o pedido manda chamá-la; os outros continuam com a ferramenta obrigatória.
 const escolhaDaFerramenta=modelo=>/sonnet-5/.test(modelo)?{type:'auto'}:{type:'tool',name:'decidir'};
 const PERFIS={
-  ads_shopee:'Especialista em Shopee Ads. Avalie retorno, verba, ROAS e TACOS. Se a frente espelha o ADS que já executa, diagnostique os resultados observados; não transforme um histórico em nova ação.',
+  ads_shopee:'Especialista em Shopee Ads. Avalie retorno, verba, ROAS e TACOS. Se a frente espelha o ADS que já executa, diagnostique os resultados observados; não transforme um histórico em nova ação. Opções de tirar produto do GMV Max da Loja são ações novas: escolha as que cortam gasto sem venda.',
   ads_ml:'Especialista em Mercado Ads. Priorize campanhas que preservam lucro; compare gasto, venda, ACOS/TACOS e risco de aumentar verba sem evidência.',
   preco:'Especialista em precificação. Priorize recuperação de lucro por produto/variação, custos, taxas, frete, tributos e comissão GLR. O piso individual é obrigatório. Não trate margem estimada como comprovada.',
   promocao:'Especialista em promoções. Priorize conversão e giro quando a margem individual e o desconto permitem; não presuma subsídio nem publicação confirmada.',

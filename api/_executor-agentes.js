@@ -144,6 +144,22 @@ function estoque({ mkt, conta, dia, itens, campanhas = [], grupos = [], abertas 
 }
 const editarVerba = (conta, id, v) => { const c = { campaign_id: id, budget: v, edit_action: 'change_budget', reference_id: `glr-${id}-${Date.now()}` }; return { shopId: conta, ...c, params: c }; };
 
+// ── GMV Max da Loja (Shopee): tira da campanha o produto que gasta e não vende ──
+// O agente antigo de ADS só acompanha o GMV Max. Este corta o gasto sem retorno, produto a produto.
+// GMS.liberado false: fica só como simulação, em qualquer cliente (mesmo no automático).
+const GMS = { liberado: false, gastoMin: 15, cliquesMin: 40, porLoja: 2, dias: 30 };
+// itens = [{ item_id, gasto, cliques, pedidos }] do GMV Max nos últimos GMS.dias
+function gmvMax({ conta, dia, campanha, itens = [], nomes = {}, tacos = null }) {
+  if (!campanha) return [];
+  const ed = (acao, id) => { const c = { campaign_id: Number(campanha), edit_action: acao, item_id_list: [Number(id)] }; return { k: 'tiops', acao: 'shopee_ads_gms_edit_items', params: { shopId: conta, ...c, params: c } }; };
+  return itens.filter(x => num(x.gasto) >= GMS.gastoMin && num(x.cliques) >= GMS.cliquesMin && !(num(x.pedidos) > 0))
+    .sort((a, b) => b.gasto - a.gasto).slice(0, GMS.porLoja)
+    .map(x => ({ agente: 'ads_shopee', tipo: 'tirar_do_gmv_max', marketplace: 'shopee', conta_id: conta, item_id: String(x.item_id), rotulo: nome(nomes[String(x.item_id)] || x.item_id),
+      chave: `gms:${conta}:${x.item_id}:${dia.slice(0, 7)}`, so_simular: !GMS.liberado, trava: GMS.liberado ? null : 'O agente do GMV Max ainda está só em simulação.',
+      motivo: `No GMV Max da loja gastou ${brl(x.gasto)} em ${GMS.dias} dias, com ${x.cliques} cliques e nenhuma venda${tacos != null ? `. O ADS da loja está em ${pct(tacos)} da venda` : ''}. Tiro o produto da campanha para a verba ir para o que vende.`,
+      antes: { campanha: String(campanha), gasto: x.gasto, cliques: x.cliques, situacao: 'no GMV Max' }, depois: { situacao: 'fora do GMV Max' }, payload: ed('delete', x.item_id), rollback: ed('add', x.item_id) }));
+}
+
 // ── ADS que outro agente já fez: entra aqui como espelho, com desfazer ──
 function rollbackShopee(conta, l) {
   const d = l.dados || {}, id = d.campaign_id; if (!id) return null;
@@ -291,4 +307,4 @@ function validarDescricao(novo, fonte, atual) {
   return t;
 }
 
-module.exports = { preco, catalogo, cancelamento, margemNoPrecoNovo, CAT, promocao, novosSemVenda, adsValidacao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };
+module.exports = { GMS, gmvMax, preco, catalogo, cancelamento, margemNoPrecoNovo, CAT, promocao, novosSemVenda, adsValidacao, estoque, espelho, deAdman, desfazerAdman, rollbackShopee, expansao, financeiro, prevenda, fichaDoTexto, validarDescricao, editarVerba, SENSIVEL };
