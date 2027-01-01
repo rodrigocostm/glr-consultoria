@@ -50,3 +50,17 @@ test('taxa média da conta ignora pedido com líquido ≤ 0 (devolvido depois do
   const lista = Array.from({ length: 10 }, () => ({ conta: 'c', valor: 100, liquido: 80 }));
   a.equal(Math.round(bd().taxaMediaPorConta([...lista, { conta: 'c', valor: 177.9, liquido: -0.49 }]).c * 1000) / 1000, 0.2);
 });
+
+test('recarga de ADS pela carteira não entra no Lucro Bruto, qualquer que seja o tipo (Zion dez/2026)', () => {
+  // 47 recargas de R$ 100 = R$ 4.700 que já saíam de novo em Investimento em ADS
+  const recargas = Array.from({ length: 47 }, (_, i) => L(i % 3 === 0 ? 'PAID_ADS_CHARGE' : i % 3 === 1 ? 'ADS_TOP_UP' : 'OUTRO_CODIGO', -100, { description: 'Pagamento no Saldo da Carteira Recarga Ads' }));
+  const r = bd().cobrancasCarteiraShopee([
+    ...recargas,
+    L('spm_deduct', -100), L('PAID_ADS_REFUND', 50, { transaction_tab_type: 'wallet_adjustment_filter' }),
+    L('ADJUSTMENT_FOR_RR_AFTER_ESCROW_VERIFIED', -171.44, { order_sn: 'R1', transaction_tab_type: 'wallet_adjustment_filter' }),
+    L('ADJUSTMENT_CENTER_DEDUCT', -14.10, { description: 'Débito de ajuste (DIFAL de ICMS)' }),
+  ], new Set());
+  a.equal(r.total, 185.54);
+  a.deepEqual(Object.keys(r.porTipo).sort(), ['ADJUSTMENT_CENTER_DEDUCT', 'ADJUSTMENT_FOR_RR_AFTER_ESCROW_VERIFIED']);
+  a.equal(r.recargaAds.valor, 4750); a.equal(r.recargaAds.n, 49); // 47 da Zion + 1 spm_deduct + o estorno de 50 abatido
+});

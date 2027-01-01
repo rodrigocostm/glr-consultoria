@@ -369,7 +369,13 @@ const BaseDados = (() => {
   // Fora: saque/PIX, renda de pedido (já está no líquido do pedido), recarga de ADS
   // (SPM_DEDUCT, já contada em ADS) e Shopee Acelera (FAST_ESCROW_*: adiantamento da renda
   // dos pedidos e o desconto dele — não é custo nem receita nova).
-  const CARTEIRA_NAO_CUSTO = /^(PIX_TRANSFER|WITHDRAWAL|ESCROW_VERIFIED_ADD|ESCROW_VERIFIED_MINUS|ESCROW_ADD|TRANSFER_TO_BANK|AUTO_WITHDRAWAL|SPM_|FAST_ESCROW)/;
+  const CARTEIRA_NAO_CUSTO = /^(PIX_TRANSFER|WITHDRAWAL|ESCROW_VERIFIED_ADD|ESCROW_VERIFIED_MINUS|ESCROW_ADD|TRANSFER_TO_BANK|AUTO_WITHDRAWAL|SPM_|FAST_ESCROW)/i;
+  // Recarga (e devolução) do saldo de ADS paga pela carteira: o gasto já sai em Investimento em ADS.
+  // A Shopee nem sempre manda como SPM_DEDUCT (Zion dez/2026: "Pagamento no Saldo da Carteira Recarga
+  // Ads", 47 × R$ 100 descontados no Lucro Bruto e de novo no ADS). Reconhece pelo tipo ou pelo texto.
+  const CARTEIRA_ADS_TIPO = /(^|_)(SPM|PAID_ADS|ADS)(_|$)|ADS_?TOP_?UP|TOP_?UP_?ADS/i;
+  const CARTEIRA_ADS_TEXTO = /recarga\s*(de\s*)?(saldo\s*(de\s*)?)?(ads|an[uú]ncios)|\b(ads|an[uú]ncios)\b[^\n]{0,40}\brecarga|saldo\s*(de\s*)?(ads|an[uú]ncios)|shopee\s*ads|top.?up[^\n]{0,20}\bads\b/i;
+  const recargaAdsCarteira = t => CARTEIRA_ADS_TIPO.test(String(t.transaction_type || '')) || CARTEIRA_ADS_TEXTO.test(`${t.description || ''} ${t.reason || ''}`);
   // Crédito que conta: só lançamento de ajuste (aba "Ajustes" da carteira) ou tipo de compensação
   const CARTEIRA_CREDITO = /(ADJUSTMENT_CENTER_ADD|COMPENSAT|LOST_PARCEL)/;
   const CARTEIRA_ROTULOS = {
@@ -396,10 +402,12 @@ const BaseDados = (() => {
       total += valor;
     };
     const perdidoContado = new Set();
+    const recargaAds = { valor: 0, n: 0 }; // informativo: fica fora do total
     for (const t of lista || []) {
       const v = parseFloat(t.amount) || 0;
       if (!v || (t.status && t.status !== 'COMPLETED')) continue;
       const tipo = String(t.transaction_type || 'SEM_TIPO');
+      if (recargaAdsCarteira(t)) { recargaAds.valor = Math.round((recargaAds.valor - v) * 100) / 100; recargaAds.n++; continue; }
       if (CARTEIRA_NAO_CUSTO.test(tipo)) continue;
       const sn = snDoLancamento(t);
       const rotulo = CARTEIRA_ROTULOS[tipo] || t.description || tipo;
@@ -413,7 +421,7 @@ const BaseDados = (() => {
       const custoPerdido = sn && perdidos?.get(sn);
       if (custoPerdido > 0 && !perdidoContado.has(sn)) { perdidoContado.add(sn); somar('PRODUTO_PERDIDO', CARTEIRA_ROTULOS.PRODUTO_PERDIDO, custoPerdido); }
     }
-    return { total: Math.round(total * 100) / 100, porTipo };
+    return { total: Math.round(total * 100) / 100, porTipo, recargaAds };
   }
 
   function invalidar() { cache = null; }
