@@ -1772,7 +1772,7 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
         // cliente com regras dos agentes: teto de desconto e reserva do ADS real da loja
         const tacos = regra ? await promocoesAg.tacosDaLoja(sbSelect, mkt, String(shopId)).catch(() => null) : null;
         const cur = await promocoesAg.calcularPromocoes({ mcpCall, apiKey, prazo: Math.min(prazo - 10000, Date.now() + 40000) }, mkt, shopId, sinais,
-          { margemMin: regra?.piso ?? null, descontoMax: regra?.descontoMax ?? null, folgaAds: tacos, novos: anuncios ? { anuncios, descontoMax: regra.descontoMax } : null });
+          { margemMin: regra?.piso ?? null, descontoMax: regra?.descontoMax ?? null, folgaAds: tacos, margemIdeal: regra?.ideal ?? null, novos: anuncios ? { anuncios, descontoMax: regra.descontoMax } : null });
         await salvarEstado(mkt, shopId, 'promocoes', { ultimo_sucesso: new Date().toISOString(), ultimo_erro: null, registros: cur.resumo.sugeridas, cursor: cur });
         // registro do dia (Escritório e históricos)
         const r = cur.resumo;

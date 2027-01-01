@@ -28,6 +28,9 @@ const FOLGA_ADS = 3;              // a promoção precisa deixar pelo menos 3 po
 const FOLGA_ADS_MAX = 40;         // teto da reserva de ADS (loja que gasta e quase não vende)
 // Reserva de ADS da promoção: o ADS real da loja (TACOS dos últimos 30 dias) quando o
 // cliente tem regras dos agentes; sem isso, os 3 pontos de sempre.
+// Cliente com margem ideal (do gestor ou automática): a promoção não desce a margem abaixo dela + ADS,
+// para não desfazer o que o agente de preço sobe. Sem ela, vale a mínima das Regras.
+const baseDe = (sinais, mMin) => Math.max(mMin, Number.isFinite(Number(sinais?.margem_alvo)) && sinais?.margem_alvo != null ? Number(sinais.margem_alvo) : mMin);
 const folgaDe = sinais => Math.max(FOLGA_ADS, Math.min(FOLGA_ADS_MAX, Number(sinais?.folga_ads) || 0));
 // Teto de desconto das Regras do cliente (null = sem teto)
 const tetoDe = sinais => { const v = Number(sinais?.desconto_max); return sinais?.desconto_max != null && Number.isFinite(v) && v > 0 ? v : null; };
@@ -51,6 +54,7 @@ async function mapLimit(lista, lim, fn) {
 async function promocoesML(ctx, conta, sinais) {
   const { mcpCall, apiKey, prazo } = ctx;
   const aliq = sinais.aliquota || 0, mMin = sinais.margem_minima ?? 5, folga = folgaDe(sinais), dMax = tetoDe(sinais);
+  const mAlvo = baseDe(sinais, mMin); // margem ideal do cliente, quando houver; senão a mínima
   const base = Object.entries(sinais.itens || {}).map(([id, x]) => ({ id, ...x }))
     .filter(x => x.c && x.rz != null && x.ne !== 'zerado')
     .sort((a, b) => ((b.d ?? 0) >= ESTOQUE_PARADO_DIAS) - ((a.d ?? 0) >= ESTOQUE_PARADO_DIAS) || b.vd * b.p - a.vd * a.p)
@@ -87,7 +91,7 @@ async function promocoesML(ctx, conta, sinais) {
       } else {
         const min = parseFloat(p.min_discounted_price) || 0, max = parseFloat(p.max_discounted_price) || 0;
         if (!max) continue;
-        const alvo = precoParaMargem(x, mMin + folga, aliq);
+        const alvo = precoParaMargem(x, mAlvo + folga, aliq);
         if (alvo == null || alvo > max) continue;            // nem o menor desconto permitido deixa a margem mínima
         if (pisoTeto > max) continue;                        // o menor desconto que o ML aceita já passa do teto
         const sug = parseFloat(p.suggested_discounted_price) || max;
@@ -96,7 +100,7 @@ async function promocoesML(ctx, conta, sinais) {
       }
       if (/LIGHTNING/.test(p.type) && p.stock?.min && (x.e == null || x.e < p.stock.min)) continue; // relâmpago pede estoque mínimo
       const recebido = preco + meli, m = margemNo(x, recebido, aliq);
-      if (m == null || m < mMin + folga - 0.05) continue;
+      if (m == null || m < mAlvo + folga - 0.05) continue;
       opcoes.push({ id: p.id || null, ref: p.ref_id || null, tipo: p.type, rot: TIPO[p.type] || p.type, nome: p.name || '', preco: r2(preco), recebido: r2(recebido),
         desconto: orig > 0 ? r1((1 - preco / orig) * 100) : null, m, aa: Math.max(0, r1(m - (sinais.margem_minima_ads ?? mMin))), fim: p.finish_date || null, ini: p.start_date || null });
     }
@@ -112,6 +116,7 @@ async function promocoesML(ctx, conta, sinais) {
 async function promocoesShopee(ctx, conta, sinais, novos = null) {
   const { mcpCall, apiKey, prazo } = ctx;
   const aliq = sinais.aliquota || 0, mMin = sinais.margem_minima ?? 5, folga = folgaDe(sinais), dMax = tetoDe(sinais);
+  const mAlvo = baseDe(sinais, mMin); // margem ideal do cliente, quando houver; senão a mínima
   const base = Object.entries(sinais.itens || {}).map(([id, x]) => ({ id, ...x })).filter(x => x.rz != null).sort((a, b) => b.vd * b.p - a.vd * a.p).slice(0, 100);
   const itens = {}, colab = [];
   for (let i = 0; i < base.length && Date.now() < prazo; i += 50) {
@@ -129,7 +134,7 @@ async function promocoesShopee(ctx, conta, sinais, novos = null) {
         const m = margemNo(x, atual, aliq);
         emPromo = { tipo: 'Desconto da loja', nome: '', preco: r2(atual), recebido: r2(atual), m, aa: m == null ? null : Math.max(0, r1(m - (sinais.margem_minima_ads ?? mMin))), desconto: orig > 0 ? r1((1 - atual / orig) * 100) : null };
       } else if (parado && x.c && atual > 0 && x.fr === 'produto' && x.taxaRef && !x.taxaRef.estimada) {
-        const piso = precoParaMargem(x, mMin + folga, aliq);
+        const piso = precoParaMargem(x, mAlvo + folga, aliq);
         if (piso != null && piso < atual) {
           const desc = Math.min(DESCONTO_MAX_SUGERIDO, dMax ?? Infinity, Math.floor((1 - piso / atual) * 100));
           if (desc >= 5) {
@@ -171,10 +176,11 @@ async function novosShopee(ctx, conta, sinais, novos, itens) {
 // opcoes.margemMin: margem mínima das Regras do cliente (_margem-politica); sem ela, o piso de antes
 // opcoes.novos: { anuncios: Map(id -> { custo, nome }), descontoMax } para a regra de produto novo (Shopee)
 // opcoes.descontoMax: teto de desconto das Regras do cliente; a promoção fica no teto em vez de ser descartada
+// opcoes.margemIdeal: margem ideal do cliente; a promoção para nela + ADS em vez da mínima + ADS
 // opcoes.folgaAds: TACOS real da loja (%), reservado para o ADS acima da margem mínima (mínimo 3 pontos)
 async function calcularPromocoes(ctx, mkt, conta, sinais, opcoes = {}) {
   const regra = opcoes.margemMin != null && Number.isFinite(Number(opcoes.margemMin)) ? Number(opcoes.margemMin) : null;
-  sinais={...sinais,margem_minima_ads:sinais?.margem_minima??5,margem_minima:regra??piso(mkt,conta,sinais?.margem_minima),desconto_max:opcoes.descontoMax??null,folga_ads:opcoes.folgaAds??null};
+  sinais={...sinais,margem_minima_ads:sinais?.margem_minima??5,margem_minima:regra??piso(mkt,conta,sinais?.margem_minima),desconto_max:opcoes.descontoMax??null,folga_ads:opcoes.folgaAds??null,margem_alvo:opcoes.margemIdeal??null};
   const { itens, colab } = mkt === 'ml' ? await promocoesML(ctx, conta, sinais) : await promocoesShopee(ctx, conta, sinais, opcoes.novos || null);
   const lista = Object.entries(itens).map(([id, x]) => ({ id, ...x }));
   const mMin = sinais.margem_minima ?? 5;
@@ -206,4 +212,4 @@ async function tacosDaLoja(ler, mkt, conta, agora = Date.now(), dias = 30) {
   return venda > 0 ? r1(gasto / venda * 100) : FOLGA_ADS_MAX;
 }
 
-module.exports = { calcularPromocoes, tacosDaLoja, folgaDe, TIPO, PRECO_FIXO, FOLGA_ADS, FOLGA_ADS_MAX };
+module.exports = { calcularPromocoes, tacosDaLoja, folgaDe, baseDe, TIPO, PRECO_FIXO, FOLGA_ADS, FOLGA_ADS_MAX };

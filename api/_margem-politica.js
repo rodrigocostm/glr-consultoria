@@ -26,7 +26,7 @@ let _cache = null;
 async function regrasPorLoja(h, agora = Date.now()) { // h: { sbSelect, lerStorage } -> "mkt:conta" -> { piso, descontoMax }
   if (_cache && agora - _cache.em < 10 * 60e3) return _cache.mapa;
   const [pols, clientes, vinc, inativas] = await Promise.all([
-    h.sbSelect('glr_cliente_politica', 'ativo=eq.true&select=cliente_id,margem_minima_pct,desconto_max_pct'),
+    h.sbSelect('glr_cliente_politica', 'ativo=eq.true&select=cliente_id,margem_minima_pct,desconto_max_pct,margem_ideal_pct,margem_ideal_auto_pct'),
     h.lerStorage('glr_clientes'), h.lerStorage('glr_mc_vinculos'), h.lerStorage('glr_contas_inativas'),
   ]);
   if (!Array.isArray(pols) || !Array.isArray(clientes) || !vinc) throw new Error('Regras dos clientes indisponíveis.');
@@ -36,7 +36,7 @@ async function regrasPorLoja(h, agora = Date.now()) { // h: { sbSelect, lerStora
     const cid = String(x.cliente.id);
     if (!porCliente.has(cid)) continue;
     const pol = porCliente.get(cid), piso = pisoDaPolitica(x.mp, x.id, cid, pol.margem_minima_pct);
-    if (piso != null) mapa.set(`${x.mp}:${x.id}`, { piso, descontoMax: num(pol.desconto_max_pct) });
+    if (piso != null) mapa.set(`${x.mp}:${x.id}`, { piso, descontoMax: num(pol.desconto_max_pct), ideal: num(require('./_executor-politica').efetiva(pol).margem_ideal_pct) });
   }
   _cache = { em: agora, mapa };
   return mapa;
