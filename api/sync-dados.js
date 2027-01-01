@@ -12,7 +12,7 @@
 // (sem o frete do comprador); cancelado = status com "CANCEL". Pedido não
 // pago (UNPAID) não entra — Vendas também não conta.
 // ============================================================
-const { normalizarAcertoTikTok } = require('./_tiktok-taxas');
+const { normalizarAcertoTikTok, estimativasTikTok } = require('./_tiktok-taxas');
 const { freteDoEnvioML, freteHistoricoML, conferirFreteCompartilhado, compradorNaOrdem, abaterFreteComprador, descontosML } = require('./_ml-frete');
 const { ratearFreteML, candidatosVendaDividida, grupoDoPack } = require('./_ml-rateio-frete');
 const { validarLote, auditarPedido } = require('./_ml-releitura-frete');
@@ -1279,6 +1279,41 @@ async function enriquecerTaxasTikTok(apiKey, openId, t, prazo) {
   return linhas.length;
 }
 
+// ── Repasse estimado do TikTok para pedido ainda sem acerto (a TikTok só acerta semanas
+//    depois da entrega). Lido 1x/hora por loja: 1 ação a cada 100 pedidos não acertados.
+//    Vai em taxas.repasse_estimado (líquido continua vazio); o acerto real (enriquecerTaxasTikTok)
+//    troca as taxas inteiras e a estimativa some sozinha.
+const TIKTOK_ESTIMADO_A_CADA_MS = 60 * 60 * 1000;
+async function estimarRepassesTikTok(apiKey, openId, t, prazo, cursor) {
+  if (cursor.est_em && Date.now() - cursor.est_em < TIKTOK_ESTIMADO_A_CADA_MS) return null;
+  const transacoes = [];
+  let token = null, completo = false;
+  for (let pag = 0; pag < 30; pag++) {
+    if (Date.now() > prazo) break;
+    const r = await comRetry(() => mcpCall(apiKey, 'tiktok_raw', { open_id: openId, path: '/finance/202507/orders/unsettled', method: 'GET',
+      query: { sort_field: 'order_create_time', page_size: '100', ...(token ? { page_token: token } : {}) } }), 2);
+    const d = Array.isArray(r?.transactions) ? r : (r?.data || {});
+    const lista = Array.isArray(d.transactions) ? d.transactions : [];
+    transacoes.push(...lista);
+    token = d.next_page_token;
+    if (!token || !lista.length) { completo = true; break; }
+  }
+  if (!completo) return null; // lista cortada: tenta de novo na próxima rodada (não apaga nada)
+  const est = estimativasTikTok(transacoes, new Date().toISOString());
+  const pend = await sbSelect('glr_pedidos', `marketplace=eq.tiktok&conta_id=eq.${openId}&situacao=eq.valido&liquido=is.null&criado_em=gte.${desdeTaxas(t)}&order=criado_em.asc&limit=5000&select=marketplace,conta_id,pedido_id,criado_em,situacao,valor_bruto,taxas`);
+  const linhas = [];
+  for (const p of pend) {
+    const e = est.get(String(p.pedido_id));
+    const antes = p.taxas?.repasse_estimado;
+    if (!e && !antes) continue;
+    const { repasse_estimado, ...resto } = p.taxas || {};
+    linhas.push({ ...p, taxas: e ? { ...resto, repasse_estimado: e } : (Object.keys(resto).length ? resto : null) });
+  }
+  if (linhas.length) { await sbUpsert('glr_pedidos', linhas, 'marketplace,conta_id,pedido_id'); linhas.forEach(l => tocar('tiktok', openId, l.criado_em)); }
+  cursor.est_em = Date.now();
+  return linhas.length;
+}
+
 // ── Taxas reais da Amazon: eventos financeiros por data de lançamento (janelas
 //    de 7 dias, cursor fin_ate). Venda → líquido e comissão; reembolso → devolvido.
 async function enriquecerTaxasAmazon(apiKey, accId, t, prazo, cursor) {
@@ -1585,6 +1620,7 @@ const ADAPTADORES = {
     },
     async bloco(apiKey, id, de, ate, prazo) { return gravarPedidosTikTok(apiKey, id, { create_time_ge: de, create_time_lt: ate + 1 }, prazo); },
     taxas: enriquecerTaxasTikTok,
+    estimativas: estimarRepassesTikTok,
   },
   amazon: {
     // A Amazon filtra só por data da compra: relê os 2 últimos dias a cada rodada;
@@ -1684,6 +1720,10 @@ async function sincronizarConta(apiKey, mkt, shopId, estadoAtual, prazo, nome) {
     if (ad.taxas && Date.now() < prazo && taxasNaVez) {
       try { cursor.taxas_ult = await ad.taxas(apiKey, shopId, t, Math.min(prazo, Date.now() + TEMPO_TAXAS_POR_CONTA_MS), cursor); cursor.taxas_em = Date.now(); delete cursor.taxas_erro; }
       catch (e) { cursor.taxas_erro = String(e.message || e).slice(0, 200); }
+    }
+    if (ad.estimativas && Date.now() < prazo - 20000) {
+      try { const n = await ad.estimativas(apiKey, shopId, t, Math.min(prazo - 15000, Date.now() + TEMPO_TAXAS_POR_CONTA_MS), cursor); if (n != null) cursor.est_ult = n; delete cursor.est_erro; }
+      catch (e) { cursor.est_erro = String(e.message || e).slice(0, 200); }
     }
     // Estado de destino dos pedidos que ainda não têm (Analítico → vendas por estado)
     if (Date.now() < prazo - 30000) {
@@ -2168,6 +2208,6 @@ module.exports = async function handler(req, res) {
     .catch(e => console.error('[sync-dados] falhou', e)));
   return res.status(202).json({ ok: true, modo });
 };
-module.exports._teste = { preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, pedidoDaConta, contaTrocada, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, conferirFreteCompradorML, brutoShopee, mapearPedidoTikTok };
+module.exports._teste = { estimarRepassesTikTok, preencherUf, manterUf, mapearPedidoShopee, mapearPedidoMagalu, pedidoDaConta, contaTrocada, mapearPedidoML, marcarDevolucoesML, gravarPedidosML, gravarPedidos, enriquecerTaxasShopee, enriquecerTaxasML, ratearFretePorVendaML, conferirFreteCompradorML, brutoShopee, mapearPedidoTikTok };
 
 

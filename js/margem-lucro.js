@@ -45,6 +45,9 @@ function criarApuracaoGLR(ambiente = {}) {
     // TikTok: tabela por item + extra da conta (contexto.taxaExtraTikTok), ou o extra padrão
     const fixa = (p.plataforma === 'TikTok Shop' ? contexto?.taxaExtraTikTok?.[p.contaId] : undefined) ?? BaseDados?.taxaFixaPorPlataforma?.(p.plataforma);
     const taxaConta = fixa ?? contexto?.taxaMedia?.[p.contaId];
+    if (liquido == null && p.plataforma === 'TikTok Shop' && p.repasseEstimado != null) {
+      liquido = p.repasseEstimado; liquidoEstimado = true; // estimado pela própria TikTok
+    }
     if (liquido == null && taxaConta != null && ['TikTok Shop', 'Amazon', 'Shopee'].includes(p.plataforma)) {
       const repasse = BaseDados?.estimarRepasse?.(p.plataforma, receita, taxaConta, p.descontoPlataforma, p.itens) ?? receita * (1 - taxaConta);
       liquido = Math.round(repasse * 100) / 100; liquidoEstimado = true;
