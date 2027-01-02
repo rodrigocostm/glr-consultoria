@@ -334,7 +334,7 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
     return novas;
   };
   // Trocas de foto prontas de uma rodada que acabou o tempo: sobem primeiro, antes de qualquer análise
-  const sobras=!parado&&!simular&&p.dry_run===false?passadas.filter(x=>x.agente==='fotos'&&x.status==='pendente'&&x.payload?.k==='fotos_lista'&&agora-Date.parse(x.criado_em)<3*HORA):[];
+  const sobras=!parado&&!simular&&p.dry_run===false?passadas.filter(x=>x.agente==='fotos'&&x.status==='pendente'&&x.payload?.k==='fotos_lista'&&agora-Date.parse(x.criado_em)<3*HORA).map(x=>({...x,cliente_id:cid})):[]; // passadas não trazem cliente_id, e o executor lê a política por ele
   for(const a of sobras){
     if(c.prazoMs()<-10000)break;
     andamento('executando',a.agente,'executando');
