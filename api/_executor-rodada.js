@@ -325,7 +325,7 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
   if (forcar && !parado && (p.agentes || []).includes('promocao')) await refazerPromocoes(c);
   const escolhas=[],diagnosticos=[],porFrente=new Map(),consultas=new Set();
   const erroIA=(id,reg,e)=>{reg.ok=false;reg.n=(feitos[id]?.ok===false?feitos[id].n||1:0)+1;reg.nota=limpo(e);reg.ia={estado:'indisponivel',diagnostico:'Não foi possível concluir a análise deste especialista. Nenhuma nova ação automática foi autorizada.'};console.warn('[executor] '+cli.nome+' '+id+':',e.message);};
-  const pendentesPrioridade=[];
+  const pendentesPrioridade=[],diretas=[];
   const gravar=async (id,linhas)=>{
     if(!linhas.length)return [];
     const novas=simular?linhas:await h.inserirNovas('glr_acao_fila',linhas,'chave');
@@ -349,6 +349,12 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
       for(const a of props){
         if(a.espelho){obrigatorias.push(linhaDe(c,a,a.espelho));avaliaveis.push(a);continue}
         const r=P.classificar(p,a,ctx);if(!r)continue;
+        // troca conferida por código (fotos): no automático vai direto para a execução, sem passar pela escolha do modelo
+        if(a.direto){
+          if(r.status==='pendente'&&!simular){const [nova]=await gravar(id,[linhaDe(c,a,'pendente',null)]);if(nova)diretas.push(nova);}
+          else obrigatorias.push(linhaDe(c,a,r.status,r.trava));
+          continue;
+        }
         // Exceções humanas nunca somem por uma decisão do modelo.
         if(r.status==='escalada'||r.trava){obrigatorias.push(linhaDe(c,a,r.status,r.trava));avaliaveis.push({...a,bloqueio:r.trava||a.bloqueio,escalar:true});continue}
         avaliaveis.push(a);
@@ -366,6 +372,13 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
     }catch(e){erroIA(id,reg,e);andamento('analisando',id,'falha')}
   }
   await Promise.all([...consultas]);
+  for(const a of diretas){
+    if(c.acabou())break;
+    andamento('executando',a.agente,'executando');
+    const r=await X.executar(h,a).catch(e=>({ok:false,erro:String(e.message||e)})),reg=porFrente.get(a.agente);
+    andamento('executando',a.agente,r.ok?'concluida':r.pendente?'aguardando':'bloqueada');
+    if(reg)reg.execucoes={registradas:(reg.execucoes?.registradas||0)+(r.ok?1:0),confirmadas:(reg.execucoes?.confirmadas||0)+(r.confirmado?1:0),pendentes:(reg.execucoes?.pendentes||0)+(r.pendente?1:0),bloqueadas:(reg.execucoes?.bloqueadas||0)+(!r.ok&&!r.pendente?1:0)};
+  }
   for(const [id,reg] of porFrente)if(c.avisos[id])reg.nota=[reg.nota,c.avisos[id]].filter(Boolean).join(' ');
   // Fase 2: Tim escolhe e ordena ações dos especialistas em conjunto.
   // A política determinística prevalece e conflitos conhecidos são suprimidos.

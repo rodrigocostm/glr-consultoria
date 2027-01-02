@@ -18,8 +18,10 @@
 // Cache em glr_sync_estado (recurso 'fotos_capa'). Arquivo com "_" na frente: não vira rota.
 // ============================================================
 const SUPA = 'https://rrodqlejqyaoomutriiw.supabase.co', BUCKET = 'fabrica';
-const GEMINI_MASCARA = 'gemini-2.5-flash', AVALIADOR = 'claude-haiku-5-5', CONFERENTE = 'claude-sonnet-5-5';
-const FOTO = { liberado: false, notaRuim: 6, notaFiel: 8, porLoja: 3, avaliarPorRodada: 40, reavaliarDias: 30, refs: 9, lado: 1000, ocupa: 0.86 };
+// 02/01/2027: gemini-2.5-flash deixou de atender contas novas; tenta os modelos que fazem máscara e, sem eles, pede a silhueta ao modelo de imagem
+const MODELOS_MASCARA = ['gemini-robotics-er-1.5-preview', 'gemini-flash-latest', 'gemini-2.5-flash'], GEMINI_IMAGEM = 'gemini-3.1-flash-image', AVALIADOR = 'claude-haiku-5-5', CONFERENTE = 'claude-sonnet-5-5';
+// liberado (02/01/2027, usuário: "Não precisa da aprovação manual. Pode subir direto"): no cliente no automático a troca sai direto, com desfazer; em simulação continua só registrada
+const FOTO = { liberado: true, notaRuim: 6, notaFiel: 8, porLoja: 3, avaliarPorRodada: 40, reavaliarDias: 30, refs: 9, lado: 1000, ocupa: 0.86 };
 const DIA = 864e5, enc = encodeURIComponent, dado = r => r?.data ?? r;
 const SEM_CREDITO = /credit|billing|quota|RESOURCE_EXHAUSTED/i;
 const TRAVA = 'Troca de foto sempre passa por uma pessoa, que vê a capa atual e a nova antes.';
@@ -53,7 +55,7 @@ function plano(classes, capa, n) {
 function acaoDe({ conta, dia, item, av, fotos, recortadas, mantidas, nota }) {
   const antes = item.urls.slice(0, fotos.length);
   return { agente: 'fotos', tipo: 'trocar_fotos', marketplace: 'shopee', conta_id: String(conta), item_id: String(item.id), rotulo: String(item.n).slice(0, 90),
-    chave: `foto:${conta}:${item.id}:${dia}`, escalar: true, so_simular: !FOTO.liberado, trava: TRAVA,
+    chave: `foto:${conta}:${item.id}:${dia}`, direto: FOTO.liberado, so_simular: !FOTO.liberado, ...(FOTO.liberado ? {} : { escalar: true, trava: TRAVA }),
     motivo: `A capa atual tirou ${av.nota}/10${(av.problemas || []).length ? `: ${av.problemas.slice(0, 3).join('; ')}` : ''}. Recortei ${recortadas} ${recortadas === 1 ? 'foto' : 'fotos'} do próprio anúncio em fundo branco, sem redesenhar nada, e mantive ${mantidas} que já estavam limpas ou trazem medidas, detalhes ou o produto em uso. O conferente deu no mínimo ${nota}/10 de fidelidade.`,
     antes: { foto: antes[0], fotos: antes, nota: av.nota }, depois: { foto: fotos[0].url, fotos: fotos.map(f => f.url), nota },
     payload: { k: 'fotos_lista', itens: fotos.map(f => f.id ? { id: f.id } : { url: f.url }), ids_antes: item.ids }, rollback: { k: 'foto_capa_volta', ids: item.ids } };
@@ -96,10 +98,11 @@ async function conferir(h, item, refs, nova, extra) {
   return lerConferente(r);
 }
 const SIS_CLASSIFICA = `Você trata as fotos de um anúncio da Shopee. Para CADA foto, diga o que fazer:
-- "recortar": mostra só o produto vendido (ou um ângulo dele), inteiro, sem pessoa ou criança, sem texto, ícone ou selo por cima do produto, e o fundo NÃO é branco liso (ambiente, cenário, fundo colorido). Vai virar o mesmo produto em fundo branco.
-- "limpa": já mostra só o produto em fundo branco ou claro e liso. Fica como está.
-- "manter": tem informação que vende e se perderia no recorte: medidas, colagem com textos e ícones, detalhes com legenda, pessoa ou criança usando, embalagem. Fica como está.
-Escolha também "capa": o número da foto ("recortar" ou "limpa") que melhor mostra o produto inteiro, de frente ou 3/4. Use -1 se nenhuma serve.
+- "recortar": o produto vendido aparece inteiro (ou quase inteiro) e o fundo NÃO é branco liso: ambiente, cenário, parque, quarto, fundo colorido, textos, selos ou ícones em volta. Também vale quando há várias peças do kit espalhadas, ou quando uma pessoa ou criança está perto ou tocando, desde que o produto não fique em boa parte escondido. Vai virar só o produto, com os pixels da própria foto, em fundo branco.
+- "limpa": já mostra só o produto em fundo branco ou claro e liso, sem texto. Fica como está.
+- "manter": só quando recortar tiraria o que a foto mostra: tabela de medidas ou de tamanhos, detalhe com setas e legendas, embalagem, ou o produto em boa parte escondido por uma pessoa. Fica como está.
+O cliente quer todas as fotos tratadas: na dúvida entre "recortar" e "manter", escolha "recortar".
+Escolha também "capa": o número da foto ("recortar" ou "limpa") que melhor mostra o produto inteiro, de frente ou 3/4. Só use -1 se nenhuma foto mostra o produto inteiro.
 Responda só JSON: {"fotos":[{"i":0,"acao":"recortar"}],"capa":0}  (i começa em 0, uma entrada por foto)`;
 async function classificar(h, item, imgs, extra) {
   const r = await claude(h, AVALIADOR, SIS_CLASSIFICA, imgs.map((x, i) => ({ ...x, rotulo: `Foto ${i}` })), `Produto: ${String(item.n).slice(0, 120)}`, extra);
@@ -112,16 +115,45 @@ function lista(texto) {
   if (i < 0 || f <= i) return [];
   try { const x = JSON.parse(s.slice(i, f + 1)); return Array.isArray(x) ? x : []; } catch (e) { return []; }
 }
-async function mascara(h, img, nome) {
+async function gemini(h, modelo, partes, config) {
   if (!h.geminiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MASCARA}:generateContent`, {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': h.geminiKey },
-    body: JSON.stringify({ contents: [{ parts: [{ inlineData: { mimeType: img.mimeType, data: img.data } }, { text: PROMPT_MASCARA(nome) }] }], generationConfig: { temperature: 0.2, thinkingConfig: { thinkingBudget: 0 } } }),
-    signal: AbortSignal.timeout(60000),
+    body: JSON.stringify({ contents: [{ parts: partes }], generationConfig: config }), signal: AbortSignal.timeout(90000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error?.message || `Gemini HTTP ${r.status}`);
-  return lista((j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('')).filter(m => Array.isArray(m.box_2d) && m.box_2d.length === 4 && typeof m.mask === 'string');
+  return j.candidates?.[0]?.content?.parts || [];
+}
+// modelos que atendem a chave: os fixos primeiro e, se a lista do Google responder, os flash de texto mais novos
+let MODELOS_VIVOS = null;
+async function modelosMascara(h) {
+  if (MODELOS_VIVOS) return MODELOS_VIVOS;
+  let vivos = [];
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': h.geminiKey }, signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({}));
+    vivos = (j.models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => String(m.name).replace(/^models\//, ''));
+  } catch (e) { vivos = []; }
+  if (!vivos.length) return (MODELOS_VIVOS = MODELOS_MASCARA);
+  const extra = vivos.filter(n => /flash|robotics/.test(n) && !/image|tts|audio|live|lite|embed|thinking-exp/.test(n) && !MODELOS_MASCARA.includes(n)).sort().reverse();
+  return (MODELOS_VIVOS = [...MODELOS_MASCARA.filter(n => vivos.includes(n)), ...extra].slice(0, 4));
+}
+const PROMPT_SILHUETA = 'Return a black and white mask of this exact photo, with the same size, framing and position: the product being sold in pure white, and everything else (background, floor, people, hands, text, badges) in pure black. Do not move, resize, crop or redraw anything. Output only the mask image.';
+async function mascara(h, img, nome) {
+  let ultimo = null;
+  for (const modelo of await modelosMascara(h)) {
+    try {
+      const partes = await gemini(h, modelo, [{ inlineData: { mimeType: img.mimeType, data: img.data } }, { text: PROMPT_MASCARA(nome) }], { temperature: 0.2, thinkingConfig: { thinkingBudget: 0 } });
+      const ms = lista(partes.map(p => p.text || '').join('')).filter(m => Array.isArray(m.box_2d) && m.box_2d.length === 4 && typeof m.mask === 'string');
+      if (ms.length) return ms;
+    } catch (e) { if (SEM_CREDITO.test(String(e.message || e))) throw e; ultimo = e; }
+  }
+  // silhueta do modelo de imagem: só serve de máscara; os pixels da capa continuam os da foto real
+  const partes = await gemini(h, GEMINI_IMAGEM, [{ text: PROMPT_SILHUETA }, { inlineData: { mimeType: img.mimeType, data: img.data } }], { responseModalities: ['IMAGE'] });
+  const inl = partes.map(p => p.inlineData || p.inline_data).find(Boolean);
+  if (!inl?.data) throw ultimo || new Error('Sem máscara do produto.');
+  return [{ box_2d: [0, 0, 1000, 1000], mask: inl.data, label: 'silhueta' }];
 }
 // pixels originais do produto (máscara do Gemini) em fundo branco, centralizado, com sombra de contato leve
 async function montarCapa(img, masks) {
@@ -144,6 +176,8 @@ async function montarCapa(img, masks) {
   let x0 = W, y0 = H, x1 = -1, y1 = -1;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (alfa[y * W + x] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   if (x1 < 0 || (x1 - x0) * (y1 - y0) < W * H * 0.03) throw new Error('A máscara do produto ficou pequena demais.');
+  let cheio = 0; for (let i = 0; i < alfa.length; i++) if (alfa[i] > 40) cheio++;
+  if (cheio > W * H * 0.97) throw new Error('A máscara pegou a foto inteira.');
   // RGBA montado à mão: pixels originais + máscara, só na caixa do produto
   const rgb = await sharp(buf).removeAlpha().raw().toBuffer(), cw = x1 - x0 + 1, chh = y1 - y0 + 1, rgba = Buffer.alloc(cw * chh * 4);
   for (let y = 0; y < chh; y++) for (let x = 0; x < cw; x++) {
@@ -204,7 +238,7 @@ async function propor(c, ct) {
       } catch (e) { avisos.push(String(e.message || e).slice(0, 120)); }
     }));
   }
-  const recentes = new Set(c.passadas.filter(a => a.agente === 'fotos' && a.conta_id === String(ct.id) && c.agora - Date.parse(a.criado_em) < 30 * DIA && a.status !== 'erro').map(a => String(a.item_id)));
+  const recentes = new Set(c.passadas.filter(a => a.agente === 'fotos' && a.conta_id === String(ct.id) && c.agora - Date.parse(a.criado_em) < 30 * DIA && !['erro', 'expirada'].includes(a.status)).map(a => String(a.item_id)));
   // capa que o conferente reprovou há menos de 7 dias não volta a ser gerada (cada tentativa custa)
   for (const [id, av] of Object.entries(cache)) if (av?.conferente && !av.conferente.aprovada && c.agora - Date.parse(av.conferente.em || 0) < 7 * DIA) recentes.add(String(id));
   const out = [];
