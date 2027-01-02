@@ -57,7 +57,7 @@ test('título: candidatos por conversão baixa ou pouca visita', () => {
 });
 
 test('título: valida tamanho, link, caixa alta e repetição', () => {
-  assert.equal(A.validarTitulo('Armário de Cozinha Suspenso 4 Portas', 'Armário Suspenso 4 Portas', 120), 'Armário de Cozinha Suspenso 4 Portas');
+  assert.equal(A.validarTitulo('Armário de Cozinha Suspenso 4 Portas', 'Armário Suspenso 4 Portas', 120, 'Ideal para cozinha e lavanderia.'), 'Armário de Cozinha Suspenso 4 Portas');
   assert.equal(A.validarTitulo('x'.repeat(130), 'a', 120), null);
   assert.equal(A.validarTitulo('Armário www.loja.com 4 portas', 'a', 120), null);
   assert.equal(A.validarTitulo('ARMÁRIO COZINHA SUSPENSO PORTAS', 'a', 120), null);
@@ -136,4 +136,13 @@ test('título: confere de novo quando a Shopee demora a mostrar o título novo',
   assert.deepEqual(r, { ok: true });
   assert.equal(leituras, 3);
   delete A.aplicarMudanca.esperaMs;
+});
+
+test('título: recusa característica que o anúncio não tem e título todo em minúscula', () => {
+  const antigo = 'Buffet Nilo 2 Portas Aparador Balcão Cantinho Do Café';
+  const texto = 'Buffet Nilo 2 portas, tampo em MDF. Pode ser usado como aparador de sala ou balcão para cantinho do café.';
+  assert.equal(A.validarTitulo('Buffet Nilo 2 Portas Aparador de Sala Balcão Cantinho do Café Buffet com Gaveta', antigo, 120, texto), null);
+  assert.equal(A.validarTitulo('buffet nilo 2 portas aparador de sala balcão cantinho do café', antigo, 120, texto), null);
+  assert.ok(A.validarTitulo('Buffet Nilo 2 Portas Aparador de Sala Balcão Cantinho do Café', antigo, 120, texto));
+  assert.ok(A.validarTitulo('Patinete Infantil Elétrico 3 Rodas Azul Menino Menina', 'Patinete Infantil Motor Elétrico Rodas 3 Azul', 120, ''));
 });

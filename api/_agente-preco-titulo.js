@@ -148,9 +148,17 @@ function candidatosTitulo(sItens, funil, { cfg = CFG.titulo, semVenda = null } =
   return out;
 }
 
-function validarTitulo(novo, antigo, max) {
+// palavras de público que a busca usa e o anúncio pode não escrever
+const PUBLICO = new Set(['menino', 'menina', 'infantil', 'crianca', 'criancas', 'bebe', 'adulto', 'unissex', 'feminino', 'feminina', 'masculino', 'masculina', 'presente', 'kids']);
+const LIGA = new Set(['de', 'da', 'do', 'das', 'dos', 'com', 'para', 'p', 'e', 'em', 'a', 'o', 'as', 'os', 'sem', 'no', 'na', 'por', 'ou', 'kit']);
+const raiz = w => w.replace(/(oes|aes|ais|eis|is|es|s)$/, '');
+function validarTitulo(novo, antigo, max, texto = '') {
   const t = String(novo || '').replace(/\s+/g, ' ').trim();
   if (t.length < 15 || t.length > max) return null;
+  if (t === t.toLowerCase()) return null;                                // título todo em minúscula
+  // nada que o anúncio não diga: cada palavra nova tem de estar no título antigo ou na descrição
+  const base = new Set(norm(`${antigo} ${texto}`).split(' ').map(raiz));
+  if (norm(t).split(' ').some(w => w.length > 2 && !LIGA.has(w) && !PUBLICO.has(w) && !/^\d/.test(w) && !base.has(raiz(w)))) return null;
   if (norm(t) === norm(antigo)) return null;
   if (/https?:|www\.|@|\d{8,}/i.test(t)) return null;                    // nada de link, contato ou código
   if ((t.match(/[A-ZÀ-Ú]{4,}/g) || []).length > 2) return null;            // sem título em caixa alta
@@ -167,7 +175,7 @@ async function gerarTitulo(anthropicKey, { antigo, buscas, max, marketplace, ext
   const r = await client.messages.create({
     // Haiku 5.5 pensa por padrão e o pensamento consumia os 200 tokens: o título vinha vazio e era descartado
     model: MODELO, max_tokens: 400, thinking: { type: 'disabled' }, output_config: { effort: 'low' },
-    system: `Você reescreve títulos de anúncio de marketplace brasileiro (${marketplace}) para aparecer nas buscas. Use só o que o título atual já diz do produto: nunca invente medida, cor, material, quantidade, marca ou função. Coloque primeiro o nome do produto como as pessoas buscam, depois as buscas de maior volume que combinam com ele, sem repetir palavra e sem caixa alta. Até ${max} caracteres. Responda só com o título.`,
+    system: `Você reescreve títulos de anúncio de marketplace brasileiro (${marketplace}) para aparecer nas buscas. Use só o que o título atual já diz do produto: nunca invente medida, cor, material, quantidade, marca ou função. Coloque primeiro o nome do produto como as pessoas buscam, depois as buscas de maior volume que combinam com ele, sem repetir palavra, com iniciais maiúsculas e sem caixa alta. Não acrescente característica que o título atual não tenha (gaveta, porta, cor, tamanho). Até ${max} caracteres. Responda só com o título.`,
     messages: [{ role: 'user', content: `Título atual: ${antigo}\nBuscas de maior volume para este produto (da mais buscada para a menos): ${buscas.map(b => b.original).join('; ')}` }],
   });
   return (r.content || []).filter(c => c.type === 'text').map(c => c.text || '').join('').trim().split('\n')[0].replace(/^["“]|["”]$/g, '');
@@ -298,7 +306,7 @@ async function tituloNovo(h, mkt, conta, id, extra) {
   if (buscas.length < 2 || !h.anthropicKey) return null; // o título já cobre as buscas que importam
   const max = mkt === 'ml' ? CFG.titulo.max_ml : CFG.titulo.max_shopee;
   try {
-    const novo = validarTitulo(await (h.gerarTitulo || gerarTitulo)(h.anthropicKey, { antigo: atual.titulo, buscas, max, marketplace: mkt === 'ml' ? 'Mercado Livre' : 'Shopee', extra: { conta_id: conta, ...extra } }), atual.titulo, max);
+    const novo = validarTitulo(await (h.gerarTitulo || gerarTitulo)(h.anthropicKey, { antigo: atual.titulo, buscas, max, marketplace: mkt === 'ml' ? 'Mercado Livre' : 'Shopee', extra: { conta_id: conta, ...extra } }), atual.titulo, max, atual.texto || '');
     return novo ? { atual, novo, buscas } : null;
   } catch (_) { return null; }
 }
@@ -307,7 +315,7 @@ async function lerTitulo(t, mkt, conta, id) {
   if (mkt === 'shopee') {
     const r = await t('shopee_get_items_batch', { shopId: conta, item_id_list: [Number(id)] });
     const b = ((r?.data ?? r)?.response || (r?.data ?? r))?.item_list?.[0];
-    return b ? { titulo: b.item_name, vendidos: null, status: b.item_status || null } : null;
+    return b ? { titulo: b.item_name, vendidos: null, status: b.item_status || null, texto: b.description || '' } : null;
   }
   const r = await t('raw_read', { method: 'GET', path: `/items/${id}?attributes=id,title,sold_quantity`, meliUserId: conta });
   const b = r?.data ?? r;
