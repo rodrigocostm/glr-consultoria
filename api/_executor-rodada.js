@@ -336,7 +336,7 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
   // Trocas de foto prontas de uma rodada que acabou o tempo: sobem primeiro, antes de qualquer análise
   const sobras=!parado&&!simular&&p.dry_run===false?passadas.filter(x=>x.agente==='fotos'&&x.status==='pendente'&&x.payload?.k==='fotos_lista'&&agora-Date.parse(x.criado_em)<3*HORA):[];
   for(const a of sobras){
-    if(c.acabou())break;
+    if(c.prazoMs()<-10000)break;
     andamento('executando',a.agente,'executando');
     const r=await X.executar(h,a).catch(e=>({ok:false,erro:String(e.message||e)}));
     andamento('executando',a.agente,r.ok?'concluida':r.pendente?'aguardando':'bloqueada');
@@ -381,7 +381,7 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
   }
   await Promise.all([...consultas]);
   for(const a of diretas){
-    if(c.acabou())break;
+    if(c.prazoMs()<-10000)break; // troca já conferida: usa a folga até o limite da função para subir
     andamento('executando',a.agente,'executando');
     const r=await X.executar(h,a).catch(e=>({ok:false,erro:String(e.message||e)})),reg=porFrente.get(a.agente);
     andamento('executando',a.agente,r.ok?'concluida':r.pendente?'aguardando':'bloqueada');

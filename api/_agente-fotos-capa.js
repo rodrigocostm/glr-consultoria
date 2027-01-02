@@ -267,7 +267,7 @@ async function propor(c, ct) {
       const fotos = [], notas = [], reprovadas = [];
       for (let k = 0; k < passos.length; k += 3) await Promise.all(passos.slice(k, k + 3).map(async (p, j) => {
         const pos = k + j, manter = () => { fotos[pos] = { id: item.ids[p.i], url: item.urls[p.i] }; };
-        if (!p.recortar) return manter();
+        if (!p.recortar || (pos > 0 && c.prazoMs() < 90000)) return manter(); // sem tempo: as fotos de dentro ficam como estão e a troca sobe nesta rodada
         try {
           const nova = await ia.recortar(c.h, item, refs[p.i]), cf = await ia.conferir(c.h, item, [refs[p.i]], nova, extra);
           if (!aprovada(cf)) { reprovadas.push({ pos, motivo: cf.diferencas.join('; ') || 'produto diferente' }); return manter(); }
