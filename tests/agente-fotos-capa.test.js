@@ -155,3 +155,13 @@ test('candidatos: botão de rodar Fotos agora pega até 12', () => {
   assert.equal(F.candidatos(its, cache).length, 3);
   assert.equal(F.candidatos(its, cache, new Set(), 12).length, 12);
 });
+
+test('capa com nota ruim nunca fica igual: troca por outra foto limpa ou recorta a própria', () => {
+  // classificador chamou a capa ruim de limpa e a escolheu: vai a foto limpa seguinte
+  assert.deepEqual(F.plano(['limpa', 'manter', 'limpa', 'recortar'], 0, 4, true).map(p => [p.i, p.recortar]), [[2, false], [0, true], [1, false], [3, true]]);
+  // sem outra limpa: a primeira recortável vira capa
+  assert.deepEqual(F.plano(['manter', 'recortar', 'manter'], -1, 3, true)[0], { i: 1, recortar: true });
+  // só a própria capa serve: recorta ela
+  assert.deepEqual(F.plano(['limpa', 'manter'], 0, 2, true)[0], { i: 0, recortar: true });
+  assert.equal(F.plano(['manter', 'manter'], -1, 2, true), null);
+});
