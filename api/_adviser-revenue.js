@@ -21,10 +21,29 @@ function contasTicket({clientes=[],vinculos={},excecoes={}}){
   for(const ct of (vinculos[String(c.id)]||[]).filter(ct=>geraCom(ct,excecoes)))out.push({marketplace:mkt(ct.marketplace),conta_id:contaDe(ct)});
  return out;
 }
+// Comissão lançada no Financeiro dos sócios (glr_fin_socios_lancamentos): a categoria da entrada é o
+// nome do cliente, digitado à mão. Casa pelo nome igual, por um apelido conhecido ou, por último, por
+// um nome dentro do outro quando só um cliente serve. O valor lançado não entra na conta: só diz
+// quais clientes ficam no contador.
+const normNome=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const APELIDOS={camelom:'6',celeiroagricula:'59',colinamoveis:'51',cvshope:'46',dv:'26',decarli:'31',fatimastore:'38',letriopreto:'20',modernolar:'14',mrstore:'41',lojamm:'65',espelhoscrital:'35'};
+function clientesLancados(clientes=[],lancamentos=[]){
+ const lista=clientes.map(c=>({id:String(c.id),n:normNome(c.nome)})).filter(c=>c.n);
+ const ids=new Set(),semCliente=[];let entradas=0;
+ for(const l of lancamentos||[]){
+  if(l?.tipo!=='entrada'||l?.situacao==='cancelado')continue;
+  const k=normNome(l.categoria);if(!k)continue;entradas++;
+  let achou=lista.filter(c=>c.n===k);
+  if(!achou.length&&APELIDOS[k])achou=lista.filter(c=>c.id===APELIDOS[k]);
+  if(!achou.length){const parte=lista.filter(c=>Math.min(c.n.length,k.length)>=4&&(k.includes(c.n)||c.n.includes(k)));if(parte.length===1)achou=parte;}
+  if(achou.length)for(const c of achou)ids.add(c.id);else if(!semCliente.includes(l.categoria))semCliente.push(l.categoria);
+ }
+ return {ids,semCliente,entradas};
+}
 const diaBRT=ts=>new Date(Date.parse(ts)-3*3600e3).toISOString().slice(0,10);
 // pedidosTicket: [{marketplace,conta_id,criado_em,valor_bruto}] válidos do mês (só contas de contasTicket).
 // Sem a lista (undefined), o ticket cai na estimativa pelo ticket médio, como antes.
-function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=[],pedidosTicket},mes,hoje=hojeBRT()){
+function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=[],pedidosTicket,lancamentos},mes,hoje=hojeBRT()){
  const mapa=new Map(base.map(r=>[`${mkt(r.marketplace)}:${r.conta_id}:${r.recurso}`,r]));
  // a loja tem na base todos os pedidos desde `iso`?
  const cobre=(k,iso)=>{const resumo=mapa.get(k+':resumo'),ped=mapa.get(k+':pedidos');return resumo?.ultimo_sucesso&&ped?.cursor?.historico_ate&&ped.cursor.historico_ate<=inicioDia(iso)?resumo:null};
@@ -35,7 +54,14 @@ function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=
  const detalhes=[],faltantes=[];
  // porPedido: conta marcada "por pedido" (glr_comissao_contas = 'pedido') conta pedidos, não unidades
  const somar=(dias,de,ate,porPedido)=>{let fat=0,vendas=0;for(const[d,v]of Object.entries(dias||{}))if(d>=de&&d<=ate){fat+=n(v.faturamento);vendas+=porPedido?n(v.pedidos):n(v.unidades||v.pedidos);}return{fat,vendas}};
- const ativos=clientes.filter(c=>clienteNosTotais(c));
+ let ativos=clientes.filter(c=>clienteNosTotais(c));
+ // só os clientes com a comissão do mês lançada no Financeiro dos sócios (quando o mês já tem lançamento)
+ let lancadas=null;
+ if(Array.isArray(lancamentos)){
+  const m=clientesLancados(ativos,lancamentos);
+  if(m.entradas){lancadas={clientes:m.ids.size,fora:ativos.filter(c=>!m.ids.has(String(c.id))).map(c=>c.nome),semCliente:m.semCliente};ativos=ativos.filter(c=>m.ids.has(String(c.id)));}
+  else lancadas={clientes:0,fora:[],semCliente:[],semLancamento:true};
+ }
  for(const c of ativos){
   const vinculadas=vinculos[String(c.id)]||[];
   const gera=ct=>geraCom(ct,excecoes);
@@ -89,6 +115,6 @@ function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=
  const diasBase=detalhes.filter(d=>d.fonte==='base').map(d=>d.dias);
  const dias=diasBase.length?Math.max(...diasBase):(detalhes.length?Math.min(...detalhes.map(d=>d.dias)):null);
  const defasados=dias==null?[]:detalhes.filter(d=>d.dias<dias).map(d=>({cliente:d.cliente,dataBase:d.dataBase,dias:d.dias}));
- return {fonte:'Projeção mensal (acumulado ÷ dias encerrados × dias do mês) · comissão GLR',mes,base:soma('receitaBase'),projetada:soma('receitaProjetada'),gmvBase:soma('gmvBase'),gmvProjetado:soma('gmvProjetado'),dias,instavel:dias!=null&&dias<3,parcial:faltantes.length>0,faltantes,defasados,detalhes};
+ return {fonte:'Projeção mensal (acumulado ÷ dias encerrados × dias do mês) · comissão GLR',mes,base:soma('receitaBase'),projetada:soma('receitaProjetada'),gmvBase:soma('gmvBase'),gmvProjetado:soma('gmvProjetado'),dias,instavel:dias!=null&&dias<3,parcial:faltantes.length>0,faltantes,defasados,lancadas,detalhes};
 }
-module.exports={receitaProjecao,contasTicket};
+module.exports={receitaProjecao,contasTicket,clientesLancados};

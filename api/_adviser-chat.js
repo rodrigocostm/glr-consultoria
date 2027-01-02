@@ -17,12 +17,14 @@ const r0 = v => Math.round(parseFloat(v) || 0);
 const mesOk = m => /^20\d{2}-(0[1-9]|1[0-2])$/.test(m || '');
 
 async function lerReceita(h, mes) {
-  const [storage, base] = await Promise.all([
+  const [storage, base, lancamentos] = await Promise.all([
     h.sbSelect('glr_storage', 'chave=in.(glr_clientes,glr_projecoes,glr_mc_vinculos,glr_comissao_contas)&select=chave,dados'),
     h.sbSelect('glr_sync_estado', 'recurso=in.(resumo,pedidos)&marketplace=neq.sistema&select=marketplace,conta_id,recurso,cursor,ultimo_sucesso&limit=2000'),
+    // comissões do mês lançadas no Financeiro dos sócios: a receita soma só esses clientes (como a tela Adviser)
+    h.sbSelect('glr_fin_socios_lancamentos', `select=tipo,categoria,situacao&competencia=eq.${mes}-01&tipo=eq.entrada&situacao=neq.cancelado&limit=2000`).catch(() => undefined),
   ]);
   const v = Object.fromEntries(storage.map(r => [r.chave, r.dados]));
-  const r = receitaProjecao({ clientes: v.glr_clientes, projecoes: v.glr_projecoes, vinculos: v.glr_mc_vinculos, excecoes: v.glr_comissao_contas, base }, mes);
+  const r = receitaProjecao({ clientes: v.glr_clientes, projecoes: v.glr_projecoes, vinculos: v.glr_mc_vinculos, excecoes: v.glr_comissao_contas, base, lancamentos }, mes);
   // tipo de contrato de cada cliente: fixo NÃO é comissão (não vira % do faturamento nem "taxa")
   const porId = new Map((Array.isArray(v.glr_clientes) ? v.glr_clientes : []).map(c => [String(c.id), c]));
   for (const d of r.detalhes) d.contrato = contratoDe(porId.get(String(d.clienteId)));

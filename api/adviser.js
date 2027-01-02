@@ -26,6 +26,11 @@ async function pedidosTicket(contas,mes){
   return out;
  }catch(e){return undefined;}
 }
+// entradas (comissões) do mês lançadas no Financeiro dos sócios: o contador soma só esses clientes.
+// Sem leitura (undefined), o contador fica com todos os clientes ativos, como antes.
+async function lancamentosDoMes(mes){
+ try{return await db(`glr_fin_socios_lancamentos?select=tipo,categoria,situacao&competencia=eq.${mes}-01&tipo=eq.entrada&situacao=neq.cancelado&limit=2000`)||[];}catch(e){return undefined;}
+}
 async function ler(){const rows=await db('glr_storage?chave=eq.glr_adviser&select=dados');return rows[0]?.dados||{receitas:{},missoes:[]};}
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','private, no-store');
@@ -35,9 +40,9 @@ module.exports=async(req,res)=>{
   const state=await ler();state.receitas ||= {};state.missoes ||= [];
   const mes=req.method==='GET'?req.query?.mes:req.body?.mes;
   if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(mes||''))return res.status(400).json({error:'Informe o mês de referência.'});
-  const [storage,base]=await Promise.all([db('glr_storage?chave=in.(glr_clientes,glr_projecoes,glr_mc_vinculos,glr_comissao_contas)&select=chave,dados'),db('glr_sync_estado?recurso=in.(resumo,pedidos)&marketplace=neq.sistema&select=marketplace,conta_id,recurso,cursor,ultimo_sucesso&limit=1000')]);
+  const [storage,base,lancamentos]=await Promise.all([db('glr_storage?chave=in.(glr_clientes,glr_projecoes,glr_mc_vinculos,glr_comissao_contas)&select=chave,dados'),db('glr_sync_estado?recurso=in.(resumo,pedidos)&marketplace=neq.sistema&select=marketplace,conta_id,recurso,cursor,ultimo_sucesso&limit=1000'),lancamentosDoMes(mes)]);
   const valores=Object.fromEntries(storage.map(r=>[r.chave,r.dados]));
-  const entrada={clientes:valores.glr_clientes,projecoes:valores.glr_projecoes,vinculos:valores.glr_mc_vinculos,excecoes:valores.glr_comissao_contas,base};
+  const entrada={clientes:valores.glr_clientes,projecoes:valores.glr_projecoes,vinculos:valores.glr_mc_vinculos,excecoes:valores.glr_comissao_contas,base,lancamentos};
   entrada.pedidosTicket=await pedidosTicket(contasTicket(entrada),mes);
   const receita=receitaProjecao(entrada,mes);
   if(req.method==='POST'){
