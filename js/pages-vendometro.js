@@ -8,7 +8,8 @@
 //  • tendência por hora (hoje × ontem);
 //  • ranking de clientes com pedidos, ADS, visitas e plataformas.
 // Fonte: base automática (glr_pedidos / glr_ads_diario, sincroniza a cada
-// 15 min) — só contas vinculadas a clientes (glr_mc_vinculos). Faturamento sem
+// 15 min) — só contas vinculadas a clientes (glr_mc_vinculos); na carteira inteira, só os clientes
+// com a comissão do mês lançada no Financeiro dos sócios (a mesma lista da Receita GLR do Adviser). Faturamento sem
 // cancelados, reembolsados/devolvidos e em aberto (js/status-pedido.js). Visitas: API do Mercado Livre (a Shopee não
 // fornece visitas pela API).
 // ============================================================
@@ -188,7 +189,23 @@ Router.register('vendometro', (params, el) => {
       const cli = { id: String(cfgPortal.clienteId), nome: cfgPortal.clienteNome || 'Minha loja' };
       return new Map((st.contasPortal || []).map(c => [`${c.mkt}:${c.id}`, { cli, ...c }]));
     }
-    return window.GLRVendometro.contasVinculadas(st.gestor, { todas, clienteId: st.cliente });
+    const mapa = window.GLRVendometro.contasVinculadas(st.gestor, { todas, clienteId: st.cliente });
+    // Carteira inteira: só os clientes com a comissão do mês lançada no Financeiro dos sócios (a mesma
+    // lista da Receita GLR do Adviser). Um cliente escolhido no seletor aparece mesmo fora da lista.
+    if (!todas && !st.cliente && st.lancados) for (const [k, c] of mapa) if (!st.lancados.has(String(c.cli.id))) mapa.delete(k);
+    return mapa;
+  }
+  // clientes com a comissão do mês lançada (/api/adviser, receita.lancadas). Sem lançamento no mês ou
+  // sem resposta: null, e o Vendômetro soma a carteira inteira, como antes. Relê a cada 30 min.
+  async function carregarLancados() {
+    if (cfgPortal || Date.now() - (st.lancadosEm || 0) < 30 * 60e3) return;
+    st.lancadosEm = Date.now();
+    try {
+      const mes = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
+      const r = await window.glrApiFetch(`/api/adviser?mes=${mes}`); if (!r.ok) return;
+      const l = (await r.json())?.receita?.lancadas;
+      st.lancados = l && !l.semLancamento && Array.isArray(l.ids) ? new Set(l.ids.map(String)) : null;
+    } catch (e) {}
   }
 
   // Cache local de datas encerradas, isolado por usuário/portal.
@@ -262,6 +279,7 @@ Router.register('vendometro', (params, el) => {
           mkt: BaseDados.mktDe(c.marketplace), id: String(c.param_to_use?.shopId || c.param_to_use?.meliUserId || c.param_to_use?.amazon_account_id || c.param_to_use?.magalu_account_id || c.param_to_use?.shein_supplier_id || c.external_id), nome: c.tags?.find?.(t => t?.name)?.name || c.nickname || c.external_id,
         })).filter(c => c.mkt);
       }
+      await carregarLancados();
       const { dia: hoje, inicio: iniHoje, inicioComparar: iniOntem } = periodo();
       const comparar = periodo().comparar;
       const [rh, ro, ra, base] = await Promise.all([
@@ -468,7 +486,7 @@ Router.register('vendometro', (params, el) => {
     desenharProdutos(T, P);
 
     setTxt('vm-status', st.erro ? `<span style="color:var(--red)">⚠ ${h(st.erro)}</span>`
-      : `${st.carregando ? '⏳ atualizando…' : `atualizado às ${new Date(st.atualizadoEm || Date.now()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`} · base sincroniza a cada 15 min${st.visitasProg ? ' · ' + st.visitasProg : ''}`);
+      : `${st.carregando ? '⏳ atualizando…' : `atualizado às ${new Date(st.atualizadoEm || Date.now()).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`} · base sincroniza a cada 15 min${st.lancados && !st.cliente ? ` · só os ${st.lancados.size} clientes com a comissão do mês lançada` : ''}${st.visitasProg ? ' · ' + st.visitasProg : ''}`);
 
     desenharGrafico(T);
   }
