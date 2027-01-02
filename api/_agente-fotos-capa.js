@@ -36,9 +36,9 @@ function aprovada(cf) {
   return !!cf && cf.mesmo_produto === true && Number(cf.nota) >= FOTO.notaFiel && !cf.texto_ou_marca_nova && !(cf.diferencas || []).length;
 }
 // anúncios que precisam de capa nova: nota baixa, sem troca proposta nos últimos 30 dias, pior nota primeiro
-function candidatos(itens, cache, recentes = new Set()) {
+function candidatos(itens, cache, recentes = new Set(), limite = FOTO.porLoja) {
   return itens.map(i => ({ ...i, av: cache[i.id] })).filter(i => i.av && i.av.assin === assinatura(i.ids) && Number(i.av.nota) < FOTO.notaRuim && i.urls.length && !recentes.has(String(i.id)))
-    .sort((a, b) => a.av.nota - b.av.nota).slice(0, FOTO.porLoja);
+    .sort((a, b) => a.av.nota - b.av.nota).slice(0, limite);
 }
 function precisaAvaliar(item, av, agora) {
   return !av || av.assin !== assinatura(item.ids) || agora - Date.parse(av.em || 0) > FOTO.reavaliarDias * DIA;
@@ -208,14 +208,17 @@ async function propor(c, ct) {
   // capa que o conferente reprovou há menos de 7 dias não volta a ser gerada (cada tentativa custa)
   for (const [id, av] of Object.entries(cache)) if (av?.conferente && !av.conferente.aprovada && c.agora - Date.parse(av.conferente.em || 0) < 7 * DIA) recentes.add(String(id));
   const out = [];
-  for (const item of candidatos(itens, cache, recentes)) {
-    if (c.acabou() || c.prazoMs() < 60000) break;
+  // botão "Rodar Fotos agora": todos os anúncios pendentes, 3 por vez, até o tempo acabar
+  const fila2 = candidatos(itens, cache, recentes, c.so === 'fotos' ? 12 : FOTO.porLoja);
+  let semCredito = false;
+  const tratar = async item => {
+    if (semCredito || c.acabou() || c.prazoMs() < 60000) return;
     try {
       const refs = (await Promise.all(item.urls.slice(0, FOTO.refs).map(u => ia.baixar(u).catch(() => null)))).filter(Boolean);
-      if (!refs.length) continue;
+      if (!refs.length) return;
       const emIso = new Date(c.agora).toISOString(), nome = String(item.n).slice(0, 40), marca = (ok, x) => { cache[item.id] = { ...cache[item.id], conferente: { aprovada: ok, em: emIso, ...x } }; };
       const { classes, capa } = await ia.classificar(c.h, item, refs, extra), passos = plano(classes, capa, refs.length);
-      if (!passos) { marca(false, { nota: 0, diferencas: ['nenhuma foto do anúncio mostra só o produto'] }); avisos.push(`"${nome}": nenhuma foto do anúncio mostra só o produto para recortar.`); continue; }
+      if (!passos) { marca(false, { nota: 0, diferencas: ['nenhuma foto do anúncio mostra só o produto'] }); avisos.push(`"${nome}": nenhuma foto do anúncio mostra só o produto para recortar.`); return; }
       // recorta 3 fotos por vez; recorte reprovado volta a ser a foto original naquela posição
       const fotos = [], notas = [], reprovadas = [];
       for (let k = 0; k < passos.length; k += 3) await Promise.all(passos.slice(k, k + 3).map(async (p, j) => {
@@ -228,17 +231,18 @@ async function propor(c, ct) {
         } catch (e) { if (SEM_CREDITO.test(String(e.message || e))) throw e; reprovadas.push({ pos, motivo: String(e.message || e).slice(0, 80) }); manter(); }
       }));
       // a capa precisa ser foto limpa: se o recorte da capa foi reprovado e ela não era limpa, não propõe
-      if (reprovadas.some(r => r.pos === 0) && classes[capa] !== 'limpa') { marca(false, { nota: 0, diferencas: [`capa: ${reprovadas.find(r => r.pos === 0).motivo}`] }); avisos.push(`Capa de "${nome}" reprovada pelo conferente: ${reprovadas.find(r => r.pos === 0).motivo}.`); continue; }
+      if (reprovadas.some(r => r.pos === 0) && classes[capa] !== 'limpa') { marca(false, { nota: 0, diferencas: [`capa: ${reprovadas.find(r => r.pos === 0).motivo}`] }); avisos.push(`Capa de "${nome}" reprovada pelo conferente: ${reprovadas.find(r => r.pos === 0).motivo}.`); return; }
       const recortadas = fotos.filter(f => !f.id).length;
-      if (!recortadas && capa === 0) { marca(false, { nota: 0, diferencas: ['nenhum recorte aprovado'] }); continue; }
+      if (!recortadas && capa === 0) { marca(false, { nota: 0, diferencas: ['nenhum recorte aprovado'] }); return; }
       const nota = notas.length ? Math.min(...notas) : 10;
       marca(true, { nota, recortadas, reprovadas: reprovadas.length, classes });
       out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], fotos, recortadas, mantidas: fotos.length - recortadas, nota }));
     } catch (e) {
       avisos.push(String(e.message || e).slice(0, 160));
-      if (SEM_CREDITO.test(String(e.message || e))) break; // sem crédito de geração: as outras também falhariam
+      if (SEM_CREDITO.test(String(e.message || e))) semCredito = true; // sem crédito de geração: as outras também falhariam
     }
-  }
+  };
+  for (let k = 0; k < fila2.length && !semCredito; k += 3) await Promise.all(fila2.slice(k, k + 3).map(tratar));
   const iso = new Date(c.agora).toISOString(), notas = Object.values(cache).filter(x => Number.isFinite(x.nota));
   await c.h.sbUpsert('glr_sync_estado', [{ marketplace: 'shopee', conta_id: String(ct.id), recurso: 'fotos_capa', ultima_tentativa: iso, ultimo_sucesso: iso, ultimo_erro: avisos[0] || null, registros: notas.length,
     cursor: { em: iso, itens: cache, avaliados, ruins: notas.filter(x => x.nota < FOTO.notaRuim).length, propostas: out.length } }], 'marketplace,conta_id,recurso').catch(() => {});

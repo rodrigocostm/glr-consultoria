@@ -7,7 +7,7 @@
 //   lote       { clientes }             → aplica o modelo e coloca os clientes em simulação
 //   politica   { cliente_id, patch }    → regras do cliente (cria a linha na primeira vez)
 //   emergencia { ligar }                → para ou libera todos os agentes de todos os clientes
-//   rodar      { cliente_id }           → roda agora todos os agentes ligados do cliente
+//   rodar      { cliente_id, agente? }  → roda agora todos os agentes ligados do cliente (ou só um)
 //   aprovar    { ids }                  → executa a exceção; a que é só para uma pessoa vira "ciente"
 //   recusar    { ids }
 //   parecer    { id, valor }            → "certo" ou "errado" em ação simulada
@@ -70,7 +70,9 @@ function criarHandler({ ambiente = () => require('./_executor-ambiente').criar()
         return res.status(200).json({ ok: true, politica: r.linha });
       }
       if (b.acao === 'rodar') {
-        const r = await require('./_executor-rodada').rodar(h, { clienteId: cid, forcar: true, limiteMs: 240000 }); await h.gravarConsumo?.();
+        // agente: roda só ele (ex.: 'fotos'), sem repetir os outros agentes do cliente
+        const so = b.agente ? String(b.agente) : null; if (so && !require('./_executor-politica').IDS.includes(so)) return ruim('Agente desconhecido.');
+        const r = await require('./_executor-rodada').rodar(h, { clienteId: cid, forcar: true, limiteMs: 240000, so }); await h.gravarConsumo?.();
         return r.clientes ? res.status(200).json({ ok: true, ...r }) : ruim('O cliente não está ativo no executor.');
       }
 
