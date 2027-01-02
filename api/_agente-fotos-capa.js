@@ -246,7 +246,7 @@ async function propor(c, ct) {
   const fila2 = candidatos(itens, cache, recentes, c.so === 'fotos' ? 12 : FOTO.porLoja);
   let semCredito = false;
   const tratar = async item => {
-    if (semCredito || c.acabou() || c.prazoMs() < 60000) return;
+    if (semCredito || c.acabou() || c.prazoMs() < 130000) return; // sobra tempo para subir na Shopee o que já ficou pronto
     try {
       const refs = (await Promise.all(item.urls.slice(0, FOTO.refs).map(u => ia.baixar(u).catch(() => null)))).filter(Boolean);
       if (!refs.length) return;
