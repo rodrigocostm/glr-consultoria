@@ -109,7 +109,7 @@ test('sem crédito de geração para na primeira capa; reprovada há pouco não 
   const { c } = ctx(ia, itens);
   c.h.sbSelect = async () => [{ cursor: { itens: { 201: { nota: 2, assin: 'a', em: new Date(AGORA).toISOString(), conferente: { aprovada: false, em: new Date(AGORA - 864e5).toISOString() } } } } }];
   assert.equal((await F.propor(c, { mkt: 'shopee', id: '254' })).length, 0);
-  assert.equal(geradas, 1);
+  assert.ok(geradas >= 1 && geradas <= 3); // para depois do primeiro lote de 3
   assert.match(c.avisos.fotos, /credits/);
 });
 
@@ -147,4 +147,10 @@ test('troca de todas as fotos: sobe as novas, mantém as outras pelo id e volta'
   assert.deepEqual(fotos, ['n-1.jpg', 'a', 'c']);
   await X.enviar({ t }, a, r.rollback);
   assert.deepEqual(fotos, ['a', 'b', 'c']);
+});
+
+test('candidatos: botão de rodar Fotos agora pega até 12', () => {
+  const its = Array.from({ length: 14 }, (_, i) => item(String(i + 1), [`f${i}`])), cache = Object.fromEntries(its.map((x, i) => [x.id, { nota: 3, assin: `f${i}` }]));
+  assert.equal(F.candidatos(its, cache).length, 3);
+  assert.equal(F.candidatos(its, cache, new Set(), 12).length, 12);
 });
