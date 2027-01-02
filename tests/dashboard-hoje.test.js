@@ -67,7 +67,8 @@ test('cliente em foco: só as contas dele', async () => {
 
 test('Vendômetro e Dashboard usam o mesmo mapa de contas', () => {
   const src = fs.readFileSync(require.resolve('../js/pages-vendometro.js'), 'utf8');
-  assert.match(src, /return window\.GLRVendometro\.contasVinculadas\(st\.gestor, \{ todas, clienteId: st\.cliente \}\)/);
+  assert.match(src, /const mapa = window\.GLRVendometro\.contasVinculadas\(st\.gestor, \{ todas, clienteId: st\.cliente \}\)/);
+  assert.match(src, /st\.lancados = await window\.GLRVendometro\.lancados\(\)/); // mesma lista de clientes com comissão lançada
   const dash = fs.readFileSync(require.resolve('../js/pages-dashboard.js'), 'utf8');
   assert.match(dash, /window\.GLRVendometro\.hoje\(foco\)/);
 });
@@ -105,4 +106,24 @@ test('cliente fora dos totais some do agregado mas mantém a consulta individual
   assert.equal((await ctx.GLRVendometro.hoje()).fat, 100);
   assert.equal((await ctx.GLRVendometro.hoje('2')).fat, 50);
   assert.equal((await ctx.GLRVendometro.hojePorCliente()).fat, 100);
+});
+
+test('carteira toda: só os clientes com a comissão do mês lançada (lista do Adviser); cliente em foco não filtra', async () => {
+  const { ctx } = montar(pedidos);
+  ctx.glrApiFetch = async () => ({ ok: true, json: async () => ({ receita: { lancadas: { clientes: 1, ids: ['2'], fora: ['Um'], semCliente: [] } } }) });
+  const hojeBRT = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
+  if (new Date(agora - 4000 - 3 * 3600e3).toISOString().slice(0, 10) !== hojeBRT) return;
+  const r = await ctx.GLRVendometro.hoje('');
+  assert.equal(r.fat, 50); assert.equal(r.lancados, 1);
+  const l = await ctx.GLRVendometro.hojePorCliente();
+  assert.equal(l.fat, 50); assert.equal(JSON.stringify(l.clientes.map(c => c.id)), '["2"]');
+  assert.equal((await ctx.GLRVendometro.hoje('1')).fat, 100);
+});
+
+test('mês sem lançamento: soma a carteira toda', async () => {
+  const { ctx } = montar(pedidos);
+  ctx.glrApiFetch = async () => ({ ok: true, json: async () => ({ receita: { lancadas: { clientes: 0, fora: [], semCliente: [], semLancamento: true } } }) });
+  const hojeBRT = new Date(agora - 3 * 3600e3).toISOString().slice(0, 10);
+  if (new Date(agora - 4000 - 3 * 3600e3).toISOString().slice(0, 10) !== hojeBRT) return;
+  assert.equal((await ctx.GLRVendometro.hoje('')).fat, 150);
 });
