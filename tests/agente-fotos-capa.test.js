@@ -23,15 +23,23 @@ test('candidatos: nota baixa com as mesmas fotos, sem troca recente, pior primei
   assert.equal(F.precisaAvaliar(its[0], { assin: 'a', em: new Date(AGORA - 40 * 864e5).toISOString() }, AGORA), true);
 });
 
-test('troca de capa fica só em simulação, inclusive no cliente que está no automático', () => {
-  const a = F.acaoDe({ conta: '254', dia: '2026-12-31', item: item('9', ['a', 'b']), av: { nota: 3, problemas: ['fundo poluído'] }, nova: 'https://x.supabase.co/n.jpg', cf: { nota: 9 }, refs: 2 });
+test('plano: capa limpa primeiro, demais na ordem; sem foto de produto não há plano', () => {
+  assert.deepEqual(F.plano(['manter', 'recortar', 'limpa', 'manter'], 2, 4), [{ i: 2, recortar: false }, { i: 0, recortar: false }, { i: 1, recortar: true }, { i: 3, recortar: false }]);
+  assert.equal(F.plano(['manter', 'manter'], 0, 2), null);
+  assert.equal(F.plano(['manter', 'recortar'], -1, 2), null);
+  assert.equal(F.plano(['limpa', 'manter'], 0, 2), null); // nada muda
+});
+
+test('troca de fotos fica só em simulação, inclusive no cliente que está no automático', () => {
+  const it = item('9', ['a', 'b', 'c']);
+  const a = F.acaoDe({ conta: '254', dia: '2026-12-31', item: it, av: { nota: 3, problemas: ['fundo poluído'] }, fotos: [{ url: 'https://x.supabase.co/n.jpg' }, { id: 'a', url: it.urls[0] }, { id: 'c', url: it.urls[2] }], recortadas: 1, mantidas: 2, nota: 9 });
   const auto = { ativo: true, dry_run: false, margem_ideal_pct: 7, agentes: ['fotos'] };
   assert.equal(P.classificar(auto, a).status, 'dry_run');
   assert.match(P.classificar(auto, a).trava, /pessoa/);
   assert.equal(P.classificar({ ...auto, agentes: ['preco'] }, a), null);
-  // liberado: vai para uma pessoa aprovar, nunca direto
   assert.equal(P.classificar(auto, { ...a, so_simular: false }).status, 'escalada');
-  assert.deepEqual(a.payload, { k: 'foto_capa', url: 'https://x.supabase.co/n.jpg', ids_antes: ['a', 'b'] });
+  assert.deepEqual(a.payload, { k: 'fotos_lista', itens: [{ url: 'https://x.supabase.co/n.jpg' }, { id: 'a' }, { id: 'c' }], ids_antes: ['a', 'b', 'c'] });
+  assert.equal(a.depois.fotos.length, 3);
 });
 
 function ctx(ia, itens) {
@@ -44,22 +52,24 @@ function ctx(ia, itens) {
   return { gravado, c: { h: { t, fotosIA: ia, sbSelect: async () => [], sbUpsert: async (_t, l) => gravado.push(...l) }, cli: { id: '68' }, dia: '2026-12-31', agora: AGORA, passadas: [], avisos: {}, acabou: () => false, prazoMs: () => 250000 } };
 }
 
-test('rodada: recorta a foto real escolhida, conferente aprova ou reprova; capa boa e anúncio sem foto limpa ficam de fora', async () => {
-  const itens = [item('101', ['a1', 'a2']), item('102', ['b1']), item('103', ['c1']), item('104', ['d1'])];
+test('rodada: trata todas as fotos; recorte reprovado volta à original; capa boa e anúncio sem foto limpa ficam de fora', async () => {
+  const itens = [item('101', ['a1', 'a2', 'a3']), item('102', ['b1']), item('103', ['c1', 'c2']), item('104', ['d1'])];
   const ia = {
     baixar: async u => ({ mimeType: 'image/jpeg', data: Buffer.from(u).toString('base64') }),
     avaliar: async (_h, it) => ({ nota: it.id === '102' ? 9 : 3, problemas: ['colagem com texto'] }),
-    recortar: async (_h, it) => it.id === '104' ? null : ({ fonte: it.id === '101' ? 1 : 0, nova: { mimeType: 'image/jpeg', data: 'capa' } }),
-    conferir: async (_h, it) => it.id === '103' ? { mesmo_produto: true, nota: 5, diferencas: ['roda cortada no recorte'] } : { mesmo_produto: true, nota: 9, diferencas: [], detalhes: [] },
+    classificar: async (_h, it) => it.id === '101' ? { classes: ['manter', 'recortar', 'recortar'], capa: 1 } : it.id === '103' ? { classes: ['recortar', 'manter'], capa: 0 } : { classes: ['manter'], capa: -1 },
+    recortar: async (_h, it, img) => ({ mimeType: 'image/jpeg', data: 'r' + Buffer.from(img.data, 'base64').toString().slice(-2) }),
+    conferir: async (_h, it, refs, nova) => nova.data.endsWith('a3') || it.id === '103' ? { mesmo_produto: true, nota: 5, diferencas: ['roda cortada no recorte'] } : { mesmo_produto: true, nota: 9, diferencas: [], detalhes: [] },
     guardar: async (_img, conta, id) => `https://x.supabase.co/${conta}/${id}.jpg`,
   };
   const { c, gravado } = ctx(ia, itens);
   const out = await F.propor(c, { mkt: 'shopee', id: '254' });
   assert.equal(out.length, 1);
-  assert.equal(out[0].item_id, '101');
-  assert.equal(out[0].so_simular, true);
-  assert.match(out[0].motivo, /foto 2 do próprio anúncio/);
-  assert.equal(out[0].depois.foto, 'https://x.supabase.co/254/101.jpg');
+  const a = out[0];
+  assert.equal(a.item_id, '101'); assert.equal(a.tipo, 'trocar_fotos'); assert.equal(a.so_simular, true);
+  // capa = recorte da foto 2; a colagem fica; o recorte reprovado da foto 3 volta a ser a original
+  assert.deepEqual(a.payload.itens, [{ url: 'https://x.supabase.co/254/1011.jpg' }, { id: 'a1' }, { id: 'a3' }]);
+  assert.match(a.motivo, /Recortei 1 foto/);
   assert.match(c.avisos.fotos, /roda cortada/);
   assert.match(c.avisos.fotos, /só o produto/);
   assert.equal(gravado[0].cursor.itens['102'].nota, 9);
@@ -92,6 +102,7 @@ test('sem crédito de geração para na primeira capa; reprovada há pouco não 
   const ia = {
     baixar: async u => ({ mimeType: 'image/jpeg', data: 'x' }),
     avaliar: async () => ({ nota: 2, problemas: [] }),
+    classificar: async () => ({ classes: ['recortar'], capa: 0 }),
     recortar: async () => { geradas++; throw new Error('Your prepayment credits are depleted.'); },
     conferir: async () => ({ mesmo_produto: true, nota: 9, diferencas: [] }), guardar: async () => 'https://x/y.jpg',
   };
@@ -121,4 +132,19 @@ test('montarCapa: só os pixels da máscara vão para o fundo branco, centraliza
   const { data } = await out.raw().toBuffer({ resolveWithObject: true }), px = (x, y) => [...data.slice((y * 1000 + x) * 3, (y * 1000 + x) * 3 + 3)];
   assert.ok(px(10, 10).every(v => v > 245)); // canto branco, sem o cinza da foto
   const centro = px(500, 480); assert.ok(centro[0] > 200 && centro[1] < 60); // produto vermelho no meio
+});
+
+test('troca de todas as fotos: sobe as novas, mantém as outras pelo id e volta', async () => {
+  let fotos = ['a', 'b', 'c'];
+  const t = async (acao, p) => {
+    if (acao === 'shopee_get_items_batch') return { response: { item_list: [{ item_id: 9, image: { image_id_list: fotos } }] } };
+    if (acao === 'shopee_upload_image') return { response: { image_info: { image_id: 'n-' + p.image_url.slice(-5) } } };
+    if (acao === 'shopee_update_item') { fotos = p.image.image_id_list; return { response: {} }; }
+    throw new Error(acao);
+  };
+  const a = { marketplace: 'shopee', conta_id: '254', item_id: '9' };
+  const r = await X.enviar({ t }, a, { k: 'fotos_lista', itens: [{ url: 'https://x/1.jpg' }, { id: 'a' }, { id: 'c' }], ids_antes: ['a', 'b', 'c'] });
+  assert.deepEqual(fotos, ['n-1.jpg', 'a', 'c']);
+  await X.enviar({ t }, a, r.rollback);
+  assert.deepEqual(fotos, ['a', 'b', 'c']);
 });

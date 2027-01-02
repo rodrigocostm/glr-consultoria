@@ -19,7 +19,7 @@
 // ============================================================
 const SUPA = 'https://rrodqlejqyaoomutriiw.supabase.co', BUCKET = 'fabrica';
 const GEMINI_MASCARA = 'gemini-2.5-flash', AVALIADOR = 'claude-haiku-5-5', CONFERENTE = 'claude-sonnet-5-5';
-const FOTO = { liberado: false, notaRuim: 6, notaFiel: 8, porLoja: 6, avaliarPorRodada: 40, reavaliarDias: 30, refs: 6, lado: 1000, ocupa: 0.86 };
+const FOTO = { liberado: false, notaRuim: 6, notaFiel: 8, porLoja: 3, avaliarPorRodada: 40, reavaliarDias: 30, refs: 9, lado: 1000, ocupa: 0.86 };
 const DIA = 864e5, enc = encodeURIComponent, dado = r => r?.data ?? r;
 const SEM_CREDITO = /credit|billing|quota|RESOURCE_EXHAUSTED/i;
 const TRAVA = 'Troca de foto sempre passa por uma pessoa, que vê a capa atual e a nova antes.';
@@ -43,12 +43,20 @@ function candidatos(itens, cache, recentes = new Set()) {
 function precisaAvaliar(item, av, agora) {
   return !av || av.assin !== assinatura(item.ids) || agora - Date.parse(av.em || 0) > FOTO.reavaliarDias * DIA;
 }
-function acaoDe({ conta, dia, item, av, nova, cf, refs, fonte = 0 }) {
-  return { agente: 'fotos', tipo: 'trocar_capa', marketplace: 'shopee', conta_id: String(conta), item_id: String(item.id), rotulo: String(item.n).slice(0, 90),
+// ordem nova: a capa (melhor foto do produto) primeiro, depois as outras na ordem de hoje
+function plano(classes, capa, n) {
+  if (!Number.isInteger(capa) || capa < 0 || capa >= n || !['recortar', 'limpa'].includes(classes[capa])) return null;
+  const ordem = [capa, ...Array.from({ length: n }, (_, i) => i).filter(i => i !== capa)];
+  const passos = ordem.map(i => ({ i, recortar: classes[i] === 'recortar' }));
+  return passos.some(p => p.recortar) || capa !== 0 ? passos : null;
+}
+function acaoDe({ conta, dia, item, av, fotos, recortadas, mantidas, nota }) {
+  const antes = item.urls.slice(0, fotos.length);
+  return { agente: 'fotos', tipo: 'trocar_fotos', marketplace: 'shopee', conta_id: String(conta), item_id: String(item.id), rotulo: String(item.n).slice(0, 90),
     chave: `foto:${conta}:${item.id}:${dia}`, escalar: true, so_simular: !FOTO.liberado, trava: TRAVA,
-    motivo: `A capa atual tirou ${av.nota}/10${(av.problemas || []).length ? `: ${av.problemas.slice(0, 3).join('; ')}` : ''}. Recortei o produto da foto ${fonte + 1} do próprio anúncio e coloquei em fundo branco, sem redesenhar nada. O conferente comparou com as ${refs} fotos reais e deu ${cf.nota}/10 de fidelidade.`,
-    antes: { foto: item.urls[0], fotos: item.urls.slice(0, FOTO.refs), nota: av.nota }, depois: { foto: nova, nota: cf.nota },
-    payload: { k: 'foto_capa', url: nova, ids_antes: item.ids }, rollback: { k: 'foto_capa_volta', ids: item.ids } };
+    motivo: `A capa atual tirou ${av.nota}/10${(av.problemas || []).length ? `: ${av.problemas.slice(0, 3).join('; ')}` : ''}. Recortei ${recortadas} ${recortadas === 1 ? 'foto' : 'fotos'} do próprio anúncio em fundo branco, sem redesenhar nada, e mantive ${mantidas} que já estavam limpas ou trazem medidas, detalhes ou o produto em uso. O conferente deu no mínimo ${nota}/10 de fidelidade.`,
+    antes: { foto: antes[0], fotos: antes, nota: av.nota }, depois: { foto: fotos[0].url, fotos: fotos.map(f => f.url), nota },
+    payload: { k: 'fotos_lista', itens: fotos.map(f => f.id ? { id: f.id } : { url: f.url }), ids_antes: item.ids }, rollback: { k: 'foto_capa_volta', ids: item.ids } };
 }
 
 // só o que muda o produto reprova; o resto fica anotado como detalhe
@@ -62,10 +70,10 @@ const SIS_AVALIA = `Você avalia a FOTO DE CAPA (primeira imagem) de um anúncio
 Uma boa capa de marketplace: mostra o produto inteiro, nítido e centralizado, ocupando boa parte do quadro; luz boa; fundo limpo (branco ou ambiente simples); sem colagem confusa, sem print de tela, sem marca d'água, sem texto grande cobrindo o produto, sem foto escura, torta, cortada ou pixelada.
 Dê nota de 0 a 10 só para a capa. Seja exigente: 8 a 10 é capa de loja grande; 6 a 7 aceitável; abaixo de 6 perde clique.
 Responda só JSON: {"nota":0,"problemas":["até 3 problemas curtos em português"]}`;
-const SIS_CONFERE = `Você é o conferente de fotos de uma loja da Shopee. As primeiras imagens são as FOTOS REAIS do produto. A última imagem é uma CAPA NOVA feita por IA a partir delas.
-Sua única tarefa é dizer se a capa nova mostra EXATAMENTE o mesmo produto que o comprador vai receber. Compare formato, cor e tom, peças e acessórios, quantidade de itens, proporção e tamanho relativo, acabamento, estampas e o texto ou marca impressos no próprio produto.
+const SIS_CONFERE = `Você é o conferente de fotos de uma loja da Shopee. As primeiras imagens são as FOTOS REAIS do produto. A última imagem é uma FOTO NOVA: o produto recortado de uma delas e posto em fundo branco.
+Sua única tarefa é dizer se a foto nova mostra EXATAMENTE o mesmo produto que o comprador vai receber. Compare formato, cor e tom, peças e acessórios, quantidade de itens, proporção e tamanho relativo, acabamento, estampas e o texto ou marca impressos no próprio produto.
 Separe o que você achar em dois grupos:
-- diferencas_graves: o comprador receberia algo diferente do que a capa mostra. Exemplos: formato diferente, cor ou tom diferente, peça ou acessório a mais ou a menos, quantidade diferente, proporção visivelmente diferente, estampa diferente, texto ou logotipo que não existe ou mudou, luz acesa ou efeito que as fotos reais não mostram.
+- diferencas_graves: o comprador receberia algo diferente do que a foto mostra. Exemplos: parte do produto cortada fora no recorte, pedaço do fundo ou de outro objeto grudado no produto, formato diferente, cor ou tom diferente, peça ou acessório a mais ou a menos, quantidade diferente, proporção visivelmente diferente, estampa diferente, texto ou logotipo que não existe ou mudou, luz acesa ou efeito que as fotos reais não mostram.
 - detalhes: o que não muda o produto. Exemplos: parte escondida pelo ângulo, fundo, luz, sombra, reflexo, nitidez, texto miúdo que ficou menos legível mas é o mesmo do original, variação que você mesmo acha imperceptível.
 Na dúvida se algo é grave, é grave.
 Responda só JSON: {"mesmo_produto":true,"nota":0,"diferencas_graves":["curta, em português; vazio se não houver"],"detalhes":["curto; vazio se não houver"],"texto_ou_marca_nova":false}
@@ -83,18 +91,20 @@ async function avaliar(h, item, imgs, extra) {
   return { nota: Math.max(0, Math.min(10, Math.round(Number(r.nota) * 10) / 10)), problemas: (r.problemas || []).map(String).slice(0, 3) };
 }
 async function conferir(h, item, refs, nova, extra) {
-  const r = await claude(h, CONFERENTE, SIS_CONFERE, [...refs.map((x, i) => ({ ...x, rotulo: `Foto real ${i + 1}` })), { ...nova, rotulo: 'CAPA NOVA (feita por IA)' }], `Produto: ${String(item.n).slice(0, 120)}`, extra);
+  const r = await claude(h, CONFERENTE, SIS_CONFERE, [...refs.map((x, i) => ({ ...x, rotulo: `Foto real ${i + 1}` })), { ...nova, rotulo: 'FOTO NOVA (recorte da foto real)' }], `Produto: ${String(item.n).slice(0, 120)}`, extra);
   if (!r) throw new Error('Conferente sem resposta válida.');
   return lerConferente(r);
 }
-const SIS_ESCOLHE = `Você escolhe, entre as fotos reais de um anúncio da Shopee, a melhor para recortar o produto e virar capa em fundo branco.
-A foto boa mostra SÓ o produto vendido, inteiro (nada cortado na borda), nítido, sem pessoa ou criança na frente, sem texto, selo, ícone ou colagem por cima do produto. Fundo branco de estúdio é o ideal; ambiente simples também serve. Prefira ângulo de frente ou 3/4.
-Se nenhuma foto servir, responda indice -1.
-Responda só JSON: {"indice":0,"motivo":"curto, em português"}  (indice começa em 0)`;
-async function escolherFoto(h, item, imgs, extra) {
-  const r = await claude(h, AVALIADOR, SIS_ESCOLHE, imgs.map((x, i) => ({ ...x, rotulo: `Foto ${i}` })), `Produto: ${String(item.n).slice(0, 120)}`, extra);
-  const i = Number(r?.indice);
-  return Number.isInteger(i) && i >= 0 && i < imgs.length ? i : -1;
+const SIS_CLASSIFICA = `Você trata as fotos de um anúncio da Shopee. Para CADA foto, diga o que fazer:
+- "recortar": mostra só o produto vendido (ou um ângulo dele), inteiro, sem pessoa ou criança, sem texto, ícone ou selo por cima do produto, e o fundo NÃO é branco liso (ambiente, cenário, fundo colorido). Vai virar o mesmo produto em fundo branco.
+- "limpa": já mostra só o produto em fundo branco ou claro e liso. Fica como está.
+- "manter": tem informação que vende e se perderia no recorte: medidas, colagem com textos e ícones, detalhes com legenda, pessoa ou criança usando, embalagem. Fica como está.
+Escolha também "capa": o número da foto ("recortar" ou "limpa") que melhor mostra o produto inteiro, de frente ou 3/4. Use -1 se nenhuma serve.
+Responda só JSON: {"fotos":[{"i":0,"acao":"recortar"}],"capa":0}  (i começa em 0, uma entrada por foto)`;
+async function classificar(h, item, imgs, extra) {
+  const r = await claude(h, AVALIADOR, SIS_CLASSIFICA, imgs.map((x, i) => ({ ...x, rotulo: `Foto ${i}` })), `Produto: ${String(item.n).slice(0, 120)}`, extra);
+  const classes = imgs.map((_, i) => { const a = (r?.fotos || []).find(f => Number(f.i) === i)?.acao; return ['recortar', 'limpa', 'manter'].includes(a) ? a : 'manter'; });
+  return { classes, capa: Number(r?.capa) };
 }
 const PROMPT_MASCARA = nome => `Give the segmentation mask for the product being sold${nome ? ` (${String(nome).slice(0, 100)})` : ''}: the whole product with all its parts and accessories that are part of it. Exclude people, hands, text, badges, icons and background. Output a JSON list of segmentation masks where each entry contains the 2D bounding box in the key "box_2d", the segmentation mask in key "mask", and the text label in the key "label".`;
 function lista(texto) {
@@ -148,11 +158,7 @@ async function montarCapa(img, masks) {
   const jpg = await sharp({ create: { width: Lado, height: Lado, channels: 3, background: '#ffffff' } }).composite([{ input: sombra }, { input: produto, left: px, top: py }]).jpeg({ quality: 90 }).toBuffer();
   return { mimeType: 'image/jpeg', data: jpg.toString('base64') };
 }
-async function recortar(h, item, refs, extra) {
-  const fonte = await escolherFoto(h, item, refs, extra);
-  if (fonte < 0) return null;
-  return { fonte, nova: await montarCapa(refs[fonte], await mascara(h, refs[fonte], item.n)) };
-}
+async function recortar(h, item, img) { return montarCapa(img, await mascara(h, img, item.n)); }
 // guarda em JPEG 1024 px no bucket público da Fábrica; a URL é a que a Shopee baixa na troca
 async function guardar(img, conta, item) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY; if (!key) throw new Error('Sem chave do armazenamento.');
@@ -163,7 +169,7 @@ async function guardar(img, conta, item) {
   return `${SUPA}/storage/v1/object/public/${BUCKET}/${caminho}`;
 }
 const baixar = url => require('./_imagem-segura').baixarImagem(url);
-const IA = { avaliar, conferir, recortar, guardar, baixar };
+const IA = { avaliar, classificar, conferir, recortar, guardar, baixar };
 
 // ── Leitura da loja ──
 async function anunciosAtivos(t, conta) {
@@ -207,13 +213,27 @@ async function propor(c, ct) {
     try {
       const refs = (await Promise.all(item.urls.slice(0, FOTO.refs).map(u => ia.baixar(u).catch(() => null)))).filter(Boolean);
       if (!refs.length) continue;
-      const emIso = new Date(c.agora).toISOString(), nome = String(item.n).slice(0, 40);
-      const r = await ia.recortar(c.h, item, refs, extra);
-      if (!r) { cache[item.id] = { ...cache[item.id], conferente: { aprovada: false, nota: 0, diferencas: ['nenhuma foto do anúncio mostra só o produto'], em: emIso } }; avisos.push(`"${nome}": nenhuma foto do anúncio mostra só o produto para recortar.`); continue; }
-      const cf = await ia.conferir(c.h, item, refs, r.nova, extra);
-      cache[item.id] = { ...cache[item.id], conferente: { aprovada: aprovada(cf), nota: cf.nota, diferencas: cf.diferencas, detalhes: cf.detalhes || [], fonte: r.fonte, em: emIso } };
-      if (!aprovada(cf)) { avisos.push(`Capa de "${nome}" reprovada pelo conferente: ${cf.diferencas.join('; ') || 'produto diferente das fotos reais'}.`); continue; }
-      out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], nova: await ia.guardar(r.nova, ct.id, item.id), cf, refs: refs.length, fonte: r.fonte }));
+      const emIso = new Date(c.agora).toISOString(), nome = String(item.n).slice(0, 40), marca = (ok, x) => { cache[item.id] = { ...cache[item.id], conferente: { aprovada: ok, em: emIso, ...x } }; };
+      const { classes, capa } = await ia.classificar(c.h, item, refs, extra), passos = plano(classes, capa, refs.length);
+      if (!passos) { marca(false, { nota: 0, diferencas: ['nenhuma foto do anúncio mostra só o produto'] }); avisos.push(`"${nome}": nenhuma foto do anúncio mostra só o produto para recortar.`); continue; }
+      // recorta 3 fotos por vez; recorte reprovado volta a ser a foto original naquela posição
+      const fotos = [], notas = [], reprovadas = [];
+      for (let k = 0; k < passos.length; k += 3) await Promise.all(passos.slice(k, k + 3).map(async (p, j) => {
+        const pos = k + j, manter = () => { fotos[pos] = { id: item.ids[p.i], url: item.urls[p.i] }; };
+        if (!p.recortar) return manter();
+        try {
+          const nova = await ia.recortar(c.h, item, refs[p.i]), cf = await ia.conferir(c.h, item, [refs[p.i]], nova, extra);
+          if (!aprovada(cf)) { reprovadas.push({ pos, motivo: cf.diferencas.join('; ') || 'produto diferente' }); return manter(); }
+          notas.push(cf.nota); fotos[pos] = { url: await ia.guardar(nova, ct.id, `${item.id}${p.i}`) };
+        } catch (e) { if (SEM_CREDITO.test(String(e.message || e))) throw e; reprovadas.push({ pos, motivo: String(e.message || e).slice(0, 80) }); manter(); }
+      }));
+      // a capa precisa ser foto limpa: se o recorte da capa foi reprovado e ela não era limpa, não propõe
+      if (reprovadas.some(r => r.pos === 0) && classes[capa] !== 'limpa') { marca(false, { nota: 0, diferencas: [`capa: ${reprovadas.find(r => r.pos === 0).motivo}`] }); avisos.push(`Capa de "${nome}" reprovada pelo conferente: ${reprovadas.find(r => r.pos === 0).motivo}.`); continue; }
+      const recortadas = fotos.filter(f => !f.id).length;
+      if (!recortadas && capa === 0) { marca(false, { nota: 0, diferencas: ['nenhum recorte aprovado'] }); continue; }
+      const nota = notas.length ? Math.min(...notas) : 10;
+      marca(true, { nota, recortadas, reprovadas: reprovadas.length, classes });
+      out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], fotos, recortadas, mantidas: fotos.length - recortadas, nota }));
     } catch (e) {
       avisos.push(String(e.message || e).slice(0, 160));
       if (SEM_CREDITO.test(String(e.message || e))) break; // sem crédito de geração: as outras também falhariam
@@ -226,4 +246,4 @@ async function propor(c, ct) {
   return out;
 }
 
-module.exports = { lerConferente, FOTO, TRAVA, propor, candidatos, aprovada, precisaAvaliar, acaoDe, assinatura, json, lista, montarCapa, anunciosAtivos };
+module.exports = { plano, lerConferente, FOTO, TRAVA, propor, candidatos, aprovada, precisaAvaliar, acaoDe, assinatura, json, lista, montarCapa, anunciosAtivos };
