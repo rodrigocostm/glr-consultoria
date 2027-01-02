@@ -46,7 +46,17 @@ function precisaAvaliar(item, av, agora) {
   return !av || av.assin !== assinatura(item.ids) || agora - Date.parse(av.em || 0) > FOTO.reavaliarDias * DIA;
 }
 // ordem nova: a capa (melhor foto do produto) primeiro, depois as outras na ordem de hoje
-function plano(classes, capa, n) {
+function plano(classes, capa, n, capaRuim = false) {
+  // a capa de hoje tirou nota ruim: ela nunca fica como está. Se o classificador a chamou de limpa, recorta;
+  // e a nova capa vem de outra foto limpa ou recortável, quando houver
+  if (capaRuim) {
+    classes = [...classes];
+    if (classes[0] === 'limpa') classes[0] = 'recortar';
+    if (!Number.isInteger(capa) || capa <= 0 || capa >= n || !['recortar', 'limpa'].includes(classes[capa])) {
+      const outra = t => classes.findIndex((c, i) => i > 0 && c === t);
+      capa = outra('limpa') > 0 ? outra('limpa') : outra('recortar') > 0 ? outra('recortar') : classes[0] === 'recortar' ? 0 : -1;
+    }
+  }
   if (!Number.isInteger(capa) || capa < 0 || capa >= n || !['recortar', 'limpa'].includes(classes[capa])) return null;
   const ordem = [capa, ...Array.from({ length: n }, (_, i) => i).filter(i => i !== capa)];
   const passos = ordem.map(i => ({ i, recortar: classes[i] === 'recortar' }));
@@ -105,7 +115,7 @@ O cliente quer todas as fotos tratadas: na dúvida entre "recortar" e "manter", 
 Escolha também "capa": o número da foto ("recortar" ou "limpa") que melhor mostra o produto inteiro, de frente ou 3/4. Só use -1 se nenhuma foto mostra o produto inteiro.
 Responda só JSON: {"fotos":[{"i":0,"acao":"recortar"}],"capa":0}  (i começa em 0, uma entrada por foto)`;
 async function classificar(h, item, imgs, extra) {
-  const r = await claude(h, AVALIADOR, SIS_CLASSIFICA, imgs.map((x, i) => ({ ...x, rotulo: `Foto ${i}` })), `Produto: ${String(item.n).slice(0, 120)}`, extra);
+  const r = await claude(h, CONFERENTE, SIS_CLASSIFICA, imgs.map((x, i) => ({ ...x, rotulo: `Foto ${i}` })), `Produto: ${String(item.n).slice(0, 120)}`, extra);
   const classes = imgs.map((_, i) => { const a = (r?.fotos || []).find(f => Number(f.i) === i)?.acao; return ['recortar', 'limpa', 'manter'].includes(a) ? a : 'manter'; });
   return { classes, capa: Number(r?.capa) };
 }
@@ -251,7 +261,7 @@ async function propor(c, ct) {
       const refs = (await Promise.all(item.urls.slice(0, FOTO.refs).map(u => ia.baixar(u).catch(() => null)))).filter(Boolean);
       if (!refs.length) return;
       const emIso = new Date(c.agora).toISOString(), nome = String(item.n).slice(0, 40), marca = (ok, x) => { cache[item.id] = { ...cache[item.id], conferente: { aprovada: ok, em: emIso, ...x } }; };
-      const { classes, capa } = await ia.classificar(c.h, item, refs, extra), passos = plano(classes, capa, refs.length);
+      const { classes, capa } = await ia.classificar(c.h, item, refs, extra), passos = plano(classes, capa, refs.length, Number(item.av?.nota) < FOTO.notaRuim);
       if (!passos) { marca(false, { nota: 0, diferencas: ['nenhuma foto do anúncio mostra só o produto'] }); avisos.push(`"${nome}": nenhuma foto do anúncio mostra só o produto para recortar.`); return; }
       // recorta 3 fotos por vez; recorte reprovado volta a ser a foto original naquela posição
       const fotos = [], notas = [], reprovadas = [];
@@ -265,9 +275,9 @@ async function propor(c, ct) {
         } catch (e) { if (SEM_CREDITO.test(String(e.message || e))) throw e; reprovadas.push({ pos, motivo: String(e.message || e).slice(0, 80) }); manter(); }
       }));
       // a capa precisa ser foto limpa: se o recorte da capa foi reprovado e ela não era limpa, não propõe
-      if (reprovadas.some(r => r.pos === 0) && classes[capa] !== 'limpa') { marca(false, { nota: 0, diferencas: [`capa: ${reprovadas.find(r => r.pos === 0).motivo}`] }); avisos.push(`Capa de "${nome}" reprovada pelo conferente: ${reprovadas.find(r => r.pos === 0).motivo}.`); return; }
+      if (reprovadas.some(r => r.pos === 0) && passos[0].recortar) { marca(false, { nota: 0, diferencas: [`capa: ${reprovadas.find(r => r.pos === 0).motivo}`] }); avisos.push(`Capa de "${nome}" reprovada pelo conferente: ${reprovadas.find(r => r.pos === 0).motivo}.`); return; }
       const recortadas = fotos.filter(f => !f.id).length;
-      if (!recortadas && capa === 0) { marca(false, { nota: 0, diferencas: ['nenhum recorte aprovado'] }); return; }
+      if (!recortadas && passos[0].i === 0) { marca(false, { nota: 0, diferencas: ['nenhum recorte aprovado'] }); return; }
       const nota = notas.length ? Math.min(...notas) : 10;
       marca(true, { nota, recortadas, reprovadas: reprovadas.length, classes });
       out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], fotos, recortadas, mantidas: fotos.length - recortadas, nota }));
