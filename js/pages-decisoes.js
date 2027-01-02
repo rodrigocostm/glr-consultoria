@@ -13,7 +13,9 @@
 //    e qualquer produto que vende e zera em até 15 dias (mural 'sinais');
 //  • Margem: produto vendendo no prejuízo ou abaixo da margem mínima da conta;
 //  • Reputação também: conta perto do limite do verde (ML), queda de nível,
-//    perguntas paradas, métrica fora da meta e devolução com prazo (Shopee).
+//    perguntas paradas, métrica fora da meta e devolução com prazo (Shopee);
+//  • Triagem urgente: queda forte, ruptura de produto que vende e pergunta
+//    parada — a investigação já vem na linha, e a tarefa está na lista do gestor.
 // Limpeza: o servidor fecha de hora em hora as sugestões vencidas e as que uma
 // mais nova substituiu (api/agente-cron.js limparDecisoes); cada loja mostra as
 // fila mostra 40 por vez ("Mostrar mais").
@@ -47,6 +49,7 @@ Router.register('decisoes', (params, el) => {
     'faturamento': { t: 'Faturamento', c: 'var(--accent)' },
     'promocoes': { t: 'Promoções', c: 'var(--purple)' },
     'growth': { t: 'Oportunidade', c: '#1f9d74' },
+    'triagem': { t: 'Triagem urgente', c: 'var(--red)' },
   };
   const ACAO_REC = { send_attachments: 'Enviar provas', send_message_to_mediator: 'Responder ao mediador', refund: 'Resolver reembolso' };
   const lerLS = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } };
@@ -74,7 +77,7 @@ Router.register('decisoes', (params, el) => {
     st.carregando = true; render();
     try {
       const desde = new Date(Date.now() - 10 * 864e5).toISOString();
-      const [logs, planos, reps, promos, conex, sinais, saude, perdas] = await Promise.all([
+      const [logs, planos, reps, promos, conex, sinais, saude, perdas, triagemCfg, triagemEst] = await Promise.all([
         _sb.from('glr_agente_log').select('id,conta_id,cliente_nome,titulo,explicacao,dados,criado_em').eq('tipo', 'alerta').eq('resultado', 'so_alerta').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000),
         _sb.from('glr_sync_estado').select('conta_id,cursor').eq('marketplace', 'sistema').eq('recurso', 'plano'),
         _sb.from('glr_sync_estado').select('marketplace,conta_id,rec:cursor->reclamacoes,al:cursor->alertas').eq('recurso', 'reputacao'),
@@ -83,7 +86,13 @@ Router.register('decisoes', (params, el) => {
         _sb.from('glr_sync_estado').select('marketplace,conta_id,em:cursor->em,al:cursor->alertas').eq('recurso', 'sinais'),
         _sb.from('glr_sync_estado').select('contas:cursor->contas').eq('marketplace', 'sistema').eq('conta_id', 'saude_api').eq('recurso', 'todas').maybeSingle(),
         buscarPrejuizos(),
+        _sb.from('glr_storage').select('dados').eq('chave', 'glr_triagem_urgente').maybeSingle(),
+        _sb.from('glr_sync_estado').select('cursor').eq('marketplace', 'sistema').eq('conta_id', 'triagem').eq('recurso', 'todas').maybeSingle(),
       ]);
+      const cfgT = triagemCfg?.data?.dados, estT = triagemEst?.data?.cursor;
+      st.triagem = cfgT?.ligado === true && (cfgT.todos === true || (Array.isArray(cfgT.piloto) && cfgT.piloto.length))
+        ? { ligada: true, piloto: cfgT.todos ? 'todos os clientes' : (cfgT.piloto || []).join(', '), em: estT?.em || null, feitas: estT?.feitas ?? null }
+        : { ligada: false };
       for (const r of [logs, planos, reps, promos]) if (r.error) throw r.error;
       const estoqueAds = new Set(); // produto que o agente de ADS já avisou (estoque_minimo): não repete
       const itens = [], locais = resolvidasLocais(), planoSt = lerJSON('glr_plano_status', {});
@@ -122,6 +131,12 @@ Router.register('decisoes', (params, el) => {
         if (d.acao === 'onboarding') { // Agente de Onboarding: implantação do cliente travada num passo essencial
           itens.push({ id: 'log:' + l.id, log: l, tipo: 'onboarding', mkt: 'cliente', conta: String(l.conta_id), clienteFixo: String(d.cliente_id || ''), titulo: `Implantação travada — falta ${(d.faltam || []).map(x => x.toLowerCase()).join(', ')}`,
             acao: `${d.pct ?? 0}% pronto`, porque: String(l.explicacao || ''), urgente: false, exec: false, tela: 'onboarding', quando: l.criado_em, nomeCliente: l.cliente_nome });
+          continue;
+        }
+        if (d.acao === 'triagem') { // Triagem urgente: tarefa já investigada para o gestor do cliente
+          itens.push({ id: 'log:' + l.id, log: l, tipo: 'triagem', mkt: 'cliente', conta: String(l.conta_id), clienteFixo: String(d.cliente_id || ''), titulo: String(l.titulo || ''),
+            acao: d.proxima_acao || '', porque: String(l.explicacao || ''), impacto: d.impacto || null, impactoTipo: 'ganho',
+            urgente: d.prioridade === 'urgente' || d.prioridade === 'alta', exec: false, tela: 'tarefas', quando: l.criado_em, nomeCliente: l.cliente_nome });
           continue;
         }
         if (d.acao === 'retencao') { // Agente de Retenção: o aviso é do cliente, não de uma loja
@@ -366,6 +381,7 @@ Router.register('decisoes', (params, el) => {
     root.innerHTML = `
       ${st.pbErro ? `<p role="alert">${h(st.pbErro)}</p>` : ''}
       ${st.prejuizoErro ? `<p role="alert" style="color:var(--yellow)">Vendas com prejuízo não puderam ser apuradas. Abra a aba para tentar novamente; as demais decisões continuam disponíveis.</p>` : ''}
+      ${st.triagem?.ligada ? `<p class="dc-resumo" style="margin-bottom:10px">Triagem urgente ligada (${h(st.triagem.piloto)})${st.triagem.em ? ` · última rodada ${new Date(st.triagem.em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : ''}${st.triagem.feitas != null ? ` · ${st.triagem.feitas} tarefa(s) nessa rodada` : ''}. A tarefa completa está em Gestão de Tarefas.</p>` : ''}
       <div class="dc-cab">
         <p class="dc-resumo"><b>${B.length}</b> decisões${foco ? ' deste cliente' : ''}${emJogo > 0 ? ` · <b>${R$(emJogo)}</b>/semana em jogo` : ''}</p>
         <div class="dc-cab-dir">

@@ -418,6 +418,7 @@ GLR.TIPOS_TAREFA = [
   ['Prazo', /\bprazo/],
   ['Reunião', /reun|reuin|treinamento/],
   ['Queda de vendas', /queda|recuperar venda|parou de vender/],
+  ['Atendimento', /pergunta|atendimento/],
   ['Etiquetas', /etiqueta|\bet\b/],
   ['Chamado e conta', /chamado|vincul|acesso|cnpj|conta nova|reconect|associar|upseller|nota|\bnf|ncm|fiscal|bling/],
 ];

@@ -2163,6 +2163,8 @@ module.exports = async function handler(req, res) {
   if (hora >= 6 && minuto < 30 && !conta) waitUntil(dispararAgente(req, 'saldo'));
   // Painel de Saúde: a cada 15 min confere conexões, rodadas, sincronização e créditos (avisa só o que mudou)
   if (!conta) waitUntil(dispararAgente(req, 'monitor'));
+  // Triagem urgente: a cada 15 min, só se a flag glr_triagem_urgente estiver ligada (o cron sai na hora se estiver desligada)
+  if (!conta) waitUntil(dispararAgente(req, 'triagem'));
   // produto que vendeu sem custo cadastrado: de hora em hora
   if (minuto >= 15 && minuto < 30 && !conta) waitUntil(dispararAgente(req, 'custos'));
   // Venda no cliente errado: 1x por dia às 07h30 (antes da Fila das 07h45); só confere e avisa
