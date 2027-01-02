@@ -51,8 +51,9 @@ Router.register('adviser', async (params, el) => {
         ${trilha(p)}
         ${rc?.instavel ? `<div class="adv-aviso">Começo do mês: a projeção usa o ritmo de ${rc.dias} dia${rc.dias > 1 ? 's' : ''} encerrado${rc.dias > 1 ? 's' : ''} deste mês e ainda pode oscilar bastante.</div>` : ''}
         <div class="adv-rodape">
-          <span class="adv-sub">Comissão pelo contrato de cada cliente, só nas contas que contam comissão. Projeção = volume do mês ÷ dias encerrados × dias do mês, com a comissão de cada contrato; não é faturamento recebido nem marco realizado.</span>
+          <span class="adv-sub">Comissão pelo contrato de cada cliente, só nas contas que contam comissão e, quando o mês já tem lançamentos no Financeiro dos sócios, só dos clientes com a comissão do mês lançada. Projeção = volume do mês ÷ dias encerrados × dias do mês, com a comissão de cada contrato; não é faturamento recebido nem marco realizado.</span>
           ${rc?.parcial ? `<details class="adv-faltam"><summary>${rc.faltantes.length} cliente(s) sem dados no mês</summary><p>${h(rc.faltantes.join(', '))}</p></details>` : ''}
+          ${rc?.lancadas && !rc.lancadas.semLancamento ? `<details class="adv-faltam"><summary>Só ${rc.lancadas.clientes} cliente(s) com a comissão do mês lançada no Financeiro${rc.lancadas.fora.length ? ` · ${rc.lancadas.fora.length} fora do contador` : ''}</summary>${rc.lancadas.fora.length ? `<p>Sem comissão lançada: ${h(rc.lancadas.fora.join(', '))}</p>` : ''}${rc.lancadas.semCliente.length ? `<p>Lançamentos sem cliente no sistema: ${h(rc.lancadas.semCliente.join(', '))}</p>` : ''}</details>` : ''}
           <span style="flex:1"></span>
           <button class="btn btn-ghost btn-sm" onclick="Router.navigate('rentabilidade')">Rentabilidade da carteira</button>
           <button class="btn btn-ghost btn-sm" onclick="Router.navigate('projecao')">Projeção de faturamento</button>

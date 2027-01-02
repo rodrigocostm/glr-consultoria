@@ -24,3 +24,37 @@ test('inativos não entram na receita GLR, inclusive contrato fixo e exclusão d
   assert.equal(r.detalhes.length, 1);
   assert.equal(receitaProjecao({ ...f, clientes: f.clientes.slice(1) }, '2026-11').projetada, 0);
 });
+
+test('com comissões do mês lançadas no Financeiro, o contador soma só esses clientes', () => {
+  const f = fixture();
+  f.clientes.push({ id: 6, nome: 'Caméléon Shop', comissao: { modelo: 'fixo', fixo: 1000 } }, { id: 9, nome: 'Sem lançamento', comissao: { modelo: 'fixo', fixo: 700 } });
+  f.lancamentos = [
+    { tipo: 'entrada', categoria: 'a', situacao: 'pendente' },        // nome igual (sem caixa/acento)
+    { tipo: 'entrada', categoria: 'CAMELOM', situacao: 'pendente' },  // apelido conhecido
+    { tipo: 'entrada', categoria: 'Sem lançamento', situacao: 'cancelado' }, // cancelado não conta
+    { tipo: 'entrada', categoria: 'Distribuidora', situacao: 'pendente' },   // não é cliente
+  ];
+  const r = receitaProjecao(f, '2026-11');
+  assert.equal(r.projetada, 600 + 1000);
+  assert.equal(r.lancadas.clientes, 2);
+  assert.deepEqual(r.lancadas.fora, ['Sem lançamento']);
+  assert.deepEqual(r.lancadas.semCliente, ['Distribuidora']);
+});
+
+test('mês sem nenhum lançamento no Financeiro (ou sem leitura) mantém todos os clientes ativos', () => {
+  const f = fixture();
+  f.clientes.push({ id: 9, nome: 'Outro', comissao: { modelo: 'fixo', fixo: 700 } });
+  assert.equal(receitaProjecao({ ...f, lancamentos: [] }, '2026-11').projetada, 1300);
+  assert.equal(receitaProjecao({ ...f, lancamentos: [] }, '2026-11').lancadas.semLancamento, true);
+  assert.equal(receitaProjecao(f, '2026-11').projetada, 1300);
+  assert.equal(receitaProjecao(f, '2026-11').lancadas, null);
+});
+
+test('nomes do Financeiro de janeiro/2027 casam com os clientes certos', () => {
+  const { clientesLancados } = require('../api/_adviser-revenue');
+  const clientes = [['28','Apolo'],['6','Caméléon Shop'],['52','CASA D'],['71','Casa dos Colchões'],['59','Celeiro Agricola'],['51','MHF COLINA'],['46','CV Moveis'],['26','D&V Tapeçaria'],['31','LD - Rafa'],['15','Expresso'],['38','Fatima Calcados'],['57','Exterminax'],['20','Let Moveis'],['18','Fofão'],['48','Mais Casa'],['14','Grupo SZ'],['41','MR Moveis'],['30','C&Solda'],['40','W Moveis']].map(([id, nome]) => ({ id, nome }));
+  const cats = ['Apolo','CAMELOM','Casa D','Casa dos Colchões','Celeiro Agricula','Colina Moveis','CV Shope','D & V','DE CARLI','EXPRESSOMOVEIS','Fatima Store','LET EXTERMINAX','LET RIO PRETO','Lojas Fofão','MAIS CASA E VOCE','Moderno Lar','MR Store','C & SOLDA','W MOVEIS'];
+  const m = clientesLancados(clientes, cats.map(categoria => ({ tipo: 'entrada', categoria, situacao: 'pendente' })));
+  assert.deepEqual([...m.ids].sort(), clientes.map(c => c.id).sort());
+  assert.deepEqual(m.semCliente, []);
+});

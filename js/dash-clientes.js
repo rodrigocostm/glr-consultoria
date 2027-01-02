@@ -100,7 +100,7 @@ window.GLRDashClientes = (function () {
   async function receitaTopo() {
     const k = document.getElementById('dash-kpi-receita'); if (!k || typeof kpiCard !== 'function') return;
     if (GLR.ctx?.cliente()) return; // a receita projetada da carteira não vale para um cliente só: fica a comissão real dele
-    const pinta = j => { const rc = j?.receita; if (!rc || rc.projetada == null) return; k.innerHTML = kpiCard('Receita GLR', GLR.formatCurrency(rc.base || 0), `projeção ${GLR.formatCurrency(rc.projetada)} · base até ${rc.dias || 0} dia(s) encerrado(s)${rc.defasados?.length ? ` · ${rc.defasados.length} cliente(s) com dado mais antigo (${rc.defasados.map(x => x.cliente).slice(0, 3).join(", ")})` : ""}${rc.parcial ? " · cobertura parcial" : ""} · ${Math.round(rc.projetada / 2000)}% dos R$ 200 mil`, true, '', '💰', '', false, 'neutro'); };
+    const pinta = j => { const rc = j?.receita; if (!rc || rc.projetada == null) return; k.innerHTML = kpiCard('Receita GLR', GLR.formatCurrency(rc.base || 0), `projeção ${GLR.formatCurrency(rc.projetada)} · base até ${rc.dias || 0} dia(s) encerrado(s)${rc.defasados?.length ? ` · ${rc.defasados.length} cliente(s) com dado mais antigo (${rc.defasados.map(x => x.cliente).slice(0, 3).join(", ")})` : ""}${rc.parcial ? " · cobertura parcial" : ""}${rc.lancadas && !rc.lancadas.semLancamento ? ` · ${rc.lancadas.clientes} cliente(s) com comissão lançada` : ""} · ${Math.round(rc.projetada / 2000)}% dos R$ 200 mil`, true, '', '💰', '', false, 'neutro'); };
     const chave = GLR.chaveClientesForaDosTotais();
     if (receitaDados && receitaCarteira === chave && Date.now() - receitaEm < 120000) return pinta(receitaDados);
     try {
