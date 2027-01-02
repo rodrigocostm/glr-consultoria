@@ -84,11 +84,14 @@ async function refazerPromocoes(c) {
 async function gmvMaxLoja(c, ct) {
   const d = ms => { const x = brt(ms).toISOString().slice(0, 10).split('-'); return `${x[2]}-${x[1]}-${x[0]}`; };
   const per = { start_date: d(c.agora - A.GMS.dias * DIA), end_date: d(c.agora - DIA) };
-  const camp = dado(await c.h.t('shopee_ads_gms_performance', { shopId: ct.id, params: per }))?.response?.campaign_id;
-  if (!camp) return [];
+  // a Tiops recebe os campos soltos (como no sync-dados); params vai junto para o caso de ler de lá
+  const r0 = dado(await c.h.t('shopee_ads_gms_performance', { shopId: ct.id, ...per, params: per }));
+  const camp = r0?.response?.campaign_id;
+  if (!camp) { if (r0?.error || r0?.message) c.avisos.ads_shopee = `GMV Max: ${limpo(r0.message || r0.error)}`; return []; }
   const itens = [];
   for (let off = 0; off < 500; off += 100) {
-    const r = dado(await c.h.t('shopee_ads_gms_items', { shopId: ct.id, params: { ...per, campaign_id: camp, limit: 100, offset: off } }))?.response;
+    const q = { ...per, campaign_id: camp, limit: 100, offset: off };
+    const r = dado(await c.h.t('shopee_ads_gms_items', { shopId: ct.id, ...q, params: q }))?.response;
     for (const x of r?.result_list || []) itens.push({ item_id: String(x.item_id), gasto: Number(x.report?.expense) || 0, cliques: Number(x.report?.clicks) || 0, pedidos: Number(x.report?.broad_order) || 0 });
     if (!r?.has_next_page) break;
   }

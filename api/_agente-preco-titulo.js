@@ -321,8 +321,13 @@ async function aplicarMudanca(t, mkt, conta, id, m, conferir) {
     const r = mkt === 'shopee' ? await t('shopee_update_item', { shopId: conta, item_id: Number(id), item_name: m.para })
       : await t('update_item', { meliUserId: conta, item_id: id, title: m.para });
     const d = r?.data ?? r; if (r?.error || d?.error) return { ok: false, erro: String(r?.error || d?.error) };
-    const lido = await lerTitulo(t, mkt, conta, id).catch(() => null);
-    return lido?.titulo === m.para ? { ok: true } : { ok: false, erro: 'o canal não mostrou o título novo' };
+    // a Shopee demora alguns segundos para mostrar o título novo: lê de novo antes de dar erro
+    for (let n = 0; n < 4; n++) {
+      if (n) await new Promise(ok => setTimeout(ok, (aplicarMudanca.esperaMs ?? 4000) * n));
+      const lido = await lerTitulo(t, mkt, conta, id).catch(() => null);
+      if (lido?.titulo === m.para) return { ok: true };
+    }
+    return { ok: false, erro: 'o canal não mostrou o título novo' };
   }
   return { ok: false, erro: 'ação desconhecida' };
 }

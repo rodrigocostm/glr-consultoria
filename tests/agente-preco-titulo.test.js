@@ -123,3 +123,17 @@ test('título: recusa número ou medida que o anúncio não tinha', () => {
   assert.equal(A.validarTitulo('Carro Elétrico Infantil 12v 2 Lugares Menino Azul', antigo, 120), null);
   assert.ok(A.validarTitulo('Carro Elétrico Infantil Menino 6V Mini Esportivo Azul', antigo, 120));
 });
+
+test('título: confere de novo quando a Shopee demora a mostrar o título novo', async () => {
+  A.aplicarMudanca.esperaMs = 1;
+  let leituras = 0;
+  const t = async (acao) => {
+    if (acao === 'shopee_update_item') return { response: {} };
+    leituras++;
+    return { response: { item_list: [{ item_name: leituras < 3 ? 'Antigo' : 'Novo Título do Patinete', item_status: 'NORMAL' }] } };
+  };
+  const r = await A.aplicarMudanca(t, 'shopee', '1', '2', { acao: 'anuncio', para: 'Novo Título do Patinete' });
+  assert.deepEqual(r, { ok: true });
+  assert.equal(leituras, 3);
+  delete A.aplicarMudanca.esperaMs;
+});
