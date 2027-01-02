@@ -130,7 +130,7 @@ async function enviar(h, a, p) {
     if (!['paused', 'closed'].includes(lido?.status)) throw new Error('A publicação de catálogo ainda aparece ativa. Pause pelo painel do Mercado Livre.');
     return { resultado: { pausada: p.item_id } };
   }
-  if (p.k === 'foto_capa' || p.k === 'foto_capa_volta') {
+  if (p.k === 'foto_capa' || p.k === 'foto_capa_volta' || p.k === 'fotos_lista') {
     // Shopee: a capa é a primeira foto. Só troca se as fotos ainda forem as da proposta (ou, ao voltar, se a capa ainda for a do agente)
     const fotos = async () => { const r = dado(await t('shopee_get_items_batch', { shopId: conta, item_id_list: [Number(a.item_id)] })); return ((r?.response || r)?.item_list || [])[0]?.image?.image_id_list || []; };
     const atual = await fotos(), igual = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
@@ -140,6 +140,22 @@ async function enviar(h, a, p) {
       await t('shopee_update_item', { shopId: conta, item_id: Number(a.item_id), image: { image_id_list: p.ids } });
       if (!igual(await fotos(), p.ids)) throw new Error('A Shopee não mostrou as fotos de antes.');
       return { resultado: { voltou: p.ids.length } };
+    }
+    if (p.k === 'fotos_lista') {
+      // todas as fotos: sobe as recortadas, mantém as outras pelo id, na ordem proposta
+      if (!igual(atual, p.ids_antes || [])) throw new Error('As fotos do anúncio mudaram depois da proposta. Gere as fotos de novo.');
+      const lista = [];
+      for (const f of (p.itens || []).slice(0, 9)) {
+        if (f.id) { if (!atual.includes(f.id)) throw new Error('Foto mantida não está mais no anúncio.'); lista.push(f.id); continue; }
+        if (!/^https:\/\//.test(String(f.url || ''))) throw new Error('Foto nova sem endereço válido.');
+        const up = dado(await t('shopee_upload_image', { shopId: conta, image_url: f.url })), id = up?.response?.image_info?.image_id || up?.image_info?.image_id;
+        if (!id) throw new Error('A Shopee não aceitou uma das fotos novas.');
+        lista.push(id);
+      }
+      if (!lista.length) throw new Error('Nenhuma foto para enviar.');
+      await t('shopee_update_item', { shopId: conta, item_id: Number(a.item_id), image: { image_id_list: lista } });
+      if (!igual(await fotos(), lista)) throw new Error('A Shopee não mostrou as fotos novas.');
+      return { resultado: { fotos: lista.length, novas: (p.itens || []).filter(f => !f.id).length }, rollback: { k: 'foto_capa_volta', ids: p.ids_antes, novo: lista[0] } };
     }
     if (!/^https:\/\//.test(String(p.url || '')) || !igual(atual, p.ids_antes || [])) throw new Error('As fotos do anúncio mudaram depois da proposta. Gere a capa de novo.');
     const up = dado(await t('shopee_upload_image', { shopId: conta, image_url: p.url })), novo = up?.response?.image_info?.image_id || up?.image_info?.image_id;
@@ -309,7 +325,7 @@ async function desfazer(h, a, quem) {
   return { ok: true };
 }
 
-const TIPO = { trocar_capa: 'Capa trocada', subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desconto_proprio: 'Desconto aplicado', desconto_entrada: 'Desconto de entrada aplicado', campanha_oficial: 'Entrou em campanha', pausar_ads: 'ADS pausado', reativar_ads: 'ADS reativado', voltar_verba: 'Verba devolvida', baixar_orcamento: 'Verba reduzida', subir_orcamento: 'Verba aumentada',
+const TIPO = { trocar_fotos: 'Fotos trocadas', trocar_capa: 'Capa trocada', subir_preco: 'Preço subiu', baixar_preco: 'Preço baixou', desconto_proprio: 'Desconto aplicado', desconto_entrada: 'Desconto de entrada aplicado', campanha_oficial: 'Entrou em campanha', pausar_ads: 'ADS pausado', reativar_ads: 'ADS reativado', voltar_verba: 'Verba devolvida', baixar_orcamento: 'Verba reduzida', subir_orcamento: 'Verba aumentada',
   subir_roas: 'Meta de ROAS subiu', baixar_roas: 'Meta de ROAS baixou', pausar_anuncio: 'Anúncio pausado no ADS', pausar_campanha: 'Campanha pausada', titulo: 'Título melhorado', descricao: 'Descrição melhorada', ficha: 'Ficha completada', responder: 'Pergunta respondida', criar_anuncio: 'Enviado para a Fábrica', baixar_preco_buybox: 'Preço para ganhar a Buy Box', entrar_catalogo: 'Entrou no catálogo', tirar_do_gmv_max: 'Saiu do GMV Max' };
 // entra no histórico comum (Dossiê, relatório semanal); acao_id evita que volte como espelho
 const registrar = (h, a, resultado, explicacao, pre = '') => h.sbInsert('glr_agente_log', { conta_id: a.conta_id, cliente_nome: a.cliente_nome, tipo: 'decisao', titulo: `${pre}${TIPO[a.tipo] || a.tipo} — ${a.rotulo || ''}`.slice(0, 200), explicacao, resultado, origem: 'executor',

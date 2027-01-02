@@ -65,7 +65,13 @@ window.GLRAgentes = (function () {
   }
   // capa atual e capa nova lado a lado (agente de Fotos de capa)
   const fotoOk = u => /^https:\/\/[^\s"'<>]+$/.test(String(u || ''));
-  const fotosHTML = a => !fotoOk(a.antes?.foto) || !fotoOk(a.depois?.foto) ? '' : `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0">${[[a.antes, 'Capa atual', 'nota'], [a.depois, 'Capa nova', 'fidelidade']].map(([x, t, n]) => `<figure style="margin:0;text-align:center"><a href="${esc(x.foto)}" target="_blank" rel="noopener"><img src="${esc(x.foto)}" alt="${t}" loading="lazy" style="width:160px;height:160px;object-fit:contain;background:#fff;border:1px solid #ddd;border-radius:6px"></a><figcaption><small>${t}${x.nota != null ? ` · ${n} ${esc(x.nota)}/10` : ''}</small></figcaption></figure>`).join('')}</div>`;
+  const fotosHTML = a => {
+    const lado = (x, t, n) => `<figure style="margin:0;text-align:center"><a href="${esc(x.foto)}" target="_blank" rel="noopener"><img src="${esc(x.foto)}" alt="${t}" loading="lazy" style="width:160px;height:160px;object-fit:contain;background:#fff;border:1px solid #ddd;border-radius:6px"></a><figcaption><small>${t}${x.nota != null ? ` · ${n} ${esc(x.nota)}/10` : ''}</small></figcaption></figure>`;
+    const fila = (ls, t) => `<div><small>${t}</small><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px">${ls.filter(fotoOk).map(u => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" loading="lazy" style="width:72px;height:72px;object-fit:contain;background:#fff;border:1px solid #ddd;border-radius:4px"></a>`).join('')}</div></div>`;
+    if (!fotoOk(a.antes?.foto) || !fotoOk(a.depois?.foto)) return '';
+    const todas = Array.isArray(a.depois.fotos) && a.depois.fotos.length > 1;
+    return `<div style="display:flex;gap:10px;flex-wrap:wrap;margin:6px 0">${lado(a.antes, 'Capa atual', 'nota')}${lado(a.depois, 'Capa nova', 'fidelidade')}</div>${todas ? `<div style="display:grid;gap:6px;margin:4px 0">${fila(a.antes.fotos || [], 'Fotos de hoje')}${fila(a.depois.fotos, 'Fotos propostas')}</div>` : ''}`;
+  };
   function acaoHTML(a) {
     const [rot, cor] = a.resultado?.confirmacao_pendente ? ['Aguardando confirmação', 'ct-c-meta'] : EST[a.status] || ['Registro', 'ct-c-tar'], nome = st.info.agentes.find(x => x.id === a.agente)?.nome || a.agente, off = st.ocupado ? 'disabled' : '', bt = (t, f, c = '') => `<button class="ct-bt ${c}" ${off} onclick="GLRAgentes.${f}">${t}</button>`;
     const texto = a.antes?.texto || a.depois?.texto || a.antes?.pergunta, med = a.resultado?.medicao;
