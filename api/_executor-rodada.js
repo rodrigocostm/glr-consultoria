@@ -23,7 +23,7 @@ const PN = require('./_produto-novo');
 
 const DIA = 864e5, HORA = 36e5, enc = encodeURIComponent;
 // de = primeira hora do dia (Brasília); cada = horas entre leituras (24 = uma vez por dia)
-const AGENDA = { ads_shopee: { de: 0, cada: 1 }, ads_ml: { de: 7, cada: 24 }, preco: { de: 8, cada: 24 }, promocao: { de: 8, cada: 24 }, estoque: { de: 6, cada: 3 }, anuncio: { de: 9, cada: 24 }, prevenda: { de: 8, cada: 1 }, expansao: { de: 9, cada: 24 }, financeiro: { de: 9, cada: 24 }, catalogo: { de: 10, cada: 24 }, cancelamento: { de: 9, cada: 24 }, fotos: { de: 2, cada: 24 } };
+const AGENDA = { ads_shopee: { de: 0, cada: 1 }, ads_ml: { de: 7, cada: 24 }, preco: { de: 8, cada: 24 }, promocao: { de: 8, cada: 24 }, estoque: { de: 6, cada: 3 }, anuncio: { de: 9, cada: 24 }, prevenda: { de: 8, cada: 1 }, expansao: { de: 9, cada: 24 }, financeiro: { de: 9, cada: 24 }, catalogo: { de: 10, cada: 24 }, cancelamento: { de: 9, cada: 24 }, fotos: { de: 2, cada: 6 } };
 const ESPERA = { preco: 3, promocao: 7, anuncio: 21, catalogo: 7, fotos: 30 }; // dias sem repetir o mesmo tipo de ação no mesmo anúncio
 const PERGUNTAS = 6, TENTATIVAS = 3;
 const brt = ms => new Date(ms - 3 * HORA), diaDe = ms => brt(ms).toISOString().slice(0, 10), limpo = e => String(e?.message || e).slice(0, 300);
