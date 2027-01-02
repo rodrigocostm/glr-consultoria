@@ -2,8 +2,8 @@
 // GLR Consultoria — Painel Executivo (Dono)
 // ------------------------------------------------------------
 // Receita recorrente (comissão dos últimos 30 dias fechados, a mesma conta da tela
-// Rentabilidade; quando o mês já tem lançamentos no Financeiro dos sócios, só dos clientes com a
-// comissão do mês lançada), margem de cada cliente (retrato da Central), capacidade do time até 300
+// Rentabilidade) — com /api/adviser no ar, o card e a coluna usam a Receita GLR do Adviser
+// (projeção do mês, só clientes com a comissão do mês lançada no Financeiro dos sócios), margem de cada cliente (retrato da Central), capacidade do time até 300
 // clientes, execução autônoma e a ativação em lote no executor. O lote usa um modelo de
 // regras editável e sempre entra em simulação: quem confere isso é o servidor
 // (api/executor.js), não a tela.
@@ -54,24 +54,25 @@ const GLRExecutivo = (function () {
     if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j;
   }
   const ler = async q => { const r = await q; if (r.error) throw new Error(r.error.message); return r.data; };
-  // clientes com a comissão do mês lançada no Financeiro dos sócios (a mesma regra da Receita GLR do
-  // Adviser, /api/adviser). Sem lançamento no mês ou sem resposta: null, e a receita soma todos os ativos.
-  async function lancados() {
+  // Receita GLR do mês, a mesma do Adviser e do Dashboard (/api/adviser): projeção do mês pelos
+  // dias encerrados, só com os clientes com a comissão do mês lançada no Financeiro dos sócios.
+  // Sem resposta: null, e o card volta para a comissão dos últimos 30 dias de todos os ativos.
+  async function receitaAdviser() {
     try {
       const mes = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
       const r = await window.glrApiFetch(`/api/adviser?mes=${mes}`); if (!r.ok) return null;
-      const l = (await r.json())?.receita?.lancadas;
-      return l && !l.semLancamento && Array.isArray(l.ids) ? new Set(l.ids.map(String)) : null;
+      const rc = (await r.json())?.receita;
+      return rc && rc.projetada != null ? rc : null;
     } catch (e) { return null; }
   }
   async function carregar() {
-    const [base, cent, info, pols, ags, comLanc] = await Promise.all([BaseDados.carregar(), ler(_sb.from('glr_sync_estado').select('cursor').eq('marketplace', 'sistema').eq('conta_id', 'central').eq('recurso', 'carteira').maybeSingle()),
-      api({ acao: 'painel' }), ler(_sb.from('glr_cliente_politica').select('cliente_id,ativo,dry_run,kill_switch,margem_ideal_pct')), ler(_sb.rpc('glr_torre_agentes', { p_dias: 30 })), lancados()]);
+    const [base, cent, info, pols, ags, adv] = await Promise.all([BaseDados.carregar(), ler(_sb.from('glr_sync_estado').select('cursor').eq('marketplace', 'sistema').eq('conta_id', 'central').eq('recurso', 'carteira').maybeSingle()),
+      api({ acao: 'painel' }), ler(_sb.from('glr_cliente_politica').select('cliente_id,ativo,dry_run,kill_switch,margem_ideal_pct')), ler(_sb.rpc('glr_torre_agentes', { p_dias: 30 })), receitaAdviser()]);
     let vinculos = {}; try { vinculos = JSON.parse(localStorage.getItem('glr_mc_vinculos') || '{}'); } catch (e) {}
     const clientes = (GLR.clientes || []).filter(c => !GLR.clienteInativo(c)), retrato = new Map((cent?.cursor?.clientes || []).map(c => [String(c.id), c]));
     st.d = { em: cent?.cursor?.em, info, pols: new Map((pols || []).map(p => [p.cliente_id, p])), cap: capacidade(clientes, GLR.gestores || []), auto: window.GLRTorre.autonomia(ags || []),
-      lanc: comLanc ? comLanc.size : null,
-      rec: receita({ clientes: comLanc ? clientes.filter(c => comLanc.has(String(c.id))) : clientes, vinculos, base, comissao: BaseDados.comissaoCliente, janelas: janelas(), temComissao: GLR.comissao.temComissao, minimo: c => GLR.comissao.estimar(c, 0, 0) }),
+      adv,
+      rec: adv ? { total: adv.projetada, porCliente: new Map((adv.detalhes || []).map(x => [String(x.clienteId), x.receitaProjetada])) } : receita({ clientes, vinculos, base, comissao: BaseDados.comissaoCliente, janelas: janelas(), temComissao: GLR.comissao.temComissao, minimo: c => GLR.comissao.estimar(c, 0, 0) }),
       linhas: clientes.map(c => ({ id: String(c.id), nome: c.nome, gestor: (GLR.gestores || []).find(g => String(g.id) === String(c.gestorId))?.nome || 'Sem gestor', fat: retrato.get(String(c.id))?.fat ?? null, m: margem(retrato.get(String(c.id))) })) };
   }
 
@@ -106,7 +107,8 @@ const GLRExecutivo = (function () {
   function html(d) {
     const ativos = [...d.pols.values()].filter(p => p.ativo), r = d.rec;
     return `<div class="ct tc"><div class="ct-kpis ch-kpis">
-        ${kpi('Receita mensal da GLR', brl(r.total), `${r.varPct == null ? 'sem comparação com o período anterior' : `${r.varPct >= 0 ? '+' : ''}${p1(r.varPct)} contra os 30 dias anteriores`}${r.semBase ? `. ${pl(r.semBase, 'cliente entra', 'clientes entram')} só com a parte fixa` : ''}${d.lanc != null ? `. Só ${pl(d.lanc, 'cliente', 'clientes')} com a comissão do mês lançada no Financeiro` : ''}`)}
+        ${d.adv ? kpi('Receita mensal da GLR', brl(r.total), `projeção do mês, a mesma do Adviser: ${brl(d.adv.base)} até o dia ${d.adv.dias || 0}${d.adv.lancadas && !d.adv.lancadas.semLancamento ? `, ${pl(d.adv.lancadas.clientes, 'cliente', 'clientes')} com a comissão do mês lançada` : ''}${d.adv.instavel ? '. Começo do mês: ainda oscila bastante' : ''}`)
+          : kpi('Receita mensal da GLR', brl(r.total), `${r.varPct == null ? 'sem comparação com o período anterior' : `${r.varPct >= 0 ? '+' : ''}${p1(r.varPct)} contra os 30 dias anteriores`}${r.semBase ? `. ${pl(r.semBase, 'cliente entra', 'clientes entram')} só com a parte fixa` : ''}`)}
         ${kpi('Clientes ativos', `${d.cap.total} de ${META_CLIENTES}`, `faltam ${d.cap.faltam}${r.semContrato ? `. ${r.semContrato} sem comissão cadastrada` : ''}`)}
         ${kpi('Execução autônoma', d.auto.pct == null ? '—' : `${Math.round(d.auto.pct)}%`, `${d.auto.sozinho.toLocaleString('pt-BR')} ajustes sem ninguém apertar botão em 30 dias`)}
         ${kpi('Clientes no executor', ativos.length, `${ativos.filter(p => p.dry_run).length} em simulação e ${ativos.filter(p => !p.dry_run).length} no automático`)}</div>
