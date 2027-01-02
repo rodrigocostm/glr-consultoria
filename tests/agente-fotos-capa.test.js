@@ -30,14 +30,15 @@ test('plano: capa limpa primeiro, demais na ordem; sem foto de produto não há 
   assert.equal(F.plano(['limpa', 'manter'], 0, 2), null); // nada muda
 });
 
-test('troca de fotos fica só em simulação, inclusive no cliente que está no automático', () => {
+test('troca de fotos vai direto no cliente no automático e fica em simulação no cliente em simulação', () => {
   const it = item('9', ['a', 'b', 'c']);
   const a = F.acaoDe({ conta: '254', dia: '2026-12-31', item: it, av: { nota: 3, problemas: ['fundo poluído'] }, fotos: [{ url: 'https://x.supabase.co/n.jpg' }, { id: 'a', url: it.urls[0] }, { id: 'c', url: it.urls[2] }], recortadas: 1, mantidas: 2, nota: 9 });
   const auto = { ativo: true, dry_run: false, margem_ideal_pct: 7, agentes: ['fotos'] };
-  assert.equal(P.classificar(auto, a).status, 'dry_run');
-  assert.match(P.classificar(auto, a).trava, /pessoa/);
+  assert.equal(a.direto, true); assert.equal(a.escalar, undefined);
+  assert.equal(P.classificar(auto, a).status, 'pendente');
+  assert.equal(P.classificar({ ...auto, dry_run: true }, a).status, 'dry_run');
   assert.equal(P.classificar({ ...auto, agentes: ['preco'] }, a), null);
-  assert.equal(P.classificar(auto, { ...a, so_simular: false }).status, 'escalada');
+  assert.deepEqual(a.rollback, { k: 'foto_capa_volta', ids: ['a', 'b', 'c'] });
   assert.deepEqual(a.payload, { k: 'fotos_lista', itens: [{ url: 'https://x.supabase.co/n.jpg' }, { id: 'a' }, { id: 'c' }], ids_antes: ['a', 'b', 'c'] });
   assert.equal(a.depois.fotos.length, 3);
 });
@@ -66,7 +67,7 @@ test('rodada: trata todas as fotos; recorte reprovado volta à original; capa bo
   const out = await F.propor(c, { mkt: 'shopee', id: '254' });
   assert.equal(out.length, 1);
   const a = out[0];
-  assert.equal(a.item_id, '101'); assert.equal(a.tipo, 'trocar_fotos'); assert.equal(a.so_simular, true);
+  assert.equal(a.item_id, '101'); assert.equal(a.tipo, 'trocar_fotos'); assert.equal(a.so_simular, false); assert.equal(a.direto, true);
   // capa = recorte da foto 2; a colagem fica; o recorte reprovado da foto 3 volta a ser a original
   assert.deepEqual(a.payload.itens, [{ url: 'https://x.supabase.co/254/1011.jpg' }, { id: 'a1' }, { id: 'a3' }]);
   assert.match(a.motivo, /Recortei 1 foto/);
