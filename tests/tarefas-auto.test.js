@@ -44,3 +44,21 @@ test('não repete a mesma tarefa por 7 dias e corta em 15 por dia', () => {
   assert.equal(n[0].status, 'pendente');
   assert.equal(n[0].prazo, '2026-12-17');
 });
+
+test('dono da tarefa vem do gestorId do cadastro (o formulário não grava c.gestor)', () => {
+  const gestores = [{ id: 1, nome: 'Mateus Tancini' }, { id: 7, nome: 'Gabriel' }];
+  const s = sugerir(base(diasCom(3000, 10000), { gestores, clientes: [{ id: 29, nome: 'B3L', gestorId: 1 }] }));
+  assert.equal(s[0].responsavel, 'Mateus Tancini');
+  assert.equal(s[0].aviso, '');
+});
+test('cliente sem gestor ou só no financeiro sai sem dono e com o aviso na nota', () => {
+  const gestores = [{ id: 7, nome: 'Gabriel' }];
+  const gab = sugerir(base(diasCom(3000, 10000), { gestores, clientes: [{ id: 29, nome: 'B3L', gestorId: 7, gestor: 'Gabriel' }] }));
+  assert.equal(gab[0].responsavel, '');
+  const nova = novasTarefas(gab, [], Date.UTC(2026, 11, 16, 11))[0];
+  assert.equal(nova.responsavel, '');
+  assert.match(nova.notas, /cuida só do financeiro/);
+  const sem = sugerir(base(diasCom(3000, 10000), { gestores, clientes: [{ id: 29, nome: 'B3L' }] }));
+  assert.equal(sem[0].responsavel, '');
+  assert.match(novasTarefas(sem, [], Date.UTC(2026, 11, 16, 11))[0].notas, /sem gestor no cadastro/);
+});
