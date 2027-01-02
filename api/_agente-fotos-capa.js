@@ -20,6 +20,7 @@ const SUPA = 'https://rrodqlejqyaoomutriiw.supabase.co', BUCKET = 'fabrica';
 const GEMINI = 'gemini-3.1-flash-image', AVALIADOR = 'claude-haiku-5-5', CONFERENTE = 'claude-sonnet-5-5';
 const FOTO = { liberado: false, notaRuim: 6, notaFiel: 8, porLoja: 3, avaliarPorRodada: 40, reavaliarDias: 30, refs: 4 };
 const DIA = 864e5, enc = encodeURIComponent, dado = r => r?.data ?? r;
+const SEM_CREDITO = /credit|billing|quota|RESOURCE_EXHAUSTED/i;
 const TRAVA = 'Troca de foto sempre passa por uma pessoa, que vê a capa atual e a nova antes.';
 
 // ── Puras ──
@@ -144,6 +145,8 @@ async function propor(c, ct) {
     }));
   }
   const recentes = new Set(c.passadas.filter(a => a.agente === 'fotos' && a.conta_id === String(ct.id) && c.agora - Date.parse(a.criado_em) < 30 * DIA && a.status !== 'erro').map(a => String(a.item_id)));
+  // capa que o conferente reprovou há menos de 7 dias não volta a ser gerada (cada tentativa custa)
+  for (const [id, av] of Object.entries(cache)) if (av?.conferente && !av.conferente.aprovada && c.agora - Date.parse(av.conferente.em || 0) < 7 * DIA) recentes.add(String(id));
   const out = [];
   for (const item of candidatos(itens, cache, recentes)) {
     if (c.acabou() || c.prazoMs() < 100000) break;
@@ -159,7 +162,10 @@ async function propor(c, ct) {
       cache[item.id] = { ...cache[item.id], conferente: { aprovada: aprovada(cf), nota: cf.nota, diferencas: cf.diferencas, em: new Date(c.agora).toISOString() } };
       if (!aprovada(cf)) { avisos.push(`Capa nova de "${String(item.n).slice(0, 40)}" reprovada pelo conferente: ${feedback}.`); continue; }
       out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], nova: await ia.guardar(nova, ct.id, item.id), cf, refs: refs.length }));
-    } catch (e) { avisos.push(String(e.message || e).slice(0, 160)); }
+    } catch (e) {
+      avisos.push(String(e.message || e).slice(0, 160));
+      if (SEM_CREDITO.test(String(e.message || e))) break; // sem crédito de geração: as outras também falhariam
+    }
   }
   const iso = new Date(c.agora).toISOString(), notas = Object.values(cache).filter(x => Number.isFinite(x.nota));
   await c.h.sbUpsert('glr_sync_estado', [{ marketplace: 'shopee', conta_id: String(ct.id), recurso: 'fotos_capa', ultima_tentativa: iso, ultimo_sucesso: iso, ultimo_erro: avisos[0] || null, registros: notas.length,

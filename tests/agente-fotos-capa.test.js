@@ -86,3 +86,19 @@ test('troca na Shopee: confere as fotos de antes, sobe a capa nova na frente e c
   fotos = ['c'];
   await assert.rejects(X.enviar({ t }, a, { k: 'foto_capa', url: 'https://x.supabase.co/n.jpg', ids_antes: ['a', 'b'] }), /mudaram/);
 });
+
+test('sem crédito de geração para na primeira capa; reprovada há pouco não é gerada de novo', async () => {
+  const itens = [item('201', ['a']), item('202', ['b']), item('203', ['c'])];
+  let geradas = 0;
+  const ia = {
+    baixar: async u => ({ mimeType: 'image/jpeg', data: 'x' }),
+    avaliar: async () => ({ nota: 2, problemas: [] }),
+    gerar: async () => { geradas++; throw new Error('Your prepayment credits are depleted.'); },
+    conferir: async () => ({ mesmo_produto: true, nota: 9, diferencas: [] }), guardar: async () => 'https://x/y.jpg',
+  };
+  const { c } = ctx(ia, itens);
+  c.h.sbSelect = async () => [{ cursor: { itens: { 201: { nota: 2, assin: 'a', em: new Date(AGORA).toISOString(), conferente: { aprovada: false, em: new Date(AGORA - 864e5).toISOString() } } } } }];
+  assert.equal((await F.propor(c, { mkt: 'shopee', id: '254' })).length, 0);
+  assert.equal(geradas, 1);
+  assert.match(c.avisos.fotos, /credits/);
+});
