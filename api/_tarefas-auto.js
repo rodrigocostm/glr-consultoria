@@ -14,6 +14,10 @@
 //     cliente, com pelo menos R$ 150 de ADS. Diz se o agente está ligado.
 // Não repete: a mesma tarefa (cliente + tipo + marketplace) só volta 7 dias
 // depois da anterior. Nada vai ao marketplace: é só a tarefa na lista.
+// Dono da tarefa: o gestor do cliente pelo gestorId do cadastro (é o que o
+// formulário de editar cliente grava; o campo texto c.gestor só existe em
+// clientes antigos). Cliente sem gestor, ou no nome de quem cuida só do
+// financeiro (Gabriel, sócio), sai sem responsável e com o aviso na nota.
 // ============================================================
 const MKT = m => { m = String(m || '').toLowerCase(); return m === 'shopee' ? 'shopee' : ['meli', 'ml', 'mercadolivre'].includes(m) ? 'ml' : m === 'amazon' ? 'amazon' : ['tiktok', 'tiktok_shop', 'tiktokshop'].includes(m) ? 'tiktok' : m === 'magalu' ? 'magalu' : m === 'shein' ? 'shein' : null; };
 const NOME_MKT = { shopee: 'Shopee', ml: 'Mercado Livre', amazon: 'Amazon', tiktok: 'TikTok Shop', magalu: 'Magalu', shein: 'Shein' };
@@ -23,6 +27,16 @@ const isoBRT = (diasAtras = 0, agora = Date.now()) => { const d = new Date(agora
 const isoMais = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 const MAX_POR_DIA = 15; // as de maior impacto em R$ primeiro; o resto volta no dia seguinte
+// quem aparece como gestor no cadastro mas não toca a operação (primeiro nome, minúsculo)
+const SO_FINANCEIRO = ['gabriel'];
+const primeiroNome = n => String(n || '').trim().split(/\s+/)[0].toLowerCase();
+function gestorDoCliente(c, gestores) {
+  const g = (gestores || []).find(x => x && c.gestorId != null && c.gestorId !== '' && String(x.id) === String(c.gestorId));
+  const nome = String(g?.nome || c.gestor || '').trim();
+  if (!nome) return { nome: '', aviso: 'Cliente sem gestor no cadastro: escolha quem cuida e defina o gestor do cliente.' };
+  if (SO_FINANCEIRO.includes(primeiroNome(nome))) return { nome: '', aviso: `No cadastro o cliente está com ${nome}, que cuida só do financeiro: escolha quem cuida da operação.` };
+  return { nome, aviso: '' };
+}
 const QUEDA_MIN = 0.30, BASE_MIN = 1500, ADS_MIN = 150, FOLGA_TACOS = 1.2, REPETE_DIAS = 7;
 
 function somar(dias, de, ate) {
@@ -37,7 +51,7 @@ const contasDoCliente = (vinc, cid) => (vinc[String(cid)] || []).map(ct => ({
 })).filter(x => x.mkt);
 
 // Puro: dados já lidos → tarefas sugeridas (sem olhar a lista atual).
-function sugerir({ clientes, vinc, bases, alertas, conex, saldo, metasTacos, agentes, inativas, ontem }) {
+function sugerir({ clientes, gestores, vinc, bases, alertas, conex, saldo, metasTacos, agentes, inativas, ontem }) {
   const fim = ontem, ini = isoMais(fim, -6), antFim = isoMais(ini, -1), antIni = isoMais(antFim, -6);
   const saida = [];
   for (const c of clientes || []) {
@@ -50,7 +64,8 @@ function sugerir({ clientes, vinc, bases, alertas, conex, saldo, metasTacos, age
       const m = porMkt[ct.mkt] = porMkt[ct.mkt] || { fat: 0, ads: 0, fat0: 0, ads0: 0, contas: [] };
       m.fat += a.fat; m.ads += a.ads; m.fat0 += b.fat; m.ads0 += b.ads; m.contas.push(ct);
     }
-    const base = { clienteId: c.id, cliente: c.nome || '', responsavel: c.gestor || '' }; // 'responsavel' do cliente é o contato na loja, não o gestor
+    const dono = gestorDoCliente(c, gestores); // 'responsavel' do cliente é o contato na loja, não o gestor
+    const base = { clienteId: c.id, cliente: c.nome || '', responsavel: dono.nome, aviso: dono.aviso };
     for (const [mkt, m] of Object.entries(porMkt)) {
       const ids = new Set(m.contas.flatMap(x => [x.id, x.ext]));
       // ── queda de vendas ──
@@ -88,14 +103,14 @@ function novasTarefas(sugeridas, atuais, agora = Date.now(), hoje = isoBRT(0, ag
   const recente = chave => (atuais || []).some(t => t?.auto === chave && (t.status !== 'concluida' || agora - criadaEm(t) < REPETE_DIAS * 864e5));
   return sugeridas.filter(s => !recente(s.chave)).slice(0, MAX_POR_DIA).map((s, i) => ({
     id: agora * 100 + 10 + i, titulo: s.titulo, cliente: s.cliente, clienteId: s.clienteId, responsavel: s.responsavel,
-    status: 'pendente', prioridade: s.prioridade, prazo: isoMais(hoje, 1), categoria: s.categoria, notas: s.notas, auto: s.chave,
+    status: 'pendente', prioridade: s.prioridade, prazo: isoMais(hoje, 1), categoria: s.categoria, notas: s.aviso ? `${s.notas} ${s.aviso}` : s.notas, auto: s.chave,
   }));
 }
 
 async function gerar({ sbSelect, gravarLinhas, lerStorage }, simular = false) {
   const ler = (marketplace, conta, recurso) => sbSelect('glr_sync_estado', `marketplace=eq.${marketplace}&conta_id=eq.${encodeURIComponent(conta)}&recurso=eq.${recurso}&select=cursor`).then(r => r[0]?.cursor || null).catch(() => null);
-  const [clientes, vinc, metasTacos, inativas, resumos, sinais, conex, saldo, agentes] = await Promise.all([
-    lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_mc_vinculos').then(x => x || {}), lerStorage('glr_metas_tacos').then(x => x || {}),
+  const [clientes, gestores, vinc, metasTacos, inativas, resumos, sinais, conex, saldo, agentes] = await Promise.all([
+    lerStorage('glr_clientes').then(x => x || []), lerStorage('glr_gestores').then(x => x || []).catch(() => []), lerStorage('glr_mc_vinculos').then(x => x || {}), lerStorage('glr_metas_tacos').then(x => x || {}),
     lerStorage('glr_contas_inativas').then(x => x || {}).catch(() => ({})),
     sbSelect('glr_sync_estado', 'recurso=eq.resumo&select=marketplace,conta_id,dias:cursor->dias').catch(() => []),
     sbSelect('glr_sync_estado', 'recurso=eq.sinais&select=marketplace,conta_id,alertas:cursor->alertas').catch(() => []),
@@ -104,13 +119,13 @@ async function gerar({ sbSelect, gravarLinhas, lerStorage }, simular = false) {
   ]);
   const bases = new Map(resumos.map(r => [`${r.marketplace}:${r.conta_id}`, r.dias || {}]));
   const alertas = sinais.flatMap(r => (Array.isArray(r.alertas) ? r.alertas : []).map(a => ({ ...a, mkt: r.marketplace, conta: r.conta_id })));
-  const sugeridas = sugerir({ clientes, vinc, bases, alertas, conex, saldo, metasTacos, agentes, inativas, ontem: isoBRT(1) });
+  const sugeridas = sugerir({ clientes, gestores, vinc, bases, alertas, conex, saldo, metasTacos, agentes, inativas, ontem: isoBRT(1) });
   const atuais = (await lerStorage('glr_tarefas')) || [];
   const novas = novasTarefas(sugeridas, atuais);
-  if (simular || !novas.length) return { sugeridas: sugeridas.length, novas: novas.length, simulacao: !!simular, titulos: novas.map(t => t.titulo) };
+  if (simular || !novas.length) return { sugeridas: sugeridas.length, novas: novas.length, simulacao: !!simular, titulos: novas.map(t => t.titulo), responsaveis: novas.map(t => t.responsavel || '(sem)') };
   // acrescenta só as novas (o banco junta): não mexe no que um gestor acabou de lançar
   await gravarLinhas('glr_tarefas', novas.map(t => ({ id: String(t.id), dados: t, novo: true })));
   return { sugeridas: sugeridas.length, novas: novas.length, titulos: novas.map(t => t.titulo) };
 }
 
-module.exports = { sugerir, novasTarefas, gerar };
+module.exports = { sugerir, novasTarefas, gerar, gestorDoCliente };
