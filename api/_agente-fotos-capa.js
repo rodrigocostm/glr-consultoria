@@ -50,15 +50,24 @@ function acaoDe({ conta, dia, item, av, nova, cf, refs }) {
     payload: { k: 'foto_capa', url: nova, ids_antes: item.ids }, rollback: { k: 'foto_capa_volta', ids: item.ids } };
 }
 
+// só o que muda o produto reprova; o resto fica anotado como detalhe
+function lerConferente(r) {
+  const lista = x => (Array.isArray(x) ? x : []).map(String).filter(Boolean).slice(0, 5);
+  return { mesmo_produto: r.mesmo_produto === true, nota: Number(r.nota) || 0, diferencas: lista(r.diferencas_graves ?? r.diferencas), detalhes: lista(r.detalhes), texto_ou_marca_nova: !!r.texto_ou_marca_nova };
+}
+
 // ── IA ──
 const SIS_AVALIA = `Você avalia a FOTO DE CAPA (primeira imagem) de um anúncio da Shopee Brasil. As outras imagens são as demais fotos do mesmo anúncio, só para você entender o produto.
 Uma boa capa de marketplace: mostra o produto inteiro, nítido e centralizado, ocupando boa parte do quadro; luz boa; fundo limpo (branco ou ambiente simples); sem colagem confusa, sem print de tela, sem marca d'água, sem texto grande cobrindo o produto, sem foto escura, torta, cortada ou pixelada.
 Dê nota de 0 a 10 só para a capa. Seja exigente: 8 a 10 é capa de loja grande; 6 a 7 aceitável; abaixo de 6 perde clique.
 Responda só JSON: {"nota":0,"problemas":["até 3 problemas curtos em português"]}`;
 const SIS_CONFERE = `Você é o conferente de fotos de uma loja da Shopee. As primeiras imagens são as FOTOS REAIS do produto. A última imagem é uma CAPA NOVA feita por IA a partir delas.
-Sua única tarefa é dizer se a capa nova mostra EXATAMENTE o mesmo produto. Compare formato, cor e tom, peças e acessórios, quantidade de itens, proporção e tamanho relativo, detalhes de acabamento, estampas e o texto ou marca impressos no próprio produto.
-Fundo, luz, sombra e ângulo podem mudar: isso não é diferença. Peça a mais, peça a menos, cor diferente, formato diferente, proporção diferente, texto ou logotipo que não existe nas fotos reais é diferença.
-Responda só JSON: {"mesmo_produto":true,"nota":0,"diferencas":["cada diferença no produto, curta, em português; vazio se não houver"],"texto_ou_marca_nova":false}
+Sua única tarefa é dizer se a capa nova mostra EXATAMENTE o mesmo produto que o comprador vai receber. Compare formato, cor e tom, peças e acessórios, quantidade de itens, proporção e tamanho relativo, acabamento, estampas e o texto ou marca impressos no próprio produto.
+Separe o que você achar em dois grupos:
+- diferencas_graves: o comprador receberia algo diferente do que a capa mostra. Exemplos: formato diferente, cor ou tom diferente, peça ou acessório a mais ou a menos, quantidade diferente, proporção visivelmente diferente, estampa diferente, texto ou logotipo que não existe ou mudou, luz acesa ou efeito que as fotos reais não mostram.
+- detalhes: o que não muda o produto. Exemplos: parte escondida pelo ângulo, fundo, luz, sombra, reflexo, nitidez, texto miúdo que ficou menos legível mas é o mesmo do original, variação que você mesmo acha imperceptível.
+Na dúvida se algo é grave, é grave.
+Responda só JSON: {"mesmo_produto":true,"nota":0,"diferencas_graves":["curta, em português; vazio se não houver"],"detalhes":["curto; vazio se não houver"],"texto_ou_marca_nova":false}
 nota = fidelidade ao produto real, de 0 a 10.`;
 const PROMPT_CAPA = (nome, feedback) => [
   'Crie a FOTO DE CAPA de um anúncio de marketplace (Shopee Brasil) para o MESMO produto das imagens enviadas, que são fotos reais dele.',
@@ -84,7 +93,7 @@ async function avaliar(h, item, imgs, extra) {
 async function conferir(h, item, refs, nova, extra) {
   const r = await claude(h, CONFERENTE, SIS_CONFERE, [...refs.map((x, i) => ({ ...x, rotulo: `Foto real ${i + 1}` })), { ...nova, rotulo: 'CAPA NOVA (feita por IA)' }], `Produto: ${String(item.n).slice(0, 120)}`, extra);
   if (!r) throw new Error('Conferente sem resposta válida.');
-  return { mesmo_produto: r.mesmo_produto === true, nota: Number(r.nota) || 0, diferencas: (r.diferencas || []).map(String).filter(Boolean).slice(0, 5), texto_ou_marca_nova: !!r.texto_ou_marca_nova };
+  return lerConferente(r);
 }
 async function gerar(h, item, refs, feedback) {
   if (!h.geminiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
@@ -159,7 +168,7 @@ async function propor(c, ct) {
         cf = await ia.conferir(c.h, item, refs, nova, extra);
         feedback = cf.diferencas.join('; ') || (cf.texto_ou_marca_nova ? 'apareceu texto ou marca que não existe no produto' : 'o produto não ficou igual ao das fotos reais');
       }
-      cache[item.id] = { ...cache[item.id], conferente: { aprovada: aprovada(cf), nota: cf.nota, diferencas: cf.diferencas, em: new Date(c.agora).toISOString() } };
+      cache[item.id] = { ...cache[item.id], conferente: { aprovada: aprovada(cf), nota: cf.nota, diferencas: cf.diferencas, detalhes: cf.detalhes || [], em: new Date(c.agora).toISOString() } };
       if (!aprovada(cf)) { avisos.push(`Capa nova de "${String(item.n).slice(0, 40)}" reprovada pelo conferente: ${feedback}.`); continue; }
       out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], nova: await ia.guardar(nova, ct.id, item.id), cf, refs: refs.length }));
     } catch (e) {
@@ -174,4 +183,4 @@ async function propor(c, ct) {
   return out;
 }
 
-module.exports = { FOTO, TRAVA, propor, candidatos, aprovada, precisaAvaliar, acaoDe, assinatura, json, PROMPT_CAPA, anunciosAtivos };
+module.exports = { lerConferente, FOTO, TRAVA, propor, candidatos, aprovada, precisaAvaliar, acaoDe, assinatura, json, PROMPT_CAPA, anunciosAtivos };
