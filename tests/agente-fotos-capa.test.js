@@ -44,14 +44,13 @@ function ctx(ia, itens) {
   return { gravado, c: { h: { t, fotosIA: ia, sbSelect: async () => [], sbUpsert: async (_t, l) => gravado.push(...l) }, cli: { id: '68' }, dia: '2026-12-31', agora: AGORA, passadas: [], avisos: {}, acabou: () => false, prazoMs: () => 250000 } };
 }
 
-test('rodada: avalia, gera, conferente reprova uma vez e aprova na segunda; capa boa fica de fora', async () => {
-  const itens = [item('101', ['a1', 'a2']), item('102', ['b1']), item('103', ['c1'])];
-  let conf = 0;
+test('rodada: recorta a foto real escolhida, conferente aprova ou reprova; capa boa e anúncio sem foto limpa ficam de fora', async () => {
+  const itens = [item('101', ['a1', 'a2']), item('102', ['b1']), item('103', ['c1']), item('104', ['d1'])];
   const ia = {
     baixar: async u => ({ mimeType: 'image/jpeg', data: Buffer.from(u).toString('base64') }),
-    avaliar: async (_h, it) => ({ nota: it.id === '102' ? 9 : 3, problemas: ['foto escura'] }),
-    gerar: async (_h, _it, _r, fb) => ({ mimeType: 'image/png', data: fb ? 'segunda' : 'primeira' }),
-    conferir: async (_h, it, _r, nova) => { conf++; return it.id === '103' ? { mesmo_produto: false, nota: 4, diferencas: ['outro formato'] } : nova.data === 'primeira' ? { mesmo_produto: true, nota: 6, diferencas: ['peça a mais'] } : { mesmo_produto: true, nota: 9, diferencas: [] }; },
+    avaliar: async (_h, it) => ({ nota: it.id === '102' ? 9 : 3, problemas: ['colagem com texto'] }),
+    recortar: async (_h, it) => it.id === '104' ? null : ({ fonte: it.id === '101' ? 1 : 0, nova: { mimeType: 'image/jpeg', data: 'capa' } }),
+    conferir: async (_h, it) => it.id === '103' ? { mesmo_produto: true, nota: 5, diferencas: ['roda cortada no recorte'] } : { mesmo_produto: true, nota: 9, diferencas: [], detalhes: [] },
     guardar: async (_img, conta, id) => `https://x.supabase.co/${conta}/${id}.jpg`,
   };
   const { c, gravado } = ctx(ia, itens);
@@ -59,13 +58,13 @@ test('rodada: avalia, gera, conferente reprova uma vez e aprova na segunda; capa
   assert.equal(out.length, 1);
   assert.equal(out[0].item_id, '101');
   assert.equal(out[0].so_simular, true);
+  assert.match(out[0].motivo, /foto 2 do próprio anúncio/);
   assert.equal(out[0].depois.foto, 'https://x.supabase.co/254/101.jpg');
-  assert.equal(out[0].antes.foto, 'https://cf.shopee.com.br/file/a1');
-  assert.equal(conf, 4); // 101 duas vezes, 103 duas vezes
-  assert.match(c.avisos.fotos, /reprovada pelo conferente: outro formato/);
-  assert.equal(gravado[0].recurso, 'fotos_capa');
+  assert.match(c.avisos.fotos, /roda cortada/);
+  assert.match(c.avisos.fotos, /só o produto/);
   assert.equal(gravado[0].cursor.itens['102'].nota, 9);
   assert.equal(gravado[0].cursor.itens['103'].conferente.aprovada, false);
+  assert.equal(gravado[0].cursor.itens['104'].conferente.aprovada, false);
 });
 
 test('troca na Shopee: confere as fotos de antes, sobe a capa nova na frente e confirma', async () => {
@@ -93,7 +92,7 @@ test('sem crédito de geração para na primeira capa; reprovada há pouco não 
   const ia = {
     baixar: async u => ({ mimeType: 'image/jpeg', data: 'x' }),
     avaliar: async () => ({ nota: 2, problemas: [] }),
-    gerar: async () => { geradas++; throw new Error('Your prepayment credits are depleted.'); },
+    recortar: async () => { geradas++; throw new Error('Your prepayment credits are depleted.'); },
     conferir: async () => ({ mesmo_produto: true, nota: 9, diferencas: [] }), guardar: async () => 'https://x/y.jpg',
   };
   const { c } = ctx(ia, itens);
@@ -109,4 +108,17 @@ test('conferente: detalhe de ângulo não reprova; diferença grave reprova', ()
   assert.deepEqual(ok.detalhes, ['lanterna traseira escondida pelo ângulo']);
   assert.equal(F.aprovada(F.lerConferente({ mesmo_produto: true, nota: 9, diferencas_graves: ['bloco laranja com mais pinos'], detalhes: [] })), false);
   assert.equal(F.aprovada(F.lerConferente({ mesmo_produto: true, nota: 9, diferencas: ['cor diferente'] })), false);
+});
+
+test('montarCapa: só os pixels da máscara vão para o fundo branco, centralizados', async t => {
+  let sharp; try { sharp = require('sharp'); } catch (e) { return t.skip('sem sharp'); }
+  // foto 200x200 cinza com um quadrado vermelho no meio; máscara cobre só o quadrado
+  const foto = await sharp({ create: { width: 200, height: 200, channels: 3, background: '#808080' } }).composite([{ input: await sharp({ create: { width: 80, height: 80, channels: 3, background: '#ff0000' } }).png().toBuffer(), left: 60, top: 60 }]).jpeg().toBuffer();
+  const mask = await sharp({ create: { width: 50, height: 50, channels: 3, background: '#ffffff' } }).png().toBuffer();
+  const r = await F.montarCapa({ mimeType: 'image/jpeg', data: foto.toString('base64') }, [{ box_2d: [300, 300, 700, 700], mask: 'data:image/png;base64,' + mask.toString('base64') }]);
+  const out = sharp(Buffer.from(r.data, 'base64')), meta = await out.metadata();
+  assert.equal(meta.width, 1000); assert.equal(meta.height, 1000);
+  const { data } = await out.raw().toBuffer({ resolveWithObject: true }), px = (x, y) => [...data.slice((y * 1000 + x) * 3, (y * 1000 + x) * 3 + 3)];
+  assert.ok(px(10, 10).every(v => v > 245)); // canto branco, sem o cinza da foto
+  const centro = px(500, 480); assert.ok(centro[0] > 200 && centro[1] < 60); // produto vermelho no meio
 });

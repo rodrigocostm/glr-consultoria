@@ -5,9 +5,10 @@
 // 1. Avaliador (Claude Haiku, visão): dá nota de 0 a 10 para a capa de cada anúncio ativo como
 //    capa de marketplace (produto inteiro e nítido, luz, fundo limpo, sem colagem, print ou
 //    texto demais). A nota fica guardada e só é refeita quando as fotos mudam ou depois de 30 dias.
-// 2. Gerador (Gemini, imagem): para a capa com nota baixa, faz uma capa nova usando TODAS as fotos
-//    reais do anúncio como referência. A foto real manda em formato, cor, peças e proporção;
-//    a IA muda só fundo, luz e enquadramento.
+// 2. Recorte (desde 02/01/2027, a pedido do usuário: a capa desenhada pelo Gemini ficava "com cara de IA"):
+//    Claude Haiku escolhe a foto real do anúncio que mostra só o produto, inteiro; o Gemini devolve só a
+//    máscara do produto; o sharp recorta os pixels originais e monta a capa em fundo branco, centralizada,
+//    com sombra leve. Nada do produto é redesenhado.
 // 3. Conferente (Claude Sonnet, visão, outro modelo): compara a capa nova com as fotos reais e
 //    reprova qualquer diferença no produto (formato, cor, peças, proporção, quantidade, texto
 //    ou marca nova). Reprovou: tenta uma vez mais com as diferenças apontadas; reprovou de novo,
@@ -17,8 +18,8 @@
 // Cache em glr_sync_estado (recurso 'fotos_capa'). Arquivo com "_" na frente: não vira rota.
 // ============================================================
 const SUPA = 'https://rrodqlejqyaoomutriiw.supabase.co', BUCKET = 'fabrica';
-const GEMINI = 'gemini-3.1-flash-image', AVALIADOR = 'claude-haiku-5-5', CONFERENTE = 'claude-sonnet-5-5';
-const FOTO = { liberado: false, notaRuim: 6, notaFiel: 8, porLoja: 3, avaliarPorRodada: 40, reavaliarDias: 30, refs: 4 };
+const GEMINI_MASCARA = 'gemini-2.5-flash', AVALIADOR = 'claude-haiku-5-5', CONFERENTE = 'claude-sonnet-5-5';
+const FOTO = { liberado: false, notaRuim: 6, notaFiel: 8, porLoja: 6, avaliarPorRodada: 40, reavaliarDias: 30, refs: 6, lado: 1000, ocupa: 0.86 };
 const DIA = 864e5, enc = encodeURIComponent, dado = r => r?.data ?? r;
 const SEM_CREDITO = /credit|billing|quota|RESOURCE_EXHAUSTED/i;
 const TRAVA = 'Troca de foto sempre passa por uma pessoa, que vê a capa atual e a nova antes.';
@@ -42,10 +43,10 @@ function candidatos(itens, cache, recentes = new Set()) {
 function precisaAvaliar(item, av, agora) {
   return !av || av.assin !== assinatura(item.ids) || agora - Date.parse(av.em || 0) > FOTO.reavaliarDias * DIA;
 }
-function acaoDe({ conta, dia, item, av, nova, cf, refs }) {
+function acaoDe({ conta, dia, item, av, nova, cf, refs, fonte = 0 }) {
   return { agente: 'fotos', tipo: 'trocar_capa', marketplace: 'shopee', conta_id: String(conta), item_id: String(item.id), rotulo: String(item.n).slice(0, 90),
     chave: `foto:${conta}:${item.id}:${dia}`, escalar: true, so_simular: !FOTO.liberado, trava: TRAVA,
-    motivo: `A capa atual tirou ${av.nota}/10${(av.problemas || []).length ? `: ${av.problemas.slice(0, 3).join('; ')}` : ''}. Fiz uma capa nova a partir das ${refs} fotos reais do anúncio. O conferente comparou com essas fotos e deu ${cf.nota}/10 de fidelidade: mesmo formato, cor, peças e proporção.`,
+    motivo: `A capa atual tirou ${av.nota}/10${(av.problemas || []).length ? `: ${av.problemas.slice(0, 3).join('; ')}` : ''}. Recortei o produto da foto ${fonte + 1} do próprio anúncio e coloquei em fundo branco, sem redesenhar nada. O conferente comparou com as ${refs} fotos reais e deu ${cf.nota}/10 de fidelidade.`,
     antes: { foto: item.urls[0], fotos: item.urls.slice(0, FOTO.refs), nota: av.nota }, depois: { foto: nova, nota: cf.nota },
     payload: { k: 'foto_capa', url: nova, ids_antes: item.ids }, rollback: { k: 'foto_capa_volta', ids: item.ids } };
 }
@@ -69,15 +70,6 @@ Separe o que você achar em dois grupos:
 Na dúvida se algo é grave, é grave.
 Responda só JSON: {"mesmo_produto":true,"nota":0,"diferencas_graves":["curta, em português; vazio se não houver"],"detalhes":["curto; vazio se não houver"],"texto_ou_marca_nova":false}
 nota = fidelidade ao produto real, de 0 a 10.`;
-const PROMPT_CAPA = (nome, feedback) => [
-  'Crie a FOTO DE CAPA de um anúncio de marketplace (Shopee Brasil) para o MESMO produto das imagens enviadas, que são fotos reais dele.',
-  'O produto precisa ficar IDÊNTICO ao das fotos reais: mesmo formato, mesmas cores e tons, mesmas peças e acessórios, mesma quantidade, mesma proporção e os mesmos detalhes e estampas. Não acrescente, não tire e não redesenhe nada no produto.',
-  'Mude só a apresentação: fundo branco liso ou levemente claro, produto inteiro, centralizado e nítido, ocupando cerca de 80% do quadro, ângulo frontal em 3/4, luz de estúdio suave, sombra de contato leve.',
-  'Sem nenhum texto, selo, logotipo, marca d\'água, moldura, seta ou objeto que não esteja nas fotos reais. Formato quadrado.',
-  nome ? `Produto: ${String(nome).slice(0, 120)}.` : '',
-  feedback ? `Uma tentativa anterior foi REPROVADA pelo conferente por estas diferenças, que precisam ser corrigidas: ${feedback}.` : '',
-].filter(Boolean).join(' ');
-
 async function claude(h, modelo, sistema, imagens, texto, extra) {
   const sdk = require('@anthropic-ai/sdk'), Anthropic = sdk.default || sdk;
   const cli = require('./_ia-uso').medir(new Anthropic({ apiKey: h.anthropicKey }), 'agente-fotos', extra);
@@ -95,18 +87,71 @@ async function conferir(h, item, refs, nova, extra) {
   if (!r) throw new Error('Conferente sem resposta válida.');
   return lerConferente(r);
 }
-async function gerar(h, item, refs, feedback) {
+const SIS_ESCOLHE = `Você escolhe, entre as fotos reais de um anúncio da Shopee, a melhor para recortar o produto e virar capa em fundo branco.
+A foto boa mostra SÓ o produto vendido, inteiro (nada cortado na borda), nítido, sem pessoa ou criança na frente, sem texto, selo, ícone ou colagem por cima do produto. Fundo branco de estúdio é o ideal; ambiente simples também serve. Prefira ângulo de frente ou 3/4.
+Se nenhuma foto servir, responda indice -1.
+Responda só JSON: {"indice":0,"motivo":"curto, em português"}  (indice começa em 0)`;
+async function escolherFoto(h, item, imgs, extra) {
+  const r = await claude(h, AVALIADOR, SIS_ESCOLHE, imgs.map((x, i) => ({ ...x, rotulo: `Foto ${i}` })), `Produto: ${String(item.n).slice(0, 120)}`, extra);
+  const i = Number(r?.indice);
+  return Number.isInteger(i) && i >= 0 && i < imgs.length ? i : -1;
+}
+const PROMPT_MASCARA = nome => `Give the segmentation mask for the product being sold${nome ? ` (${String(nome).slice(0, 100)})` : ''}: the whole product with all its parts and accessories that are part of it. Exclude people, hands, text, badges, icons and background. Output a JSON list of segmentation masks where each entry contains the 2D bounding box in the key "box_2d", the segmentation mask in key "mask", and the text label in the key "label".`;
+function lista(texto) {
+  const s = String(texto || '').replace(/```json|```/g, ''), i = s.indexOf('['), f = s.lastIndexOf(']');
+  if (i < 0 || f <= i) return [];
+  try { const x = JSON.parse(s.slice(i, f + 1)); return Array.isArray(x) ? x : []; } catch (e) { return []; }
+}
+async function mascara(h, img, nome) {
   if (!h.geminiKey) throw new Error('GEMINI_API_KEY não configurada no servidor.');
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI}:generateContent`, {
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MASCARA}:generateContent`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': h.geminiKey },
-    body: JSON.stringify({ contents: [{ parts: [{ text: PROMPT_CAPA(item.n, feedback) }, ...refs.map(x => ({ inlineData: { mimeType: x.mimeType, data: x.data } }))] }], generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '1:1' } } }),
-    signal: AbortSignal.timeout(90000),
+    body: JSON.stringify({ contents: [{ parts: [{ inlineData: { mimeType: img.mimeType, data: img.data } }, { text: PROMPT_MASCARA(nome) }] }], generationConfig: { temperature: 0.2, thinkingConfig: { thinkingBudget: 0 } } }),
+    signal: AbortSignal.timeout(60000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error?.message || `Gemini HTTP ${r.status}`);
-  const part = (j.candidates?.[0]?.content?.parts || []).find(x => x.inlineData || x.inline_data), inl = part?.inlineData || part?.inline_data;
-  if (!inl?.data) throw new Error(`Gemini não devolveu imagem (${j.candidates?.[0]?.finishReason || 'sem imagem'}).`);
-  return { mimeType: inl.mimeType || 'image/png', data: inl.data };
+  return lista((j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('')).filter(m => Array.isArray(m.box_2d) && m.box_2d.length === 4 && typeof m.mask === 'string');
+}
+// pixels originais do produto (máscara do Gemini) em fundo branco, centralizado, com sombra de contato leve
+async function montarCapa(img, masks) {
+  const sharp = require('sharp'), buf = Buffer.from(img.data, 'base64'), { width: W, height: H } = await sharp(buf).metadata();
+  const alfa = Buffer.alloc(W * H); let partes = 0;
+  for (const m of masks) {
+    const [y0, x0, y1, x1] = m.box_2d.map(Number), L = Math.max(0, Math.round(x0 / 1000 * W)), T = Math.max(0, Math.round(y0 / 1000 * H));
+    const w = Math.min(W - L, Math.round((x1 - x0) / 1000 * W)), hh = Math.min(H - T, Math.round((y1 - y0) / 1000 * H));
+    if (w < 8 || hh < 8) continue;
+    const png = Buffer.from(m.mask.replace(/^data:image\/\w+;base64,/, ''), 'base64');
+    const px = await sharp(png).greyscale().resize(w, hh, { fit: 'fill' }).raw().toBuffer({ resolveWithObject: true });
+    const ch = px.info.channels;
+    for (let y = 0; y < hh; y++) for (let x = 0; x < w; x++) {
+      const v = Math.max(0, Math.min(255, (px.data[(y * w + x) * ch] - 64) * 2)), i = (T + y) * W + L + x;
+      if (v > alfa[i]) alfa[i] = v;
+    }
+    partes++;
+  }
+  if (!partes) throw new Error('Sem máscara do produto.');
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (alfa[y * W + x] > 40) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0 || (x1 - x0) * (y1 - y0) < W * H * 0.03) throw new Error('A máscara do produto ficou pequena demais.');
+  // RGBA montado à mão: pixels originais + máscara, só na caixa do produto
+  const rgb = await sharp(buf).removeAlpha().raw().toBuffer(), cw = x1 - x0 + 1, chh = y1 - y0 + 1, rgba = Buffer.alloc(cw * chh * 4);
+  for (let y = 0; y < chh; y++) for (let x = 0; x < cw; x++) {
+    const o = ((y0 + y) * W + x0 + x), d = (y * cw + x) * 4;
+    rgba[d] = rgb[o * 3]; rgba[d + 1] = rgb[o * 3 + 1]; rgba[d + 2] = rgb[o * 3 + 2]; rgba[d + 3] = alfa[o];
+  }
+  const recorte = await sharp(rgba, { raw: { width: cw, height: chh, channels: 4 } }).png().toBuffer();
+  const Lado = FOTO.lado, k = Math.min(Lado * FOTO.ocupa / (x1 - x0 + 1), Lado * FOTO.ocupa / (y1 - y0 + 1));
+  const pw = Math.round((x1 - x0 + 1) * k), ph = Math.round((y1 - y0 + 1) * k), px = Math.round((Lado - pw) / 2), py = Math.round((Lado - ph) / 2 + Lado * 0.02);
+  const produto = await sharp(recorte).resize(pw, ph).png().toBuffer(), base = py + ph;
+  const sombra = Buffer.from(`<svg width="${Lado}" height="${Lado}" xmlns="http://www.w3.org/2000/svg"><defs><filter id="b"><feGaussianBlur stdDeviation="${Lado * 0.018}"/></filter></defs><ellipse cx="${Lado / 2}" cy="${base - Lado * 0.012}" rx="${pw * 0.41}" ry="${Lado * 0.018}" fill="#000" fill-opacity="0.3" filter="url(#b)"/></svg>`);
+  const jpg = await sharp({ create: { width: Lado, height: Lado, channels: 3, background: '#ffffff' } }).composite([{ input: sombra }, { input: produto, left: px, top: py }]).jpeg({ quality: 90 }).toBuffer();
+  return { mimeType: 'image/jpeg', data: jpg.toString('base64') };
+}
+async function recortar(h, item, refs, extra) {
+  const fonte = await escolherFoto(h, item, refs, extra);
+  if (fonte < 0) return null;
+  return { fonte, nova: await montarCapa(refs[fonte], await mascara(h, refs[fonte], item.n)) };
 }
 // guarda em JPEG 1024 px no bucket público da Fábrica; a URL é a que a Shopee baixa na troca
 async function guardar(img, conta, item) {
@@ -118,7 +163,7 @@ async function guardar(img, conta, item) {
   return `${SUPA}/storage/v1/object/public/${BUCKET}/${caminho}`;
 }
 const baixar = url => require('./_imagem-segura').baixarImagem(url);
-const IA = { avaliar, conferir, gerar, guardar, baixar };
+const IA = { avaliar, conferir, recortar, guardar, baixar };
 
 // ── Leitura da loja ──
 async function anunciosAtivos(t, conta) {
@@ -158,19 +203,17 @@ async function propor(c, ct) {
   for (const [id, av] of Object.entries(cache)) if (av?.conferente && !av.conferente.aprovada && c.agora - Date.parse(av.conferente.em || 0) < 7 * DIA) recentes.add(String(id));
   const out = [];
   for (const item of candidatos(itens, cache, recentes)) {
-    if (c.acabou() || c.prazoMs() < 100000) break;
+    if (c.acabou() || c.prazoMs() < 60000) break;
     try {
       const refs = (await Promise.all(item.urls.slice(0, FOTO.refs).map(u => ia.baixar(u).catch(() => null)))).filter(Boolean);
       if (!refs.length) continue;
-      let nova = null, cf = null, feedback = null;
-      for (let tentativa = 0; tentativa < 2 && !aprovada(cf); tentativa++) {
-        nova = await ia.gerar(c.h, item, refs, feedback);
-        cf = await ia.conferir(c.h, item, refs, nova, extra);
-        feedback = cf.diferencas.join('; ') || (cf.texto_ou_marca_nova ? 'apareceu texto ou marca que não existe no produto' : 'o produto não ficou igual ao das fotos reais');
-      }
-      cache[item.id] = { ...cache[item.id], conferente: { aprovada: aprovada(cf), nota: cf.nota, diferencas: cf.diferencas, detalhes: cf.detalhes || [], em: new Date(c.agora).toISOString() } };
-      if (!aprovada(cf)) { avisos.push(`Capa nova de "${String(item.n).slice(0, 40)}" reprovada pelo conferente: ${feedback}.`); continue; }
-      out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], nova: await ia.guardar(nova, ct.id, item.id), cf, refs: refs.length }));
+      const emIso = new Date(c.agora).toISOString(), nome = String(item.n).slice(0, 40);
+      const r = await ia.recortar(c.h, item, refs, extra);
+      if (!r) { cache[item.id] = { ...cache[item.id], conferente: { aprovada: false, nota: 0, diferencas: ['nenhuma foto do anúncio mostra só o produto'], em: emIso } }; avisos.push(`"${nome}": nenhuma foto do anúncio mostra só o produto para recortar.`); continue; }
+      const cf = await ia.conferir(c.h, item, refs, r.nova, extra);
+      cache[item.id] = { ...cache[item.id], conferente: { aprovada: aprovada(cf), nota: cf.nota, diferencas: cf.diferencas, detalhes: cf.detalhes || [], fonte: r.fonte, em: emIso } };
+      if (!aprovada(cf)) { avisos.push(`Capa de "${nome}" reprovada pelo conferente: ${cf.diferencas.join('; ') || 'produto diferente das fotos reais'}.`); continue; }
+      out.push(acaoDe({ conta: ct.id, dia: c.dia, item, av: cache[item.id], nova: await ia.guardar(r.nova, ct.id, item.id), cf, refs: refs.length, fonte: r.fonte }));
     } catch (e) {
       avisos.push(String(e.message || e).slice(0, 160));
       if (SEM_CREDITO.test(String(e.message || e))) break; // sem crédito de geração: as outras também falhariam
@@ -183,4 +226,4 @@ async function propor(c, ct) {
   return out;
 }
 
-module.exports = { lerConferente, FOTO, TRAVA, propor, candidatos, aprovada, precisaAvaliar, acaoDe, assinatura, json, PROMPT_CAPA, anunciosAtivos };
+module.exports = { lerConferente, FOTO, TRAVA, propor, candidatos, aprovada, precisaAvaliar, acaoDe, assinatura, json, lista, montarCapa, anunciosAtivos };
