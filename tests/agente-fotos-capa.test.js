@@ -102,3 +102,11 @@ test('sem crédito de geração para na primeira capa; reprovada há pouco não 
   assert.equal(geradas, 1);
   assert.match(c.avisos.fotos, /credits/);
 });
+
+test('conferente: detalhe de ângulo não reprova; diferença grave reprova', () => {
+  const ok = F.lerConferente({ mesmo_produto: true, nota: 9, diferencas_graves: [], detalhes: ['lanterna traseira escondida pelo ângulo'] });
+  assert.equal(F.aprovada(ok), true);
+  assert.deepEqual(ok.detalhes, ['lanterna traseira escondida pelo ângulo']);
+  assert.equal(F.aprovada(F.lerConferente({ mesmo_produto: true, nota: 9, diferencas_graves: ['bloco laranja com mais pinos'], detalhes: [] })), false);
+  assert.equal(F.aprovada(F.lerConferente({ mesmo_produto: true, nota: 9, diferencas: ['cor diferente'] })), false);
+});
