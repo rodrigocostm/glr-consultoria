@@ -902,6 +902,25 @@ async function handler(req, res) {
     try { return res.status(200).json({ ok: true, rodada: 'tarefas', ...(await require('./_tarefas-auto').gerar({ sbSelect, gravarLinhas, lerStorage }, req.query?.simular === '1')) }); }
     catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
   }
+  // ?rodada=triagem — triagem urgente (api/_triagem-urgente.js): a cada 15 min, só se a flag
+  // glr_triagem_urgente estiver ligada. Só lê a base e cria tarefa interna + alerta na Caixa.
+  // &simular=1 não grava; &agora=1 espera o resultado.
+  if (req.query?.rodada === 'triagem') {
+    try {
+      const triagem = require('./_triagem-urgente');
+      const cfg = (await lerStorage(triagem.CHAVE_CFG).catch(() => null)) || null;
+      const simular = req.query?.simular === '1';
+      // simular lê e investiga sem gravar, mesmo com a flag desligada (para o dono conferir antes de ligar)
+      if (!simular && !triagem.ligada(cfg)) return res.status(200).json({ ok: true, rodada: 'triagem', skip: 'triagem urgente desligada' });
+      const ajud = { sbSelect, sbInsert, sbUpsert, gravarLinhas, lerStorage, anthropicKey, prazo: Date.now() + 200000 };
+      if (simular || req.query?.agora === '1') return res.status(200).json({ ok: true, rodada: 'triagem', ...(await triagem.rodada(ajud, { simular })) });
+      const { dia, hora, minuto } = agoraBRT(), quarto = String(Math.floor(minuto / 15) * 15).padStart(2, '0');
+      const slot = `${dia}-${String(hora).padStart(2, '0')}h${quarto}-triagem`;
+      if (!(await reservarRodada(slot))) return res.status(200).json({ ok: true, skip: `rodada ${slot} já executada` });
+      waitUntil(triagem.rodada(ajud).then(r => console.log('[triagem]', JSON.stringify(r))).catch(e => rodadas.falhou('triagem', e)));
+      return res.status(202).json({ ok: true, rodada: 'triagem', slot });
+    } catch (e) { return res.status(500).json({ error: e.message || String(e) }); }
+  }
   // ?rodada=relatorio — relatório semanal por cliente (segunda 08:00); &cliente_id=X gera só o dele ("Gerar agora" na tela)
   if (req.query?.rodada === 'relatorio') {
     const ajud = { sbSelect, sbUpsert, lerStorage };
