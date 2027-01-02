@@ -333,6 +333,14 @@ async function rodarCliente(h, { cli, p, contas, clientes, vinc, carteira, killG
     if(porFrente.has(id))porFrente.get(id).propostas+=novas.length;
     return novas;
   };
+  // Trocas de foto prontas de uma rodada que acabou o tempo: sobem primeiro, antes de qualquer análise
+  const sobras=!parado&&!simular&&p.dry_run===false?passadas.filter(x=>x.agente==='fotos'&&x.status==='pendente'&&x.payload?.k==='fotos_lista'&&agora-Date.parse(x.criado_em)<3*HORA):[];
+  for(const a of sobras){
+    if(c.acabou())break;
+    andamento('executando',a.agente,'executando');
+    const r=await X.executar(h,a).catch(e=>({ok:false,erro:String(e.message||e)}));
+    andamento('executando',a.agente,r.ok?'concluida':r.pendente?'aguardando':'bloqueada');
+  }
   // Fase 1: cada especialista coleta evidências, calcula opções com as
   // ferramentas atuais e usa Claude para decidir quais realmente valem a pena.
   // Nenhuma escrita de marketplace acontece nesta fase.
