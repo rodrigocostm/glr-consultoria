@@ -59,7 +59,7 @@ function receitaProjecao({clientes=[],projecoes=[],vinculos={},excecoes={},base=
  let lancadas=null;
  if(Array.isArray(lancamentos)){
   const m=clientesLancados(ativos,lancamentos);
-  if(m.entradas){lancadas={clientes:m.ids.size,fora:ativos.filter(c=>!m.ids.has(String(c.id))).map(c=>c.nome),semCliente:m.semCliente};ativos=ativos.filter(c=>m.ids.has(String(c.id)));}
+  if(m.entradas){lancadas={clientes:m.ids.size,ids:[...m.ids],fora:ativos.filter(c=>!m.ids.has(String(c.id))).map(c=>c.nome),semCliente:m.semCliente};ativos=ativos.filter(c=>m.ids.has(String(c.id)));}
   else lancadas={clientes:0,fora:[],semCliente:[],semLancamento:true};
  }
  for(const c of ativos){

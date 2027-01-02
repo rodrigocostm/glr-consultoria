@@ -39,6 +39,7 @@ test('com comissões do mês lançadas no Financeiro, o contador soma só esses 
   assert.equal(r.lancadas.clientes, 2);
   assert.deepEqual(r.lancadas.fora, ['Sem lançamento']);
   assert.deepEqual(r.lancadas.semCliente, ['Distribuidora']);
+  assert.deepEqual(r.lancadas.ids.sort(), ['1', '6']);
 });
 
 test('mês sem nenhum lançamento no Financeiro (ou sem leitura) mantém todos os clientes ativos', () => {
