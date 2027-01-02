@@ -416,7 +416,7 @@ function _dashHojeHtml(r, foco) {
   const v = r.fatOntemAgora > 0 ? (r.fat / r.fatOntemAgora - 1) * 100 : null;
   const varTxt = v == null ? '' : `<b class="${v >= 0 ? 'dx-pos' : 'dx-neg'}">${v >= 0 ? '▲' : '▼'} ${Math.abs(v).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</b> `;
   return `<div class="dx-hoje-txt"><span class="dx-hoje-rot">Faturamento de hoje · ${quem}</span><b class="dx-hoje-val">${R$(r.fat)}</b>
-    <span class="dx-hoje-sub">${r.ped.toLocaleString('pt-BR')} pedido${r.ped !== 1 ? 's' : ''} · ${varTxt}vs ontem até esta hora: ${R$(r.fatOntemAgora)} · atualizado às ${new Date(r.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`;
+    <span class="dx-hoje-sub">${r.ped.toLocaleString('pt-BR')} pedido${r.ped !== 1 ? 's' : ''} · ${varTxt}vs ontem até esta hora: ${R$(r.fatOntemAgora)}${!foco && r.lancados ? ` · só os ${r.lancados} clientes com a comissão do mês lançada` : ''} · atualizado às ${new Date(r.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span></div>`;
 }
 async function _dashCarregarHoje(foco) {
   const cache = window._dashHojeCache = window._dashHojeCache || {};

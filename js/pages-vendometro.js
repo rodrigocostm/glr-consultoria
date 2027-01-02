@@ -89,22 +89,41 @@ window.GLRVendometro = (() => {
     p.catch(() => { if (base && base.p === p) base = null; });
     return p;
   }
+  // Clientes com a comissão do mês lançada no Financeiro dos sócios (/api/adviser, receita.lancadas: a
+  // mesma lista da Receita GLR). Na carteira inteira, Vendômetro, card do Dashboard e letreiro somam só
+  // esses. Sem lançamento no mês, no portal ou sem resposta: null, e somam a carteira toda. Cache de 30 min.
+  let lancCache = null;
+  function lancados() {
+    if (typeof window === 'undefined' || window._portalConfig || !window.glrApiFetch) return Promise.resolve(null);
+    if (lancCache && Date.now() - lancCache.em < 30 * 60e3) return lancCache.p;
+    const p = (async () => {
+      try {
+        const mes = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
+        const r = await window.glrApiFetch(`/api/adviser?mes=${mes}`); if (!r.ok) throw new Error('HTTP ' + r.status);
+        const l = (await r.json())?.receita?.lancadas;
+        return l && !l.semLancamento && Array.isArray(l.ids) ? new Set(l.ids.map(String)) : null;
+      } catch (e) { if (lancCache?.p === p) lancCache = null; return null; }
+    })();
+    lancCache = { em: Date.now(), p };
+    return p;
+  }
+  const soLancados = (contas, ids) => { if (ids) for (const [k, c] of contas) if (!ids.has(String(c.cli.id))) contas.delete(k); return contas; };
   // Hoje (até agora) × ontem até a mesma hora, só pedidos válidos das contas vinculadas.
   async function hoje(clienteId = '') {
-    const { dia, em, rh, ro } = await lerBase();
-    const contas = contasVinculadas('', { clienteId });
+    const [{ dia, em, rh, ro }, ids] = await Promise.all([lerBase(), clienteId ? null : lancados()]);
+    const contas = soLancados(contasVinculadas('', { clienteId }), ids);
     const soma = rows => rows.reduce((t, p) => {
       const ct = contas.get(`${p.marketplace}:${p.conta_id}`);
       if (!ct || (clienteId && String(ct.cli.id) !== String(clienteId)) || !window.GLRStatusPedido.valido(p)) return t;
       t.fat += Number(p.valor_bruto) || 0; t.ped++; return t;
     }, { fat: 0, ped: 0 });
     const h = soma(rh), o = soma(ro);
-    return { dia, fat: h.fat, ped: h.ped, fatOntemAgora: o.fat, em };
+    return { dia, fat: h.fat, ped: h.ped, fatOntemAgora: o.fat, em, lancados: ids ? ids.size : null };
   }
   // Mesma soma de hoje(), aberta por cliente (letreiro do topo): total + clientes com venda, maior primeiro.
   async function hojePorCliente() {
-    const { dia, em, rh } = await lerBase();
-    const contas = contasVinculadas(), por = new Map();
+    const [{ dia, em, rh }, ids] = await Promise.all([lerBase(), lancados()]);
+    const contas = soLancados(contasVinculadas(), ids), por = new Map();
     let fat = 0, ped = 0;
     for (const p of rh) {
       const ct = contas.get(`${p.marketplace}:${p.conta_id}`);
@@ -142,7 +161,7 @@ window.GLRVendometro = (() => {
     const lista = [...por.values()].map(x => ({ ...x, nome: x.nome || (x.id ? `Anúncio ${x.id}` : 'Produto sem nome') }));
     return { lista, semItens };
   }
-  return { contasVinculadas, hoje, hojePorCliente, produtosMaisVendidos, diaIncremental };
+  return { contasVinculadas, hoje, hojePorCliente, produtosMaisVendidos, diaIncremental, lancados };
 })();
 
 Router.register('vendometro', (params, el) => {
@@ -198,15 +217,10 @@ Router.register('vendometro', (params, el) => {
   // clientes com a comissão do mês lançada (/api/adviser, receita.lancadas). Sem lançamento no mês ou
   // sem resposta: null, e o Vendômetro soma a carteira inteira, como antes. Relê a cada 30 min.
   async function carregarLancados() {
-    if (cfgPortal || Date.now() - (st.lancadosEm || 0) < 30 * 60e3) return;
-    st.lancadosEm = Date.now();
-    try {
-      const mes = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit' }).format(new Date());
-      const r = await window.glrApiFetch(`/api/adviser?mes=${mes}`); if (!r.ok) return;
-      const l = (await r.json())?.receita?.lancadas;
-      st.lancados = l && !l.semLancamento && Array.isArray(l.ids) ? new Set(l.ids.map(String)) : null;
-    } catch (e) {}
+    if (cfgPortal) return;
+    st.lancados = await window.GLRVendometro.lancados();
   }
+
 
   // Cache local de datas encerradas, isolado por usuário/portal.
   // TTL de 24h permite correções tardias de pedidos sem recarregar a cada 2 minutos.

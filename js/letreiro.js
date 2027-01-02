@@ -4,7 +4,8 @@
 // Logo depois da aba "Mais" (só versão interna, no computador): o faturamento de
 // hoje da GLR fica fixo e, ao lado, os clientes com venda hoje vão trocando um a um,
 // como um painel de aeroporto. Mesma conta do Vendômetro e do card do Dashboard
-// (window.GLRVendometro.hojePorCliente: pedidos válidos das contas vinculadas), lida
+// (window.GLRVendometro.hojePorCliente: pedidos válidos das contas vinculadas, só dos clientes com a
+// comissão do mês lançada no Financeiro dos sócios), lida
 // uma vez e guardada; relê a cada 5 min com a aba visível. Mouse em cima pausa.
 // O portal do cliente não tem #topnav, então nada disto aparece lá.
 // ============================================================
